@@ -15,6 +15,52 @@
 
 Maschine über `rancilio-s27` beziehungsweise `la-cimbali-m29-select` wählen.
 
+## S27: Tasten und LEDs verdrahten
+
+**Nur S27:** Vor dem ersten Betrieb mit der neuen Firmware beide bisherigen
+Common-Leitungen von J5.1 (Gruppe) und J5.3 (Tee) abziehen und an Logik-GND
+anschließen. J5.1 und J5.3 treiben jetzt LEDs. Diese Ausgänge niemals direkt
+mit GND verbinden. Die M29 behält ihre bisherige Matrixverdrahtung.
+
+Die Pinzählung folgt dem [Foto im S27-Tagebuch](https://niklasarnitz.com/rancilio-s27-owners-diary/#pinout-of-the-keypad):
+Pin 1 ist die linke dunkelgrüne Ader. Die Farben wiederholen sich nach sechs
+Pins. Die Dosistasten sind von vorne links nach rechts nummeriert.
+
+| S27-Pin | Ader | Funktion | BrewPilot | Flex IO | GPIO |
+|---:|---|---|---|---:|---:|
+| 1 | Dunkelgrün | LED Continuous − | J5.5 | 11 | 14 |
+| 2 | Gelb | LED Dosis 4 − | J5.4 | 10 | 13 |
+| 3 | Weiß | LED Dosis 3 − | J5.3 | 09 | 19 |
+| 4 | Grün | LED Dosis 2 − | J5.2 | 08 | 32 |
+| 5 | Schwarz | LED Dosis 1 − | J5.1 | 07 | 33 |
+| 6* | Rot | Tasten-Common | J13.1 (GND) | – | – |
+| 7* | Dunkelgrün | Taste Dosis 3 | J4.6 | 06 | 25 |
+| 8 | Gelb | Taste Dosis 2 | J4.5 | 05 | 26 |
+| 9 | Weiß | Taste Dosis 1 | J4.4 | 04 | 27 |
+| 10 | Grün | Taste Dosis 4 | J4.1 | 01 | 36 |
+| 11 | Schwarz | Taste Continuous | J4.2 | 02 | 12 |
+| 12 | Rot | Gemeinsame LED-Anode + | J13.2 (3,3 V) | – | – |
+| Tee separat | – | Potentialfreier Taster | J5.6 ↔ GND (J13.1) | 12 | 23 |
+
+**\* Pins 6 und 7 vor dem Anschließen prüfen.** Netzstecker ziehen und das
+Keypad von der Steuerung trennen. Dosis 1 halten und Pin 9 gegen 6 und 7
+messen. Der Pin, der nur beim Drücken Durchgang zu 9 hat, ist Common und
+kommt an GND. Der andere kommt an J4.6. Bei Dosis 3 müssen 6 und 7 schließen.
+Passt das nicht, die Belegung vor dem Anschließen neu bestimmen.
+
+Beide Taster-Commons teilen sich Logik-GND. J4.3 bleibt frei. Die LEDs nutzen
+das Widerstandsnetzwerk der S27-Tastatur. Vor direktem GPIO-Anschluss die
+Strombegrenzung bei 3,3 V prüfen (laut BrewPilot-Schaltplan höchstens 12 mA
+je Flex IO). **Keine 5 V an die gemeinsame Anode legen.** LOW schaltet die
+jeweilige LED ein, HIGH aus.
+
+Im Leerlauf sind alle LEDs aus. Während eines Bezugs leuchtet die gewählte
+Taste bis zum Stopp. Beim Programmieren der Gruppe blinkt Continuous einmal
+pro Sekunde, beim Lernbezug leuchtet zusätzlich die gewählte Dosis. Beim
+Rückspülen läuft das Licht von Dosis 1 bis Continuous und zurück, auch in den
+Pausen. Bei jedem Richtungswechsel bleibt die äußere LED 150 ms länger an.
+Ein Durchlauf dauert 1,5 Sekunden. Tee hat keine Gruppen-LED.
+
 ## Flowmeter konfigurieren
 
 Jede Maschinenkonfiguration in `src/config/machines/` legt selbst fest, ob

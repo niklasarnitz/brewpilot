@@ -12,25 +12,16 @@ StateActor::StateActor(const State &state)
 
 void StateActor::loop()
 {
-    // Boiler
     boilerFillSolenoid.setOpen(state.isFillingBoiler);
-
-    // Group Heads
-    bool groupIsExtracting = false;
-    if constexpr (GROUP_ONE_ACTIVE)
-    {
-        groupOneSolenoid.setOpen(state.groupOneIsExtracting);
-        groupIsExtracting |= state.groupOneIsExtracting;
-    }
-    if constexpr (GROUP_TWO_ACTIVE)
-    {
-        groupTwoSolenoid.setOpen(state.groupTwoIsExtracting);
-        groupIsExtracting |= state.groupTwoIsExtracting;
-    }
-
-    // Tea Water
     teaWaterSolenoid.setOpen(state.isExtractingTeaWater);
 
-    // Pump
-    pumpRelay.setEnabled(state.isFillingBoiler || groupIsExtracting);
+    if constexpr (GROUP_ONE_ACTIVE)
+        groupOneSolenoid.setOpen(state.groupOneIsExtracting);
+    if constexpr (GROUP_TWO_ACTIVE)
+        groupTwoSolenoid.setOpen(state.groupTwoIsExtracting);
+    pumpRelay.setEnabled(state.pumpRequested());
+
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    ledActor.loop(state);
+#endif
 }
