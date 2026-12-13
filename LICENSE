@@ -1,0 +1,41 @@
+BrewPilot licensing
+===================
+
+Copyright belongs to the respective contributors. These terms cover original
+BrewPilot material only to the extent its authors have authorized its release
+under the licenses below. Separately licensed material retains its own terms.
+
+Software: MPL-2.0
+-----------------
+The following notice applies to BrewPilot firmware, the mobile app, tools,
+tests and build scripts, including src/, include/, lib/, mobile/, tools/,
+tests/, .github/workflows/ and platformio.ini:
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Full text: LICENSES/MPL-2.0.txt
+
+Hardware: CERN-OHL-W-2.0
+------------------------
+The BrewPilot PCB design, schematics and original KiCad library parts in
+pcb/ are licensed under the CERN Open Hardware Licence Version 2 - Weakly
+Reciprocal. See pcb/LICENSE and LICENSES/CERN-OHL-W-2.0.txt.
+
+Documentation: CC-BY-SA-4.0
+---------------------------
+The BrewPilot documentation in docs/, README.md and tests/README is licensed
+under Creative Commons Attribution-ShareAlike 4.0 International.
+Credit: BrewPilot contributors, https://github.com/niklasarnitz/brewpilot
+Full text: LICENSES/CC-BY-SA-4.0.txt
+
+Third-party material and branding
+---------------------------------
+Third-party code, design assets and documentation retain their own licenses.
+See in particular mobile/LICENSE (Expo template), lib/RemoteScales/LICENSE
+(Zer0-bit's scale drivers), pcb/sdf/LICENSE and tests/vendor/unity/LICENSE.txt.
+Dependencies retain their respective terms.
+
+The BrewPilot logo is excluded from these grants. No trademark rights in
+the BrewPilot name or logo are granted. Attribution does not imply endorsement.
