@@ -1,12 +1,13 @@
 #include "state/BoilerStateHandler.h"
 
-#include <Arduino.h>
+#include "Log.h"
 
 #include "config/BoardPins.h"
 
 namespace
 {
 constexpr uint32_t BOILER_FILL_WAIT_TIME_MS = 2000;
+constexpr uint32_t PROBE_SETTLE_TIME_MS = 50;
 constexpr uint16_t BOILER_FILL_LEVEL = 1000; // Value for the LaCimbali M29 Select DT2 / R
 } // namespace
 
@@ -22,50 +23,43 @@ BoilerStateHandler::BoilerStateHandler(bool &isFillingBoiler)
 // TODO: Maybe Implement smoothing
 bool BoilerStateHandler::readBoilerProbe()
 {
-    if (!hasTurnedOnBoilerProbeVoltage)
-    {
-        digitalWrite(pins::OUT_BOILER_VOLTAGE, HIGH);
-        hasTurnedOnBoilerProbeVoltage = true;
+    const uint16_t rawValue = analogRead(pins::BOILER_PROBE);
+    digitalWrite(pins::OUT_BOILER_VOLTAGE, LOW);
+    hasTurnedOnBoilerProbeVoltage = false;
+    const bool full = rawValue <= BOILER_FILL_LEVEL;
+    appLog("BOILER", "Boiler is %sfull; raw value: %u", full ? "" : "not ", unsigned(rawValue));
+    return full;
+}
 
-        return internalState != BoilerState::BOILER_BELOW_TARGET;
-    }
-    else
-    {
-        lastCheckTime = millis();
-
-        uint16_t rawValue = analogRead(pins::BOILER_PROBE);
-        bool full = rawValue <= BOILER_FILL_LEVEL;
-
-        Serial.print("BoilerStateHandler: Boiler is ");
-        if (!full) {
-            Serial.print("not ");
-        }
-        Serial.print("full; Raw value: ");
-        Serial.println(rawValue);
-
-        digitalWrite(pins::OUT_BOILER_VOLTAGE, LOW);
-        hasTurnedOnBoilerProbeVoltage = false;
-
-        return full;
-    }
+bool BoilerStateHandler::confirmedFull() const
+{
+    return lastReadingFull && internalState == BoilerState::BOILER_ABOVE_TARGET_AND_FILLED;
 }
 
 void BoilerStateHandler::handleState()
 {
-    if (uint32_t(millis() - lastCheckTime) > BOILER_FILL_WAIT_TIME_MS || lastCheckTime == 0)
+    const uint32_t now = millis();
+    if (uint32_t(now - lastCheckTime) > BOILER_FILL_WAIT_TIME_MS || lastCheckTime == 0)
     {
-        bool boilerIsFilled = readBoilerProbe();
-        if (hasTurnedOnBoilerProbeVoltage) {
-            // read prepared, will actually read on next cycle
+        if (!hasTurnedOnBoilerProbeVoltage)
+        {
+            digitalWrite(pins::OUT_BOILER_VOLTAGE, HIGH);
+            probePoweredAt = now;
+            hasTurnedOnBoilerProbeVoltage = true;
             return;
         }
+        if (uint32_t(now - probePoweredAt) < PROBE_SETTLE_TIME_MS)
+            return;
 
+        lastCheckTime = now;
+        const bool boilerIsFilled = readBoilerProbe();
+        lastReadingFull = boilerIsFilled; // The overfill ends even on a dry reading; this keeps it.
         switch (internalState)
         {
         case BoilerState::BOILER_ABOVE_TARGET_AND_FILLED:
             if (!boilerIsFilled)
             {
-                Serial.println("BoilerStateHandler: Start filling");
+                appLog("BOILER", "Start filling");
                 isFillingBoiler = true;
                 internalState = BoilerState::BOILER_BELOW_TARGET;
             }
@@ -73,14 +67,14 @@ void BoilerStateHandler::handleState()
         case BoilerState::BOILER_ABOVE_TARGET_BUT_FILLING:
             // intentionally ignores the read value. This state is only a delay to overfill a little.
             // if it's already underfilled again, it will start filling again on next cycle
-            Serial.println("BoilerStateHandler: Stop filling");
+            appLog("BOILER", "Stop filling");
             internalState = BoilerState::BOILER_ABOVE_TARGET_AND_FILLED;
             isFillingBoiler = false;
             break;
         case BoilerState::BOILER_BELOW_TARGET:
             if (boilerIsFilled)
             {
-                Serial.println("BoilerStateHandler: Overfill a little");
+                appLog("BOILER", "Overfill a little");
                 internalState = BoilerState::BOILER_ABOVE_TARGET_BUT_FILLING;
             }
             break;
