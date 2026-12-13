@@ -1,0 +1,22 @@
+import { Stack } from 'expo-router';
+import { useColors } from '@/theme/colors';
+
+export default function SettingsLayout() {
+  const c = useColors();
+  return (
+    <Stack
+      screenOptions={{
+        contentStyle: { backgroundColor: c.page },
+        headerStyle: { backgroundColor: c.page },
+        headerShadowVisible: false,
+        headerBackButtonDisplayMode: 'minimal',
+      }}
+    >
+      <Stack.Screen name="index" options={{ headerShown: false }} />
+      <Stack.Screen name="scale" options={{ title: 'Scale & doses' }} />
+      <Stack.Screen name="backflush" options={{ title: 'Auto backflush' }} />
+      <Stack.Screen name="network" options={{ title: 'Wi-Fi & MQTT' }} />
+      <Stack.Screen name="firmware" options={{ title: 'Firmware' }} />
+    </Stack>
+  );
+}

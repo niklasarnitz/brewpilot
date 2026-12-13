@@ -1,0 +1,554 @@
+import { useEffect, useState } from 'react';
+import { PermissionsAndroid, Platform } from 'react-native';
+import { BleManager, Device, State, Subscription } from 'react-native-ble-plx';
+import { fromByteArray, toByteArray } from 'base64-js';
+import * as storage from 'expo-secure-store';
+import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
+import { UpdateProgress, uploadFirmware } from '@/ble/ota';
+import {
+  backflush,
+  capabilities,
+  infoId,
+  decode,
+  decodeBackflush,
+  decodeNetwork,
+  decodeNetworkConfig,
+  decodeScale,
+  logReader,
+  logs,
+  machineName,
+  network,
+  networkConfig,
+  saveCycles,
+  saveNetwork,
+  scale,
+  scaleMonitor,
+  scalePacket,
+  waitForCommit,
+  service,
+  Snapshot,
+  telemetry,
+} from '@/ble/protocol';
+
+type Machine = { name: string; device: Device };
+// attempt counts automatic reconnects after a connected machine was lost.
+type Request = { scan: true } | { name: string; device?: Device; attempt?: number };
+// Firmware lines read "[SOURCE] [task] message" (src/Log.cpp).
+export type LogLine = { time: string; source: string; text: string };
+const logFormat = /^\[([^\]]+)\] \[[^\]]*\] (.*)$/;
+const maxAttempts = 4;
+const savedKey = 'last-machine';
+let manager: BleManager | undefined;
+
+async function allowed() {
+  if (Platform.OS !== 'android') return true;
+  const p = PermissionsAndroid.PERMISSIONS;
+  const result = await PermissionsAndroid.requestMultiple(
+    Platform.Version >= 31 ? [p.BLUETOOTH_SCAN, p.BLUETOOTH_CONNECT] : [p.ACCESS_FINE_LOCATION],
+  );
+  return Object.values(result).every((value) => value === 'granted');
+}
+
+export function useMachine() {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [request, changeRequest] = useState<Request>();
+  const [nearby, setNearby] = useState<Machine[]>([]);
+  const [matched, setMatched] = useState<string>();
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [hasLogs, setHasLogs] = useState(false);
+  const [board, setBoard] = useState<Board & { install?: (release: Release) => Promise<void> }>();
+  const [updating, setUpdating] = useState<UpdateProgress>();
+  const [mqtt, setMqtt] = useState<{
+    link: number | null;
+    // Undefined on firmware that cannot report its saved settings.
+    config?: ReturnType<typeof decodeNetworkConfig>;
+    save: (payload: Uint8Array) => Promise<string>;
+  }>();
+  const [balance, setBalance] = useState<
+    ReturnType<typeof decodeScale> & {
+      monitorLost: boolean;
+      save: (mode: number, targets: number[]) => Promise<void>;
+    }
+  >();
+  const [wash, setWash] = useState<{
+    count: number;
+    save: (count: number) => Promise<void>;
+    saving: boolean;
+    error: string;
+  }>();
+  const [lines, setLines] = useState<LogLine[]>([]);
+  const [notice, setNotice] = useState('');
+  const [reconnecting, setReconnecting] = useState(false);
+
+  function setRequest(next?: Request) {
+    setNotice('');
+    setNearby([]);
+    setMatched(next && 'device' in next && next.device ? next.name : undefined);
+    setLines([]);
+    setHasLogs(false);
+    setBoard(undefined);
+    setUpdating(undefined);
+    setWash(undefined);
+    setMqtt(undefined);
+    setBalance(undefined);
+    setSnapshot(undefined);
+    setReconnecting(false);
+    changeRequest(next);
+  }
+
+  useEffect(() => {
+    storage
+      .getItemAsync(savedKey)
+      .then((name) => {
+        if (name && machineName.test(name)) setSaved(name);
+      })
+      .catch(() => setNotice('Could not load your last machine. Scan to connect.'));
+  }, []);
+
+  useEffect(() => {
+    if (!request) return;
+    const current: Request = request;
+    let active = true;
+    let scanning = false;
+    let connecting: Device | undefined;
+    const subscriptions: Subscription[] = [];
+    let timer: ReturnType<typeof setTimeout>;
+    let networkTimer: ReturnType<typeof setTimeout>;
+    let writing = false;
+    const session = new AbortController();
+    let transferring = false;
+    let installed = false;
+    let refreshWash: (() => Promise<void>) | undefined;
+    let connectedName: string | undefined;
+
+    function stopScan() {
+      if (scanning) void manager?.stopDeviceScan().catch(() => {});
+      scanning = false;
+    }
+    // A retryable failure of a connected machine keeps its last state on screen and
+    // scans for it again, up to maxAttempts times.
+    function fail(message: string, retry = false) {
+      if (!active) return;
+      active = false;
+      const name = connectedName ?? ('name' in current ? current.name : undefined);
+      const attempt = connectedName ? 0 : 'attempt' in current ? (current.attempt ?? 0) : 0;
+      if (retry && name && (connectedName || attempt > 0) && attempt < maxAttempts) {
+        setReconnecting(true);
+        changeRequest({ name, attempt: attempt + 1 });
+        return;
+      }
+      setReconnecting(false);
+      setNotice(message);
+      setMatched(undefined);
+      setNearby([]);
+      setSnapshot(undefined);
+      changeRequest(undefined);
+    }
+    function deadline(ms: number, message: string, retry = false) {
+      clearTimeout(timer);
+      timer = setTimeout(() => fail(message, retry), ms);
+    }
+
+    function watchNetwork(device: Device, configurable: boolean) {
+      let config: ReturnType<typeof decodeNetworkConfig> | undefined;
+      async function loadConfig() {
+        if (!configurable) return;
+        const data = await device.readCharacteristicForService(service, networkConfig);
+        config = decodeNetworkConfig(toByteArray(data.value ?? ''));
+      }
+      async function read() {
+        if (!active) throw new Error('Disconnected');
+        const data = await device.readCharacteristicForService(service, network);
+        return decodeNetwork(toByteArray(data.value ?? ''));
+      }
+      async function poll() {
+        if (!active) return;
+        if (!writing) {
+          const link = await read().then(
+            (status) => status.link,
+            () => null,
+          );
+          if (!active) return;
+          if (!writing)
+            setMqtt((previous) =>
+              link === null && !previous ? undefined : { link, config, save },
+            );
+          if (!writing && link === 3) await refreshWash?.();
+        }
+        if (active) networkTimer = setTimeout(poll, 3000);
+      }
+      async function save(payload: Uint8Array) {
+        if (!active || writing) return 'Wait for the current save to finish.';
+        writing = true;
+        try {
+          const reply = await saveNetwork(payload, read, async (packet) => {
+            if (!active) throw new Error('Disconnected');
+            await device.writeCharacteristicWithResponseForService(
+              service,
+              network,
+              fromByteArray(packet),
+            );
+          });
+          if (reply.result === 0) await loadConfig().catch(() => {});
+          if (active) setMqtt({ link: reply.link, config, save });
+          return [
+            '',
+            'Wait until the machine is idle.',
+            'Machine could not save. Try again.',
+            'Check the Wi-Fi and MQTT settings.',
+          ][reply.result];
+        } catch {
+          return 'Save not confirmed. Check Bluetooth pairing and reconnect.';
+        } finally {
+          writing = false;
+        }
+      }
+      void loadConfig()
+        .catch(() => {})
+        .then(poll);
+    }
+
+    async function watchScale(device: Device) {
+      async function read() {
+        if (!active) throw new Error('Disconnected');
+        const data = await device.readCharacteristicForService(service, scale);
+        return decodeScale(toByteArray(data.value ?? ''));
+      }
+      async function save(mode: number, targets: number[]) {
+        if (writing || !active) throw new Error('Wait for the current save to finish.');
+        writing = true;
+        try {
+          const current = await read();
+          if (!active) throw new Error('Disconnected');
+          const id = (current.id % 255) + 1;
+          await device.writeCharacteristicWithResponseForService(
+            service,
+            scale,
+            fromByteArray(scalePacket(id, mode, targets)),
+          );
+          const reply = await waitForCommit(
+            read,
+            id,
+            (r) => r.mode === mode && targets.every((v, i) => r.targets[i] === v),
+          );
+          if (reply.result)
+            throw new Error(
+              [
+                '',
+                'Wait until the machine is idle.',
+                'Machine could not save.',
+                'Check the dose targets.',
+              ][reply.result],
+            );
+          if (active) monitor.saved(reply);
+        } finally {
+          writing = false;
+        }
+      }
+      const initial = await read();
+      if (!active) return;
+      const monitor = scaleMonitor(initial, (status) => setBalance({ ...status, save }), read);
+      subscriptions.push(monitor);
+      try {
+        subscriptions.push(
+          device.monitorCharacteristicForService(service, scale, (error, data) => {
+            if (!active) return;
+            if (error || !data?.value) return monitor.update();
+            try {
+              monitor.update(decodeScale(toByteArray(data.value)));
+            } catch {
+              monitor.update();
+            }
+          }),
+        );
+      } catch {
+        monitor.update();
+      }
+    }
+
+    async function loadWash(device: Device) {
+      let saving = false;
+      let saveVersion = 0;
+      async function read() {
+        if (!active) throw new Error('Disconnected');
+        const data = await device.readCharacteristicForService(service, backflush);
+        return decodeBackflush(toByteArray(data.value ?? ''));
+      }
+      async function save(count: number) {
+        if (!active) return;
+        if (writing)
+          return setWash({
+            count: committed,
+            saving,
+            save,
+            error: 'A save is already in progress.',
+          });
+        writing = true;
+        saving = true;
+        saveVersion++;
+        setWash({ count: committed, saving, save, error: '' });
+        let error = '';
+        try {
+          const reply = await saveCycles(count, read, async (packet) => {
+            if (!active) throw new Error('Disconnected');
+            await device.writeCharacteristicWithResponseForService(
+              service,
+              backflush,
+              fromByteArray(packet),
+            );
+          });
+          committed = reply.count;
+          error = [
+            '',
+            'Wait until the machine is idle.',
+            'Machine could not save. Try again.',
+            'Invalid cycle count.',
+          ][reply.result];
+        } catch {
+          error = 'Save not confirmed. Check Bluetooth pairing and reconnect.';
+        }
+        saving = false;
+        writing = false;
+        if (active) setWash({ count: committed, saving, save, error });
+      }
+      let committed = (await read()).count;
+      if (active) setWash({ count: committed, saving, save, error: '' });
+      refreshWash = async () => {
+        // A local save can start and finish while the Home Assistant refresh is in flight.
+        const version = saveVersion;
+        const status = await read().catch(() => undefined);
+        if (!active || writing || version !== saveVersion || !status || status.count === committed)
+          return;
+        committed = status.count;
+        setWash((old) => old && { ...old, count: status.count });
+      };
+    }
+
+    async function install(device: Device, info: Board, release: Release) {
+      if (!active || writing) throw new Error('Wait for the current operation to finish.');
+      writing = true;
+      setUpdating({ phase: 'download' });
+      const download = new AbortController();
+      const stop = () => download.abort();
+      session.signal.addEventListener('abort', stop);
+      const timeout = setTimeout(stop, 60000);
+      try {
+        const response = await fetch(release.url, { signal: download.signal });
+        if (!response.ok) throw new Error('Download failed. Check your connection and try again.');
+        const image = new Uint8Array(await response.arrayBuffer());
+        const checksum = verifyImage(info, release, image);
+        if (!active) return;
+        const connection = Platform.OS === 'android' ? await device.requestMTU(517) : device;
+        if (!active) return;
+        transferring = true;
+        clearTimeout(timer);
+        setUpdating({ phase: 'waiting' });
+        await uploadFirmware(
+          connection,
+          image,
+          checksum,
+          (progress) => {
+            if (active) setUpdating(progress);
+          },
+          session.signal,
+        );
+        installed = true;
+        if (active) {
+          deadline(30000, 'Firmware installed. Reconnect after the machine restarts.', true);
+        }
+      } finally {
+        clearTimeout(timeout);
+        session.signal.removeEventListener('abort', stop);
+        if (active && !installed) {
+          writing = false;
+          transferring = false;
+          setUpdating(undefined);
+          deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
+        }
+      }
+    }
+
+    async function connect({ device, name }: Machine) {
+      stopScan();
+      connecting = device;
+      setMatched(name);
+      deadline(15000, 'Connection timed out. Move closer and try again.', true);
+      try {
+        await device.connect({ timeout: 10000 });
+        if (!active) return;
+        const disconnected = () =>
+          fail(
+            installed
+              ? 'Firmware installed. Reconnect after the machine restarts.'
+              : transferring
+                ? 'Update interrupted. Reconnect to check the installed version.'
+                : 'Connection lost. Reconnect to resume.',
+            true,
+          );
+        subscriptions.push(device.onDisconnected(disconnected));
+        device = await device.discoverAllServicesAndCharacteristics();
+        const characteristics = await device.characteristicsForService(service);
+        if (!active) return;
+        let info: Board | undefined;
+        if (characteristics.some((item) => item.uuid.toLowerCase() === infoId && item.isReadable)) {
+          try {
+            const value = await device.readCharacteristicForService(service, infoId);
+            info = decodeInfo(toByteArray(value.value ?? ''), name);
+          } catch {
+            if (active) setNotice('Machine information unavailable. Reconnect to retry.');
+          }
+        }
+        if (!active) return;
+        const features = capabilities(characteristics, info?.protocol);
+        setHasLogs(features.logs);
+        const read = logReader();
+        let first = true;
+        subscriptions.push(
+          device.monitorCharacteristicForService(service, telemetry, (error, data) => {
+            if (!active) return;
+            if (installed && error) return disconnected();
+            if (error || !data?.value)
+              return fail('State unavailable. Check the BLE firmware version.', !first);
+            try {
+              const bytes = toByteArray(data.value);
+              const state = decode(bytes);
+              if (first) {
+                first = false;
+                if (info) {
+                  const board = info;
+                  if ((bytes[7] === 1) !== (board.machine === 'rancilio-s27'))
+                    return fail('Machine information does not match its status.');
+                  setBoard({
+                    ...board,
+                    install: features.ota
+                      ? (release) => install(device, board, release)
+                      : undefined,
+                  });
+                }
+                connectedName = name;
+                setReconnecting(false);
+                setUpdating(undefined);
+                setNotice('');
+                setSaved(name);
+                storage.setItemAsync(savedKey, name).catch(() => {
+                  if (active) setNotice('Could not save this machine for next time.');
+                });
+              }
+              setSnapshot(state);
+              if (!transferring) deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
+            } catch {
+              fail('Unsupported machine data. Check the firmware version.');
+            }
+          }),
+        );
+        if (features.logs)
+          subscriptions.push(
+            device.monitorCharacteristicForService(service, logs, (error, data) => {
+              if (!active) return;
+              if (error || !data?.value)
+                return setNotice('Log stream stopped. Reconnect to resume logging.');
+              const batch = read(toByteArray(data.value));
+              if (batch.length) {
+                const time = new Date().toTimeString().slice(0, 8);
+                const parsed = batch.map((line) => {
+                  const match = logFormat.exec(line);
+                  return match
+                    ? { time, source: match[1], text: match[2] }
+                    : { time, source: 'Other', text: line };
+                });
+                setLines((old) => [...old, ...parsed].slice(-500));
+              }
+            }),
+          );
+        if (features.network) watchNetwork(device, features.networkConfig);
+        if (features.scale)
+          void watchScale(device).catch(() => {
+            if (active) setNotice('Scale status unavailable. Reconnect to retry.');
+          });
+        if (features.backflush)
+          void loadWash(device).catch(() => {
+            if (active) setNotice('Backflush settings unavailable. Check the firmware version.');
+          });
+      } catch {
+        fail('Could not connect. Check that no other device is connected.', true);
+      }
+    }
+
+    async function start(request: Request) {
+      if (!(await allowed())) return fail('Allow Bluetooth access in Settings, then try again.');
+      if (!active) return;
+      const ble = (manager ??= new BleManager());
+      deadline(20000, 'Bluetooth did not start. Check permissions and try again.');
+      subscriptions.push(
+        ble.onStateChange((state) => {
+          if (!active || state === State.Unknown || state === State.Resetting) return;
+          if (state === State.Unauthorized)
+            return fail('Allow Bluetooth access in Settings, then try again.');
+          if (state === State.Unsupported)
+            return fail('This device does not support Bluetooth LE.');
+          if (state !== State.PoweredOn) return fail('Turn on Bluetooth and try again.');
+          if (connecting || scanning) return;
+          if ('device' in request && request.device)
+            return void connect({ name: request.name, device: request.device });
+          scanning = true;
+          let discovered = false;
+          deadline(
+            12000,
+            'Scan finished. Make sure the machine is on and running BLE firmware.',
+            'name' in request,
+          );
+          void ble
+            .startDeviceScan([service], null, (error, device) => {
+              if (!active || !scanning) return;
+              if (error) return fail('Scan failed. Check Bluetooth permissions and try again.');
+              const name = device?.localName ?? device?.name;
+              if (!device || !name || !machineName.test(name)) return;
+              if ('name' in request) {
+                if (name === request.name) void connect({ name, device });
+              } else {
+                if (!discovered) {
+                  discovered = true;
+                  clearTimeout(timer);
+                  timer = setTimeout(stopScan, 8000);
+                }
+                setNearby((old) =>
+                  old.some((item) => item.name === name) ? old : [...old, { name, device }],
+                );
+              }
+            })
+            .catch(() => fail('Could not start scanning. Check Bluetooth permissions.'));
+        }, true),
+      );
+    }
+    void start(request).catch(() => fail('Could not access Bluetooth. Check device settings.'));
+    return () => {
+      active = false;
+      session.abort();
+      clearTimeout(timer);
+      clearTimeout(networkTimer);
+      stopScan();
+      subscriptions.forEach((sub) => sub.remove());
+      void connecting?.cancelConnection().catch(() => {});
+    };
+  }, [request]);
+
+  return {
+    saved,
+    nearby,
+    matched,
+    snapshot,
+    board,
+    hasLogs,
+    updating,
+    mqtt,
+    balance,
+    wash,
+    notice,
+    reconnecting,
+    dismiss: () => setNotice(''),
+    lines,
+    request,
+    setRequest,
+    clear: () => setLines([]),
+  };
+}

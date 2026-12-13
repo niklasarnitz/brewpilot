@@ -1,0 +1,60 @@
+// https://docs.expo.dev/guides/using-eslint/
+const { defineConfig } = require('eslint/config');
+const expoConfig = require('eslint-config-expo/flat');
+const tailwind = require('eslint-plugin-better-tailwindcss');
+
+// Lint against NativeWind's native preset, which defines ios:, android: and native: variants.
+process.env.TAILWIND_MODE ??= 'lint';
+
+// React Native views that NativeWind styles through className. Skia, @expo/ui and
+// Reanimated (Animated.View) keep their style props.
+const styled = 'View|Text|ScrollView|FlatList|SectionList|Pressable|TextInput|SafeAreaView|KeyboardAvoidingView|Image';
+
+module.exports = defineConfig([
+  expoConfig,
+  {
+    ignores: ['dist/*'],
+  },
+  {
+    files: ['**/*.test.mjs'],
+    languageOptions: { globals: { Buffer: 'readonly' } },
+  },
+  {
+    files: ['**/*.{ts,tsx}'],
+    plugins: { 'better-tailwindcss': tailwind },
+    settings: {
+      'better-tailwindcss': {
+        tailwindConfig: 'tailwind.config.js',
+        rootFontSize: 16,
+        // NativeWind also maps contentContainerClassName, columnWrapperClassName and the like.
+        selectors: { extends: [{ kind: 'attribute', name: '^\\w+ClassName$', match: [{ type: 'strings' }] }] },
+      },
+    },
+    rules: {
+      ...tailwind.configs['correctness-error'].rules,
+      ...tailwind.configs['stylistic-error'].rules,
+      'better-tailwindcss/enforce-consistent-line-wrapping': 'off',
+      'better-tailwindcss/no-restricted-classes': [
+        'error',
+        {
+          restrict: [
+            { pattern: '\\[([^\\[\\]]*?)\\](?!:)', message: 'Add a theme token to tailwind.config.js instead of an arbitrary value.' },
+            { pattern: '^!|!$', message: 'Do not use the important modifier.' },
+          ],
+        },
+      ],
+      'no-restricted-imports': [
+        'error',
+        { paths: [{ name: 'react-native', importNames: ['StyleSheet'], message: 'Style with className.' }] },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          // vars() sets theme variables, which only a style prop can do.
+          selector: `JSXOpeningElement[name.name=/^(${styled})$/] > JSXAttribute[name.name=/(^s|S)tyle$/]:not(:has(CallExpression[callee.name='vars']))`,
+          message: 'Style React Native views with className, not style.',
+        },
+      ],
+    },
+  },
+]);
