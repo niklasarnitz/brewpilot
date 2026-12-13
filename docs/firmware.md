@@ -15,6 +15,45 @@
 
 Maschine über `rancilio-s27` beziehungsweise `la-cimbali-m29-select` wählen.
 
+## WLAN und Home Assistant
+
+WLAN ist ab Werk aus. In der App bei stehender Maschine unter **Wi-Fi & MQTT → Set up**
+das 2,4-GHz-WLAN und den MQTT-Broker eintragen (Hostname oder IPv4-Adresse, Port
+standardmäßig 1883). Benutzername und Passwort für MQTT sind optional. Die App
+überträgt die Daten über eine verschlüsselte BLE-Verbindung. Die Maschine speichert
+sie im Flash und verbindet sich nach dem Einschalten selbst. **Forget network**
+löscht die gespeicherte Konfiguration und schaltet WLAN aus. Die App liest SSID,
+Broker, Port und Benutzername zurück, Passwörter nie. Leer gelassene Passwortfelder
+behalten das gespeicherte Passwort.
+
+MQTT läuft **ohne TLS**. Nur in einem vertrauenswürdigen lokalen Netz verwenden.
+In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
+mit dem Standardpräfix `homeassistant` aktivieren. Unter dem Bluetooth-Gerätenamen
+erscheinen die Maschinen- und Gruppenzustände, Waage, Zielgewichte, Laufzeit und
+Rückspülzyklen. Nur die Anzahl der Rückspülzyklen ist einstellbar (1–10).
+Änderungen während des Betriebs verwirft die Maschine. Ein Fernstart ist nicht möglich.
+
+Unter `brewpilot/<Gerätename>/` veröffentlicht die Maschine `state` als JSON jede
+Sekunde und `availability` als `online` oder `offline` (Retain und Last Will).
+`backflush/set` erwartet eine ganze Zahl ohne Retain. Der nächste Status zeigt den
+tatsächlich gespeicherten Wert. Bei Verbindungsaufbau sendet die Maschine die
+Discovery-Konfigurationen erneut mit Retain.
+
+BLE `6E40000A-B5A3-F393-E0A9-E50E24DCCA9E`: READ liefert `[1, ID, Ergebnis, Verbindung]`.
+Ergebnis: 0 gespeichert, 1 beschäftigt, 2 Speicherfehler, 3 ungültig. Verbindung:
+0 aus, 1 WLAN-Aufbau, 2 MQTT-Aufbau, 3 online. WRITE mit Antwort sendet pro Paket
+`[1, neue ID (1–255), Paketnummer ab 0, bis zu 17 Nutzbytes]`. Dieselbe ID für alle
+Pakete verwenden und im letzten Paket Bit 7 der Paketnummer setzen. Nutzdaten:
+`[0]` zum Löschen oder `[1, Port low, Port high]` gefolgt von fünf nullterminierten
+UTF-8-Feldern: SSID, WLAN-Passwort, Broker, Benutzername und MQTT-Passwort
+(maximal 32/63/128/64/128 Bytes ohne Abschlussnull). Auf die ID im READ warten.
+
+Ein Passwortfeld, das nur aus dem Byte 0xFF besteht, behält das gespeicherte
+Passwort; die Firmware prüft und speichert die zusammengeführte Konfiguration.
+BLE `6E40000B-B5A3-F393-E0A9-E50E24DCCA9E` (READ, verschlüsselt) liefert
+`[1, Flags, Port low, Port high]` gefolgt von SSID, Broker und Benutzername,
+jeweils nullterminiert. Flags: Bit 0 WLAN-Passwort gesetzt, Bit 1 MQTT-Passwort gesetzt.
+
 ## S27: Tasten und LEDs verdrahten
 
 **Nur S27:** Vor dem ersten Betrieb mit der neuen Firmware beide bisherigen
