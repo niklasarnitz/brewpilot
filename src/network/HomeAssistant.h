@@ -90,7 +90,7 @@ inline std::string state(const telemetry::Snapshot &machine, const scale::Status
     static constexpr const char *buttons[] = {"Left single", "Left double", "Right single", "Right double",
                                                "Continuous", "Continuous held", "Backflush", "None"};
     static constexpr const char *programming[] = {"Off", "Group 1", "Group 2", "Hot water"};
-    static constexpr const char *modes[] = {"Volumetric", "Brew by weight", "Program by weight"};
+    static constexpr const char *modes[] = {"Volumetric", "Brew by weight"};
     static constexpr const char *links[] = {"Off", "Searching", "Connecting", "Connected", "Signal lost"};
     static constexpr const char *targets[] = {"scale_left_single", "scale_left_double",
                                               "scale_right_single", "scale_right_double"};

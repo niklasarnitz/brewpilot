@@ -115,17 +115,19 @@ export async function saveNetwork(
   return waitForCommit(read, id, () => true);
 }
 
-export const scaleModes = ['Volumetric', 'Brew by weight', 'Program by weight'];
+export const scaleModes = ['Volumetric', 'Brew by weight'];
+// Byte 5: the one-time program-by-weight session.
+export const programStates = ['idle', 'open', 'armed', 'running', 'saving', 'saved', 'failed'] as const;
 export const scaleLinks = ['Off', 'Searching…', 'Connecting…', 'Connected', 'Signal lost'];
 
 export function decodeScale(bytes: Uint8Array) {
-  const [version, id, result, mode, link, reserved] = bytes;
+  const [version, id, result, mode, link, program] = bytes;
   if (
     bytes.length !== 18 ||
     version !== 1 ||
     result > 3 ||
     link > 4 ||
-    reserved !== 0 ||
+    program >= programStates.length ||
     mode >= scaleModes.length
   )
     throw new Error('Invalid scale state');
@@ -137,6 +139,7 @@ export function decodeScale(bytes: Uint8Array) {
     result,
     mode,
     link,
+    programState: programStates[program],
     targets,
     grams: link === 3 ? view.getInt32(14, true) / 10 : null,
   };
@@ -215,6 +218,24 @@ export function scalePacket(id: number, mode: number, targets: number[]) {
   )
     throw new Error('Invalid scale setting');
   return Uint8Array.of(1, id, mode, ...targets.flatMap((t) => [t & 255, t >> 8]));
+}
+
+export const programCommands = { cancel: 0, open: 1, arm: 2 } as const;
+
+// Same 11-byte write as scalePacket, version 2. Only arm carries a target in tenths of a gram.
+export function programPacket(id: number, command: keyof typeof programCommands, target = 0) {
+  if (
+    !Number.isInteger(id) ||
+    id < 1 ||
+    id > 255 ||
+    !(command in programCommands) ||
+    !Number.isInteger(target) ||
+    (command === 'arm' ? target < 10 || target > 1000 : target !== 0)
+  )
+    throw new Error('Invalid program command');
+  const packet = new Uint8Array(11);
+  packet.set([2, id, programCommands[command], target & 255, target >> 8]);
+  return packet;
 }
 export const maxCycles = 10;
 

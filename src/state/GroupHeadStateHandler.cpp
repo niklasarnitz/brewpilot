@@ -34,7 +34,7 @@ void GroupHeadStateHandler::handleState()
     if (scale.owns(groupNumber))
     {
         const auto progress = event == GroupHeadButtonEvent::CONTINUOUS ? ScaleControl::Progress::Abort :
-                              scale.progress(activeButton);
+                              scale.progress(activeButton, currentPulses);
         if (progress == ScaleControl::Progress::Abort)
         {
             stop();
@@ -45,10 +45,12 @@ void GroupHeadStateHandler::handleState()
             pulsesAtStart = totalPulses;
             isExtracting = true;
         }
+        else if (progress == ScaleControl::Progress::Settling)
+            isExtracting = false;
         else if (progress == ScaleControl::Progress::Reached)
         {
-            if (programmingTarget == ownTarget)
-                volumetricsHelper.queueLearnedDose(activeButton, currentPulses);
+            if (scale.learnedPulses())
+                volumetricsHelper.queueLearnedDose(activeButton, scale.learnedPulses());
             stop();
         }
         return;
@@ -132,7 +134,7 @@ void GroupHeadStateHandler::startExtraction(uint32_t totalPulses)
 {
     const bool isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
     auto &scale = volumetricsHelper.scale;
-    if (scale.required(programmingTarget == ownTarget))
+    if (scale.required(event))
     {
         if (!scale.begin(groupNumber))
         {

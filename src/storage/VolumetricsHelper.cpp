@@ -126,6 +126,7 @@ void VolumetricsHelper::saveLearnedDose()
     const bool saved = writeFlowMeterSetting(pendingDose, pendingPulses);
     appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
     pendingDose = GroupHeadButtonEvent::NONE;
+    scale.finishProgram(saved);
 }
 
 bool VolumetricsHelper::writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value)

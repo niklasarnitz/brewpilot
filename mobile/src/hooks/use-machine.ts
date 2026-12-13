@@ -24,6 +24,8 @@ import {
   scale,
   scaleMonitor,
   scalePacket,
+  programPacket,
+  type programCommands,
   waitForCommit,
   service,
   Snapshot,
@@ -68,6 +70,7 @@ export function useMachine() {
     ReturnType<typeof decodeScale> & {
       monitorLost: boolean;
       save: (mode: number, targets: number[]) => Promise<void>;
+      program: (command: keyof typeof programCommands, target?: number) => Promise<void>;
     }
   >();
   const [wash, setWash] = useState<{
@@ -245,9 +248,36 @@ export function useMachine() {
           writing = false;
         }
       }
+      async function program(command: keyof typeof programCommands, target = 0) {
+        if (writing || !active) throw new Error('Wait for the current change to finish.');
+        writing = true;
+        try {
+          const id = ((await read()).id % 255) + 1;
+          if (!active) throw new Error('Disconnected');
+          await device.writeCharacteristicWithResponseForService(
+            service,
+            scale,
+            fromByteArray(programPacket(id, command, target)),
+          );
+          const reply = await waitForCommit(read, id, () => true);
+          if (reply.result)
+            throw new Error(
+              ['', 'Wait for the current weight shot to finish.', '', 'Enter 1.0 to 100.0 g.'][
+                reply.result
+              ] || 'The machine rejected the request.',
+            );
+          if (active) monitor.update(reply);
+        } finally {
+          writing = false;
+        }
+      }
       const initial = await read();
       if (!active) return;
-      const monitor = scaleMonitor(initial, (status) => setBalance({ ...status, save }), read);
+      const monitor = scaleMonitor(
+        initial,
+        (status) => setBalance({ ...status, save, program }),
+        read,
+      );
       subscriptions.push(monitor);
       try {
         subscriptions.push(

@@ -22,7 +22,10 @@ struct Sample
     bool current() const { return receivedGeneration == generation.load(); }
 };
 
-enum class Mode : uint8_t { Off, Brew, Program };
+enum class Mode : uint8_t { Off, Brew };
+// A one-time program-by-weight session started from the app. It is never saved.
+enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed };
+constexpr uint32_t programTimeoutMs = 120000;
 using Request = std::array<uint8_t, 11>;
 using Status = std::array<uint8_t, 18>;
 } // namespace scale

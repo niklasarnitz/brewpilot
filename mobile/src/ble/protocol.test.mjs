@@ -13,6 +13,7 @@ import {
   decodeScale,
   scaleMonitor,
   scalePacket,
+  programPacket,
 } from './protocol.ts';
 
 const network = {
@@ -211,26 +212,39 @@ test('scale: a stalled confirmation cannot block recovery or restore obsolete ta
   monitor.remove();
 });
 
-test('scale: signed weight only when ready, targets in panel order, modes 0 to 2', () => {
+test('scale: signed weight only when ready, targets in panel order, modes 0 and 1', () => {
   const frame = Uint8Array.of(1, 42, 0, 1, 3, 0, 10, 0, 104, 1, 200, 0, 232, 3, 243, 255, 255, 255);
   const status = decodeScale(frame);
   assert.equal(status.grams, -1.3);
   assert.equal(decodeScale(frame.with(4, 4)).grams, null);
   assert.deepEqual(status.targets, [10, 360, 200, 1000]);
   assert.deepEqual(
-    [...scalePacket(43, 2, status.targets)],
-    [1, 43, 2, 10, 0, 104, 1, 200, 0, 232, 3],
+    [...scalePacket(43, 1, status.targets)],
+    [1, 43, 1, 10, 0, 104, 1, 200, 0, 232, 3],
   );
   assert.equal(decodeScale(frame.with(3, 0)).mode, 0);
-  assert.equal(decodeScale(frame.with(3, 2)).mode, 2);
   assert.throws(() => decodeScale(frame.slice(0, 17)));
-  // Manual (mode 3) is gone, and byte 5 is reserved.
-  assert.throws(() => decodeScale(frame.with(3, 3)));
-  assert.throws(() => decodeScale(frame.with(5, 1)));
-  assert.throws(() => scalePacket(44, 3, status.targets));
+  // Program by weight (mode 2) became a one-time session reported in byte 5.
+  assert.throws(() => decodeScale(frame.with(3, 2)));
+  assert.equal(status.programState, 'idle');
+  assert.equal(decodeScale(frame.with(5, 2)).programState, 'armed');
+  assert.equal(decodeScale(frame.with(5, 6)).programState, 'failed');
+  assert.throws(() => decodeScale(frame.with(5, 7)));
+  assert.throws(() => scalePacket(44, 2, status.targets));
   assert.throws(() => scalePacket(44, -1, status.targets));
   assert.throws(() => scalePacket(1, 1, [9, 360, 200, 1000]));
   assert.throws(() => scalePacket(1, 1, [10, 360, 200, 1001]));
+});
+
+test('program: commands share the scale write, only arm carries a target', () => {
+  assert.deepEqual([...programPacket(7, 'open')], [2, 7, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual([...programPacket(8, 'arm', 361)], [2, 8, 2, 105, 1, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual([...programPacket(255, 'cancel')], [2, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.throws(() => programPacket(0, 'open'));
+  assert.throws(() => programPacket(9, 'arm', 9));
+  assert.throws(() => programPacket(9, 'arm', 1001));
+  assert.throws(() => programPacket(9, 'open', 360));
+  assert.throws(() => programPacket(9, 'start'));
 });
 
 test('backflush waits for the matching commit, skipping ID zero after wrap', async () => {
