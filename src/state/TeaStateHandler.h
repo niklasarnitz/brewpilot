@@ -16,6 +16,7 @@ private:
     VolumetricsHelper &volumetricsHelper;
 
     uint32_t startTime = 0;
+    uint32_t duration = 0;
 
 public:
     TeaStateHandler(const ButtonEventType &event, bool &isExtractingTeaWater, VolumetricsHelper &volumetricsHelper,

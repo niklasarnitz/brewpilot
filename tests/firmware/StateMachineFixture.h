@@ -52,7 +52,9 @@ struct StateMachineFixture
         events = {one, teaHeld ? ButtonEventType::BUTTON_HELD :
                            (tea ? ButtonEventType::BUTTON_PRESSED : ButtonEventType::BUTTON_NONE), two};
         handler.handleState();
+        handler.abortUnsafeDose();
         actor.loop();
+        volumes.saveLearnedDose();
     }
 
     void pulses(int group, unsigned count)

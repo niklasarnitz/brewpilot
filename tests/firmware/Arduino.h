@@ -54,11 +54,18 @@ inline void attachInterrupt(int pin, void (*callback)(), int mode)
     testInterrupts[pin] = {callback, mode, testInterrupts[pin].registrations + 1};
 }
 
+inline const char *testTaskName = "loopTask";
+inline const char *pcTaskGetName(void *) { return testTaskName; }
+
 struct TestSerial
 {
+    unsigned writes = 0;
+    std::string lastLine;
     void begin(unsigned long) {}
-    template <class... T> void printf(const char *, T...) {}
-    template <class T> void print(T) {}
-    template <class T> void println(T) {}
+    void write(const uint8_t *data, size_t size)
+    {
+        ++writes;
+        lastLine.assign(reinterpret_cast<const char *>(data), size);
+    }
 };
 inline TestSerial Serial;

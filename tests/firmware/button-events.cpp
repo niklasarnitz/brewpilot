@@ -15,15 +15,22 @@ void buttonLifecycle()
         require(actual.currentState == state, "button currentState must follow the input");
     };
     sample(ButtonEventType::BUTTON_NONE, false);
-    // Short releases and long holds must both reset the entire streak.
-    for (int duration : {7, 213, 41, 89})
+    for (uint32_t start : {0u, UINT32_MAX - 500u})
     {
+        testMillis = start;
         down = true;
-        for (int index = 1; index <= duration; ++index)
-            sample(index == 1 ? ButtonEventType::BUTTON_PRESSED
-                             : index == 40 ? ButtonEventType::BUTTON_HELD
-                                           : ButtonEventType::BUTTON_NONE,
-                   true);
+        sample(ButtonEventType::BUTTON_PRESSED, true);
+        for (int i = 0; i < 199; ++i)
+        {
+            testMillis += 10;
+            sample(ButtonEventType::BUTTON_NONE, true);
+        }
+        testMillis += 9;
+        sample(ButtonEventType::BUTTON_NONE, true);
+        ++testMillis;
+        sample(ButtonEventType::BUTTON_HELD, true);
+        testMillis += 3000;
+        sample(ButtonEventType::BUTTON_NONE, true);
         down = false;
         sample(ButtonEventType::BUTTON_NONE, false);
         sample(ButtonEventType::BUTTON_NONE, false);
@@ -38,16 +45,19 @@ struct ButtonFixture
 
     explicit ButtonFixture(int group) : handler(keys, event, group) {}
 
-    void sample(Event expected)
+    void sample(Event expected, bool idle = false)
     {
-        handler.handle();
+        handler.handle(idle);
         require(event == expected, "group button event must match the independent expectation");
     }
 
     void quiet(int count)
     {
         while (count--)
+        {
+            testMillis += 50;
             sample(Event::NONE);
+        }
     }
 };
 
@@ -71,7 +81,7 @@ void dosesAndPriorities(int group)
         buttons.sample(Event::NONE);
         buttons.keys.*dose.key = true;
         buttons.sample(dose.expected);
-        buttons.quiet(137); // Includes dose HELD and saturation: neither repeats a dose.
+        buttons.quiet(137); // Holding a dose must not repeat it.
         buttons.keys.*dose.key = false;
         buttons.sample(Event::NONE);
         buttons.keys.*dose.key = true;
@@ -80,7 +90,11 @@ void dosesAndPriorities(int group)
 
     // Every pair has an explicit priority, including the special backflush pair.
     constexpr Event winners[] = {Event::LEFT_SINGLE_ESPRESSO, Event::LEFT_SINGLE_ESPRESSO,
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+                                 Event::LEFT_SINGLE_ESPRESSO, Event::LEFT_DOUBLE_ESPRESSO,
+#else
                                  Event::AUTO_BACKFLUSH, Event::LEFT_DOUBLE_ESPRESSO,
+#endif
                                  Event::LEFT_DOUBLE_ESPRESSO, Event::RIGHT_SINGLE_ESPRESSO};
     int pair = 0;
     for (int first = 0; first < 4; ++first)
@@ -89,7 +103,7 @@ void dosesAndPriorities(int group)
             ButtonFixture buttons(group);
             buttons.keys.*doseCases[first].key = true;
             buttons.keys.*doseCases[second].key = true;
-            buttons.sample(winners[pair++]);
+            buttons.sample(winners[pair++], true);
             buttons.quiet(67);
         }
 
@@ -108,12 +122,46 @@ void dosesAndPriorities(int group)
     buttons.sample(Event::RIGHT_SINGLE_ESPRESSO); // A held higher-priority key cannot swallow a fresh lower-priority press.
 
     ButtonFixture chord(group);
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    chord.keys.leftSingleDose = chord.keys.continuous = true;
+    chord.sample(Event::AUTO_BACKFLUSH, true);
+#else
     chord.keys = {true, true, false, true, true};
     chord.sample(Event::AUTO_BACKFLUSH); // The chord outranks other fresh dose presses too.
+#endif
 }
 
 void backflushCombinations(int group)
 {
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    for (bool doseFirst : {true, false})
+        for (unsigned gap : {10u, 150u, 151u})
+        {
+            ButtonFixture buttons(group);
+            testMillis = UINT32_MAX - 5;
+            buttons.keys.leftSingleDose = doseFirst;
+            buttons.keys.continuous = !doseFirst;
+            buttons.sample(Event::NONE, true);
+            testMillis += gap;
+            buttons.keys.leftSingleDose = buttons.keys.continuous = true;
+            buttons.sample(gap <= 150 ? Event::AUTO_BACKFLUSH : Event::NONE, true);
+            buttons.sample(Event::NONE, true);
+        }
+    ButtonFixture buttons(group);
+    buttons.keys.continuous = true;
+    buttons.sample(Event::NONE, true);
+    testMillis += 150;
+    buttons.sample(Event::CONTINUOUS, true);
+    buttons.keys.leftSingleDose = true;
+    buttons.sample(Event::NONE, true);
+    buttons.keys = {};
+    buttons.sample(Event::NONE, true);
+    buttons.keys.leftSingleDose = true;
+    buttons.sample(Event::NONE, true);
+    buttons.keys.leftSingleDose = false;
+    buttons.keys.continuous = true;
+    buttons.sample(Event::CONTINUOUS, true);
+#else
     for (bool leftFirst : {true, false})
     {
         ButtonFixture buttons(group);
@@ -139,6 +187,7 @@ void backflushCombinations(int group)
         buttons.sample(Event::AUTO_BACKFLUSH);
         buttons.quiet(83);
     }
+#endif
 }
 
 void stopPriority(int group)
@@ -148,7 +197,8 @@ void stopPriority(int group)
             "post-Stop dose must have a nonzero configured target");
     ButtonFixture buttons(group);
     auto step = [&](Event expected) {
-        buttons.sample(expected);
+        const auto active = group == 1 ? machine.state.groupOneActiveButton : machine.state.groupTwoActiveButton;
+        buttons.sample(expected, active == Event::NONE);
         machine.tick(group == 1 ? buttons.event : Event::NONE,
                      group == 2 ? buttons.event : Event::NONE);
     };
@@ -160,7 +210,11 @@ void stopPriority(int group)
 
     // Start backflush first, then cancel it with STOP competing against every dose.
     step(Event::NONE);
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    buttons.keys.leftSingleDose = buttons.keys.continuous = true;
+#else
     buttons.keys.leftSingleDose = buttons.keys.rightDoubleDose = true;
+#endif
     step(Event::AUTO_BACKFLUSH);
     require(group == 1 ? machine.state.groupOneIsExtracting : machine.state.groupTwoIsExtracting,
             "backflush must start before the Stop cancellation test");
@@ -171,11 +225,11 @@ void stopPriority(int group)
     stopped();
     for (int sample = 2; sample <= 181; ++sample)
     {
-        // Fresh asymmetric dose presses and a fresh combo coincide with HELD at 40.
-        buttons.keys.leftSingleDose = buttons.keys.rightDoubleDose = sample == 40 || sample % 7 == 0;
+        // Fresh asymmetric dose presses and a fresh combo coincide with HELD.
+        buttons.keys.leftSingleDose = buttons.keys.rightDoubleDose = sample == 41 || sample % 7 == 0;
         buttons.keys.leftDoubleDose = sample % 3 == 0;
         buttons.keys.rightSingleDose = sample % 11 == 0;
-        step(sample == 40 ? Event::CONTINUOUS_HELD : Event::NONE);
+        step(sample == 41 ? Event::CONTINUOUS_HELD : Event::NONE);
         stopped();
     }
     buttons.keys = {};
@@ -191,7 +245,8 @@ void stopPriority(int group)
     step(Event::NONE);
     buttons.keys.continuous = true;
     buttons.sample(Event::CONTINUOUS);
-    buttons.quiet(38);
+    buttons.quiet(39);
+    testMillis += 50;
     buttons.sample(Event::CONTINUOUS_HELD);
     buttons.quiet(97);
 }

@@ -22,6 +22,136 @@ Maschine und Platinenrevision eine OTA-Datei an, zum Beispiel
 in `platformio.ini` je Maschine eine eigene Umgebung ergänzen. Die bisherigen
 Umgebungen behalten ihre Revision. PCB-Releases wie `v0.3` lösen keinen Build aus.
 
+## Live-Log und Status über Bluetooth LE
+
+USB und BLE zeigen zuerst das Subsystem und dann den Namen des FreeRTOS-Tasks,
+zum Beispiel `[HW] [loopTask] Group 1: left single` oder `[WIFI] [network] Connected`.
+
+Jede Firmware sendet Log und Status über Bluetooth LE. Im Scan erscheinen die
+Maschinen als
+`BrewPilot-S27-XXXXXXXXXXXX` bzw. `BrewPilot-M29-XXXXXXXXXXXX` (Werks-MAC
+des ESP32, zwölf große Hexziffern ohne Trennzeichen).
+Nach dem Flashen auf dem Mac `./tools/ble-monitor.py` starten (benötigt `uv`)
+und Terminal den Bluetooth-Zugriff erlauben. Das Skript verbindet sich mit der
+ersten gefundenen Maschine und sucht nach einem Neustart erneut. Mit Ctrl+C
+trennen, bevor ein Handy die Verbindung übernimmt.
+Auf dem Handy in nRF Connect für das Log die Benachrichtigungen für
+Nordic UART TX (`6E400003-B5A3-F393-E0A9-E50E24DCCA9E`) einschalten.
+
+Geräte in Reichweite können ohne Kopplung ab dem Verbinden mitlesen. Änderungen
+an Rückspülzyklen, Waagenmodus und Zielgewichten erfordern eine verschlüsselte Verbindung.
+Es gibt keinen Fernstart und keinen Logverlauf. Bei vollem Puffer verwirft die
+Firmware neue BLE-Zeilen. USB-Serial bleibt aktiv, auch für die Startmeldungen.
+
+### Statusprotokoll v1
+
+Im selben Nordic UART Service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`)
+liefert `6E400004-B5A3-F393-E0A9-E50E24DCCA9E` den Status unabhängig vom Log
+per READ und NOTIFY (etwa alle 250 ms). Ein Paket enthält genau 20 Bytes,
+alle Zahlen ohne Vorzeichen, mehrbyteige Werte in Little-Endian.
+
+| Offset | Typ | Inhalt |
+| --- | --- | --- |
+| 0 | u8 | Version 1 |
+| 1 | u8 | Bits 0–7: Kessel füllt, Pumpe angefordert, Tee läuft, Bezug Gruppe 1, Bezug Gruppe 2, Gruppe 1 vorhanden, Gruppe 2 vorhanden, Flowmeter vorhanden |
+| 2, 3 | je u8 | Aktive Taste Gruppe 1 bzw. 2: 0 links einfach, 1 links doppelt, 2 rechts einfach, 3 rechts doppelt, 4 Dauerbezug, 5 Dauerbezug gehalten, 6 Rückspülen (auch in Pausen), 7 keine |
+| 4 | u8 | Programmierziel: 0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee |
+| 5, 6 | je u8 | Rückspülzyklus Gruppe 1 bzw. 2: 1–10 einschließlich anschließender Pause, sonst 0 |
+| 7 | u8 | Modell: 1 S27, 2 M29 |
+| 8, 10 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 1 |
+| 12, 14 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 2 |
+| 16 | u32 | Sekunden seit dem Start |
+
+Impulswerte sind auf 65535 begrenzt. Im Leerlauf und beim Rückspülen sind
+beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
+
+`6E400005-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ als JSON, wofür die
+Firmware gebaut wurde, etwa
+`{"protocol":1,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0"}`.
+`protocol` ist die Version der BLE-Schnittstelle, `pcb` die Platinenrevision
+aus `platformio.ini` und `firmware` die Version aus dem letzten Firmware-Tag
+`fw-vX.Y.Z` (ohne `fw-`), sonst der Commit. Tags wie `v0.3` bezeichnen
+Platinenrevisionen und zählen nicht.
+
+### Anzahl der Rückspülzyklen einstellen
+
+`6E400006-B5A3-F393-E0A9-E50E24DCCA9E` im selben Service gilt für beide Gruppen.
+Alle Felder sind einzelne Bytes ohne Vorzeichen. Fehlt beim Start ein gültiger
+Wert in NVS (`brewpilot/BF_CYCLES`), gelten fünf Zyklen.
+
+1. READ liefert `[1, requestId, committedCount, result]`, beim Start `[1, 0, Anzahl, 0]`.
+2. Verschlüsseltes WRITE **mit Antwort**: genau `[1, requestId, count]`.
+   Eine ID von 1 bis 255 wählen, die sich von der zuletzt gelesenen unterscheidet.
+   `count` muss zwischen 1 und 10 liegen. Die Schreibantwort bestätigt nur den Empfang.
+3. READ wiederholen, bis die ID übereinstimmt. Erst dann die nächste Änderung senden.
+   `committedCount` ist die gültige Anzahl, auch bei Fehlern. `result`: 0 gespeichert
+   oder Anfangswert, 1 belegt, 2 Speicherfehler, 3 ungültige Anfrage (ohne ID: 0).
+
+Bei Kesselfüllung, Tee, Gruppenbezug oder laufender Rückspülung einschließlich
+Pausen lehnt die Firmware die Änderung ab. Für einen neuen Versuch eine neue ID
+verwenden. Die letzte ID wird nicht erneut ausgeführt. Beim Trennen verfällt
+eine noch nicht vom Arduino-Loop übernommene Anfrage. Ein bereits laufender
+Speichervorgang kann noch abschließen. Nach dem Verbinden erneut lesen.
+
+### Bezug mit Bluetooth-Waage
+
+In der App den Modus und die vier Zielgewichte einstellen. Der ESP32 verbindet
+sich im Hintergrund mit der ersten passenden Waage (Acaia, Bookoo `BOOKOO_SC`,
+Felicita Arc). Nur die gewünschte Waage einschalten, auf Gramm stellen und
+andere Verbindungen zur Waage trennen. Acaia muss die Einheit Gramm per BLE
+bestätigen. Namenlose FFE0-Geräte werden nicht als Felicita erkannt.
+Das Handy darf danach offline gehen.
+
+* **Volumetric (0):** Werkseinstellung. Die Waage bleibt getrennt.
+* **Brew by weight (1):** Tasse aufstellen,
+  Verbindung abwarten und Dosistaste drücken. Ohne Waage sind alle Bezüge
+  gesperrt, auch Dauerbezug. Bei Dauerbezug selbst mit STOP beenden.
+* **Program by weight (2):** Dauerbezug bis zur Programmierauswahl halten,
+  loslassen, Tasse aufstellen und Dosistaste drücken. Beim Zielgewicht speichert
+  der ESP32 die gezählten Impulse. Normale Bezüge nutzen danach das Flowmeter
+  ohne Waage. Abbruch und fehlende Impulse erhalten die bisherige Einstellung.
+
+Die Maschine startet auch ohne Waage. Sie wechselt nie automatisch den Modus.
+**Die Tasse aufstellen, nicht selbst tarieren.** Bei bereits genullter Waage
+startet kein Bezug. Der ESP32 sendet bei positivem Gewicht über 0,1 g den
+Tara-Befehl. Da der Versand allein die Ausführung nicht bestätigt, öffnet das
+Ventil erst nach einem Wechsel auf −0,1 bis +0,1 g für mindestens 100 ms.
+Ohne stabile Null bricht der Versuch nach spätestens drei Sekunden ab.
+STOP funktioniert schon während der Tara.
+
+Für die Nachlaufkorrektur die Tasse nach dem automatischen Stopp noch etwa
+zwei Sekunden stehen lassen. Der ESP32 wartet mindestens 1,5 Sekunden auf ein
+für 0,5 Sekunden konstantes Endgewicht. Er mittelt den gemessenen Nachlauf mit
+der bisherigen Korrektur je Gruppe und Taste. Bei 36 g Ziel und 38 g Endgewicht
+schließt er beim zweiten Bezug bei 35 g. Die Korrektur beträgt höchstens 5 g
+und höchstens ein Viertel des Ziels. Neustart und Zieländerung setzen sie zurück.
+
+Beide Gruppen teilen sich eine Waage. Nur ein Gewichtsbezug kann gleichzeitig
+laufen. Ohne aktuellen Messwert startet er nicht. STOP, Verbindungsverlust,
+eine Sekunde ohne Messwert, ein voller Messpuffer mit Datenverlust,
+ein Gewicht unter −2 g oder 90 Sekunden
+Bezugszeit brechen ihn ab. Nach fünf Sekunden ohne
+Messwert sucht der ESP32 eine neue Verbindung. Ein abgebrochener Bezug startet
+nie selbsttätig wieder.
+
+`6E400007-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ und NOTIFY (4 Hz)
+18 Bytes, mehrbyteige Werte in Little-Endian:
+
+| Offset | Typ | Inhalt |
+| --- | --- | --- |
+| 0–3 | je u8 | Version 1, Anfrage-ID, Ergebnis wie bei Rückspülzyklen, Modus |
+| 4 | u8 | 0 aus, 1 Suche, 2 Verbindungsaufbau, 3 Messwert aktuell, 4 Messwert veraltet |
+| 5 | u8 | Reserviert, immer 0 |
+| 6–13 | 4 × u16 | Ziele in 0,1 g in der Reihenfolge der Tastencodes 0–3, ab Werk 18/36/24/48 g |
+| 14–17 | i32 | Messwert der Waage in 0,1 g, nur bei Status 3 gültig |
+
+Verschlüsseltes WRITE mit Antwort: `[1, neue ID (1–255), Modus, vier Ziele wie oben]`
+(11 Bytes, je Ziel 10–1000). Im Leerlauf außerhalb der Programmierung speichert
+die Firmware alles zusammen in `brewpilot/SCALE`. Vor der nächsten Änderung
+auf die passende ID im Status warten und das Ergebnis prüfen. Die IDs müssen
+nicht fortlaufend sein. Die Firmware ignoriert Pakete mit falscher Länge oder
+ID 0. Sie überschreiben weder offene Anfragen noch die letzte Bestätigung.
+
 ## WLAN und Home Assistant
 
 WLAN ist ab Werk aus. In der App bei stehender Maschine unter **Wi-Fi & MQTT → Set up**
@@ -206,7 +336,8 @@ eine bereits gespeicherte Dosistaste muss ohne Impulse manuell gestoppt werden.
 Gruppenbezüge haben keine maximale Laufzeit: Dosierungen enden beim Erreichen
 der gespeicherten Impulszahl oder durch Continuous; Continuous- und Lernbezüge
 enden manuell. Das gilt auch über zwei Minuten hinaus und bei ausbleibenden
-Impulsen. Rückspülen bleibt auf fünf Phasen à 10 s mit vier Pausen à 5 s begrenzt.
+Impulsen. Beim Rückspülen läuft die Pumpe je Zyklus 10 s. Zwischen zwei Zyklen
+liegen 5 s Pause. Voreingestellt sind fünf Zyklen, einstellbar sind 1 bis 10.
 Normaler Tee behält seine gespeicherte Zeitdosierung.
 
 Die Boilerfüllung hat keine maximale Laufzeit und keine Fehlersperre oder

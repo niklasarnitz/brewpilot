@@ -1,5 +1,10 @@
 #include "PanelModel.h"
 
+static bool rowLow(int row)
+{
+    return row == ground || (testPinModes[row] == OUTPUT && testPins[row] == LOW);
+}
+
 int readPanelPin(int pin)
 {
     if (pin == 12)
@@ -8,11 +13,10 @@ int readPanelPin(int pin)
         for (unsigned key = 0; key < 5; ++key)
         {
             const auto contact = panelContacts[group][key];
-            if (contact.input == pin && panelKeys[group][key] &&
-                testPinModes[contact.row] == OUTPUT && testPins[contact.row] == LOW)
+            if (contact.input == pin && panelKeys[group][key] && rowLow(contact.row))
                 return LOW;
         }
-    if (pin == 23 && panelTea && testPinModes[19] == OUTPUT && testPins[19] == LOW)
+    if (pin == 23 && panelTea && rowLow(teaRow))
         return LOW;
     return HIGH;
 }

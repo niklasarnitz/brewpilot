@@ -3,7 +3,8 @@
 #include "StateMachineFixture.h"
 
 // Physical contacts from the two panel pinouts, independent of the firmware's
-// IN_/OUT_ aliases. A closed contact pulls its input low only when its row is low.
+// IN_/OUT_ aliases. S27 switches go to ground; M29 switches go to scan rows.
+inline constexpr int ground = -1;
 struct PanelContact
 {
     int input;
@@ -15,8 +16,10 @@ inline constexpr Event panelEvents[] = {Event::LEFT_SINGLE_ESPRESSO, Event::LEFT
                                         Event::CONTINUOUS};
 inline constexpr unsigned stopKey = 4;
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
-inline constexpr PanelContact panelContacts[][5] = {{{27, 33}, {26, 33}, {25, 33}, {36, 33}, {12, 33}}};
+inline constexpr PanelContact panelContacts[][5] = {{{27, ground}, {26, ground}, {25, ground}, {36, ground}, {12, ground}}};
+inline constexpr int teaRow = ground;
 #else
+inline constexpr int teaRow = 19;
 inline constexpr PanelContact panelContacts[][5] = {
     {{26, 33}, {27, 33}, {26, 32}, {27, 32}, {25, 33}},
     {{12, 13}, {36, 13}, {12, 14}, {36, 14}, {39, 13}}};

@@ -3,6 +3,59 @@
 #include <iterator>
 #include <unity.h>
 
+void bleTelemetry()
+{
+    const uint8_t mac[]{0, 1, 0xab, 0xcd, 0xef, 0x23};
+    const std::string name = telemetry::deviceName(mac).data();
+    require(name == (machineConfig.groupTwoActive ? "BrewPilot-M29-0001ABCDEF23" : "BrewPilot-S27-0001ABCDEF23"),
+            "advertised name must preserve factory MAC order and leading zeros");
+    const std::string info = telemetry::info().data();
+    require(info == (machineConfig.groupTwoActive
+                         ? R"({"protocol":1,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test"})"
+                         : R"({"protocol":1,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test"})"),
+            "info names the machine, PCB revision and firmware the update check matches against");
+
+    StateMachineFixture machine;
+    auto frame = [&] { return telemetry::encode(machine.handler.snapshot(), 0x12345678); };
+    machine.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 0x1234);
+    machine.volumes.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 70000);
+    machine.pulses(1, 4);
+    machine.tick(Event::LEFT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO);
+    machine.pulses(1, 0x102);
+    if constexpr (GROUP_TWO_ACTIVE)
+        machine.pulses(2, 0x345);
+    machine.state.isExtractingTeaWater = true;
+    machine.state.isFillingBoiler = true;
+    using Frame = std::array<uint8_t, 20>;
+    const Frame expected = machineConfig.groupTwoActive
+        ? Frame{1, 0xff, 0, 3, 0, 0, 0, 2, 2, 1, 0x34, 0x12, 0x45, 3, 255, 255, 0x78, 0x56, 0x34, 0x12}
+        : Frame{1, 0xaf, 0, 7, 0, 0, 0, 1, 2, 1, 0x34, 0x12, 0, 0, 0, 0, 0x78, 0x56, 0x34, 0x12};
+    require(frame() == expected, "BLE v1 frame layout changed");
+    machine.state.isExtractingTeaWater = machine.state.isFillingBoiler = false;
+    machine.tick(Event::CONTINUOUS, Event::CONTINUOUS);
+    require(frame()[2] == 7 && frame()[8] == 0 && frame()[10] == 0, "idle groups clear progress");
+    machine.selectProgramming();
+    machine.tick(Event::LEFT_SINGLE_ESPRESSO);
+    machine.pulses(1, 65536);
+    require(frame()[4] == 1 && frame()[8] == 255 && frame()[9] == 255 && frame()[10] == 0,
+            "learning has no target and current pulses saturate");
+    machine.tick(Event::CONTINUOUS);
+    machine.tick(Event::AUTO_BACKFLUSH, Event::AUTO_BACKFLUSH);
+    for (int cycle = 1; cycle <= 5; ++cycle)
+    {
+        require(frame()[2] == 6 && frame()[5] == cycle && (frame()[1] & 10) == 10,
+                "backflush reports the extracting cycle");
+        machine.tick(Event::NONE, Event::NONE, false, 10000);
+        if (cycle < 5)
+        {
+            require(frame()[2] == 6 && frame()[5] == cycle && !(frame()[1] & 26) &&
+                        frame()[6] == (machineConfig.groupTwoActive ? cycle : 0), "pause retains button and cycle only");
+            machine.tick(Event::NONE, Event::NONE, false, 5000);
+        }
+    }
+    require(frame()[2] == 7 && frame()[5] == 0, "backflush completion clears cycle");
+}
+
 void outputStateMatrix()
 {
     StateMachineFixture machine;
@@ -212,8 +265,10 @@ int main()
 {
     UNITY_BEGIN();
     SCENARIO(testFirmwareBoot);
+    SCENARIO(bleTelemetry);
     SCENARIO(settingsKeyMapping);
     SCENARIO(settingsInvalidAndLoadFailure);
+    SCENARIO(backflushSetting);
     SCENARIO(standaloneDeviceDrivers);
     if constexpr (GROUP_TWO_ACTIVE) // Interaction between two groups.
         SCENARIO(programmingIsGroupScoped);
@@ -226,6 +281,9 @@ int main()
         SCENARIO(normalDosesAndBoilerStillStop);
     SCENARIO(extractionHasNoDeadline);
     SCENARIO(backflushRemainsBoundedWithoutFlow);
+    SCENARIO(scaleSettings);
+    SCENARIO(weightDoses);
+    SCENARIO(weightProgramming);
     SCENARIO(doseContracts);
     SCENARIO(continuousAndOwnership);
     SCENARIO(programmingContracts);
@@ -236,6 +294,11 @@ int main()
     SCENARIO(backflushPauseRollover);
     SCENARIO(boilerSamplingAndOverfill);
     SCENARIO(boilerFillingHasNoDeadline);
+    SCENARIO(firmwareUpdateNeedsSettledMachine);
+    SCENARIO(firmwareUpdateKeepsBoilerFilled);
+    SCENARIO(firmwareUpdateEntry);
+    SCENARIO(firmwareUpdateTransfer);
+    SCENARIO(firmwareUpdateRejections);
     SCENARIO(teaNormalOperation);
     SCENARIO(teaProgramming);
     SCENARIO(teaNormalRollover);

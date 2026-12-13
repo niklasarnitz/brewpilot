@@ -3,6 +3,113 @@
 #include "drivers/Relay.h"
 #include "drivers/Solenoid.h"
 
+void backflushSetting()
+{
+    using backflush::Result;
+    StateMachineFixture machine;
+    backflush::Mailbox mailbox;
+    auto check = [&](uint8_t id, uint8_t count, Result result) {
+        const auto reply = mailbox.read();
+        require(reply.version == 1 && reply.id == id && reply.count == count && reply.result == result &&
+                    machine.volumes.backflushCycles() == count, "READ must report the committed setting and request outcome");
+    };
+    auto process = [&] { machine.volumes.processBackflushSetting(mailbox, machine.state.backflushSettingBusy()); };
+    auto send = [&](std::initializer_list<uint8_t> bytes) {
+        mailbox.enqueue(bytes.begin(), bytes.size());
+        process();
+    };
+    check(0, 5, Result::Saved);
+    for (uint32_t corrupt : {0u, 11u, 257u})
+    {
+        testStorage["BF_CYCLES"] = corrupt;
+        machine.volumes.setup();
+        check(0, 5, Result::Saved);
+    }
+    testStorage.clear();
+    send({});
+    check(0, 5, Result::Invalid);
+    send({1, 0, 7});
+    check(0, 5, Result::Invalid);
+    send({2, 1, 7});
+    check(1, 5, Result::Invalid);
+    send({1, 2});
+    check(2, 5, Result::Invalid);
+    send({1, 3, 7, 0});
+    check(3, 5, Result::Invalid);
+    send({1, 4, 0});
+    check(4, 5, Result::Invalid);
+    send({1, 5, 11});
+    check(5, 5, Result::Invalid);
+    const uint8_t request[] = {1, 6, 1};
+    mailbox.enqueue(request, sizeof(request));
+    check(5, 5, Result::Invalid);
+    mailbox.disconnect();
+    process();
+    check(5, 5, Result::Invalid);
+    uint8_t id = 6;
+    for (auto output : {&State::isFillingBoiler, &State::isExtractingTeaWater,
+                        &State::groupOneIsExtracting, &State::groupTwoIsExtracting})
+    {
+        machine.state.*output = true;
+        send({1, id, 1});
+        machine.state.*output = false;
+        send({1, id, 1}); // Replaying a busy request after stop must not save it.
+        check(id++, 5, Result::Busy);
+    }
+    for (auto button : {&State::groupOneActiveButton, &State::groupTwoActiveButton})
+    {
+        machine.state.*button = Event::AUTO_BACKFLUSH;
+        send({1, id, 1});
+        check(id++, 5, Result::Busy);
+        machine.state.*button = Event::NONE;
+    }
+    require(testStorage.empty(), "invalid, disconnected and busy writes must not touch storage");
+    send({1, 255, 1});
+    check(255, 1, Result::Saved);
+    testFailWrite = true;
+    send({1, 1, 1}); // New ID but unchanged value: no flash write.
+    check(1, 1, Result::Saved);
+    send({1, 2, 10});
+    check(2, 1, Result::StorageError);
+    testFailWrite = false;
+    testFailOpen = true;
+    send({1, 3, 10});
+    check(3, 1, Result::StorageError);
+    testFailOpen = false;
+    require(testStorage.at("BF_CYCLES") == 1, "failed save retains persisted count");
+
+    for (uint8_t count : {1, 10})
+    {
+        send({1, id, count});
+        check(id++, count, Result::Saved);
+        PreferenceHelper preferences;
+        VolumetricsHelper reboot{preferences};
+        reboot.setup();
+        require(reboot.backflushCycles() == count, "cycle count survives reboot");
+        require(!machine.state.backflushSettingBusy(), "settings never start a backflush");
+        for (int group : activeGroups)
+        {
+            machine.tick(group == 1 ? Event::AUTO_BACKFLUSH : Event::NONE,
+                         group == 2 ? Event::AUTO_BACKFLUSH : Event::NONE);
+            for (int cycle = 1; cycle <= count; ++cycle)
+            {
+                machine.tick(Event::NONE, Event::NONE, false, 9999);
+                require(machine.state.pumpRequested(), "each configured cycle runs for ten seconds");
+                machine.tick(Event::NONE, Event::NONE, false, 1);
+                require(!machine.state.pumpRequested(), "pump stops at ten seconds");
+                if (cycle < count)
+                {
+                    send({1, id, 1});
+                    check(id++, count, Result::Busy);
+                    machine.tick(Event::NONE, Event::NONE, false, 5000);
+                    require(machine.state.pumpRequested(), "pause ends after five seconds");
+                }
+            }
+            require(!machine.state.backflushSettingBusy(), "no pause after the configured last cycle");
+        }
+    }
+}
+
 void settingsKeyMapping()
 {
     testStorage.clear();
@@ -35,6 +142,21 @@ void settingsKeyMapping()
     auto expectedTea = beforeTea;
     expectedTea["T_M"] = 6060;
     require(testStorage == expectedTea, "tea write must modify only its own NVS key");
+
+    const network::Packet broker{{1, 0x5b, 7, 'A', 0, 0, 'h', 'a', 0, 0, 0}, 11};
+    testNetworkBytes.assign(reinterpret_cast<const char *>(broker.bytes), broker.length);
+    const auto restored = PreferenceHelper::readNetwork();
+    require(restored.length == broker.length && !memcmp(restored.bytes, broker.bytes, broker.length),
+            "OTA must preserve the existing network/config record including embedded zeros");
+    const network::Packet off{{0}, 1};
+    testFailOpen = true;
+    require(!PreferenceHelper::readNetwork().length && !PreferenceHelper::writeNetwork(off), "network open failure");
+    testFailOpen = false;
+    testFailWrite = true;
+    require(!PreferenceHelper::writeNetwork(off) && testNetworkBytes.size() == broker.length, "failed write retains broker");
+    testFailWrite = false;
+    require(PreferenceHelper::writeNetwork(off) && testNetworkBytes == std::string(1, '\0') && testStorage == expectedTea,
+            "disabling the network must replace only the network record");
 }
 
 void settingsInvalidAndLoadFailure()
@@ -76,6 +198,13 @@ void settingsInvalidAndLoadFailure()
 
 void standaloneDeviceDrivers()
 {
+    const auto before = Serial.writes;
+    DigitalOutput quiet(54, "test LED", true, {"LED", "On", "Off"}, false);
+    quiet.setActive(true);
+    require(quiet.isActive() && testPins[54] == LOW, "silent output must still drive the pin");
+    quiet.setActive(false);
+    require(testPins[54] == HIGH && Serial.writes == before, "silent output must skip both transition logs");
+
     for (int inverted = 0; inverted < 2; ++inverted)
     {
         const int relayPin = 50 + inverted;
@@ -104,6 +233,7 @@ void standaloneDeviceDrivers()
         Relay relay(relayPin, "test relay", inverted);
         Solenoid solenoid(solenoidPin, "test solenoid", inverted);
         testGpioChangeHook = nullptr;
+        const auto initialLogs = Serial.writes;
         require(!glitched, "drivers must never drive their active level while starting up");
         require(testPinModes[relayPin] == OUTPUT && testPinModes[solenoidPin] == OUTPUT &&
                     !relay.isEnabled() && !solenoid.isOpen() &&
@@ -125,5 +255,7 @@ void standaloneDeviceDrivers()
                         testPins[relayPin] == off && testPins[solenoidPin] == off,
                     "disabled drivers must report inactive and drive their configured polarity");
         }
+        require(Serial.writes == initialLogs + 4, "relay and solenoid must log each transition once by default");
+        require(Serial.lastLine == "[HW] [loopTask] Solenoid: Close test solenoid\n", "identify hardware and calling task");
     }
 }

@@ -1,6 +1,36 @@
 #include "PanelModel.h"
 #include "Scenarios.h"
 #include "StateMachineFixture.h"
+#include "Log.h"
+#include "ble/Ble.h"
+#include "network/Network.h"
+#include <utility>
+
+static std::string bleLine;
+void queueBleLog(LogLine &line) { bleLine.assign(line.bytes, line.length); }
+backflush::Mailbox backflushMailbox;
+static bool bleStarted = false;
+static uint8_t networkCycles = 0;
+static scale::Request scaleRequest{};
+void startBle() { bleStarted = true; }
+static bool updating = false, networkPaused = false, scaleWanted = false;
+bool firmwareUpdate::loop(bool, bool) { return updating; }
+void network::processSettings(bool) {}
+void network::pause(bool paused) { networkPaused = paused; }
+uint8_t network::takeCycles() { return std::exchange(networkCycles, 0); }
+scale::Sample scale::pollClient(bool enabled, uint32_t)
+{
+    scaleWanted = enabled;
+    return {};
+}
+void scale::cancelTare() {}
+bool takeScaleRequest(scale::Request &request)
+{
+    request = std::exchange(scaleRequest, scale::Request{});
+    return request[1] != 0;
+}
+static scale::Status publishedScale{};
+void publishSnapshot(const telemetry::Snapshot &, const scale::Status &status) { publishedScale = status; }
 
 // Firmware entry points and globals from src/main.cpp.
 extern State state;
@@ -33,7 +63,20 @@ void testFirmwareBoot()
     testStorage["FM_P_L_S"] = 3;
     testLoopWdtEnabled = false;
     setup();
+    require(bleStarted, "setup must start BLE on every machine");
+    require(bleLine == Serial.lastLine && bleLine.find("[NVS] [loopTask] ") == 0, "USB and BLE must share tagged logs");
+    testTaskName = "network";
+    appLog("WIFI", "%s", std::string(220, 'x').c_str());
+    testTaskName = "loopTask";
+    require(bleLine == Serial.lastLine && bleLine == "[WIFI] [network] " + std::string(174, 'x') + "\n",
+            "long messages must retain the current task and a final newline in one BLE queue entry");
     require(testLoopWdtEnabled, "setup must enable the loop watchdog so a hung loop reboots");
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    for (int pin : {33, 32, 19, 13, 14})
+        require(testPinModes[pin] == OUTPUT && testPins[pin] == HIGH, "S27 LEDs must start off");
+    for (int pin : {27, 26, 25, 36, 23})
+        require(testPinModes[pin] == INPUT, "S27 dose and tea contacts use external pull-ups");
+#endif
     for (int pin : {2, 4, 5, 15, 18})
         require(testPinModes[pin] == OUTPUT && testPins[pin] == outputOff,
                 "all valves and the pump must be inactive on boot, including an absent group's");
@@ -58,17 +101,50 @@ void testFirmwareBoot()
         require(registrations == 0, "flowmeter-disabled setup must not register interrupts");
     }
 
+    for (auto &group : panelKeys)
+        group[0] = true;
+    loop();
+    loop();
+    require(!state.groupOneIsExtracting && !state.groupTwoIsExtracting && testPins[5] == outputOff,
+            "a key held across boot starts nothing until it is released");
+    releasePanel();
+    loop();
+
     const uint32_t before = testMillis;
     for (auto &group : panelKeys)
         group[0] = true;
     loop();
-    require(testMillis == before + 50, "firmware loop must delay 50 milliseconds");
+    require(testMillis == before + 10, "firmware loop must delay 10 milliseconds");
+    // A bounce: the contact opens again before the debounce time has passed.
+    releasePanel();
+    loop();
+    loop();
+    loop();
+    require(!state.groupOneIsExtracting && !state.groupTwoIsExtracting, "a key read once is not a press");
+    for (auto &group : panelKeys)
+        group[0] = true;
+    loop();
+    loop();
+    require(!state.groupOneIsExtracting && !state.groupTwoIsExtracting, "a press counts only after 20 ms");
+    loop();
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    require(!state.groupOneIsExtracting, "wait for a possible backflush before opening the valve");
+    releasePanel();
+    loop();
+    loop();
+    loop();
+#endif
     require(state.groupOneIsExtracting && testPins[4] == outputOn && testPins[5] == outputOn,
-            "first loop must drive the group one valve and pump");
+            "accepted dose must drive the group one valve and pump");
     require(state.groupTwoIsExtracting == machineConfig.groupTwoActive,
             "a physical group two dose must start through the firmware loop exactly when group two exists");
     releasePanel();
+    const scale::Request settings{1, 7, 0, 100, 0, 110, 0, 120, 0, 130, 0};
+    networkCycles = 8;
+    scaleRequest = settings;
     loop();
+    require(backflushMailbox.read().count != 8 && publishedScale[1] == 7 && publishedScale[2] == 1,
+            "an active dose must reject network and BLE settings");
     if constexpr (machineConfig.hasFlowMeters)
     {
         for (int i = 0; i < 3; ++i)
@@ -83,6 +159,47 @@ void testFirmwareBoot()
             loop();
             require(!state.groupTwoIsExtracting, "GPIO35 callbacks must finish group two's dose");
         }
+        panelTea = true;
+        loop();
+        loop();
+        loop();
+        testMillis += 2000;
+        scaleRequest = settings;
+        loop();
+        require(state.programmingTarget == ProgrammingTarget::TEA && publishedScale[2] == 1,
+                "entering programming must block a simultaneous scale change");
+        releasePanel();
+        scaleRequest = settings;
+        loop();
+        require(publishedScale[2] == 1 && !testStorage.count("SCALE"), "selection must block scale changes");
+        state.programmingTarget = ProgrammingTarget::NONE;
+        networkCycles = 8;
+        scaleRequest = settings;
+        loop();
+        require(backflushMailbox.read().count == 8 && testStorage.at("BF_CYCLES") == 8,
+                "network changes must reach BLE and flash when idle");
+        require(publishedScale[2] == 0 && publishedScale[6] == 100 && testStorage.count("SCALE"),
+                "the idle loop must save and publish BLE scale changes");
+
+        auto byWeight = settings;
+        byWeight[1] = 8;
+        byWeight[2] = 1;
+        scaleRequest = byWeight;
+        loop();
+        loop();
+        require(scaleWanted && !networkPaused, "brew by weight keeps the scale client and the network running");
+        updating = true;
+        loop();
+        require(!scaleWanted && networkPaused, "a firmware update takes the radio from the scale and the network");
+        updating = false;
+        loop();
+        require(scaleWanted && !networkPaused, "both resume when the update ends");
+        auto volumetric = settings;
+        volumetric[1] = 9;
+        scaleRequest = volumetric;
+        loop();
+        loop();
+        require(!scaleWanted && publishedScale[1] == 9 && publishedScale[2] == 0, "volumetric mode releases the scale");
     }
     else
     {

@@ -1,9 +1,14 @@
 
 Run ./tools/test-firmware.sh from the repository root (or by absolute path).
-Requires Python 3, a C99 compiler and a C++17 compiler with AddressSanitizer and
+Requires Python 3, a C99 compiler and a C++20 compiler with AddressSanitizer and
 UndefinedBehaviorSanitizer. CC and CXX select the compilers. This host suite uses
 ThrowTheSwitch/Unity v2.6.1 (unmodified C sources and MIT license in vendor/unity);
 it needs neither PlatformIO nor a network connection.
+
+The scale test runs the real client and drivers against fake NimBLE and FreeRTOS
+interfaces. It holds the connection open mid-handshake while the main thread
+polls, then checks packets, stale streams and reconnects. It does not measure
+ESP32 scheduling latency.
 
 The same regression suite runs once per machine configuration, i.e. per file in
 src/config/machines/, which fixes the machine's flowmeters and group heads. The S27 has only group one: its build contains no group two input,
@@ -32,15 +37,20 @@ own pulse/time stop behavior while another operation is being programmed.
 Assertions use public handler methods, State, saved settings and GPIO outputs;
 they do not access private handler state.
 
-Button tests cover one-shot Press/Held events (Held exactly on sample 40, not
-sample 41), release/reset, all dose buttons, every two-dose priority pair,
+Button tests cover one-shot Press/Held events (Held 2000 ms after Press, even
+across clock rollover), release/reset, all dose buttons, every two-dose priority pair,
 both backflush chord orders, and STOP/held-STOP precedence on both groups.
 
 Input/output tests close simulated physical panel contacts and run the real
 InputHandler, machine-specific matrix scanner, StateHandler and StateActor.
-GPIO reads depend on the actual driven scan rows, rather than injecting decoded
-events or matrix state. Both machine pinouts and output polarities are checked.
-Scenarios include doses, Tea Press/Held at samples 1/40/41, STOP/backflush,
+GPIO reads model grounded contacts on the S27 and driven scan rows on the M29.
+Simulated loop intervals of 10–27 ms skip the probe, STOP hold and tea deadlines.
+The tests check the outputs on every scan, including across clock rollover.
+S27 tests check the five active-low LEDs at boot, during extraction, programming
+and backflush, and after stop. Both machine pinouts and output polarities are checked.
+The panel scenarios use settled contacts; a separate scenario and the boot test run the real
+10 ms loop to check the 20 ms key debounce against spikes and bouncing presses and releases.
+Scenarios include doses, Tea Press/Held at 50 ms sample intervals, STOP/backflush,
 prolonged boiler filling without locking drinks, programming and 24 consecutive
 mixed sessions on the same machine. S27 has only one physical group panel;
 Cimbali tests both. In a configuration without flowmeters, GPIO-started doses
@@ -81,8 +91,10 @@ selected build. It prints its exceptions instead of rewriting raw LLVM counts:
 - The boiler state, preference key and dose slot switches handle every enum
   value; LLVM still counts an implicit default that no value reaches. Tests
   exercise invalid keys and non-dose events through the public API.
-- Headers only declare; executable code lives in .cpp files. The gate fails if
-  LLVM reports functions in a header.
+- The machine-loop build omits the BLE radio task, OTA adapter and scale client.
+  Separate host tests exercise the OTA adapter and scale client. The coverage
+  gate requires Backflush.h, FirmwareUpdateSession.h and Telemetry.h just like
+  .cpp files and rejects executable code in other headers.
 
 Firmware and test sources build as separate translation units, like PlatformIO,
 with -Wall -Wextra -Werror.

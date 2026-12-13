@@ -11,6 +11,8 @@
 class StateHandler
 {
 private:
+    State &state;
+    const ScaleControl &scale;
     BoilerStateHandler boilerStateHandler;
     GroupHeadStateHandler groupOneStateHandler;
     GroupHeadStateHandler groupTwoStateHandler;
@@ -20,6 +22,12 @@ public:
     StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper);
 
     void handleState();
+    // Stops a weight dose whose scale stopped reporting since handleState(). Call before writing outputs.
+    void abortUnsafeDose();
+    telemetry::Snapshot snapshot() const;
+
+    // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.
+    bool readyForFirmwareUpdate() const;
 
     // Run in interrupt context and are placed in IRAM.
     void groupOneFlowMeterPulseInterrupt();

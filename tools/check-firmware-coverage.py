@@ -13,15 +13,22 @@ src = Path(__file__).resolve().parents[1] / 'src'
 data = json.load(sys.stdin)['data'][0]
 files = {Path(f['filename']).relative_to(src): f for f in data['files']}
 
-# Headers only declare; every executable line lives in a .cpp file that LLVM must report.
+# The portable BLE protocol headers are executable units in both host builds.
 sources = {p.relative_to(src) for p in src.rglob('*')
            if p.suffix in {'.h', '.hpp', '.cpp', '.c', '.cc', '.ino'} and p.resolve().is_relative_to(src)}
-headers = {p for p in sources if p.suffix in {'.h', '.hpp'}}
+protocol = {Path('ble') / name for name in ('Backflush.h', 'FirmwareUpdateSession.h', 'Scale.h', 'Telemetry.h')}
+headers = {p for p in sources if p.suffix in {'.h', '.hpp'}} - protocol
 inactive = ('LaCimbaliM29ButtonMatrixHandler.cpp' if args.machine == models[0]
             else 'RancilioS27ButtonMatrixHandler.cpp')
-unused = {Path('input/matrix') / inactive}
+# The host loop substitutes the ESP32 adapters at link time.
+unused = {Path('input/matrix') / inactive, Path('ble/Ble.cpp'), Path('ble/FirmwareUpdate.cpp'),
+          Path('ble/ScaleClient.cpp'), Path('network/Network.cpp')}
+# The scale packet suite links the real drivers separately against fake NimBLE.
+unused.update(p for p in sources if p.parent == Path('ble/scales') and p.suffix == '.cpp')
 if args.machine == models[0]:
     unused.add(Path('utils/noop.cpp'))  # Only the M29 scanner needs settling time.
+else:
+    unused.add(Path('output/LedActor.cpp'))  # Only the S27 drives panel LEDs.
 expected = sources - headers - unused
 failures = [f'Missing coverage: {p}' for p in sorted(expected - files.keys())]
 failures.extend(f'Unexpected source: {p}' for p in files.keys() - sources)

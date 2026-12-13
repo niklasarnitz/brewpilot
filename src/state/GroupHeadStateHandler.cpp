@@ -1,12 +1,14 @@
 #include "state/GroupHeadStateHandler.h"
 
-#include <Arduino.h>
+#include "Log.h"
 #include <inttypes.h>
 
-GroupHeadStateHandler::GroupHeadStateHandler(bool &isExtracting, const GroupHeadButtonEvent &event, VolumetricsHelper &volumetricsHelper,
+GroupHeadStateHandler::GroupHeadStateHandler(bool &isExtracting, GroupHeadButtonEvent &activeButton,
+                                             const GroupHeadButtonEvent &event, VolumetricsHelper &volumetricsHelper,
                                              ProgrammingTarget &programmingTarget, int groupNumber)
     : volumetricsHelper(volumetricsHelper), event(event), isExtracting(isExtracting), programmingTarget(programmingTarget),
-      ownTarget(groupNumber == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO), groupNumber(groupNumber) {}
+      ownTarget(groupNumber == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO),
+      activeButton(activeButton), groupNumber(groupNumber) {}
 
 void GroupHeadStateHandler::handleState()
 {
@@ -14,7 +16,7 @@ void GroupHeadStateHandler::handleState()
         !isExtracting)
     {
         stop();
-        Serial.println("GroupHeadStateHandler: Programming selection canceled");
+        appLog("BREW", "Group %d: programming selection canceled", groupNumber);
         return;
     }
 
@@ -28,6 +30,30 @@ void GroupHeadStateHandler::handleState()
     const uint32_t totalPulses = pulseCounter.load();
     const uint32_t currentPulses = totalPulses - pulsesAtStart;
 
+    auto &scale = volumetricsHelper.scale;
+    if (scale.owns(groupNumber))
+    {
+        const auto progress = event == GroupHeadButtonEvent::CONTINUOUS ? ScaleControl::Progress::Abort :
+                              scale.progress(activeButton);
+        if (progress == ScaleControl::Progress::Abort)
+        {
+            stop();
+            appLog("SCALE", "Group %d: weight dose canceled", groupNumber);
+        }
+        else if (progress == ScaleControl::Progress::Running && !isExtracting)
+        {
+            pulsesAtStart = totalPulses;
+            isExtracting = true;
+        }
+        else if (progress == ScaleControl::Progress::Reached)
+        {
+            if (programmingTarget == ownTarget)
+                volumetricsHelper.queueLearnedDose(activeButton, currentPulses);
+            stop();
+        }
+        return;
+    }
+
     // Check for auto backflush activation
     if (event == GroupHeadButtonEvent::AUTO_BACKFLUSH && programmingTarget == ProgrammingTarget::NONE)
     {
@@ -38,10 +64,11 @@ void GroupHeadStateHandler::handleState()
     // Normal extraction handling
     if (isExtracting)
     {
+        const bool isContinuous = activeButton == GroupHeadButtonEvent::CONTINUOUS;
         if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programmingTarget == ProgrammingTarget::NONE)
         {
-            Serial.printf("GroupHeadStateHandler %d: Entered Programming Mode\n", groupNumber);
             stop();
+            appLog("BREW", "Group %d: entered programming mode", groupNumber);
             programmingTarget = ownTarget;
         }
         else if (event == GroupHeadButtonEvent::CONTINUOUS)
@@ -50,16 +77,16 @@ void GroupHeadStateHandler::handleState()
 
             if (programmingTarget == ownTarget)
             {
-                bool saved = volumetricsHelper.writeFlowMeterSetting(buttonToBeProgrammed, currentPulses);
-                Serial.printf("GroupHeadStateHandler %d: %s. Left Programming Mode\n", groupNumber,
-                              saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
+                // Written to flash by the loop after the valve has closed.
+                volumetricsHelper.queueLearnedDose(activeButton, currentPulses);
+                appLog("BREW", "Group %d: left programming mode", groupNumber);
             }
             else
             {
                 if (isContinuous)
-                    Serial.printf("GroupHeadStateHandler %d: Stopped continuous extraction at %" PRIu32 " pulses\n", groupNumber, currentPulses);
+                    appLog("BREW", "Group %d: stopped continuous extraction at %" PRIu32 " pulses", groupNumber, currentPulses);
                 else
-                    Serial.printf("GroupHeadStateHandler %d: Cancelled Extraction at %" PRIu32 " of %" PRIu32 " pulses\n", groupNumber, currentPulses, targetPulses);
+                    appLog("BREW", "Group %d: canceled extraction at %" PRIu32 " of %" PRIu32 " pulses", groupNumber, currentPulses, targetPulses);
             }
 
             stop();
@@ -68,7 +95,8 @@ void GroupHeadStateHandler::handleState()
         {
             isExtracting = false;
 
-            Serial.printf("GroupHeadStateHandler %d: Finished Extraction - Current: %" PRIu32 " pulses; Target: %" PRIu32 " pulses; Difference: %" PRIu32 " pulses\n", groupNumber, currentPulses, targetPulses, currentPulses - targetPulses);
+            appLog("BREW", "Group %d: finished at %" PRIu32 " pulses; target: %" PRIu32 "; difference: %" PRIu32,
+                   groupNumber, currentPulses, targetPulses, currentPulses - targetPulses);
 
             stop();
         }
@@ -79,6 +107,14 @@ void GroupHeadStateHandler::handleState()
     }
 }
 
+telemetry::Group GroupHeadStateHandler::snapshot() const
+{
+    if (isAutoBackflushing)
+        return {uint8_t(activeButton), uint8_t(autoBackflushCycle / 2 + 1), 0, 0};
+    const uint32_t current = isExtracting ? pulseCounter.load() - pulsesAtStart : 0;
+    return {uint8_t(activeButton), 0, current, programmingTarget == ownTarget ? 0 : targetPulses};
+}
+
 void IRAM_ATTR GroupHeadStateHandler::flowMeterPulseInterrupt()
 {
     pulseCounter.fetch_add(1);
@@ -86,43 +122,47 @@ void IRAM_ATTR GroupHeadStateHandler::flowMeterPulseInterrupt()
 
 void GroupHeadStateHandler::stop()
 {
+    volumetricsHelper.scale.release(groupNumber);
     stopAutoBackflush();
-    buttonToBeProgrammed = GroupHeadButtonEvent::NONE;
     if (programmingTarget == ownTarget)
         programmingTarget = ProgrammingTarget::NONE;
 }
 
 void GroupHeadStateHandler::startExtraction(uint32_t totalPulses)
 {
-    targetPulses = 0;
-    isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
-
-    if (!isContinuous)
+    const bool isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
+    auto &scale = volumetricsHelper.scale;
+    if (scale.required(programmingTarget == ownTarget))
     {
-        targetPulses = volumetricsHelper.getFlowMeterSetting(event);
-
-        if (programmingTarget == ownTarget)
+        if (!scale.begin(groupNumber))
         {
-            buttonToBeProgrammed = event;
+            appLog("SCALE", "Group %d: weight dose unavailable: scale not ready or in use", groupNumber);
+            return;
         }
+        targetPulses = 0;
+        activeButton = event;
+        // Reserve the button during physical tare. Keep pump and valve off.
+        return;
     }
+    targetPulses = isContinuous ? 0 : volumetricsHelper.getFlowMeterSetting(event);
 
     if (isContinuous || targetPulses != 0 || programmingTarget == ownTarget)
     {
         pulsesAtStart = totalPulses;
-
+        activeButton = event;
         isExtracting = true;
         if (isContinuous)
-            Serial.printf("GroupHeadStateHandler %d: Start continuous extraction\n", groupNumber);
+            appLog("BREW", "Group %d: start continuous extraction", groupNumber);
         else
-            Serial.printf("GroupHeadStateHandler %d: Start extracting targeting %" PRIu32 " pulses\n", groupNumber, targetPulses);
+            appLog("BREW", "Group %d: start extraction targeting %" PRIu32 " pulses", groupNumber, targetPulses);
     }
 }
 
 void GroupHeadStateHandler::startAutoBackflush()
 {
-    Serial.printf("GroupHeadStateHandler %d: Starting auto backflush sequence\n", groupNumber);
+    appLog("BACKFLUSH", "Group %d: starting auto backflush sequence", groupNumber);
     isAutoBackflushing = true;
+    activeButton = GroupHeadButtonEvent::AUTO_BACKFLUSH;
     autoBackflushCycle = 0;
     autoBackflushStartTime = millis();
     isExtracting = true; // Start with extraction
@@ -133,7 +173,7 @@ void GroupHeadStateHandler::handleAutoBackflush()
 {
     if (event == GroupHeadButtonEvent::CONTINUOUS)
     {
-        Serial.printf("GroupHeadStateHandler %d: Auto backflush canceled\n", groupNumber);
+        appLog("BACKFLUSH", "Group %d: auto backflush canceled", groupNumber);
         stopAutoBackflush();
         return;
     }
@@ -146,16 +186,14 @@ void GroupHeadStateHandler::handleAutoBackflush()
     {
         if (elapsed >= EXTRACT_DURATION_MS)
         {
-            if (currentCycle >= TOTAL_CYCLES)
+            if (currentCycle >= volumetricsHelper.backflushCycles())
             {
-                Serial.printf("GroupHeadStateHandler %d: Auto backflush complete after %d cycles\n",
-                              groupNumber, currentCycle);
+                appLog("BACKFLUSH", "Group %d: complete after %d cycles", groupNumber, currentCycle);
                 stopAutoBackflush();
             }
             else
             {
-                Serial.printf("GroupHeadStateHandler %d: Extract phase %d complete, starting pause\n",
-                              groupNumber, currentCycle);
+                appLog("BACKFLUSH", "Group %d: extract phase %d complete, starting pause", groupNumber, currentCycle);
                 isExtracting = false;
                 autoBackflushCycle++;
                 autoBackflushStartTime = millis();
@@ -166,8 +204,7 @@ void GroupHeadStateHandler::handleAutoBackflush()
     {
         if (elapsed >= PAUSE_DURATION_MS)
         {
-            Serial.printf("GroupHeadStateHandler %d: Pause phase complete, starting extract phase %d\n",
-                          groupNumber, currentCycle + 1);
+            appLog("BACKFLUSH", "Group %d: pause complete, starting extract phase %d", groupNumber, currentCycle + 1);
             isExtracting = true;
             autoBackflushCycle++;
             autoBackflushStartTime = millis();
@@ -177,6 +214,7 @@ void GroupHeadStateHandler::handleAutoBackflush()
 
 void GroupHeadStateHandler::stopAutoBackflush()
 {
+    activeButton = GroupHeadButtonEvent::NONE;
     isAutoBackflushing = false;
     autoBackflushCycle = 0;
     isExtracting = false;
