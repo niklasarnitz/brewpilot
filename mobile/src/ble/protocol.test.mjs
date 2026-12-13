@@ -1,0 +1,332 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  decode,
+  decodeBackflush,
+  decodeNetwork,
+  decodeNetworkConfig,
+  networkPayload,
+  saveNetwork,
+  logReader,
+  machineName,
+  saveCycles,
+  decodeScale,
+  scaleMonitor,
+  scalePacket,
+} from './protocol.ts';
+
+const network = {
+  ssid: 'Café',
+  wifiPassword: '',
+  host: 'mqtt.local',
+  port: '1883',
+  username: '',
+  mqttPassword: '',
+};
+
+test('network: UTF-8 fields, port order, nulls and byte limits', () => {
+  assert.deepEqual(
+    [...networkPayload(network)],
+    [1, 91, 7, ...Buffer.from('Café\0\0mqtt.local\0\0\0')],
+  );
+  const max = {
+    ssid: 'é'.repeat(16),
+    wifiPassword: 'a'.repeat(63),
+    host: `${'a'.repeat(63)}.${'b'.repeat(62)}.c`,
+    port: '65535',
+    username: 'u'.repeat(64),
+    mqttPassword: 'p'.repeat(128),
+  };
+  assert.equal(networkPayload(max).length, 423);
+  for (const key of Object.keys(max)) {
+    assert.throws(() => networkPayload({ ...max, [key]: max[key] + '1' }));
+  }
+  for (const invalid of [
+    { ssid: '' },
+    { ssid: 'a\0b' },
+    { wifiPassword: '1234567' },
+    { mqttPassword: 'p' },
+    { port: '0' },
+    { port: '1.5' },
+    { host: '' },
+    { host: 'mqtt://host' },
+    { host: 'host:1883' },
+    { host: 'a b' },
+    { host: '192.168.0.256' },
+  ])
+    assert.throws(() => networkPayload({ ...network, ...invalid }));
+});
+
+test('network: kept passwords and the readable configuration', () => {
+  assert.deepEqual(
+    [...networkPayload({ ...network, username: 'u', wifiPassword: null, mqttPassword: null })],
+    [1, 91, 7, ...Buffer.from('Café\0'), 0xff, 0, ...Buffer.from('mqtt.local\0u\0'), 0xff, 0],
+  );
+  assert.deepEqual(
+    decodeNetworkConfig(Uint8Array.of(1, 2, 91, 7, ...Buffer.from('Café\0ha\0u\0'))),
+    { port: 1883, ssid: 'Café', host: 'ha', username: 'u', wifiPassword: false, mqttPassword: true },
+  );
+  assert.deepEqual(decodeNetworkConfig(Uint8Array.of(1, 0, 0, 0, 0, 0, 0)), {
+    port: 0,
+    ssid: '',
+    host: '',
+    username: '',
+    wifiPassword: false,
+    mqttPassword: false,
+  });
+  for (const bytes of [
+    [1, 0, 0, 0, 0, 0],
+    [2, 0, 0, 0, 0, 0, 0],
+    [1, 4, 0, 0, 0, 0, 0],
+    [1, 0, 0, 0, 0, 0, 0, 0],
+    [1, 0, 0, 0, 97, 0, 0, 98],
+  ])
+    assert.throws(() => decodeNetworkConfig(Uint8Array.from(bytes)));
+});
+
+test('network: sequential chunks, exact boundary, request rollover and delayed ack', async () => {
+  const payload = networkPayload({ ...network, ssid: 'a', host: '10.0.0.1' });
+  const previous = decodeNetwork(Uint8Array.of(1, 255, 0, 3));
+  const ack = decodeNetwork(Uint8Array.of(1, 1, 1, 2));
+  assert.deepEqual(ack, { id: 1, result: 1, link: 2 });
+  for (const bytes of [
+    [1, 0, 0],
+    [2, 0, 0, 0],
+    [1, 0, 4, 0],
+    [1, 0, 0, 4],
+  ])
+    assert.throws(() => decodeNetwork(Uint8Array.from(bytes)));
+  for (const data of [networkPayload(null), payload, networkPayload(network)]) {
+    const packets = [];
+    const replies = [previous, previous, ack];
+    const reply = await saveNetwork(
+      data,
+      async () => replies.shift(),
+      async (packet) => {
+        assert.ok(packet.length <= 20);
+        packets.push([...packet]);
+      },
+    );
+    assert.equal(reply, ack);
+    assert.deepEqual(
+      packets.map((p) => p.slice(0, 3)),
+      data.length > 17
+        ? [
+            [1, 1, 0],
+            [1, 1, 129],
+          ]
+        : [[1, 1, 128]],
+    );
+    assert.deepEqual(
+      packets.flatMap((p) => p.slice(3)),
+      data.length === 1 ? [0] : [...data],
+    );
+  }
+});
+
+test('scale: only notifications restore live weight after a monitor failure', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ready = decodeScale(Uint8Array.of(1, 0, 0, 1, 3, 0, 180, 0, 104, 1, 240, 0, 224, 1, 98, 1, 0, 0));
+  let status;
+  const monitor = scaleMonitor(ready, (s) => { status = s; }, async () => ({ ...ready, id: 3 }));
+  t.mock.timers.tick(1400);
+  monitor.saved({ ...ready, grams: 90 });
+  assert.equal(status.grams, 35.4);
+  t.mock.timers.tick(100);
+  assert.equal(status.monitorLost, true);
+  assert.equal(status.link, 3);
+  monitor.saved({ ...ready, id: 1 });
+  assert.equal(status.id, 1);
+  assert.equal(status.grams, null);
+  monitor.update({ ...ready, id: 1, link: 4, grams: null });
+  assert.equal(status.monitorLost, false);
+  assert.equal(status.link, 4);
+  monitor.update({ ...ready, id: 1 });
+  monitor.saved({ ...ready, id: 2, mode: 0, link: 0, grams: null });
+  await monitor.update({ ...ready, id: 1 });
+  assert.equal(status.mode, 0);
+  assert.equal(status.link, 0);
+  assert.equal(status.grams, null);
+  monitor.update();
+  monitor.update(ready);
+  assert.equal(status.monitorLost, true);
+  assert.equal(status.grams, null);
+  await monitor.update({ ...ready, id: 3 });
+  monitor.remove();
+  t.mock.timers.tick(1600);
+  assert.equal(status.grams, 35.4);
+});
+
+test('scale: delayed notifications cannot undo a save across ID rollover or extend freshness', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ready = decodeScale(Uint8Array.of(1, 255, 0, 1, 3, 0, 180, 0, 104, 1, 240, 0, 224, 1, 98, 1, 0, 0));
+  let status;
+  let device = { ...ready, id: 1, mode: 0, link: 0, grams: null };
+  const monitor = scaleMonitor(ready, (s) => { status = s; }, async () => device);
+  await monitor.update(device);
+  t.mock.timers.tick(1000);
+  await monitor.update(ready);
+  assert.equal(status.mode, 0);
+  t.mock.timers.tick(500);
+  assert.equal(status.monitorLost, true);
+  device = { ...ready, id: 200 };
+  await monitor.update(device);
+  assert.equal(status.id, 200);
+  assert.equal(status.grams, 35.4);
+  assert.equal(status.monitorLost, false);
+  device = { ...ready, id: 1 };
+  const checking = monitor.update(device);
+  monitor.saved({ ...ready, id: 45, mode: 0, link: 0, grams: null });
+  await checking;
+  assert.equal(status.id, 45);
+  const pending = monitor.update(device);
+  monitor.remove();
+  await pending;
+  assert.equal(status.id, 45);
+});
+
+test('scale: a stalled confirmation cannot block recovery or restore obsolete targets', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const initial = decodeScale(Uint8Array.of(1, 1, 0, 1, 3, 0, 180, 0, 104, 1, 240, 0, 224, 1, 98, 1, 0, 0));
+  const next = { ...initial, id: 200 };
+  let status, finish;
+  const stalled = new Promise((resolve) => { finish = resolve; });
+  let reply = stalled;
+  const monitor = scaleMonitor(initial, (s) => { status = s; }, () => reply);
+  const pending = monitor.update(next);
+  t.mock.timers.tick(1500);
+  assert.equal(status.monitorLost, true);
+  reply = Promise.resolve(next);
+  await monitor.update(next);
+  assert.equal(status.id, 200);
+  const reused = { ...initial, targets: [220, 360, 240, 480] };
+  monitor.saved(reused);
+  finish(next);
+  await pending;
+  t.mock.timers.tick(1000);
+  await monitor.update(initial);
+  assert.deepEqual(status.targets, reused.targets);
+  t.mock.timers.tick(500);
+  assert.equal(status.monitorLost, true);
+  monitor.remove();
+});
+
+test('scale: signed weight only when ready, targets in panel order, modes 0 to 2', () => {
+  const frame = Uint8Array.of(1, 42, 0, 1, 3, 0, 10, 0, 104, 1, 200, 0, 232, 3, 243, 255, 255, 255);
+  const status = decodeScale(frame);
+  assert.equal(status.grams, -1.3);
+  assert.equal(decodeScale(frame.with(4, 4)).grams, null);
+  assert.deepEqual(status.targets, [10, 360, 200, 1000]);
+  assert.deepEqual(
+    [...scalePacket(43, 2, status.targets)],
+    [1, 43, 2, 10, 0, 104, 1, 200, 0, 232, 3],
+  );
+  assert.equal(decodeScale(frame.with(3, 0)).mode, 0);
+  assert.equal(decodeScale(frame.with(3, 2)).mode, 2);
+  assert.throws(() => decodeScale(frame.slice(0, 17)));
+  // Manual (mode 3) is gone, and byte 5 is reserved.
+  assert.throws(() => decodeScale(frame.with(3, 3)));
+  assert.throws(() => decodeScale(frame.with(5, 1)));
+  assert.throws(() => scalePacket(44, 3, status.targets));
+  assert.throws(() => scalePacket(44, -1, status.targets));
+  assert.throws(() => scalePacket(1, 1, [9, 360, 200, 1000]));
+  assert.throws(() => scalePacket(1, 1, [10, 360, 200, 1001]));
+});
+
+test('backflush waits for the matching commit, skipping ID zero after wrap', async () => {
+  const replies = [
+    [1, 255, 5, 0],
+    [1, 255, 5, 0],
+    [1, 1, 10, 0],
+  ];
+  const writes = [];
+  const result = await saveCycles(
+    10,
+    async () => decodeBackflush(Uint8Array.from(replies.shift())),
+    async (bytes) => writes.push([...bytes]),
+  );
+  assert.deepEqual(writes, [[1, 1, 10]]);
+  assert.deepEqual(result, { id: 1, count: 10, result: 0 });
+});
+
+test('rejected writes preserve the committed value and malformed settings fail closed', async () => {
+  for (const code of [1, 2, 3]) {
+    const replies = [
+      [1, 0, 5, 0],
+      [1, 1, 5, code],
+    ];
+    const result = await saveCycles(
+      1,
+      async () => decodeBackflush(Uint8Array.from(replies.shift())),
+      async () => {},
+    );
+    assert.deepEqual(result, { id: 1, count: 5, result: code });
+  }
+  for (const value of [
+    [1, 1, 3],
+    [2, 1, 3, 0],
+    [1, 1, 0, 0],
+    [1, 1, 11, 0],
+    [1, 1, 5, 4],
+  ])
+    assert.throws(() => decodeBackflush(Uint8Array.from(value)));
+});
+
+test('a reserved dose or continuous button before water starts means taring', () => {
+  const frame = Uint8Array.of(1, 96, 0, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  assert.deepEqual(
+    decode(frame).groups.map((g) => g.taring),
+    [true, true],
+  );
+  assert.deepEqual(
+    decode(frame.with(1, 32).with(2, 7)).groups.map((g) => g.taring),
+    [false, false],
+  );
+});
+
+test('v1: simultaneous extraction and paused cleaning, little-endian counts', () => {
+  const frame = Uint8Array.of(1, 0xea, 3, 6, 1, 0, 4, 2, 1, 2, 2, 3, 0, 0, 0, 0, 5, 0, 1, 0);
+  assert.deepEqual(decode(frame), {
+    model: 'La Cimbali M29 Select',
+    filling: false,
+    pump: true,
+    tea: false,
+    meters: true,
+    programming: 'Group 1',
+    uptime: 65541,
+    groups: [
+      {
+        enabled: true,
+        extracting: true,
+        taring: false,
+        button: 'Right double',
+        cycle: 0,
+        pulses: 513,
+        target: 770,
+      },
+      {
+        enabled: true,
+        extracting: false,
+        taring: false,
+        button: 'Backflush',
+        cycle: 4,
+        pulses: 0,
+        target: 0,
+      },
+    ],
+  });
+  assert.throws(() => decode(frame.slice(0, 19)));
+  assert.throws(() => decode(frame.with(0, 2)));
+  assert.throws(() => decode(frame.with(3, 8)));
+  assert.equal(decode(frame.with(6, 10)).groups[1].cycle, 10);
+  assert.throws(() => decode(frame.with(5, 11)));
+  assert.ok(machineName.test('BrewPilot-S27-000102ABCDEF'));
+  assert.ok(!machineName.test('BrewPilot-S27-000102ABCDE'));
+});
+
+test('UART fragments survive CRLF and split UTF-8 without leaking across sessions', () => {
+  const read = logReader();
+  assert.deepEqual(read(Uint8Array.of(65, 195)), []);
+  assert.deepEqual(read(Uint8Array.of(169, 13, 10, 66, 10, 67)), ['Aé', 'B']);
+  assert.deepEqual(logReader()(Uint8Array.of(68, 10)), ['D']);
+});

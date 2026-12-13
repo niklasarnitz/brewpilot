@@ -1,13 +1,317 @@
 # Firmware bedienen und konfigurieren
 
+> [!WARNING]
+> **Experimentelle Hard- und Software: Nutzung auf eigene Gefahr.**
+> In Espressomaschinen drohen lebensgefährliche Stromschläge durch Netzspannung und Verbrühungen durch Dampf unter Druck. Heiße Oberflächen können Verbrennungen verursachen. Nur qualifizierte Fachkräfte dürfen BrewPilot einbauen oder die Maschine verändern. Alle unabhängigen Schutzeinrichtungen müssen funktionsfähig bleiben.
+>
+> BrewPilot ist ein unabhängiges Open-Source-Projekt. Die Mitwirkenden übernehmen keine freiwillige Garantie und schließen Gewährleistung und Haftung nur im gesetzlich zulässigen Umfang aus. Zwingende gesetzliche Rechte bleiben unberührt.
+
 ## Bauen und testen
 
 ```sh
 ./tools/build-firmware.sh  # beide Maschinen, kein Upload
-./tools/test-firmware.sh   # Hosttests, C++17-Compiler mit ASan/UBSan erforderlich
+./tools/test-firmware.sh   # Hosttests, C++20-Compiler mit ASan/UBSan erforderlich
 ```
 
 Maschine über `rancilio-s27` beziehungsweise `la-cimbali-m29-select` wählen.
+
+Für ein Firmware-Release auf GitHub einen Release mit dem Tag `fw-vX.Y.Z`
+veröffentlichen. GitHub Actions baut alle PlatformIO-Umgebungen und hängt pro
+Maschine und Platinenrevision eine OTA-Datei an, zum Beispiel
+`BrewPilot-rancilio-s27-pcb-0.3-fw-v1.2.0.bin`. Für eine neue Platinenrevision
+in `platformio.ini` je Maschine eine eigene Umgebung ergänzen. Die bisherigen
+Umgebungen behalten ihre Revision. PCB-Releases wie `v0.3` lösen keinen Build aus.
+
+## Live-Log und Status über Bluetooth LE
+
+USB und BLE zeigen zuerst das Subsystem und dann den Namen des FreeRTOS-Tasks,
+zum Beispiel `[HW] [loopTask] Group 1: left single` oder `[WIFI] [network] Connected`.
+
+Jede Firmware sendet Log und Status über Bluetooth LE. Im Scan erscheinen die
+Maschinen als
+`BrewPilot-S27-XXXXXXXXXXXX` bzw. `BrewPilot-M29-XXXXXXXXXXXX` (Werks-MAC
+des ESP32, zwölf große Hexziffern ohne Trennzeichen).
+Nach dem Flashen auf dem Mac `./tools/ble-monitor.py` starten (benötigt `uv`)
+und Terminal den Bluetooth-Zugriff erlauben. Das Skript verbindet sich mit der
+ersten gefundenen Maschine und sucht nach einem Neustart erneut. Mit Ctrl+C
+trennen, bevor ein Handy die Verbindung übernimmt.
+Auf dem Handy in nRF Connect für das Log die Benachrichtigungen für
+Nordic UART TX (`6E400003-B5A3-F393-E0A9-E50E24DCCA9E`) einschalten.
+
+Geräte in Reichweite können ohne Kopplung ab dem Verbinden mitlesen. Änderungen
+an Rückspülzyklen, Waagenmodus und Zielgewichten erfordern eine verschlüsselte Verbindung.
+Es gibt keinen Fernstart und keinen Logverlauf. Bei vollem Puffer verwirft die
+Firmware neue BLE-Zeilen. USB-Serial bleibt aktiv, auch für die Startmeldungen.
+
+### Statusprotokoll v1
+
+Im selben Nordic UART Service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`)
+liefert `6E400004-B5A3-F393-E0A9-E50E24DCCA9E` den Status unabhängig vom Log
+per READ und NOTIFY (etwa alle 250 ms). Ein Paket enthält genau 20 Bytes,
+alle Zahlen ohne Vorzeichen, mehrbyteige Werte in Little-Endian.
+
+| Offset | Typ | Inhalt |
+| --- | --- | --- |
+| 0 | u8 | Version 1 |
+| 1 | u8 | Bits 0–7: Kessel füllt, Pumpe angefordert, Tee läuft, Bezug Gruppe 1, Bezug Gruppe 2, Gruppe 1 vorhanden, Gruppe 2 vorhanden, Flowmeter vorhanden |
+| 2, 3 | je u8 | Aktive Taste Gruppe 1 bzw. 2: 0 links einfach, 1 links doppelt, 2 rechts einfach, 3 rechts doppelt, 4 Dauerbezug, 5 Dauerbezug gehalten, 6 Rückspülen (auch in Pausen), 7 keine |
+| 4 | u8 | Programmierziel: 0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee |
+| 5, 6 | je u8 | Rückspülzyklus Gruppe 1 bzw. 2: 1–10 einschließlich anschließender Pause, sonst 0 |
+| 7 | u8 | Modell: 1 S27, 2 M29 |
+| 8, 10 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 1 |
+| 12, 14 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 2 |
+| 16 | u32 | Sekunden seit dem Start |
+
+Impulswerte sind auf 65535 begrenzt. Im Leerlauf und beim Rückspülen sind
+beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
+
+`6E400005-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ als JSON, wofür die
+Firmware gebaut wurde, etwa
+`{"protocol":1,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0"}`.
+`protocol` ist die Version der BLE-Schnittstelle, `pcb` die Platinenrevision
+aus `platformio.ini` und `firmware` die Version aus dem letzten Firmware-Tag
+`fw-vX.Y.Z` (ohne `fw-`), sonst der Commit. Tags wie `v0.3` bezeichnen
+Platinenrevisionen und zählen nicht.
+
+### Anzahl der Rückspülzyklen einstellen
+
+`6E400006-B5A3-F393-E0A9-E50E24DCCA9E` im selben Service gilt für beide Gruppen.
+Alle Felder sind einzelne Bytes ohne Vorzeichen. Fehlt beim Start ein gültiger
+Wert in NVS (`brewpilot/BF_CYCLES`), gelten fünf Zyklen.
+
+1. READ liefert `[1, requestId, committedCount, result]`, beim Start `[1, 0, Anzahl, 0]`.
+2. Verschlüsseltes WRITE **mit Antwort**: genau `[1, requestId, count]`.
+   Eine ID von 1 bis 255 wählen, die sich von der zuletzt gelesenen unterscheidet.
+   `count` muss zwischen 1 und 10 liegen. Die Schreibantwort bestätigt nur den Empfang.
+3. READ wiederholen, bis die ID übereinstimmt. Erst dann die nächste Änderung senden.
+   `committedCount` ist die gültige Anzahl, auch bei Fehlern. `result`: 0 gespeichert
+   oder Anfangswert, 1 belegt, 2 Speicherfehler, 3 ungültige Anfrage (ohne ID: 0).
+
+Bei Kesselfüllung, Tee, Gruppenbezug oder laufender Rückspülung einschließlich
+Pausen lehnt die Firmware die Änderung ab. Für einen neuen Versuch eine neue ID
+verwenden. Die letzte ID wird nicht erneut ausgeführt. Beim Trennen verfällt
+eine noch nicht vom Arduino-Loop übernommene Anfrage. Ein bereits laufender
+Speichervorgang kann noch abschließen. Nach dem Verbinden erneut lesen.
+
+### Bezug mit Bluetooth-Waage
+
+In der App den Modus und die vier Zielgewichte einstellen. Der ESP32 verbindet
+sich im Hintergrund mit der ersten passenden Waage (Acaia, Bookoo `BOOKOO_SC`,
+Felicita Arc). Nur die gewünschte Waage einschalten, auf Gramm stellen und
+andere Verbindungen zur Waage trennen. Acaia muss die Einheit Gramm per BLE
+bestätigen. Namenlose FFE0-Geräte werden nicht als Felicita erkannt.
+Das Handy darf danach offline gehen.
+
+* **Volumetric (0):** Werkseinstellung. Die Waage bleibt getrennt.
+* **Brew by weight (1):** Tasse aufstellen,
+  Verbindung abwarten und Dosistaste drücken. Ohne Waage sind alle Bezüge
+  gesperrt, auch Dauerbezug. Bei Dauerbezug selbst mit STOP beenden.
+* **Program by weight (2):** Dauerbezug bis zur Programmierauswahl halten,
+  loslassen, Tasse aufstellen und Dosistaste drücken. Beim Zielgewicht speichert
+  der ESP32 die gezählten Impulse. Normale Bezüge nutzen danach das Flowmeter
+  ohne Waage. Abbruch und fehlende Impulse erhalten die bisherige Einstellung.
+
+Die Maschine startet auch ohne Waage. Sie wechselt nie automatisch den Modus.
+**Die Tasse aufstellen, nicht selbst tarieren.** Bei bereits genullter Waage
+startet kein Bezug. Der ESP32 sendet bei positivem Gewicht über 0,1 g den
+Tara-Befehl. Da der Versand allein die Ausführung nicht bestätigt, öffnet das
+Ventil erst nach einem Wechsel auf −0,1 bis +0,1 g für mindestens 100 ms.
+Ohne stabile Null bricht der Versuch nach spätestens drei Sekunden ab.
+STOP funktioniert schon während der Tara.
+
+Für die Nachlaufkorrektur die Tasse nach dem automatischen Stopp noch etwa
+zwei Sekunden stehen lassen. Der ESP32 wartet mindestens 1,5 Sekunden auf ein
+für 0,5 Sekunden konstantes Endgewicht. Er mittelt den gemessenen Nachlauf mit
+der bisherigen Korrektur je Gruppe und Taste. Bei 36 g Ziel und 38 g Endgewicht
+schließt er beim zweiten Bezug bei 35 g. Die Korrektur beträgt höchstens 5 g
+und höchstens ein Viertel des Ziels. Neustart und Zieländerung setzen sie zurück.
+
+Beide Gruppen teilen sich eine Waage. Nur ein Gewichtsbezug kann gleichzeitig
+laufen. Ohne aktuellen Messwert startet er nicht. STOP, Verbindungsverlust,
+eine Sekunde ohne Messwert, ein voller Messpuffer mit Datenverlust,
+ein Gewicht unter −2 g oder 90 Sekunden
+Bezugszeit brechen ihn ab. Nach fünf Sekunden ohne
+Messwert sucht der ESP32 eine neue Verbindung. Ein abgebrochener Bezug startet
+nie selbsttätig wieder.
+
+`6E400007-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ und NOTIFY (4 Hz)
+18 Bytes, mehrbyteige Werte in Little-Endian:
+
+| Offset | Typ | Inhalt |
+| --- | --- | --- |
+| 0–3 | je u8 | Version 1, Anfrage-ID, Ergebnis wie bei Rückspülzyklen, Modus |
+| 4 | u8 | 0 aus, 1 Suche, 2 Verbindungsaufbau, 3 Messwert aktuell, 4 Messwert veraltet |
+| 5 | u8 | Reserviert, immer 0 |
+| 6–13 | 4 × u16 | Ziele in 0,1 g in der Reihenfolge der Tastencodes 0–3, ab Werk 18/36/24/48 g |
+| 14–17 | i32 | Messwert der Waage in 0,1 g, nur bei Status 3 gültig |
+
+Verschlüsseltes WRITE mit Antwort: `[1, neue ID (1–255), Modus, vier Ziele wie oben]`
+(11 Bytes, je Ziel 10–1000). Im Leerlauf außerhalb der Programmierung speichert
+die Firmware alles zusammen in `brewpilot/SCALE`. Vor der nächsten Änderung
+auf die passende ID im Status warten und das Ergebnis prüfen. Die IDs müssen
+nicht fortlaufend sein. Die Firmware ignoriert Pakete mit falscher Länge oder
+ID 0. Sie überschreiben weder offene Anfragen noch die letzte Bestätigung.
+
+## WLAN und Home Assistant
+
+WLAN ist ab Werk aus. In der App bei stehender Maschine unter **Wi-Fi & MQTT → Set up**
+das 2,4-GHz-WLAN und den MQTT-Broker eintragen (Hostname oder IPv4-Adresse, Port
+standardmäßig 1883). Benutzername und Passwort für MQTT sind optional. Die App
+überträgt die Daten über eine verschlüsselte BLE-Verbindung. Die Maschine speichert
+sie im Flash und verbindet sich nach dem Einschalten selbst. **Forget network**
+löscht die gespeicherte Konfiguration und schaltet WLAN aus. Die App liest SSID,
+Broker, Port und Benutzername zurück, Passwörter nie. Leer gelassene Passwortfelder
+behalten das gespeicherte Passwort.
+
+MQTT läuft **ohne TLS**. Nur in einem vertrauenswürdigen lokalen Netz verwenden.
+In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
+mit dem Standardpräfix `homeassistant` aktivieren. Unter dem Bluetooth-Gerätenamen
+erscheinen die Maschinen- und Gruppenzustände, Waage, Zielgewichte, Laufzeit und
+Rückspülzyklen. Nur die Anzahl der Rückspülzyklen ist einstellbar (1–10).
+Änderungen während des Betriebs verwirft die Maschine. Ein Fernstart ist nicht möglich.
+
+Unter `brewpilot/<Gerätename>/` veröffentlicht die Maschine `state` als JSON jede
+Sekunde und `availability` als `online` oder `offline` (Retain und Last Will).
+`backflush/set` erwartet eine ganze Zahl ohne Retain. Der nächste Status zeigt den
+tatsächlich gespeicherten Wert. Bei Verbindungsaufbau sendet die Maschine die
+Discovery-Konfigurationen erneut mit Retain.
+
+BLE `6E40000A-B5A3-F393-E0A9-E50E24DCCA9E`: READ liefert `[1, ID, Ergebnis, Verbindung]`.
+Ergebnis: 0 gespeichert, 1 beschäftigt, 2 Speicherfehler, 3 ungültig. Verbindung:
+0 aus, 1 WLAN-Aufbau, 2 MQTT-Aufbau, 3 online. WRITE mit Antwort sendet pro Paket
+`[1, neue ID (1–255), Paketnummer ab 0, bis zu 17 Nutzbytes]`. Dieselbe ID für alle
+Pakete verwenden und im letzten Paket Bit 7 der Paketnummer setzen. Nutzdaten:
+`[0]` zum Löschen oder `[1, Port low, Port high]` gefolgt von fünf nullterminierten
+UTF-8-Feldern: SSID, WLAN-Passwort, Broker, Benutzername und MQTT-Passwort
+(maximal 32/63/128/64/128 Bytes ohne Abschlussnull). Auf die ID im READ warten.
+
+Ein Passwortfeld, das nur aus dem Byte 0xFF besteht, behält das gespeicherte
+Passwort; die Firmware prüft und speichert die zusammengeführte Konfiguration.
+BLE `6E40000B-B5A3-F393-E0A9-E50E24DCCA9E` (READ, verschlüsselt) liefert
+`[1, Flags, Port low, Port high]` gefolgt von SSID, Broker und Benutzername,
+jeweils nullterminiert. Flags: Bit 0 WLAN-Passwort gesetzt, Bit 1 MQTT-Passwort gesetzt.
+
+## Firmware über Bluetooth aktualisieren
+
+Einmal per USB geflasht, nimmt die Firmware Updates über Bluetooth an. Vom Mac
+aus (vorher `ble-monitor.py` beenden):
+
+```sh
+pio run -e rancilio-s27
+./tools/ota-upload.py                      # listet BrewPilots in Reichweite
+./tools/ota-upload.py .pio/build/rancilio-s27/firmware.bin <Adresse>
+```
+
+Der Uploader spielt nur auf die angegebene Maschine auf. Verpasst er eine
+Statusmeldung, fragt er den Stand nach 5 Sekunden ab und sendet ab dort weiter.
+
+Den Update-Modus gibt es nur auf Anfrage über Bluetooth und nur bei ruhender
+Maschine: Kessel zuletzt als voll gemessen, keine Füllung, Pumpe aus, kein
+Bezug, kein Tee, kein Rückspülen, kein Programmieren, und die laufende Firmware
+ist mindestens 30 Sekunden alt. Sonst antwortet die Firmware mit „nicht
+bereit“. **Während des Updates den Dampfhahn nicht öffnen.**
+
+Im Update-Modus bleiben alle Ausgänge aus und die Tasten ohne Wirkung. WLAN,
+MQTT und die Suche nach der Waage pausieren, damit das Update den Funk für sich hat;
+nach einem abgebrochenen Update verbinden sie sich wieder. Nur wenn
+die Sonde „trocken“ meldet, füllt der Kessel wie gewohnt nach, damit das
+Heizelement nicht trocken läuft. Nach dem Start und nach dem Update zählen
+Tasten erst, wenn alle einmal losgelassen wurden; eine beim Einschalten
+gehaltene Taste startet also nichts.
+
+Jede Taste ist entprellt: Drücken und Loslassen zählen erst, wenn die Taste
+20 ms lang durchgehend denselben Zustand hatte. Kontaktprellen und kurze
+Störimpulse auf dem Tastaturkabel lösen so nichts aus.
+
+Beim Anfordern löscht die Firmware den Update-Bereich noch nicht. Sie löscht
+ihn erst beim Schreiben, meist in 64-KiB-Blöcken (am Rand in 4-KiB-Sektoren).
+
+Das Update endet mit einem Neustart, wenn das Image vollständig ist, seine MD5
+stimmt und sein 64-Byte-Zielfeld bei Offset `0x120` exakt dem der laufenden
+Firmware entspricht (`BrewPilot image: machine=<Maschine> pcb=<Revision>`, mit
+Nullen aufgefüllt). Ein falsches Zielfeld bricht ab, sobald es vollständig
+empfangen ist. Erst nach allen Prüfungen wählt die Firmware das Image für den
+nächsten Start aus. Läuft gerade eine Sicherheitsfüllung, wartet der Neustart,
+bis sie fertig ist. Beim Neustart sind die Ausgänge etwa 1–2 Sekunden aus. Ein Abbruch
+durch die App, ein Verbindungsabbruch oder 30 Sekunden ohne Daten beenden den
+Update-Modus mit der alten Firmware. Die neue Firmware gilt als gut, sobald sie
+30 Sekunden läuft und per Bluetooth sichtbar ist. Jeder Neustart davor startet
+wieder die alte: Absturz, Loop-Watchdog, aber auch Ausschalten der Maschine.
+**Die Maschine nach einem Update deshalb mindestens 30 Sekunden eingeschaltet
+lassen.** Eine Firmware, die nie per Bluetooth sichtbar wird, bleibt auf Probe
+und wird beim nächsten Neustart verworfen.
+
+**Noch ohne Signatur:** Jedes gekoppelte Gerät in Reichweite kann bei ruhender
+Maschine ein Image für dieselbe Maschine und Platine aufspielen.
+
+### Update-Protokoll
+
+Beide Characteristics liegen im BrewPilot-Service und verlangen eine
+verschlüsselte Verbindung. Gekoppelt wird ohne PIN („Just Works“): das
+verschlüsselt die Verbindung, prüft aber nicht, welches Gerät koppelt. Zahlen sind Little-Endian.
+
+| Characteristic | Richtung | Inhalt |
+| --- | --- | --- |
+| `6E400008-B5A3-F393-E0A9-E50E24DCCA9E` | WRITE | `01`, u32 Größe, 16 Byte MD5: Update anfordern; `02`: abbrechen |
+| `6E400008-…` | READ, NOTIFY | Status, 12 Bytes: Version 1, Phase, Ergebnis, 0, u32 empfangen, u32 Größe |
+| `6E400009-B5A3-F393-E0A9-E50E24DCCA9E` | WRITE ohne Antwort | u32 Offset, bis 508 Bytes Image |
+
+Phasen: 0 bereit, 1 wartet auf die Maschine, 2 empfängt (Update-Modus),
+3 startet neu. Ergebnisse: 0 keines, 1 Maschine nicht ruhend, 2 ungültige
+Anfrage, 3 Image zu groß, 4 Zeitüberschreitung, 5 Verbindung getrennt,
+6 abgebrochen, 7 Flash-Fehler, 8 Image für andere Maschine oder Platine,
+9 MD5 falsch, 10 installiert.
+
+Die Firmware meldet den Status bei jedem Phasenwechsel, alle 4096 Bytes und bei
+jedem verworfenen Paket (falscher Offset oder über die Größe hinaus). Pakete mit falschem Offset verwirft sie; die App
+sendet dann ab dem gemeldeten Stand weiter. Nur die Verbindung, die das Update
+angefordert hat, kann Daten senden oder abbrechen.
+
+## S27: Tasten und LEDs verdrahten
+
+**Nur S27:** Vor dem ersten Betrieb mit der neuen Firmware beide bisherigen
+Common-Leitungen von J5.1 (Gruppe) und J5.3 (Tee) abziehen und an Logik-GND
+anschließen. J5.1 und J5.3 treiben jetzt LEDs. Diese Ausgänge niemals direkt
+mit GND verbinden. Die M29 behält ihre bisherige Matrixverdrahtung.
+
+Die Pinzählung folgt dem [Foto im S27-Tagebuch](https://niklasarnitz.com/rancilio-s27-owners-diary/#pinout-of-the-keypad):
+Pin 1 ist die linke dunkelgrüne Ader. Die Farben wiederholen sich nach sechs
+Pins. Die Dosistasten sind von vorne links nach rechts nummeriert.
+
+| S27-Pin | Ader | Funktion | BrewPilot | Flex IO | GPIO |
+|---:|---|---|---|---:|---:|
+| 1 | Dunkelgrün | LED Continuous − | J5.5 | 11 | 14 |
+| 2 | Gelb | LED Dosis 4 − | J5.4 | 10 | 13 |
+| 3 | Weiß | LED Dosis 3 − | J5.3 | 09 | 19 |
+| 4 | Grün | LED Dosis 2 − | J5.2 | 08 | 32 |
+| 5 | Schwarz | LED Dosis 1 − | J5.1 | 07 | 33 |
+| 6* | Rot | Tasten-Common | J13.1 (GND) | – | – |
+| 7* | Dunkelgrün | Taste Dosis 3 | J4.6 | 06 | 25 |
+| 8 | Gelb | Taste Dosis 2 | J4.5 | 05 | 26 |
+| 9 | Weiß | Taste Dosis 1 | J4.4 | 04 | 27 |
+| 10 | Grün | Taste Dosis 4 | J4.1 | 01 | 36 |
+| 11 | Schwarz | Taste Continuous | J4.2 | 02 | 12 |
+| 12 | Rot | Gemeinsame LED-Anode + | J13.2 (3,3 V) | – | – |
+| Tee separat | – | Potentialfreier Taster | J5.6 ↔ GND (J13.1) | 12 | 23 |
+
+**\* Pins 6 und 7 vor dem Anschließen prüfen.** Netzstecker ziehen und das
+Keypad von der Steuerung trennen. Dosis 1 halten und Pin 9 gegen 6 und 7
+messen. Der Pin, der nur beim Drücken Durchgang zu 9 hat, ist Common und
+kommt an GND. Der andere kommt an J4.6. Bei Dosis 3 müssen 6 und 7 schließen.
+Passt das nicht, die Belegung vor dem Anschließen neu bestimmen.
+
+Beide Taster-Commons teilen sich Logik-GND. J4.3 bleibt frei. Die LEDs nutzen
+das Widerstandsnetzwerk der S27-Tastatur. Vor direktem GPIO-Anschluss die
+Strombegrenzung bei 3,3 V prüfen (laut BrewPilot-Schaltplan höchstens 12 mA
+je Flex IO). **Keine 5 V an die gemeinsame Anode legen.** LOW schaltet die
+jeweilige LED ein, HIGH aus.
+
+Im Leerlauf sind alle LEDs aus. Während eines Bezugs leuchtet die gewählte
+Taste bis zum Stopp. Beim Programmieren der Gruppe blinkt Continuous einmal
+pro Sekunde, beim Lernbezug leuchtet zusätzlich die gewählte Dosis. Beim
+Rückspülen läuft das Licht von Dosis 1 bis Continuous und zurück, auch in den
+Pausen. Bei jedem Richtungswechsel bleibt die äußere LED 150 ms länger an.
+Ein Durchlauf dauert 1,5 Sekunden. Tee hat keine Gruppen-LED.
 
 ## Flowmeter konfigurieren
 
@@ -32,7 +336,8 @@ eine bereits gespeicherte Dosistaste muss ohne Impulse manuell gestoppt werden.
 Gruppenbezüge haben keine maximale Laufzeit: Dosierungen enden beim Erreichen
 der gespeicherten Impulszahl oder durch Continuous; Continuous- und Lernbezüge
 enden manuell. Das gilt auch über zwei Minuten hinaus und bei ausbleibenden
-Impulsen. Rückspülen bleibt auf fünf Phasen à 10 s mit vier Pausen à 5 s begrenzt.
+Impulsen. Beim Rückspülen läuft die Pumpe je Zyklus 10 s. Zwischen zwei Zyklen
+liegen 5 s Pause. Voreingestellt sind fünf Zyklen, einstellbar sind 1 bis 10.
 Normaler Tee behält seine gespeicherte Zeitdosierung.
 
 Die Boilerfüllung hat keine maximale Laufzeit und keine Fehlersperre oder
@@ -75,5 +380,11 @@ Nullwerte und fehlgeschlagene NVS-Schreibvorgänge ersetzen keine aktive
 Einstellung; der Lernbezug endet trotzdem, die Fehlermeldung erscheint auf Serial.
 Nach einem Speicherfehler erneut programmieren.
 
-Stop hat Vorrang vor der Rückspülkombination. Während Stop gehalten bleibt,
-werden weitere Dosis-/Rückspülstarts an dieser Gruppe unterdrückt.
+Zum Rückspülen an der S27 im Leerlauf **Dosis 1 und Continuous** drücken.
+Die erste Taste gedrückt halten und die zweite innerhalb von 150 ms drücken.
+Beide Reihenfolgen funktionieren. Einzeln starten diese Tasten beim Loslassen
+oder nach 150 ms. Beim Programmieren und Stoppen gibt es keine Wartezeit.
+
+An der M29 bleibt es bei **Dosis 1 und Dosis 4** derselben Gruppe.
+Zum Abbrechen auf beiden Maschinen die Tasten loslassen und Continuous erneut
+drücken. Das funktioniert auch in den Rückspülpausen.

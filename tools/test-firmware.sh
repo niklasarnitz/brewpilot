@@ -27,18 +27,41 @@ if [ "$coverage" = 1 ]; then
 fi
 
 python3 -m unittest discover -s "$project_dir/tests"
+"$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -DBREWPILOT_MACHINE_RANCILIO_S27 '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
+    -I "$project_dir/tests/ota" -I "$project_dir/src" \
+    "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/tests/firmware_update_loop.cpp" \
+    -o "$build_dir/firmware_update_loop"
+"$build_dir/firmware_update_loop"
+scales="$project_dir/src/ble/scales"
+"$compiler" -std=c++20 -pthread -fno-rtti -Wall -Wextra -Werror \
+    -Wno-unused-parameter -Wno-unused-private-field \
+    -fsanitize=address,undefined -fno-sanitize-recover=all -DARDUINO \
+    -I "$project_dir/tests/scale" -I "$project_dir/src" \
+    "$project_dir/src/ble/ScaleClient.cpp" "$scales"/*.cpp \
+    "$project_dir/tests/scale_packets.cpp" -o "$build_dir/scale_packets"
+"$build_dir/scale_packets"
 unity="$project_dir/tests/vendor/unity"
-# Every firmware and test translation unit, one path per line.
-sources=$(find "$project_dir/src" "$project_dir/tests/firmware" -name '*.cpp' | LC_ALL=C sort)
+# The host loop links test doubles for the ESP32 radio and flash adapters.
+sources=$(find "$project_dir/src" "$project_dir/tests/firmware" -name '*.cpp' \
+    ! -path '*/ble/Ble.cpp' ! -path '*/ble/FirmwareUpdate.cpp' ! -path '*/ble/ScaleClient.cpp' \
+    ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' | LC_ALL=C sort)
 "${CC:-cc}" -std=c99 -DUNITY_EXCLUDE_SETJMP_H -c "$unity/unity.c" -o "$build_dir/unity.o"
 
 for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     echo "Testing $machine"
     variant="$machine"
     mkdir -p "$build_dir/$variant"
+    for test in network_settings home_assistant; do
+        "$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
+            -I "$project_dir/src" "$project_dir/tests/$test.cpp" -o "$build_dir/$variant/$test"
+        "$build_dir/$variant/$test" > "$build_dir/$variant/$test.jsonl"
+    done
+    python3 -c 'import json, sys; [json.loads(line) for line in sys.stdin]' < "$build_dir/$variant/home_assistant.jsonl"
     binary="$build_dir/$variant/tests"
     set -- -std=c++17 -O2 -g -Wall -Wextra -Werror -Wundef -fsanitize=address,undefined -fno-sanitize-recover=all \
-        -DBREWPILOT_MACHINE_"$machine" \
+        -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="9.8"' '-DBREWPILOT_FIRMWARE_VERSION="v7.6.5-test"' \
         -DUNITY_EXCLUDE_SETJMP_H -I "$unity" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
         "$build_dir/unity.o" -o "$binary"
     if [ "$coverage" = 1 ]; then

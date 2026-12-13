@@ -1,5 +1,7 @@
 #include <Arduino.h>
 
+#include "ble/Ble.h"
+#include "network/Network.h"
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
 #include "input/ButtonEvents.h"
@@ -48,6 +50,8 @@ void setup()
 
     // Load Volumetric Settings
     volumetricsHelper.setup();
+    backflushMailbox.publish({1, 0, volumetricsHelper.backflushCycles(), backflush::Result::Saved});
+    startBle();
 
     // Reboot, and with it switch all outputs off, if loop() ever hangs.
     enableLoopWDT();
@@ -55,9 +59,36 @@ void setup()
 
 void loop()
 {
-    inputHandler.readInputs();
+    state.updatingFirmware = firmwareUpdate::loop(stateHandler.readyForFirmwareUpdate(), state.isFillingBoiler);
+    const bool wasBusy = state.backflushSettingBusy();
+    const bool wasProgramming = state.programmingTarget != ProgrammingTarget::NONE;
+    auto &control = volumetricsHelper.scale;
+    // The radio belongs to the firmware update while one runs.
+    control.update(scale::pollClient(control.enabled() && !state.updatingFirmware, control.tareRequest()));
+    inputHandler.readInputs(state);
     stateHandler.handleState();
+    stateHandler.abortUnsafeDose();
     stateActor.loop();
+    // Apply stops before writing learned tea durations or weight-based doses to flash.
+    volumetricsHelper.saveLearnedDose();
+    const bool busy = wasBusy || state.backflushSettingBusy();
+    network::pause(state.updatingFirmware);
+    network::processSettings(busy);
+    if (const auto count = network::takeCycles())
+    {
+        if (volumetricsHelper.saveBackflushCycles(count, busy) == backflush::Result::Saved)
+        {
+            auto reply = backflushMailbox.read();
+            reply.count = count;
+            backflushMailbox.publish(reply);
+        }
+    }
+    volumetricsHelper.processBackflushSetting(backflushMailbox, busy);
+    const bool programming = wasProgramming || state.programmingTarget != ProgrammingTarget::NONE;
+    scale::Request request;
+    if (takeScaleRequest(request))
+        control.configure(request, busy || programming, preferenceHelper);
+    publishSnapshot(stateHandler.snapshot(), control.status());
 
-    delay(50);
+    delay(10);
 }

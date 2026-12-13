@@ -14,7 +14,7 @@ public:
         const char *inactive; // e.g. "Disable"
     };
 
-    DigitalOutput(uint8_t pin, const char *name, bool isInverted, Labels labels);
+    DigitalOutput(uint8_t pin, const char *name, bool isInverted, Labels labels, bool logChanges = true);
 
     void setActive(bool newState);
 
@@ -25,5 +25,6 @@ private:
     const char *name;
     bool isInverted;
     Labels labels;
+    bool logChanges;
     bool active = false;
 };

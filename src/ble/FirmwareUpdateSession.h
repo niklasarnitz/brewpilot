@@ -1,0 +1,209 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+// One firmware update over BLE, from the app's request to the restart. The caller serialises
+// every call (BLE host task and Arduino loop share one lock); this class does no locking itself.
+namespace ota
+{
+enum class Phase : uint8_t
+{
+    Idle,
+    Waiting,   // Requested; the loop has not yet checked that the machine is settled.
+    Receiving, // Firmware update mode: only the boiler safety fill may run.
+    Restarting,
+};
+
+enum class Result : uint8_t
+{
+    None,
+    Busy, // The machine was not settled: boiler not confirmed full, pump, drink, tea, programming…
+    BadRequest,
+    TooLarge,
+    Timeout,
+    Disconnected,
+    Aborted,
+    FlashError,
+    WrongImage, // Built for another machine or PCB revision.
+    ChecksumMismatch,
+    Installed,
+};
+
+// Writes the image; FirmwareUpdate.cpp backs it with the Arduino Update library.
+class Flash
+{
+public:
+    virtual bool begin(uint32_t size, const uint8_t (&md5)[16]) = 0;
+    virtual bool write(const uint8_t *data, size_t size) = 0;
+    // Checks the MD5, then selects the image for the next boot. Never selects a failed image.
+    virtual Result finish() = 0;
+    virtual void abort() = 0;
+
+protected:
+    ~Flash() = default;
+};
+
+constexpr uint8_t enterCommand = 1; // [1][u32 size][16 byte MD5]
+constexpr uint8_t abortCommand = 2; // [2]
+constexpr size_t enterSize = 21;
+constexpr size_t offsetSize = 4;    // Data writes: [u32 offset][payload]
+constexpr size_t maxPayload = 508;  // 512-byte attribute minus the offset.
+// ESP-IDF places .rodata_custom_desc right after its 256-byte app description, so every BrewPilot image
+// carries its target field at this offset. Keep place and size: older firmware reads them.
+constexpr uint32_t targetOffset = 0x120;
+constexpr size_t targetSize = 64;
+constexpr uint32_t stallTimeoutMs = 30000;
+constexpr uint32_t restartDelayMs = 1000;
+constexpr uint32_t progressStep = 4096;
+
+// [version 1][phase][result][0][u32 received][u32 size], little-endian.
+using Status = std::array<uint8_t, 12>;
+
+class Session
+{
+public:
+    // target is this firmware's own field; only an image with the same 64 bytes at targetOffset is installed.
+    Session(Flash &flash, const char (&target)[targetSize], uint32_t capacity)
+        : flash(flash), target(target), capacity(capacity) {}
+
+    // Each mutating call returns true when the app should be sent the new status.
+
+    bool control(const uint8_t *data, size_t length, uint16_t connection)
+    {
+        if (length == 1 && data[0] == abortCommand)
+        {
+            if (phase == Phase::Idle || phase == Phase::Restarting || connection != owner)
+                return false;
+            return stop(Result::Aborted);
+        }
+        if (phase != Phase::Idle)
+            return false; // One update at a time; nobody else can take it over.
+        if (length != enterSize || data[0] != enterCommand)
+            return report(Result::BadRequest);
+        const uint32_t requested = le32(data + 1);
+        if (requested < targetOffset + targetSize)
+            return report(Result::BadRequest); // Too small to be a BrewPilot image.
+        if (requested > capacity)
+            return report(Result::TooLarge);
+        std::memcpy(md5, data + 5, sizeof(md5));
+        size = requested;
+        received = 0;
+        owner = connection;
+        phase = Phase::Waiting;
+        result = Result::None;
+        return true;
+    }
+
+    bool data(const uint8_t *data, size_t length, uint16_t connection, uint32_t now)
+    {
+        if (phase != Phase::Receiving || connection != owner || length <= offsetSize)
+            return false;
+        const size_t payload = length - offsetSize;
+        if (le32(data) != received || payload > maxPayload || payload > size - received)
+            return true; // Ignored; the status tells the app which offset comes next.
+        // Refuse a wrong image as soon as its target field is complete, before writing more of it.
+        capture(data + offsetSize, payload);
+        if (received + payload >= targetOffset + targetSize && std::memcmp(seen, target, targetSize) != 0)
+            return stop(Result::WrongImage);
+        if (!flash.write(data + offsetSize, payload))
+            return stop(Result::FlashError);
+        const uint32_t before = received;
+        received += payload;
+        lastProgress = now;
+        if (received < size)
+            return received / progressStep != before / progressStep;
+        const Result finished = flash.finish();
+        if (finished != Result::Installed)
+            return stop(finished);
+        phase = Phase::Restarting;
+        result = Result::Installed;
+        restartAt = now + restartDelayMs;
+        return true;
+    }
+
+    bool disconnected(uint16_t connection)
+    {
+        if ((phase != Phase::Waiting && phase != Phase::Receiving) || connection != owner)
+            return false;
+        return stop(Result::Disconnected);
+    }
+
+    // Called by the loop before the state handlers; settled means nothing runs and the boiler is full.
+    bool poll(bool settled, uint32_t now)
+    {
+        if (phase == Phase::Waiting)
+        {
+            if (!settled)
+                return stop(Result::Busy);
+            if (!flash.begin(size, md5))
+                return stop(Result::FlashError);
+            phase = Phase::Receiving;
+            lastProgress = now;
+            std::memset(seen, 0, sizeof(seen));
+            return true;
+        }
+        // Signed, so a loop timestamp taken just before the latest write never reads as a stall.
+        if (phase != Phase::Receiving || int32_t(now - lastProgress) <= int32_t(stallTimeoutMs))
+            return false;
+        return stop(Result::Timeout);
+    }
+
+    bool active() const { return phase == Phase::Receiving || phase == Phase::Restarting; }
+    bool restartDue(uint32_t now) const { return phase == Phase::Restarting && int32_t(now - restartAt) >= 0; }
+
+    Status status() const
+    {
+        Status bytes{1, uint8_t(phase), uint8_t(result), 0};
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            bytes[4 + i] = uint8_t(received >> (8 * i));
+            bytes[8 + i] = uint8_t(size >> (8 * i));
+        }
+        return bytes;
+    }
+
+private:
+    static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | uint32_t(p[3]) << 24; }
+
+    bool report(Result outcome)
+    {
+        result = outcome;
+        return true;
+    }
+
+    bool stop(Result outcome)
+    {
+        if (phase == Phase::Receiving)
+            flash.abort();
+        phase = Phase::Idle;
+        return report(outcome);
+    }
+
+    // Copies the part of this write that falls into the target field.
+    void capture(const uint8_t *chunk, size_t length)
+    {
+        const uint32_t from = std::max(received, targetOffset);
+        const uint32_t to = std::min<uint32_t>(received + length, targetOffset + targetSize);
+        if (from < to)
+            std::memcpy(seen + (from - targetOffset), chunk + (from - received), to - from);
+    }
+
+    Flash &flash;
+    const char (&target)[targetSize];
+    uint32_t capacity;
+
+    Phase phase = Phase::Idle;
+    Result result = Result::None;
+    uint16_t owner = 0;
+    uint32_t size = 0;
+    uint32_t received = 0;
+    uint32_t lastProgress = 0;
+    uint32_t restartAt = 0;
+    uint8_t md5[16]{};
+    uint8_t seen[targetSize]{};
+};
+} // namespace ota

@@ -1,4 +1,7 @@
 #include "input/ButtonHandler.h"
+#include <Arduino.h>
+
+constexpr uint32_t HOLD_TIME_MS = 2000;
 
 ButtonHandler::ButtonHandler(const bool &matrixButtonState)
     : matrixButtonState(matrixButtonState)
@@ -8,29 +11,17 @@ ButtonHandler::ButtonHandler(const bool &matrixButtonState)
 
 ButtonState ButtonHandler::getEvent()
 {
-    if (matrixButtonState)
+    buttonState.event = ButtonEventType::BUTTON_NONE;
+    if (matrixButtonState && !buttonState.currentState)
     {
-        if (pressedStreak <= MAX_STREAK)
-        {
-            pressedStreak++;
-        }
-    }
-    else
-    {
-        pressedStreak = 0;
-    }
-
-    if (pressedStreak == MAX_STREAK)
-    {
-        buttonState.event = ButtonEventType::BUTTON_HELD;
-    }
-    else if (!buttonState.currentState && matrixButtonState)
-    {
+        pressedAt = millis();
+        heldReported = false;
         buttonState.event = ButtonEventType::BUTTON_PRESSED;
     }
-    else
+    else if (matrixButtonState && !heldReported && uint32_t(millis() - pressedAt) >= HOLD_TIME_MS)
     {
-        buttonState.event = ButtonEventType::BUTTON_NONE;
+        heldReported = true;
+        buttonState.event = ButtonEventType::BUTTON_HELD;
     }
     buttonState.currentState = matrixButtonState;
     return buttonState;

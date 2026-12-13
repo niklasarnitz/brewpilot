@@ -1,0 +1,231 @@
+#include "FirmwareUpdate.h"
+#include "Log.h"
+
+#include <Arduino.h>
+#include "NimBLE.h"
+#include <Update.h>
+#include <atomic>
+#include <esp_ota_ops.h>
+
+#include "FirmwareUpdateSession.h"
+#include "Telemetry.h"
+
+#if !defined(CONFIG_APP_ROLLBACK_ENABLE)
+#error "Firmware updates need a framework built with CONFIG_APP_ROLLBACK_ENABLE"
+#endif
+
+// This image's target field. ESP-IDF links .rodata_custom_desc right after its app description, at image
+// offset ota::targetOffset; an update installs only an image whose field matches this one byte for byte.
+#if defined(ARDUINO_ARCH_ESP32)
+#define IMAGE_TARGET_SECTION __attribute__((section(".rodata_custom_desc"), used))
+#else
+#define IMAGE_TARGET_SECTION // Host tests
+#endif
+extern "C" const char brewpilotImageTarget[ota::targetSize] IMAGE_TARGET_SECTION = BREWPILOT_IMAGE_TARGET;
+
+// The Arduino core confirms a new image right at boot unless this returns true; loop() confirms it later.
+extern "C" bool verifyRollbackLater()
+{
+    return true;
+}
+
+namespace
+{
+constexpr auto controlId = "6E400008-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto dataId = "6E400009-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr uint32_t CONFIRM_AFTER_MS = 30000;
+
+// Update erases sector by sector while writing and writes the image's first bytes only in end(),
+// after the MD5 check, so an interrupted or rejected image can never boot.
+class UpdateFlash final : public ota::Flash
+{
+    bool begin(uint32_t size, const uint8_t (&md5)[16]) override
+    {
+        char hex[33];
+        for (unsigned i = 0; i < sizeof(md5); ++i)
+            snprintf(hex + 2 * i, 3, "%02x", md5[i]);
+        if (!Update.begin(size, U_FLASH))
+            return false;
+        if (Update.setMD5(hex))
+            return true;
+        Update.abort();
+        return false;
+    }
+
+    bool write(const uint8_t *data, size_t size) override
+    {
+        return Update.write(const_cast<uint8_t *>(data), size) == size;
+    }
+
+    ota::Result finish() override
+    {
+        if (Update.end())
+            return ota::Result::Installed;
+        return Update.getError() == UPDATE_ERROR_MD5 ? ota::Result::ChecksumMismatch : ota::Result::FlashError;
+    }
+
+    void abort() override { Update.abort(); }
+} flash;
+
+uint32_t updateCapacity()
+{
+    const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
+    return next ? next->size : 0;
+}
+
+// The BLE host task and the loop both use the session, always under this lock.
+struct Shared
+{
+    SemaphoreHandle_t lock = xSemaphoreCreateMutex();
+    ota::Session session{flash, brewpilotImageTarget, updateCapacity()};
+};
+
+// Created on first use at runtime, not during static initialisation.
+Shared &shared()
+{
+    static Shared instance;
+    return instance;
+}
+
+std::atomic<NimBLECharacteristic *> control{nullptr};
+std::atomic<bool> statusPending{false}; // The loop changed the status; the BLE task sends it.
+bool updateMode = false;                // Only the loop uses it.
+std::atomic<bool> reachable{false};     // BLE advertises; an image without that must not be kept.
+
+// Only BLE tasks send, one at a time. Created on first use, like the session.
+SemaphoreHandle_t publishing()
+{
+    static SemaphoreHandle_t lock = xSemaphoreCreateMutex();
+    return lock;
+}
+
+// Sends the current status. Reading it inside the publishing lock keeps notifications in order: a task
+// that changed the status earlier can never send an older status after a later one.
+void publish()
+{
+    auto *characteristic = control.load();
+    if (!characteristic)
+        return;
+    auto &[lock, session] = shared();
+    xSemaphoreTake(publishing(), portMAX_DELAY);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    const auto status = session.status();
+    xSemaphoreGive(lock);
+    characteristic->setValue(status.data(), status.size());
+    characteristic->notify();
+    xSemaphoreGive(publishing());
+}
+
+// Runs fn under the lock, then sends the status when fn reports a change. BLE tasks only.
+template <typename Fn> void changeSession(Fn fn)
+{
+    auto &[lock, session] = shared();
+    xSemaphoreTake(lock, portMAX_DELAY);
+    const bool changed = fn(session);
+    xSemaphoreGive(lock);
+    if (changed)
+        publish();
+}
+
+class Control : public NimBLECharacteristic
+{
+    void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &connection) override
+    {
+        changeSession([&](ota::Session &session) { return session.control(data, size, connection.getConnHandle()); });
+    }
+
+public:
+    Control()
+        : NimBLECharacteristic(controlId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::WRITE |
+                                              NIMBLE_PROPERTY::WRITE_ENC) {}
+};
+
+class Data : public NimBLECharacteristic
+{
+    void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &connection) override
+    {
+        changeSession([&](ota::Session &session) {
+            return session.data(data, size, connection.getConnHandle(), millis());
+        });
+    }
+
+public:
+    Data() : NimBLECharacteristic(dataId, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC) {}
+};
+
+bool confirmRunningImage()
+{
+    esp_ota_img_states_t state;
+    const esp_err_t read = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state);
+    if (read == ESP_ERR_NOT_FOUND || (read == ESP_OK && state != ESP_OTA_IMG_PENDING_VERIFY))
+        return true; // Flashed over USB (no OTA state yet) or already confirmed.
+    if (read != ESP_OK)
+    {
+        appLog("OTA", "Reading the image state FAILED (0x%x)", unsigned(read));
+        return false;
+    }
+    const esp_err_t marked = esp_ota_mark_app_valid_cancel_rollback();
+    appLog("OTA", "Confirming new image %s (0x%x)", marked == ESP_OK ? "succeeded" : "FAILED", unsigned(marked));
+    return marked == ESP_OK;
+}
+} // namespace
+
+namespace firmwareUpdate
+{
+void start(NimBLEService *service)
+{
+    NimBLEDevice::setMTU(517); // Up to 508 firmware bytes per write.
+    auto *characteristic = new Control();
+    const auto status = shared().session.status(); // Idle; no update can start before the service exists.
+    characteristic->setValue(status.data(), status.size());
+    service->addCharacteristic(characteristic);
+    service->addCharacteristic(new Data());
+    control = characteristic;
+}
+
+void disconnected(uint16_t connection)
+{
+    changeSession([&](ota::Session &session) { return session.disconnected(connection); });
+}
+
+void advertising()
+{
+    reachable = true;
+}
+
+void publishPending()
+{
+    if (statusPending.exchange(false))
+        publish();
+}
+
+bool loop(bool settled, bool boilerFilling)
+{
+    static bool checked = false, confirmed = false;
+    // An image that cannot advertise could never be replaced over BLE, so it stays on probation
+    // and the next reset rolls it back.
+    if (!checked && millis() >= CONFIRM_AFTER_MS && reachable)
+    {
+        checked = true;
+        confirmed = confirmRunningImage(); // On failure no update is accepted and the next reset rolls back.
+    }
+
+    // The loop never waits on BLE: it only tries this lock, which the BLE side may hold while a flash
+    // sector is erased, and leaves notifications, which wait for the NimBLE host, to the BLE task.
+    auto &[lock, session] = shared();
+    if (xSemaphoreTake(lock, 0) != pdTRUE)
+        return updateMode;
+    // Read the clock under the lock, so it is never older than the latest write's progress time.
+    const uint32_t now = millis();
+    // An image still on probation must not be replaced; the next request is refused as busy.
+    if (session.poll(settled && confirmed, now))
+        statusPending = true;
+    updateMode = session.active();
+    // A restart switches every output off, so it waits until a safety fill has finished.
+    const bool restart = session.restartDue(now) && !boilerFilling;
+    xSemaphoreGive(lock);
+    if (restart)
+        ESP.restart();
+    return updateMode;
+}
+} // namespace firmwareUpdate

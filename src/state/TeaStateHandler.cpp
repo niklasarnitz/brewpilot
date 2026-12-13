@@ -1,6 +1,6 @@
 #include "state/TeaStateHandler.h"
 
-#include <Arduino.h>
+#include "Log.h"
 
 TeaStateHandler::TeaStateHandler(const ButtonEventType &event, bool &isExtractingTeaWater, VolumetricsHelper &volumetricsHelper,
                                  ProgrammingTarget &programmingTarget)
@@ -15,7 +15,7 @@ void TeaStateHandler::handleState()
     {
         isExtractingTeaWater = false;
         programmingTarget = ProgrammingTarget::TEA;
-        Serial.println("TeaStateHandler: Entered programming; press Tea to start learning");
+        appLog("TEA", "Entered programming; press Tea to start learning");
         return;
     }
 
@@ -26,25 +26,24 @@ void TeaStateHandler::handleState()
         {
             if (programmingTarget == ProgrammingTarget::TEA)
             {
-                bool saved = volumetricsHelper.writeTeaWaterSetting(elapsed);
-                Serial.println(saved ? "TeaStateHandler: Tea duration saved; left programming"
-                                     : "TeaStateHandler: Tea duration NOT saved; left programming");
+                volumetricsHelper.queueLearnedTea(elapsed);
                 programmingTarget = ProgrammingTarget::NONE;
             }
 
             isExtractingTeaWater = false;
         }
 
-        if (programmingTarget != ProgrammingTarget::TEA && elapsed >= volumetricsHelper.getTeaWaterSetting())
+        else if (programmingTarget != ProgrammingTarget::TEA && elapsed >= duration)
         {
-            Serial.println("TeaStateHandler: Stop extracting");
+            appLog("TEA", "Stop extracting");
             isExtractingTeaWater = false;
         }
     }
     else if ((volumetricsHelper.getTeaWaterSetting() != 0 || programmingTarget == ProgrammingTarget::TEA) &&
              event == ButtonEventType::BUTTON_PRESSED)
     {
-        Serial.println("TeaStateHandler: Start extracting");
+        appLog("TEA", "Start extracting");
+        duration = volumetricsHelper.getTeaWaterSetting();
         isExtractingTeaWater = true;
         startTime = millis();
     }

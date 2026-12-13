@@ -1,0 +1,320 @@
+export const service = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+export const logs = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+export const telemetry = '6e400004-b5a3-f393-e0a9-e50e24dcca9e';
+export const infoId = '6e400005-b5a3-f393-e0a9-e50e24dcca9e';
+export const backflush = '6e400006-b5a3-f393-e0a9-e50e24dcca9e';
+export const scale = '6e400007-b5a3-f393-e0a9-e50e24dcca9e';
+export const network = '6e40000a-b5a3-f393-e0a9-e50e24dcca9e';
+export const networkConfig = '6e40000b-b5a3-f393-e0a9-e50e24dcca9e';
+export const networkLinks = ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…', 'Online'];
+
+// Use the services exposed by this installation, including older builds without an info record.
+export function capabilities(characteristics: {
+  uuid: string; isReadable: boolean; isWritableWithResponse: boolean;
+  isWritableWithoutResponse: boolean; isNotifiable: boolean;
+}[], protocol?: number) {
+  const find = (id: string) => characteristics.find((item) => item.uuid.toLowerCase() === id);
+  const compatible = protocol === 1 || !find(infoId);
+  const writable = (id: string) => compatible && !!find(id)?.isReadable && !!find(id)?.isWritableWithResponse;
+  const control = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
+  const data = '6e400009-b5a3-f393-e0a9-e50e24dcca9e';
+  return {
+    logs: !!find(logs)?.isNotifiable,
+    scale: writable(scale) && !!find(scale)?.isNotifiable,
+    network: writable(network),
+    networkConfig: writable(network) && !!find(networkConfig)?.isReadable,
+    backflush: writable(backflush),
+    ota: protocol === 1 && writable(control) && !!find(data)?.isWritableWithoutResponse,
+  };
+}
+
+export function decodeNetwork(bytes: Uint8Array) {
+  const [version, id, result, link] = bytes;
+  if (bytes.length !== 4 || version !== 1 || result > 3 || link > 3)
+    throw new Error('Invalid network status');
+  return { id, result, link };
+}
+
+// A null password keeps the one saved on the machine (firmware with networkConfig only).
+export type NetworkSettings = {
+  ssid: string;
+  wifiPassword: string | null;
+  host: string;
+  port: string;
+  username: string;
+  mqttPassword: string | null;
+};
+
+// Everything saved except the passwords, which only report whether they are set.
+export function decodeNetworkConfig(bytes: Uint8Array) {
+  const [version, flags] = bytes;
+  if (bytes.length < 7 || version !== 1 || flags > 3) throw new Error('Invalid network settings');
+  const decoder = new TextDecoder();
+  const fields: string[] = [];
+  let offset = 4;
+  for (let i = 0; i < 3; i++) {
+    const end = bytes.indexOf(0, offset);
+    if (end < 0) throw new Error('Invalid network settings');
+    fields.push(decoder.decode(bytes.subarray(offset, end)));
+    offset = end + 1;
+  }
+  if (offset !== bytes.length) throw new Error('Invalid network settings');
+  const port = bytes[2] | (bytes[3] << 8);
+  const [ssid, host, username] = fields;
+  return { port, ssid, host, username, wifiPassword: !!(flags & 1), mqttPassword: !!(flags & 2) };
+}
+
+export function networkPayload(settings: NetworkSettings | null) {
+  if (!settings) return Uint8Array.of(0);
+  const { ssid, wifiPassword, host, port, username, mqttPassword } = settings;
+  if (!ssid) throw new Error('Enter the Wi-Fi network name.');
+  const labels = host.split('.');
+  const validHost = /^[0-9.]+$/.test(host)
+    ? labels.length === 4 && labels.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && +part <= 255)
+    : labels.every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
+  if (!validHost)
+    throw new Error('Enter a broker hostname or IPv4 address without a scheme or port.');
+  if (!/^\d+$/.test(port) || +port < 1 || +port > 65535)
+    throw new Error('Enter a port from 1 to 65535.');
+  if (mqttPassword && !username) throw new Error('Enter a username for the MQTT password.');
+
+  const encoder = new TextEncoder();
+  if (wifiPassword && encoder.encode(wifiPassword).length < 8)
+    throw new Error('Use at least 8 bytes for the Wi-Fi password or leave it empty.');
+  const bytes = [1, +port & 255, +port >> 8];
+  for (const [name, value, limit] of [
+    ['Network name', ssid, 32],
+    ['Wi-Fi password', wifiPassword, 63],
+    ['Broker host', host, 128],
+    ['MQTT username', username, 64],
+    ['MQTT password', mqttPassword, 128],
+  ] as const) {
+    if (value === null) {
+      bytes.push(0xff, 0);
+      continue;
+    }
+    const field = encoder.encode(value);
+    if (field.includes(0)) throw new Error(`${name} cannot contain a null character.`);
+    if (field.length > limit) throw new Error(`${name} must be at most ${limit} UTF-8 bytes.`);
+    bytes.push(...field, 0);
+  }
+  return Uint8Array.from(bytes);
+}
+
+export async function saveNetwork(
+  payload: Uint8Array,
+  read: () => Promise<ReturnType<typeof decodeNetwork>>,
+  write: (packet: Uint8Array) => Promise<void>,
+) {
+  const id = ((await read()).id % 255) + 1;
+  for (let offset = 0; offset < payload.length; offset += 17) {
+    const final = offset + 17 >= payload.length;
+    const index = (offset / 17) | (final ? 0x80 : 0);
+    await write(Uint8Array.of(1, id, index, ...payload.subarray(offset, offset + 17)));
+  }
+  return waitForCommit(read, id, () => true);
+}
+
+export const scaleModes = ['Volumetric', 'Brew by weight', 'Program by weight'];
+export const scaleLinks = ['Off', 'Searching…', 'Connecting…', 'Connected', 'Signal lost'];
+
+export function decodeScale(bytes: Uint8Array) {
+  const [version, id, result, mode, link, reserved] = bytes;
+  if (
+    bytes.length !== 18 ||
+    version !== 1 ||
+    result > 3 ||
+    link > 4 ||
+    reserved !== 0 ||
+    mode >= scaleModes.length
+  )
+    throw new Error('Invalid scale state');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const targets = Array.from({ length: 4 }, (_, i) => view.getUint16(6 + i * 2, true));
+  if (targets.some((t) => t < 10 || t > 1000)) throw new Error('Invalid scale target');
+  return {
+    id,
+    result,
+    mode,
+    link,
+    targets,
+    grams: link === 3 ? view.getInt32(14, true) / 10 : null,
+  };
+}
+
+type ScaleStatus = ReturnType<typeof decodeScale>;
+
+export function scaleMonitor(
+  initial: ScaleStatus,
+  publish: (status: ScaleStatus & { monitorLost: boolean }) => void,
+  read: () => Promise<ScaleStatus>,
+) {
+  let timer: ReturnType<typeof setTimeout>;
+  let current = { ...initial, monitorLost: false };
+  let checking: ReturnType<typeof setTimeout> | undefined;
+  let removed = false;
+  function cancelCheck() {
+    clearTimeout(checking);
+    checking = undefined;
+  }
+  function update(status?: ScaleStatus) {
+    cancelCheck();
+    clearTimeout(timer);
+    current = status ? { ...status, monitorLost: false } : { ...current, grams: null, monitorLost: true };
+    publish(current);
+    if (status) timer = setTimeout(update, 1500);
+  }
+  update(initial);
+  return {
+    async update(status?: ScaleStatus) {
+      if (removed) return;
+      if (status && status.id === current.id &&
+          (status.mode !== current.mode || status.targets.some((t, i) => t !== current.targets[i]))) return;
+      // IDs are opaque. A different ID may be a new write or a delayed notification.
+      if (status && status.id !== current.id) {
+        if (!status.id || checking !== undefined) return;
+        const check = setTimeout(cancelCheck, 1500);
+        checking = check;
+        try {
+          const confirmed = await read();
+          if (checking !== check || confirmed.id !== status.id) return;
+          status = confirmed;
+        } catch {
+          return; // An unconfirmed packet must not extend the freshness deadline.
+        } finally {
+          if (checking === check) cancelCheck();
+        }
+      }
+      update(status);
+    },
+    saved({ id, result, mode, targets }: ScaleStatus) {
+      cancelCheck();
+      // A settings read confirms the write, not the health of the notification stream.
+      current = { ...current, id, result, mode, targets };
+      if (mode === 0) current = { ...current, link: 0, grams: null };
+      publish(current);
+    },
+    remove() {
+      removed = true;
+      cancelCheck();
+      clearTimeout(timer);
+    },
+  };
+}
+
+export function scalePacket(id: number, mode: number, targets: number[]) {
+  if (
+    !Number.isInteger(id) ||
+    id < 1 ||
+    id > 255 ||
+    !Number.isInteger(mode) ||
+    mode < 0 ||
+    mode >= scaleModes.length ||
+    targets.length !== 4 ||
+    targets.some((t) => !Number.isInteger(t) || t < 10 || t > 1000)
+  )
+    throw new Error('Invalid scale setting');
+  return Uint8Array.of(1, id, mode, ...targets.flatMap((t) => [t & 255, t >> 8]));
+}
+export const maxCycles = 10;
+
+export function decodeBackflush(bytes: Uint8Array) {
+  const [version, id, count, result] = bytes;
+  if (bytes.length !== 4 || version !== 1 || count < 1 || count > maxCycles || result > 3)
+    throw new Error('Invalid backflush settings');
+  return { id, count, result };
+}
+
+export async function saveCycles(
+  count: number,
+  read: () => Promise<ReturnType<typeof decodeBackflush>>,
+  write: (packet: Uint8Array) => Promise<void>,
+) {
+  if (!Number.isInteger(count) || count < 1 || count > maxCycles) throw new Error('Invalid count');
+  const previous = await read();
+  if (previous.count === count) return { ...previous, result: 0 };
+  const id = (previous.id % 255) + 1;
+  await write(Uint8Array.of(1, id, count));
+  return waitForCommit(read, id, (reply) => reply.count === count);
+}
+
+// ATT acknowledges delivery before the controller has committed to flash.
+export async function waitForCommit<T extends { id: number; result: number }>(
+  read: () => Promise<T>,
+  id: number,
+  matches: (reply: T) => boolean,
+) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const reply = await read();
+    if (reply.id === id && (reply.result || matches(reply))) return reply;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('Unconfirmed write');
+}
+export const machineName = /^BrewPilot-(S27|M29)-[0-9A-F]{12}$/;
+
+export const buttons = [
+  'Left single',
+  'Left double',
+  'Right single',
+  'Right double',
+  'Continuous',
+  'Continuous held',
+  'Backflush',
+  'None',
+];
+const targets = ['Off', 'Group 1', 'Group 2', 'Hot water'];
+
+export function decode(bytes: Uint8Array) {
+  const [version, flags, first, second, target, cycle1, cycle2, model] = bytes;
+  if (
+    bytes.length !== 20 ||
+    version !== 1 ||
+    first >= buttons.length ||
+    second >= buttons.length ||
+    target >= targets.length ||
+    cycle1 > maxCycles ||
+    cycle2 > maxCycles ||
+    (model !== 1 && model !== 2)
+  ) {
+    throw new Error('Unsupported BrewPilot state');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return {
+    model: model === 1 ? 'Rancilio S27' : 'La Cimbali M29 Select',
+    filling: !!(flags & 1),
+    pump: !!(flags & 2),
+    tea: !!(flags & 4),
+    meters: !!(flags & 128),
+    programming: targets[target],
+    uptime: view.getUint32(16, true),
+    groups: [first, second].map((button, i) => ({
+      enabled: !!(flags & (32 << i)),
+      extracting: !!(flags & (8 << i)),
+      taring: !!(flags & (32 << i)) && !(flags & (8 << i)) && !bytes[5 + i] && button <= 4,
+      button: buttons[button],
+      cycle: bytes[5 + i],
+      pulses: view.getUint16(8 + i * 4, true),
+      target: view.getUint16(10 + i * 4, true),
+    })),
+  };
+}
+
+export type Snapshot = ReturnType<typeof decode>;
+
+// A notification may end inside a UTF-8 code point or contain several lines.
+export function logReader() {
+  const decoder = new TextDecoder();
+  const pending: number[] = [];
+  return (bytes: Uint8Array) => {
+    const lines: string[] = [];
+    for (const byte of bytes) {
+      if (byte !== 10) pending.push(byte);
+      if (byte === 10 || pending.length === 1024) {
+        lines.push(decoder.decode(Uint8Array.from(pending)).replace(/\r$/, ''));
+        pending.length = 0;
+      }
+    }
+    return lines;
+  };
+}

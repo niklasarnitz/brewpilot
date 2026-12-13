@@ -1,0 +1,226 @@
+#include "Ble.h"
+#include "Log.h"
+#include "network/Network.h"
+
+#include <Arduino.h>
+#include "NimBLE.h"
+#include <algorithm>
+#include <atomic>
+#include <esp_mac.h>
+#include <esp_timer.h>
+
+backflush::Mailbox backflushMailbox;
+
+namespace
+{
+// Nordic UART Service with status and settings extensions.
+constexpr auto serviceId = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto txId = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto statusId = "6E400004-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto infoId = "6E400005-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto backflushId = "6E400006-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto scaleId = "6E400007-B5A3-F393-E0A9-E50E24DCCA9E";
+QueueHandle_t scaleRequests;
+
+class ScaleSetting : public NimBLECharacteristic
+{
+    void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &) override
+    {
+        if (size != scale::Request{}.size() || !data[1]) return;
+        xQueueSend(scaleRequests, data, 0);
+    }
+
+public:
+    ScaleSetting() : NimBLECharacteristic(scaleId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY |
+                                                    NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC) {}
+};
+
+class BackflushSetting : public NimBLECharacteristic
+{
+    // The default writeEvent replaces the readable value BEFORE onWrite.
+    // Bypass it so even reads which skip readEvent cannot echo a request.
+    void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &) override
+    {
+        backflushMailbox.enqueue(data, size);
+    }
+
+    void refresh()
+    {
+        const auto reply = backflushMailbox.read();
+        setValue(reinterpret_cast<const uint8_t *>(&reply), sizeof(reply));
+    }
+
+    void readEvent(NimBLEConnInfo &) override { refresh(); }
+
+public:
+    BackflushSetting() : NimBLECharacteristic(backflushId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE |
+                                                          NIMBLE_PROPERTY::WRITE_ENC)
+    {
+        refresh();
+    }
+};
+
+struct Snapshot
+{
+    telemetry::Snapshot machine;
+    scale::Status scaleStatus;
+};
+
+QueueHandle_t lines;
+QueueHandle_t snapshots;
+std::atomic<unsigned> subscription{0}; // Odd while subscribed, changes on disconnect.
+std::atomic<bool> statusSubscribed{false};
+std::atomic<bool> scaleSubscribed{false};
+
+class Subscription : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks
+{
+public:
+    NimBLECharacteristic *status = nullptr;
+    NimBLECharacteristic *scaleSetting = nullptr;
+
+    void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &, uint16_t value) override
+    {
+        if (characteristic == status)
+            statusSubscribed = value != 0;
+        else if (characteristic == scaleSetting)
+            scaleSubscribed = value != 0;
+        else if ((value != 0) != bool(subscription.load() & 1))
+            ++subscription;
+    }
+
+    void onDisconnect(NimBLEServer *, NimBLEConnInfo &connection, int) override
+    {
+        firmwareUpdate::disconnected(connection.getConnHandle());
+        network::disconnected();
+        backflushMailbox.disconnect();
+        xQueueReset(scaleRequests);
+        scaleSubscribed = false;
+        statusSubscribed = false;
+        if (subscription.load() & 1)
+            ++subscription;
+    }
+};
+
+void runBle(void *)
+{
+    static Subscription callbacks;
+    uint8_t mac[6];
+    if (esp_efuse_mac_get_default(mac) != ESP_OK)
+    {
+        appLog("BLE", "Factory MAC unavailable; continuing with USB only");
+        vTaskDelete(nullptr);
+        return;
+    }
+    const auto name = telemetry::deviceName(mac);
+    NimBLEDevice::init(name.data());
+    auto *server = NimBLEDevice::createServer();
+    server->setCallbacks(&callbacks);
+    server->advertiseOnDisconnect(true);
+    auto *service = server->createService(serviceId);
+    // NimBLE adds the 0x2902 descriptor to NOTIFY characteristics and reports writes through onSubscribe.
+    auto *tx = service->createCharacteristic(txId, NIMBLE_PROPERTY::NOTIFY);
+    tx->setCallbacks(&callbacks);
+    auto *status = service->createCharacteristic(statusId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+    callbacks.status = status;
+    status->setCallbacks(&callbacks);
+    service->createCharacteristic(infoId, NIMBLE_PROPERTY::READ)->setValue(std::string(telemetry::info().data()));
+    service->addCharacteristic(new BackflushSetting());
+    auto *scaleSetting = new ScaleSetting();
+    callbacks.scaleSetting = scaleSetting;
+    scaleSetting->setCallbacks(&callbacks);
+    service->addCharacteristic(scaleSetting);
+    auto refresh = [status, scaleSetting]() {
+        Snapshot snapshot;
+        xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
+        auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
+        status->setValue(bytes.data(), bytes.size());
+        if (statusSubscribed)
+            status->notify();
+        scaleSetting->setValue(snapshot.scaleStatus.data(), snapshot.scaleStatus.size());
+        if (scaleSubscribed)
+            scaleSetting->notify();
+    };
+    refresh(); // A valid READ value before the first connection.
+    firmwareUpdate::start(service);
+    network::start(service, name.data());
+    auto *advertising = NimBLEDevice::getAdvertising();
+    advertising->addServiceUUID(serviceId);
+    advertising->enableScanResponse(true);
+    NimBLEAdvertisementData response;
+    response.setName(name.data());
+    advertising->setScanResponseData(response);
+    if (advertising->start())
+    {
+        firmwareUpdate::advertising();
+        appLog("BLE", "Advertising as %s", name.data());
+    }
+    else
+        appLog("BLE", "Advertising failed");
+    scale::startClient();
+
+    constexpr TickType_t interval = pdMS_TO_TICKS(250);
+    TickType_t last = xTaskGetTickCount();
+    LogLine line{};
+    size_t offset = 0;
+    for (;;)
+    {
+        const TickType_t elapsed = xTaskGetTickCount() - last;
+        if (elapsed >= interval)
+        {
+            last += interval;
+            refresh();
+            firmwareUpdate::publishPending(); // Update status changes made by the loop, at most 250 ms late.
+            continue;
+        }
+        if (offset >= line.length || subscription.load() != line.session)
+        {
+            if (xQueueReceive(lines, &line, interval - elapsed) == pdTRUE)
+                offset = 0;
+            continue;
+        }
+        // Check the status deadline between default-MTU log fragments.
+        tx->setValue(reinterpret_cast<const uint8_t *>(line.bytes + offset), std::min(size_t{20}, line.length - offset));
+        tx->notify();
+        offset += 20;
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+}
+} // namespace
+
+void queueBleLog(LogLine &line)
+{
+    line.session = subscription.load();
+    if (line.session & 1)
+        xQueueSend(lines, &line, 0);
+}
+
+bool latestSnapshot(telemetry::Snapshot &machine, scale::Status &scaleStatus)
+{
+    Snapshot snapshot;
+    if (!xQueuePeek(snapshots, &snapshot, 0))
+        return false;
+    machine = snapshot.machine;
+    scaleStatus = snapshot.scaleStatus;
+    return true;
+}
+
+bool takeScaleRequest(scale::Request &request)
+{
+    return scaleRequests && xQueueReceive(scaleRequests, &request, 0) == pdTRUE;
+}
+
+void publishSnapshot(const telemetry::Snapshot &machine, const scale::Status &scaleStatus)
+{
+    const Snapshot snapshot{machine, scaleStatus};
+    if (snapshots)
+        xQueueOverwrite(snapshots, &snapshot);
+}
+
+void startBle()
+{
+    lines = xQueueCreate(16, sizeof(LogLine));
+    snapshots = xQueueCreate(1, sizeof(Snapshot));
+    scaleRequests = xQueueCreate(1, sizeof(scale::Request));
+    if (!lines || !snapshots || !scaleRequests || xTaskCreatePinnedToCore(runBle, "ble", 8192, nullptr, 1, nullptr, 0) != pdPASS)
+        appLog("BLE", "BLE unavailable; continuing with USB only");
+}

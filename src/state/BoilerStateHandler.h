@@ -15,8 +15,10 @@ private:
     bool &isFillingBoiler;
 
     uint32_t lastCheckTime = 0;
+    uint32_t probePoweredAt = 0;
 
     bool hasTurnedOnBoilerProbeVoltage = false;
+    bool lastReadingFull = false;
 
     BoilerState internalState = BoilerState::BOILER_ABOVE_TARGET_AND_FILLED;
 
@@ -26,4 +28,7 @@ public:
     explicit BoilerStateHandler(bool &isFillingBoiler);
 
     void handleState();
+
+    // The latest probe reading said full and no fill or overfill runs.
+    bool confirmedFull() const;
 };

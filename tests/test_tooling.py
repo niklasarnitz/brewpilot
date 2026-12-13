@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -61,6 +62,33 @@ class BuildFirmwareTests(unittest.TestCase):
     def test_pio_failure_is_propagated(self):
         self.install_pio(exit_code=42)
         self.assertEqual(self.run_build().returncode, 42)
+
+
+class ReleaseFirmwareTests(unittest.TestCase):
+    def test_packages_only_complete_machine_revision_sets(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = root / 'platformio.ini'
+            output = root / 'release'
+            command = [sys.executable, str(ROOT / 'tools/package-firmware.py'), 'fw-v1.2.3', str(output)]
+            expected = {}
+            for pcb in ('0.3', '0.4'):
+                for machine in ('rancilio-s27', 'la-cimbali-m29-select'):
+                    env = f'board-{len(expected)}'
+                    with config.open('a') as file:
+                        file.write(f'[env:{env}]\n')
+                    image = root / '.pio/build' / env / 'firmware.bin'
+                    image.parent.mkdir(parents=True)
+                    target = f'BrewPilot image: machine={machine} pcb={pcb}'.encode()
+                    data = bytes(0x120) + target.ljust(64, b'\0') + b'payload'
+                    image.write_bytes(data)
+                    expected[f'BrewPilot-{machine}-pcb-{pcb}-fw-v1.2.3.bin'] = data
+                    if len(expected) == 3:
+                        result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+                        self.assertIn('Incomplete firmware build', result.stderr)
+                        self.assertFalse(output.exists())
+            subprocess.run(command, cwd=root, check=True)
+            self.assertEqual({p.name: p.read_bytes() for p in output.iterdir()}, expected)
 
 
 class ConfigurationTests(unittest.TestCase):

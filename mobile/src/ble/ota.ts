@@ -1,0 +1,158 @@
+import { fromByteArray, toByteArray } from 'base64-js';
+import type { Device } from 'react-native-ble-plx';
+
+const service = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const control = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
+const data = '6e400009-b5a3-f393-e0a9-e50e24dcca9e';
+const step = 4096;
+const results = [
+  'Update stopped',
+  'Machine not ready. Wait for the boiler to fill and all operations to finish.',
+  'Invalid update request',
+  'Firmware image too large',
+  'Update timed out',
+  'Machine disconnected',
+  'Update aborted',
+  'Flash error',
+  'Firmware is for another machine or PCB revision',
+  'Firmware checksum mismatch',
+];
+
+function status(value: string | null, size: number, sent: number) {
+  const bytes = toByteArray(value ?? '');
+  const [version, phase, result, reserved] = bytes;
+  if (bytes.length !== 12 || version !== 1 || reserved !== 0 || phase > 3)
+    throw new Error('Invalid update status');
+  if (phase === 0) throw new Error(results[result] ?? 'Update failed');
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset);
+  const received = view.getUint32(4, true);
+  if (view.getUint32(8, true) !== size || received > sent)
+    throw new Error('Unexpected firmware size or offset');
+  if (phase === 3) {
+    if (result !== 10 || received !== size) throw new Error('Installation not confirmed');
+  } else if (result !== 0 || received === size || (phase === 1 && received !== 0)) {
+    throw new Error('Invalid update status');
+  }
+  return { phase, received };
+}
+
+// Bound individual native calls too: a stalled write must not prevent cancellation.
+async function bounded<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  let cancel: () => void;
+  const stop = new Promise<never>((_, reject) => {
+    cancel = () => reject(new Error('Update cancelled'));
+    signal?.addEventListener('abort', cancel);
+    if (signal?.aborted) cancel();
+    timer = setTimeout(
+      () => reject(new Error('Bluetooth update timed out')),
+      signal ? 10000 : 1000,
+    );
+  });
+  try {
+    return await Promise.race([operation, stop]);
+  } finally {
+    clearTimeout(timer!);
+    signal?.removeEventListener('abort', cancel!);
+  }
+}
+
+export type UpdateProgress =
+  | { phase: 'download' | 'waiting' | 'installed' }
+  | { phase: 'transfer'; fraction: number; seconds?: number };
+
+export function transferProgress(received: number, size: number, elapsedMs: number) {
+  // Use the board's durable offset, so retries cost time without counting twice.
+  return {
+    phase: 'transfer' as const,
+    fraction: received / size,
+    seconds:
+      elapsedMs < 1500 ? undefined : Math.ceil(((size - received) * elapsedMs) / received / 1000),
+  };
+}
+
+export async function uploadFirmware(
+  device: Device,
+  image: Uint8Array,
+  md5: Uint8Array,
+  progress: (update: UpdateProgress) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const chunk = Math.min(508, device.mtu - 3 - 4);
+  if (!Number.isInteger(chunk) || chunk < 16) throw new Error('Invalid Bluetooth MTU');
+  if (!image.length || image.length > 0xffffffff || md5.length !== 16)
+    throw new Error('Invalid firmware image or MD5');
+  const enter = new Uint8Array(21);
+  enter[0] = 1;
+  new DataView(enter.buffer).setUint32(1, image.length, true);
+  enter.set(md5, 5);
+
+  function checkCancelled() {
+    if (signal.aborted) throw new Error('Update cancelled');
+  }
+  function command(bytes: Uint8Array) {
+    return device.writeCharacteristicWithResponseForService(service, control, fromByteArray(bytes));
+  }
+
+  checkCancelled();
+  try {
+    await bounded(command(enter), signal);
+    let confirmed = 0;
+    let sent = 0;
+    let retries = 0;
+    let waits = 0;
+    let started: number | undefined;
+    while (true) {
+      checkCancelled();
+      // Read after each window, including the last: waiting for a missing notification
+      // could outlast the one-second restart delay. Only the board's offset is durable.
+      const { value } = await bounded(
+        device.readCharacteristicForService(service, control),
+        signal,
+      );
+      const { phase, received } = status(value, image.length, sent);
+      if (phase === 3) {
+        progress({ phase: 'installed' });
+        return;
+      }
+      if (phase === 1) {
+        if (sent || ++waits > 50) throw new Error('Machine did not enter update mode');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      const now = performance.now();
+      started ??= now;
+      if (received < confirmed) throw new Error('Firmware offset moved backwards');
+      if (received > confirmed) {
+        confirmed = received;
+        retries = 0;
+        progress(transferProgress(confirmed, image.length, now - started));
+      } else if (sent && ++retries > 5) {
+        throw new Error('Firmware update stalled');
+      }
+
+      sent = confirmed;
+      const end = Math.min(image.length, (Math.floor(sent / step) + 1) * step);
+      while (sent < end) {
+        checkCancelled();
+        const next = Math.min(sent + chunk, end);
+        const packet = new Uint8Array(4 + next - sent);
+        new DataView(packet.buffer).setUint32(0, sent, true);
+        packet.set(image.subarray(sent, next), 4);
+        await bounded(
+          device.writeCharacteristicWithoutResponseForService(service, data, fromByteArray(packet)),
+          signal,
+        );
+        sent = next;
+      }
+    }
+  } catch (error) {
+    try {
+      await bounded(command(Uint8Array.of(2)));
+    } catch {
+      // The connection may already be gone. Preserve the original failure.
+    }
+    throw error;
+  }
+}

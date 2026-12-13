@@ -1,6 +1,6 @@
 #include "storage/VolumetricsHelper.h"
 
-#include <Arduino.h>
+#include "Log.h"
 #include <inttypes.h>
 
 namespace
@@ -38,12 +38,12 @@ DoseSlot doseSlot(GroupHeadButtonEvent event)
 
 void VolumetricsHelper::logVolumetricSettings() const
 {
-    Serial.println("Volumetric Settings:");
-    Serial.printf("Left Single Espresso: %" PRIu32 " pulses\n", volumetricSettings.leftSingleEspressoPulses);
-    Serial.printf("Left Double Espresso: %" PRIu32 " pulses\n", volumetricSettings.leftDoubleEspressoPulses);
-    Serial.printf("Right Single Espresso: %" PRIu32 " pulses\n", volumetricSettings.rightSingleEspressoPulses);
-    Serial.printf("Right Double Espresso: %" PRIu32 " pulses\n", volumetricSettings.rightDoubleEspressoPulses);
-    Serial.printf("Tea Water: %" PRIu32 " ms\n", volumetricSettings.teaWaterMilliseconds);
+    appLog("NVS", "Volumetric Settings:");
+    appLog("NVS", "Left Single Espresso: %" PRIu32 " pulses", volumetricSettings.leftSingleEspressoPulses);
+    appLog("NVS", "Left Double Espresso: %" PRIu32 " pulses", volumetricSettings.leftDoubleEspressoPulses);
+    appLog("NVS", "Right Single Espresso: %" PRIu32 " pulses", volumetricSettings.rightSingleEspressoPulses);
+    appLog("NVS", "Right Double Espresso: %" PRIu32 " pulses", volumetricSettings.rightDoubleEspressoPulses);
+    appLog("NVS", "Tea Water: %" PRIu32 " ms", volumetricSettings.teaWaterMilliseconds);
 }
 
 VolumetricsHelper::VolumetricsHelper(PreferenceHelper &preferenceHelper)
@@ -54,15 +54,78 @@ void VolumetricsHelper::setup()
     if (!preferenceHelper.open())
         return;
 
+    scale.load(preferenceHelper);
     volumetricSettings.leftSingleEspressoPulses = preferenceHelper.getULong(PreferenceKey::FlowMeterPulsesLeftSingleEspresso);
     volumetricSettings.leftDoubleEspressoPulses = preferenceHelper.getULong(PreferenceKey::FlowMeterPulsesLeftDoubleEspresso);
     volumetricSettings.rightSingleEspressoPulses = preferenceHelper.getULong(PreferenceKey::FlowMeterPulsesRightSingleEspresso);
     volumetricSettings.rightDoubleEspressoPulses = preferenceHelper.getULong(PreferenceKey::FlowMeterPulsesRightDoubleEspresso);
     volumetricSettings.teaWaterMilliseconds = preferenceHelper.getULong(PreferenceKey::TeaWaterMilliseconds);
+    const auto stored = preferenceHelper.getULong(PreferenceKey::BackflushCycles);
+    cyclesStored = backflush::valid(stored);
+    cycles = cyclesStored ? uint8_t(stored) : backflush::defaultCount;
 
     preferenceHelper.close();
 
     logVolumetricSettings();
+}
+
+uint8_t VolumetricsHelper::backflushCycles() const
+{
+    return cycles;
+}
+
+void VolumetricsHelper::processBackflushSetting(backflush::Mailbox &mailbox, bool busy)
+{
+    using backflush::Result;
+    const auto request = mailbox.take();
+    if (!request.pending)
+        return;
+
+    if (request.valid && request.id == mailbox.read().id)
+        return; // Retransmission: keep the previous outcome, including failures.
+    const auto result = request.valid ? saveBackflushCycles(request.count, busy) : Result::Invalid;
+    mailbox.publish({1, request.id, cycles, result});
+}
+
+backflush::Result VolumetricsHelper::saveBackflushCycles(uint8_t count, bool busy)
+{
+    using backflush::Result;
+    if (busy)
+        return Result::Busy;
+    if (!cyclesStored || count != cycles)
+    {
+        if (!preferenceHelper.setULong(PreferenceKey::BackflushCycles, count))
+            return Result::StorageError;
+        cycles = count;
+        cyclesStored = true;
+    }
+    return Result::Saved;
+}
+
+void VolumetricsHelper::queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses)
+{
+    pendingDose = event;
+    pendingPulses = pulses;
+}
+
+void VolumetricsHelper::queueLearnedTea(uint32_t elapsed)
+{
+    if (elapsed) pendingTeaMs = elapsed;
+}
+
+void VolumetricsHelper::saveLearnedDose()
+{
+    if (pendingTeaMs && !scale.owns(1) && !scale.owns(2))
+    {
+        const bool saved = writeTeaWaterSetting(pendingTeaMs);
+        appLog("TEA", "Tea duration %ssaved; left programming", saved ? "" : "NOT ");
+        pendingTeaMs = 0;
+    }
+    if (pendingDose == GroupHeadButtonEvent::NONE)
+        return;
+    const bool saved = writeFlowMeterSetting(pendingDose, pendingPulses);
+    appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
+    pendingDose = GroupHeadButtonEvent::NONE;
 }
 
 bool VolumetricsHelper::writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value)
@@ -96,5 +159,5 @@ uint32_t VolumetricsHelper::getFlowMeterSetting(GroupHeadButtonEvent key) const
 
 uint32_t VolumetricsHelper::getTeaWaterSetting() const
 {
-    return volumetricSettings.teaWaterMilliseconds;
+    return pendingTeaMs ? pendingTeaMs : volumetricSettings.teaWaterMilliseconds;
 }

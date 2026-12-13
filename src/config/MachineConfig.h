@@ -9,6 +9,13 @@ struct RelayConfig
     bool teaInverted;
 };
 
+// Keys that start the automatic backflush when pressed together.
+enum class BackflushChord
+{
+    OuterDoseKeys,    // Left single and right double.
+    FirstDoseAndStop, // Left single and continuous, pressed within 150 ms of each other.
+};
+
 struct MachineConfig
 {
     RelayConfig relayConfig;
@@ -21,4 +28,6 @@ struct MachineConfig
     // Whether flow meters are installed. Without them no flow-meter interrupt
     // is attached and doses have to be stopped manually.
     bool hasFlowMeters;
+
+    BackflushChord backflushChord;
 };

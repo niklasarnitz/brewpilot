@@ -1,5 +1,7 @@
 #pragma once
 
+#include "input/ButtonEvents.h"
+
 enum class ProgrammingTarget
 {
     NONE,
@@ -14,6 +16,13 @@ struct State
     bool groupOneIsExtracting = false;
     bool groupTwoIsExtracting = false;
     bool isExtractingTeaWater = false;
+    // While a BLE firmware update runs, only the boiler keeps working.
+    bool updatingFirmware = false;
 
+    GroupHeadButtonEvent groupOneActiveButton = GroupHeadButtonEvent::NONE;
+    GroupHeadButtonEvent groupTwoActiveButton = GroupHeadButtonEvent::NONE;
     ProgrammingTarget programmingTarget = ProgrammingTarget::NONE;
+
+    bool pumpRequested() const;
+    bool backflushSettingBusy() const;
 };

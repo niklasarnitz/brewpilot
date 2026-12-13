@@ -124,16 +124,16 @@ void stopWinsOverBackflush()
     GroupHeadButtonHandler buttons(keys, event, 1);
     machine.tick(Event::AUTO_BACKFLUSH);
     keys.leftSingleDose = keys.rightDoubleDose = keys.continuous = true;
-    buttons.handle();
+    buttons.handle(false);
     machine.tick(event);
     require(!machine.state.groupOneIsExtracting, "simultaneous STOP must cancel backflush");
-    buttons.handle();
+    buttons.handle(true);
     machine.tick(event);
     require(!machine.state.groupOneIsExtracting, "held keys must not restart canceled backflush");
     keys.leftSingleDose = keys.rightDoubleDose = false;
-    buttons.handle();
+    buttons.handle(true);
     keys.leftSingleDose = keys.rightDoubleDose = true;
-    buttons.handle();
+    buttons.handle(true);
     machine.tick(event);
     require(!machine.state.groupOneIsExtracting, "combo must not restart water while STOP remains held");
 }

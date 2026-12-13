@@ -1,6 +1,43 @@
 #include "storage/PreferenceHelper.h"
 
-#include <Arduino.h>
+#include "Log.h"
+
+// Keep the existing NVS record across OTA. BLE startup and the loop use independent handles.
+network::Packet PreferenceHelper::readNetwork()
+{
+    Preferences store;
+    network::Packet packet;
+    if (store.begin("network", true))
+    {
+        packet.length = store.getBytes("config", packet.bytes, sizeof(packet.bytes));
+        store.end();
+    }
+    return packet;
+}
+
+bool PreferenceHelper::writeNetwork(const network::Packet &packet)
+{
+    Preferences store;
+    if (!store.begin("network", false))
+        return false;
+    const bool saved = store.putBytes("config", packet.bytes, packet.length) == packet.length;
+    store.end();
+    return saved;
+}
+
+bool PreferenceHelper::readScale(scale::Request &settings)
+{
+    return preferences.getBytes("SCALE", settings.data(), settings.size()) == settings.size();
+}
+
+bool PreferenceHelper::writeScale(const scale::Request &settings)
+{
+    if (!open())
+        return false;
+    const bool saved = preferences.putBytes("SCALE", settings.data(), settings.size()) == settings.size();
+    close();
+    return saved;
+}
 
 // The on-flash name of a key, or nullptr for PreferenceKey::INVALID.
 const char *PreferenceHelper::toString(PreferenceKey key) const
@@ -17,6 +54,8 @@ const char *PreferenceHelper::toString(PreferenceKey key) const
         return "FM_P_R_D";
     case PreferenceKey::TeaWaterMilliseconds:
         return "T_M";
+    case PreferenceKey::BackflushCycles:
+        return "BF_CYCLES";
     case PreferenceKey::INVALID:
         break;
     }
@@ -29,7 +68,7 @@ bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
     const char *name = toString(key);
     if (name == nullptr)
     {
-        Serial.println("PreferenceHelper::setULong::Invalid_Key");
+        appLog("NVS", "Invalid write key");
         return false;
     }
 
@@ -38,7 +77,7 @@ bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
     bool saved = preferences.putULong(name, value) == sizeof(uint32_t);
     close();
     if (!saved)
-        Serial.println("PreferenceHelper: NVS write failed; previous setting retained");
+        appLog("NVS", "Write failed; previous setting retained");
     return saved;
 }
 
@@ -47,7 +86,7 @@ uint32_t PreferenceHelper::getULong(PreferenceKey key, uint32_t defaultValue)
     const char *name = toString(key);
     if (name == nullptr)
     {
-        Serial.println("PreferenceHelper::getULong::Invalid_Key");
+        appLog("NVS", "Invalid read key");
         return defaultValue;
     }
 
@@ -58,7 +97,7 @@ bool PreferenceHelper::open()
 {
     if (!preferences.begin("brewpilot", false))
     {
-        Serial.println("PreferenceHelper: Could not open NVS");
+        appLog("NVS", "Could not open NVS");
         return false;
     }
     return true;

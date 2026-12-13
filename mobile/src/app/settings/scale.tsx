@@ -1,0 +1,140 @@
+import { use, useState } from 'react';
+import { ScrollView, View } from 'react-native';
+import { Host, Picker, TextInput } from '@expo/ui';
+import { Stack } from 'expo-router';
+import { buttons, scaleModes } from '@/ble/protocol';
+import { Action } from '@/components/ui/action';
+import { Card } from '@/components/ui/card';
+import { Text } from '@/components/ui/text';
+import { MachineContext } from '@/context/machine';
+import { useLeaveGuard } from '@/hooks/use-leave-guard';
+import { isBusy } from '@/lib/activities';
+
+const descriptions = [
+  'The machine uses saved flow meter pulses. The scale stays off.',
+  'Every shot requires a connected scale, including continuous shots. Dose buttons stop at the target weight.',
+  'Only programming shots stop by weight. Regular shots use the learned flow meter pulses.',
+];
+// Without flow meters there are no pulses to stop a volumetric dose.
+const noMeters = 'The scale stays off. Without flow meters, stop shots with STOP.';
+
+export default function ScaleSettings() {
+  const session = use(MachineContext)!;
+  const balance = session.balance!;
+  const busy = isBusy(session);
+  const [mode, setMode] = useState(balance.mode);
+  const [values, setValues] = useState(balance.targets.map((t) => (t / 10).toFixed(1)));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const usesScale = mode === 1 || mode === 2;
+  const targets = !usesScale
+    ? balance.targets
+    : values.map((v) =>
+        /^\d{1,3}([.,]\d)?$/.test(v) ? Math.round(Number(v.replace(',', '.')) * 10) : 0,
+      );
+  const invalid = targets.some((t) => t < 10 || t > 1000);
+  const changed = mode !== balance.mode || targets.some((t, i) => t !== balance.targets[i]);
+  const leave = useLeaveGuard(changed, saving);
+
+  async function save() {
+    setSaving(true);
+    setError('');
+    try {
+      await balance.save(mode, targets);
+      leave();
+    } catch (e) {
+      setError(
+        e instanceof Error && !('errorCode' in e)
+          ? e.message
+          : 'Save not confirmed. Check Bluetooth pairing.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      automaticallyAdjustKeyboardInsets
+      keyboardDismissMode="on-drag"
+      keyboardShouldPersistTaps="handled"
+      contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
+    >
+      <Stack.Screen options={{ headerBackVisible: !saving, gestureEnabled: !saving }} />
+      <Card className="gap-3">
+        <View className="flex-row flex-wrap items-center justify-between">
+          <Text className="font-medium">Dose mode</Text>
+          <Host matchContents>
+            <Picker
+              accessibilityLabel="Dose mode"
+              selectedValue={mode}
+              enabled={!saving}
+              onValueChange={setMode}
+            >
+              {scaleModes.map((label, i) => (
+                <Picker.Item key={label} label={label} value={i} />
+              ))}
+            </Picker>
+          </Host>
+        </View>
+        <Text variant="detail" tone="muted">
+          {mode === 0 && !session.snapshot?.meters ? noMeters : descriptions[mode]}
+        </Text>
+      </Card>
+      {usesScale && (
+        <Card className="gap-3">
+          <Text className="font-medium">Dose targets (g)</Text>
+          <View className="flex-row gap-2">
+            {values.map((v, i) => (
+              <View key={i} className="flex-1 gap-2">
+                <Text variant="detail" tone="muted" className="text-center">
+                  Dose {i + 1}
+                </Text>
+                <View className="min-h-12 justify-center rounded-xl bg-page">
+                  <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
+                    <TextInput
+                      textAlign="center"
+                      accessibilityLabel={`${buttons[i]} in grams`}
+                      keyboardType="decimal-pad"
+                      editable={!saving}
+                      selectTextOnFocus
+                      defaultValue={v}
+                      onChangeText={(text) =>
+                        setValues((old) => old.map((item, j) => (j === i ? text : item)))
+                      }
+                    />
+                  </Host>
+                </View>
+              </View>
+            ))}
+          </View>
+          <Text variant="detail" tone={invalid ? 'error' : 'muted'}>
+            {invalid
+              ? 'Enter 1.0 to 100.0 g with at most one decimal.'
+              : 'Place the cup on the scale without taring it. BrewPilot waits for the weight to drop to zero and learns how much coffee flows after each dose stops.'}
+          </Text>
+        </Card>
+      )}
+      <Text variant="detail" tone="muted">
+        Weight modes connect automatically to a nearby Acaia, Bookoo or Felicita Arc.
+      </Text>
+      {!!error && (
+        <Text accessibilityRole="alert" tone="error">
+          {error}
+        </Text>
+      )}
+      <Action
+        primary
+        label={saving ? 'Saving…' : 'Save'}
+        off={saving || busy || !changed || invalid}
+        run={() => void save()}
+      />
+      {busy && !saving && (
+        <Text variant="detail" tone="muted" className="text-center">
+          Saving is available when the machine is idle.
+        </Text>
+      )}
+    </ScrollView>
+  );
+}

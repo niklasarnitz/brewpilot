@@ -26,7 +26,7 @@ struct BoilerTest : StateMachineFixture
         step(elapsed);
         require(testPins[pins::OUT_BOILER_VOLTAGE] == HIGH,
                 "probe voltage must be enabled before sampling");
-        step();
+        step(50);
         require(testPins[pins::OUT_BOILER_VOLTAGE] == LOW,
                 "probe voltage must be disabled after sampling");
     }
@@ -41,8 +41,12 @@ void boilerSamplingAndOverfill()
     machine.step();
     require(testPins[pins::OUT_BOILER_VOLTAGE] == HIGH && !machine.state.isFillingBoiler,
             "initial dry probe must settle without starting filling");
+    machine.step(10);
+    machine.step(39);
+    require(testPins[pins::OUT_BOILER_VOLTAGE] == HIGH && !machine.state.isFillingBoiler,
+            "probe must still be settling at 49ms");
     testProbe = 1000;
-    machine.step();
+    machine.step(1);
     require(!machine.state.isFillingBoiler, "1000 is full; sample must use settled reading");
     testProbe = 1001;
     machine.step(2000);
@@ -51,7 +55,7 @@ void boilerSamplingAndOverfill()
     machine.step(1);
     require(testPins[pins::OUT_BOILER_VOLTAGE] == HIGH && !machine.state.isFillingBoiler,
             "2001ms must prepare but not sample the dry probe");
-    machine.step();
+    machine.step(50);
     require(machine.state.isFillingBoiler, "1001 is dry and must start filling");
     machine.sample(1001);
     require(machine.state.isFillingBoiler, "still-dry boiler must keep filling");
@@ -69,7 +73,7 @@ void boilerSamplingAndOverfill()
 
 void boilerFillingHasNoDeadline()
 {
-    for (uint32_t start : {1u, 0xfffff000u})
+    for (uint32_t start : {1u, 0xfffff000u, UINT32_MAX - 20u})
     {
         BoilerTest machine;
         testMillis = start;
@@ -78,7 +82,7 @@ void boilerFillingHasNoDeadline()
         for (uint32_t elapsed : {119999u, 120000u, 120001u, 240000u})
         {
             machine.step(elapsed - previous);
-            machine.step();
+            machine.step(50);
             require(machine.state.isFillingBoiler,
                     "dry boiler must keep filling beyond two minutes, including clock rollover");
             previous = elapsed;
@@ -94,6 +98,119 @@ void boilerFillingHasNoDeadline()
 
 namespace
 {
+// The same event on every group this machine has.
+std::pair<Event, Event> onGroups(Event event)
+{
+    return {machineConfig.groupOneActive ? event : Event::NONE, machineConfig.groupTwoActive ? event : Event::NONE};
+}
+
+bool relayOn(uint8_t pin, bool inverted)
+{
+    return testPins[pin] == (inverted ? LOW : HIGH);
+}
+} // namespace
+
+void firmwareUpdateNeedsSettledMachine()
+{
+    StateMachineFixture machine;
+    auto ready = [&] { return machine.handler.readyForFirmwareUpdate(); };
+    require(!ready(), "a boiler not yet measured is not confirmed full");
+    machine.tick(); // Powers the probe; the fixture's probe reads full.
+    require(!ready(), "a powered but unread probe is not confirmed full");
+    machine.tick();
+    require(ready(), "an idle machine with a boiler read as full is settled");
+
+    auto [one, two] = onGroups(Event::CONTINUOUS);
+    machine.tick(one, two);
+    require(!ready(), "a running drink blocks an update");
+    machine.tick(one, two);
+    require(ready(), "stopping the drink settles the machine again");
+
+    machine.volumes.writeTeaWaterSetting(60000);
+    machine.tick(Event::NONE, Event::NONE, true);
+    require(!ready(), "running tea blocks an update");
+    machine.tick(Event::NONE, Event::NONE, true);
+    require(ready(), "stopping tea settles the machine again");
+
+    testProbe = 1001;
+    machine.tick(Event::NONE, Event::NONE, false, 2001);
+    machine.tick();
+    require(machine.state.isFillingBoiler && !ready(), "filling blocks an update");
+    testProbe = 0;
+    machine.tick(Event::NONE, Event::NONE, false, 2001);
+    machine.tick();
+    require(machine.state.isFillingBoiler && !ready(), "the overfill after a full reading still blocks an update");
+    machine.tick(Event::NONE, Event::NONE, false, 2001);
+    machine.tick();
+    require(!machine.state.isFillingBoiler && ready(), "a refilled boiler settles the machine again");
+
+    for (auto *reserved : {&machine.state.groupOneActiveButton, &machine.state.groupTwoActiveButton})
+    {
+        *reserved = Event::LEFT_SINGLE_ESPRESSO; // Reserved for a dose without water yet, e.g. waiting for the scale.
+        require(!ready(), "a group reserved for a dose blocks an update");
+        *reserved = Event::NONE;
+    }
+    require(ready(), "releasing the group settles the machine again");
+
+    machine.selectProgramming(activeGroups[0]);
+    require(!ready(), "programming blocks an update");
+}
+
+void firmwareUpdateKeepsBoilerFilled()
+{
+    StateMachineFixture machine;
+    const auto &relays = machineConfig.relayConfig;
+    machine.volumes.writeTeaWaterSetting(60000);
+    machine.tick();
+    machine.tick();
+    require(machine.handler.readyForFirmwareUpdate(), "the update starts on a settled machine");
+
+    machine.state.updatingFirmware = true;
+    require(machine.state.backflushSettingBusy(), "settings changes over BLE are refused during the update");
+    auto [one, two] = onGroups(Event::CONTINUOUS);
+    machine.tick(one, two, true);
+    std::tie(one, two) = onGroups(Event::CONTINUOUS_HELD);
+    machine.tick(one, two, false, 2000, true);
+    require(!machine.state.groupOneIsExtracting && !machine.state.groupTwoIsExtracting &&
+                !machine.state.isExtractingTeaWater && machine.state.programmingTarget == ProgrammingTarget::NONE,
+            "buttons start no drink, tea or programming during the update");
+    require(!relayOn(pins::RELAY_GROUP_ONE, relays.groupOneInverted) &&
+                !relayOn(pins::RELAY_GROUP_TWO, relays.groupTwoInverted) &&
+                !relayOn(pins::RELAY_TEA, relays.teaInverted) &&
+                !relayOn(pins::RELAY_BOILER_FILL, relays.boilerFillInverted) &&
+                !relayOn(pins::RELAY_PUMP, relays.pumpInverted),
+            "with a full boiler every output stays off during the update");
+
+    testProbe = 1001;
+    machine.tick(Event::NONE, Event::NONE, false, 2001);
+    machine.tick();
+    require(machine.state.isFillingBoiler && relayOn(pins::RELAY_BOILER_FILL, relays.boilerFillInverted) &&
+                relayOn(pins::RELAY_PUMP, relays.pumpInverted) &&
+                !relayOn(pins::RELAY_GROUP_ONE, relays.groupOneInverted) &&
+                !relayOn(pins::RELAY_GROUP_TWO, relays.groupTwoInverted) &&
+                !relayOn(pins::RELAY_TEA, relays.teaInverted),
+            "a dry probe refills the boiler, and only the boiler, during the update");
+
+    testProbe = 0;
+    for (int sample = 0; sample < 2; ++sample)
+    {
+        machine.tick(Event::NONE, Event::NONE, false, 2001);
+        machine.tick();
+    }
+    require(!machine.state.isFillingBoiler && !relayOn(pins::RELAY_BOILER_FILL, relays.boilerFillInverted) &&
+                !relayOn(pins::RELAY_PUMP, relays.pumpInverted),
+            "the safety fill stops after its overfill like a normal fill");
+
+    machine.state.updatingFirmware = false;
+    std::tie(one, two) = onGroups(Event::CONTINUOUS);
+    machine.tick(one, two, true);
+    require((machine.state.groupOneIsExtracting || machine.state.groupTwoIsExtracting) &&
+                machine.state.isExtractingTeaWater,
+            "the state handlers accept buttons again once the update ends");
+}
+
+namespace
+{
 struct TeaTest : StateMachineFixture
 {
     TeaStateHandler tea{events.tea, state.isExtractingTeaWater,
@@ -104,8 +221,11 @@ struct TeaTest : StateMachineFixture
         testMillis += elapsed;
         events.tea = held ? ButtonEventType::BUTTON_HELD :
                            (pressed ? ButtonEventType::BUTTON_PRESSED : ButtonEventType::BUTTON_NONE);
+        const auto previous = testStorage;
         tea.handleState();
+        require(testStorage == previous, "tea learning must wait for physical outputs");
         actor.loop();
+        volumes.saveLearnedDose();
         require(testPins[pins::RELAY_TEA] ==
                     ((state.isExtractingTeaWater != machineConfig.relayConfig.teaInverted) ? HIGH : LOW),
                 "tea valve must reflect extraction state with configured polarity");
@@ -196,6 +316,29 @@ void teaLearningRollover()
 
 void teaProgramming()
 {
+    for (bool fail : {false, true})
+    {
+        TeaTest machine;
+        if (fail) require(machine.volumes.writeTeaWaterSetting(20000), "seed old tea duration");
+        auto &scale = machine.volumes.scale;
+        scale.configure({1, 7, 1, 180, 0, 104, 1, 240, 0, 224, 1}, false, machine.preferences);
+        scale.update({scale::Link::Ready, 1200, millis()});
+        require(scale.begin(1), "reserve the scale while teaching tea");
+        machine.step(false, 0, true);
+        machine.step(true);
+        machine.step(true, 2000);
+        require(machine.volumes.getTeaWaterSetting() == 2000, "deferred duration applies immediately");
+        machine.step(true);
+        require(machine.state.isExtractingTeaWater, "a first learned duration works before flash commit");
+        scale.release(1);
+        testFailWrite = fail;
+        machine.step(false, 1999);
+        testFailWrite = false;
+        require(machine.state.isExtractingTeaWater, "deferred write cannot cut a pour short");
+        machine.step(false, 1);
+        require(!machine.state.isExtractingTeaWater, "failed commit cannot extend the current pour");
+        require(machine.volumes.getTeaWaterSetting() == (fail ? 20000u : 2000u), "next pour uses committed duration");
+    }
     // Successful save, both persistence failure modes, and zero-duration rejection.
     for (int failure = 0; failure < 4; ++failure)
     {

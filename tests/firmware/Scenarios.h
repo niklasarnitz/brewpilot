@@ -8,6 +8,7 @@ void testFirmwareBoot();
 // settings.cpp
 void settingsKeyMapping();
 void settingsInvalidAndLoadFailure();
+void backflushSetting();
 void standaloneDeviceDrivers();
 
 // main.cpp
@@ -20,6 +21,9 @@ void extractionHasNoDeadline();
 void backflushRemainsBoundedWithoutFlow();
 
 // group-state.cpp
+void scaleSettings();
+void weightDoses();
+void weightProgramming();
 void doseContracts();
 void continuousAndOwnership();
 void programmingContracts();
@@ -32,10 +36,17 @@ void backflushPauseRollover();
 // boiler-tea-state.cpp
 void boilerSamplingAndOverfill();
 void boilerFillingHasNoDeadline();
+void firmwareUpdateNeedsSettledMachine();
+void firmwareUpdateKeepsBoilerFilled();
 void teaNormalOperation();
 void teaProgramming();
 void teaNormalRollover();
 void teaLearningRollover();
+
+// firmware-update.cpp
+void firmwareUpdateEntry();
+void firmwareUpdateTransfer();
+void firmwareUpdateRejections();
 
 // button-events.cpp
 void runButtonEventTests();
