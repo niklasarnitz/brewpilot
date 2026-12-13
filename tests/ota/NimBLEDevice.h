@@ -51,6 +51,12 @@ class NimBLEService
 public:
     std::vector<NimBLECharacteristic *> characteristics;
     void addCharacteristic(NimBLECharacteristic *characteristic) { characteristics.push_back(characteristic); }
+    // Like NimBLE, the service owns the characteristics added to it.
+    ~NimBLEService()
+    {
+        for (auto *characteristic : characteristics)
+            delete characteristic;
+    }
 };
 
 struct NimBLEDevice
