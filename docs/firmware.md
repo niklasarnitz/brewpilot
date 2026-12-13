@@ -81,5 +81,11 @@ Nullwerte und fehlgeschlagene NVS-Schreibvorgänge ersetzen keine aktive
 Einstellung; der Lernbezug endet trotzdem, die Fehlermeldung erscheint auf Serial.
 Nach einem Speicherfehler erneut programmieren.
 
-Stop hat Vorrang vor der Rückspülkombination. Während Stop gehalten bleibt,
-werden weitere Dosis-/Rückspülstarts an dieser Gruppe unterdrückt.
+Zum Rückspülen an der S27 im Leerlauf **Dosis 1 und Continuous** drücken.
+Die erste Taste gedrückt halten und die zweite innerhalb von 150 ms drücken.
+Beide Reihenfolgen funktionieren. Einzeln starten diese Tasten beim Loslassen
+oder nach 150 ms. Beim Programmieren und Stoppen gibt es keine Wartezeit.
+
+An der M29 bleibt es bei **Dosis 1 und Dosis 4** derselben Gruppe.
+Zum Abbrechen auf beiden Maschinen die Tasten loslassen und Continuous erneut
+drücken. Das funktioniert auch in den Rückspülpausen.

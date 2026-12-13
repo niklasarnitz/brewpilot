@@ -2,8 +2,7 @@
 
 #include "input/ButtonEvents.h"
 
-// With 50ms loop delay in main.cpp, MAX_STREAK=40 means ~2 seconds to register a held button
-constexpr unsigned int MAX_STREAK = 40;
+#include <stdint.h>
 
 struct ButtonState
 {
@@ -16,7 +15,8 @@ class ButtonHandler
 private:
     ButtonState buttonState = {};
 
-    unsigned int pressedStreak = 0;
+    uint32_t pressedAt = 0;
+    bool heldReported = false;
 
     const bool &matrixButtonState;
 

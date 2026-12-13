@@ -24,6 +24,7 @@ constexpr MachineConfig config = {
     .groupOneActive = true,
     .groupTwoActive = false,
     .hasFlowMeters = true,
+    .backflushChord = BackflushChord::FirstDoseAndStop,
 };
 
 // One group panel: a single scan line drives all dose buttons.
