@@ -15,6 +15,13 @@
 
 Maschine über `rancilio-s27` beziehungsweise `la-cimbali-m29-select` wählen.
 
+Für ein Firmware-Release auf GitHub einen Release mit dem Tag `fw-vX.Y.Z`
+veröffentlichen. GitHub Actions baut alle PlatformIO-Umgebungen und hängt pro
+Maschine und Platinenrevision eine OTA-Datei an, zum Beispiel
+`BrewPilot-rancilio-s27-pcb-0.3-fw-v1.2.0.bin`. Für eine neue Platinenrevision
+in `platformio.ini` je Maschine eine eigene Umgebung ergänzen. Die bisherigen
+Umgebungen behalten ihre Revision. PCB-Releases wie `v0.3` lösen keinen Build aus.
+
 ## WLAN und Home Assistant
 
 WLAN ist ab Werk aus. In der App bei stehender Maschine unter **Wi-Fi & MQTT → Set up**
@@ -53,6 +60,82 @@ Passwort; die Firmware prüft und speichert die zusammengeführte Konfiguration.
 BLE `6E40000B-B5A3-F393-E0A9-E50E24DCCA9E` (READ, verschlüsselt) liefert
 `[1, Flags, Port low, Port high]` gefolgt von SSID, Broker und Benutzername,
 jeweils nullterminiert. Flags: Bit 0 WLAN-Passwort gesetzt, Bit 1 MQTT-Passwort gesetzt.
+
+## Firmware über Bluetooth aktualisieren
+
+Einmal per USB geflasht, nimmt die Firmware Updates über Bluetooth an. Vom Mac
+aus (vorher `ble-monitor.py` beenden):
+
+```sh
+pio run -e rancilio-s27
+./tools/ota-upload.py                      # listet BrewPilots in Reichweite
+./tools/ota-upload.py .pio/build/rancilio-s27/firmware.bin <Adresse>
+```
+
+Der Uploader spielt nur auf die angegebene Maschine auf. Verpasst er eine
+Statusmeldung, fragt er den Stand nach 5 Sekunden ab und sendet ab dort weiter.
+
+Den Update-Modus gibt es nur auf Anfrage über Bluetooth und nur bei ruhender
+Maschine: Kessel zuletzt als voll gemessen, keine Füllung, Pumpe aus, kein
+Bezug, kein Tee, kein Rückspülen, kein Programmieren, und die laufende Firmware
+ist mindestens 30 Sekunden alt. Sonst antwortet die Firmware mit „nicht
+bereit“. **Während des Updates den Dampfhahn nicht öffnen.**
+
+Im Update-Modus bleiben alle Ausgänge aus und die Tasten ohne Wirkung. WLAN,
+MQTT und die Suche nach der Waage pausieren, damit das Update den Funk für sich hat;
+nach einem abgebrochenen Update verbinden sie sich wieder. Nur wenn
+die Sonde „trocken“ meldet, füllt der Kessel wie gewohnt nach, damit das
+Heizelement nicht trocken läuft. Nach dem Start und nach dem Update zählen
+Tasten erst, wenn alle einmal losgelassen wurden; eine beim Einschalten
+gehaltene Taste startet also nichts.
+
+Jede Taste ist entprellt: Drücken und Loslassen zählen erst, wenn die Taste
+20 ms lang durchgehend denselben Zustand hatte. Kontaktprellen und kurze
+Störimpulse auf dem Tastaturkabel lösen so nichts aus.
+
+Beim Anfordern löscht die Firmware den Update-Bereich noch nicht. Sie löscht
+ihn erst beim Schreiben, meist in 64-KiB-Blöcken (am Rand in 4-KiB-Sektoren).
+
+Das Update endet mit einem Neustart, wenn das Image vollständig ist, seine MD5
+stimmt und sein 64-Byte-Zielfeld bei Offset `0x120` exakt dem der laufenden
+Firmware entspricht (`BrewPilot image: machine=<Maschine> pcb=<Revision>`, mit
+Nullen aufgefüllt). Ein falsches Zielfeld bricht ab, sobald es vollständig
+empfangen ist. Erst nach allen Prüfungen wählt die Firmware das Image für den
+nächsten Start aus. Läuft gerade eine Sicherheitsfüllung, wartet der Neustart,
+bis sie fertig ist. Beim Neustart sind die Ausgänge etwa 1–2 Sekunden aus. Ein Abbruch
+durch die App, ein Verbindungsabbruch oder 30 Sekunden ohne Daten beenden den
+Update-Modus mit der alten Firmware. Die neue Firmware gilt als gut, sobald sie
+30 Sekunden läuft und per Bluetooth sichtbar ist. Jeder Neustart davor startet
+wieder die alte: Absturz, Loop-Watchdog, aber auch Ausschalten der Maschine.
+**Die Maschine nach einem Update deshalb mindestens 30 Sekunden eingeschaltet
+lassen.** Eine Firmware, die nie per Bluetooth sichtbar wird, bleibt auf Probe
+und wird beim nächsten Neustart verworfen.
+
+**Noch ohne Signatur:** Jedes gekoppelte Gerät in Reichweite kann bei ruhender
+Maschine ein Image für dieselbe Maschine und Platine aufspielen.
+
+### Update-Protokoll
+
+Beide Characteristics liegen im BrewPilot-Service und verlangen eine
+verschlüsselte Verbindung. Gekoppelt wird ohne PIN („Just Works“): das
+verschlüsselt die Verbindung, prüft aber nicht, welches Gerät koppelt. Zahlen sind Little-Endian.
+
+| Characteristic | Richtung | Inhalt |
+| --- | --- | --- |
+| `6E400008-B5A3-F393-E0A9-E50E24DCCA9E` | WRITE | `01`, u32 Größe, 16 Byte MD5: Update anfordern; `02`: abbrechen |
+| `6E400008-…` | READ, NOTIFY | Status, 12 Bytes: Version 1, Phase, Ergebnis, 0, u32 empfangen, u32 Größe |
+| `6E400009-B5A3-F393-E0A9-E50E24DCCA9E` | WRITE ohne Antwort | u32 Offset, bis 508 Bytes Image |
+
+Phasen: 0 bereit, 1 wartet auf die Maschine, 2 empfängt (Update-Modus),
+3 startet neu. Ergebnisse: 0 keines, 1 Maschine nicht ruhend, 2 ungültige
+Anfrage, 3 Image zu groß, 4 Zeitüberschreitung, 5 Verbindung getrennt,
+6 abgebrochen, 7 Flash-Fehler, 8 Image für andere Maschine oder Platine,
+9 MD5 falsch, 10 installiert.
+
+Die Firmware meldet den Status bei jedem Phasenwechsel, alle 4096 Bytes und bei
+jedem verworfenen Paket (falscher Offset oder über die Größe hinaus). Pakete mit falschem Offset verwirft sie; die App
+sendet dann ab dem gemeldeten Stand weiter. Nur die Verbindung, die das Update
+angefordert hat, kann Daten senden oder abbrechen.
 
 ## S27: Tasten und LEDs verdrahten
 

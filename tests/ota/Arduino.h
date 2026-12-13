@@ -1,0 +1,55 @@
+#pragma once
+
+// Just enough of Arduino, FreeRTOS and ESP-IDF to compile src/ble/FirmwareUpdate.cpp on the host.
+// Every call that would wait on the BLE side throws, so a test fails instead of hanging.
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <stdexcept>
+
+#define CONFIG_APP_ROLLBACK_ENABLE 1
+
+struct WouldBlock : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
+
+namespace fake
+{
+inline uint32_t now = 1;
+inline bool restarted = false;
+inline bool lockHeldByBle = false; // A BLE callback holds the update lock, e.g. while erasing flash.
+} // namespace fake
+
+inline uint32_t millis() { return fake::now; }
+
+struct FakeSerial
+{
+    void printf(const char *, ...) {}
+} inline Serial;
+
+struct FakeEsp
+{
+    void restart() { fake::restarted = true; }
+} inline ESP;
+
+using SemaphoreHandle_t = bool *;
+using TickType_t = uint32_t;
+constexpr int pdTRUE = 1;
+constexpr TickType_t portMAX_DELAY = UINT32_MAX;
+
+inline SemaphoreHandle_t xSemaphoreCreateMutex() { return new bool(false); }
+
+inline int xSemaphoreTake(SemaphoreHandle_t lock, TickType_t wait)
+{
+    if (*lock || fake::lockHeldByBle)
+    {
+        if (wait == 0)
+            return 0;
+        throw WouldBlock("waited for the update lock");
+    }
+    *lock = true;
+    return pdTRUE;
+}
+
+inline void xSemaphoreGive(SemaphoreHandle_t lock) { *lock = false; }
