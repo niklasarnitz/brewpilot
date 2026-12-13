@@ -10,7 +10,7 @@
 
 ```sh
 ./tools/build-firmware.sh  # beide Maschinen, kein Upload
-./tools/test-firmware.sh   # Hosttests, C++17-Compiler mit ASan/UBSan erforderlich
+./tools/test-firmware.sh   # Hosttests, C++20-Compiler mit ASan/UBSan erforderlich
 ```
 
 Maschine über `rancilio-s27` beziehungsweise `la-cimbali-m29-select` wählen.

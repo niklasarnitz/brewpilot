@@ -1,0 +1,206 @@
+#include "ScaleClient.h"
+#include <Arduino.h>
+#include "NimBLE.h"
+#include "scales/remote_scales.h"
+#include "scales/acaia.h"
+#include "scales/bookoo.h"
+#include "scales/felicitaScale.h"
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cmath>
+
+namespace scale
+{
+namespace
+{
+std::atomic<bool> wanted{false};
+constexpr unsigned capacity = 16;
+std::atomic<QueueHandle_t> samples{nullptr};
+std::atomic<bool> overflow{false}, loaded{false};
+std::atomic<uint32_t> loadLosses{0};
+std::atomic<uint32_t> lastReport{0};
+std::atomic<uint32_t> requestedTare{0}, sentTare{0};
+
+void publish(Sample sample)
+{
+    if (sample.link != Link::Ready) ++Sample::generation;
+    if (!xQueueSend(samples.load(), &sample, 0))
+    {
+        ++Sample::generation;
+        overflow = true;
+    }
+}
+
+class Discovery : public NimBLEScanCallbacks
+{
+public:
+    std::unique_ptr<RemoteScales> driver;
+    std::atomic<bool> found{false};
+
+    void onResult(const NimBLEAdvertisedDevice *device) override
+    {
+        if (found || !device->isConnectable())
+            return;
+        auto name = device->getName();
+        for (char &c : name)
+            c = std::toupper(static_cast<unsigned char>(c));
+        const auto prefix = name.substr(0, 5);
+        if (prefix == "ACAIA" || prefix == "LUNAR" || prefix == "PEARL" ||
+            prefix == "PYXIS" || prefix == "CINCO" || prefix == "PROCH")
+            driver = std::make_unique<AcaiaScales>(DiscoveredDevice(device));
+        else if (name.find("BOOKOO_SC") == 0)
+            driver = std::make_unique<BookooScales>(DiscoveredDevice(device));
+        else if (name.find("FELICITA") == 0)
+            driver = std::make_unique<FelicitaScale>(DiscoveredDevice(device));
+        else
+            return;
+        // Publish only after the driver has copied the NimBLE advertisement.
+        found = true;
+    }
+};
+
+void stream(RemoteScales &driver)
+{
+    sentTare = 0;
+    loaded = false;
+    publish({Link::Connecting, 0, 0});
+    driver.setDisconnectCallback([] { publish({Link::Scanning, 0, 0}); });
+    // Unchanged readings are also proof that the scale is still reporting.
+    driver.setWeightUpdatedCallback([](float grams) {
+        const uint32_t tareId = sentTare.load();
+        if (!wanted) return;
+        if (!std::isfinite(grams))
+        {
+            loaded = false;
+            ++loadLosses;
+            publish({Link::Stale, 0, 0});
+            return;
+        }
+        const int32_t tenths = std::lround(grams * 10);
+        const uint32_t now = millis();
+        loaded = tenths > 1;
+        if (tenths <= 1) ++loadLosses;
+        lastReport = now;
+        publish({Link::Ready, tenths, now, tareId});
+    }, false);
+    if (driver.connect())
+    {
+        lastReport = millis();
+        while (wanted && driver.isConnected())
+        {
+            const auto last = lastReport.load();
+            const auto age = uint32_t(millis() - last);
+            if (age >= 5000)
+                break;
+            const uint32_t request = requestedTare.load();
+            const auto before = loadLosses.load();
+            if (request && request != sentTare && loaded && age < staleAfterMs)
+            {
+                // A zero during the write precedes confirmed dispatch, even
+                // if another positive notification has already followed it.
+                if (requestedTare != request) continue;
+                if (!driver.tare() || loadLosses.load() != before)
+                    break;
+                sentTare = request;
+            }
+            driver.update();
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+    }
+    driver.disconnect();
+    publish({Link::Scanning, 0, 0});
+}
+
+void runClient(void *)
+{
+    static Discovery discovery;
+    // At most one retained driver per NimBLE client slot. A stuck peer must
+    // neither block scanning nor leave notifications pointing at freed memory.
+    std::vector<std::unique_ptr<RemoteScales>> closing;
+    auto *scan = NimBLEDevice::getScan();
+    scan->setScanCallbacks(&discovery);
+    scan->setActiveScan(true);
+    scan->setMaxResults(0);
+    for (;;)
+    {
+        for (auto it = closing.begin(); it != closing.end();)
+        {
+            (*it)->disconnect();
+            if ((*it)->cleanupPending()) ++it;
+            else it = closing.erase(it);
+        }
+        if (!wanted)
+        {
+            vTaskDelay(pdMS_TO_TICKS(closing.empty() ? 100 : 500));
+            continue;
+        }
+
+        discovery.found = false;
+        if (scan->start(5000))
+        {
+            while (wanted && !discovery.found && scan->isScanning())
+                vTaskDelay(pdMS_TO_TICKS(20));
+            scan->stop();
+            if (discovery.found)
+            {
+                auto driver = std::move(discovery.driver);
+                if (wanted)
+                    stream(*driver);
+                if (driver->cleanupPending())
+                    closing.push_back(std::move(driver));
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+} // namespace
+
+void startClient()
+{
+    samples = xQueueCreate(capacity, sizeof(Sample));
+    if (samples.load())
+        xTaskCreatePinnedToCore(runClient, "scale", 6144, nullptr, 1, nullptr, 0);
+}
+
+void cancelTare()
+{
+    requestedTare = 0;
+}
+
+Sample pollClient(bool enabled, uint32_t tareId)
+{
+    requestedTare = enabled ? tareId : 0;
+    wanted = enabled;
+    static Sample latest{Link::Scanning, 0, 0};
+    auto queue = samples.load();
+    bool interrupted = false;
+    Sample next{};
+    // Bound the work per tick. A fresh final value cannot hide a gap, a
+    // removed cup, or an excursion during the zero/settling interval.
+    for (unsigned i = 0; queue && i < capacity && xQueueReceive(queue, &next, 0); ++i)
+    {
+        if (tareId && next.tareId != tareId && next.link == Link::Ready && next.tenths <= 1)
+            interrupted = true;
+        if (latest.link == Link::Ready &&
+            (next.link != Link::Ready || uint32_t(next.at - latest.at) >= staleAfterMs))
+            interrupted = true;
+        if (i && latest.link == Link::Ready && next.link == Link::Ready)
+        {
+            next.low = std::min(latest.low, next.low);
+            next.high = std::max(latest.high, next.high);
+        }
+        latest = next;
+    }
+    if (overflow.exchange(false) || (interrupted && latest.link == Link::Ready))
+        latest = {Link::Stale, 0, 0};
+    if (!enabled)
+    {
+        latest = {Link::Scanning, 0, 0};
+        return {Link::Off, 0, 0};
+    }
+    Sample result = latest;
+    latest.low = latest.high = latest.tenths;
+    return result;
+}
+} // namespace scale

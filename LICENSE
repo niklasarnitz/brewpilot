@@ -33,7 +33,7 @@ Full text: LICENSES/CC-BY-SA-4.0.txt
 Third-party material and branding
 ---------------------------------
 Third-party code, design assets and documentation retain their own licenses.
-See in particular mobile/LICENSE (Expo template), lib/RemoteScales/LICENSE
+See in particular mobile/LICENSE (Expo template), src/ble/scales/LICENSE
 (Zer0-bit's scale drivers), pcb/sdf/LICENSE and tests/vendor/unity/LICENSE.txt.
 Dependencies retain their respective terms.
 
