@@ -22,7 +22,7 @@ inactive = ('LaCimbaliM29ButtonMatrixHandler.cpp' if args.machine == models[0]
             else 'RancilioS27ButtonMatrixHandler.cpp')
 # The host loop substitutes the ESP32 adapters at link time.
 unused = {Path('input/matrix') / inactive, Path('ble/Ble.cpp'), Path('ble/FirmwareUpdate.cpp'),
-          Path('ble/ScaleClient.cpp'), Path('network/Network.cpp')}
+          Path('ble/FirmwareSignature.cpp'), Path('ble/ScaleClient.cpp'), Path('network/Network.cpp')}
 # The scale packet suite links the real drivers separately against fake NimBLE.
 unused.update(p for p in sources if p.parent == Path('ble/scales') and p.suffix == '.cpp')
 if args.machine == models[0]:

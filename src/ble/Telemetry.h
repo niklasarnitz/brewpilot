@@ -27,7 +27,7 @@ constexpr auto machine = BREWPILOT_MACHINE_ID;
 
 // Version of the BLE interface: status packet, info and firmware update.
 // 2: program by weight from the app (scale status byte 5, scale command version 2), the doses and history
-// characteristics.
+// characteristics, the signed update request (command 3) and update result 11.
 // Everything in protocol 2 ships together as one firmware release.
 constexpr unsigned protocol = 2;
 

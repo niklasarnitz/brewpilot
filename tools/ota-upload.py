@@ -6,9 +6,11 @@
 
 Usage: ota-upload.py                         list BrewPilots in range
        ota-upload.py firmware.bin ADDRESS    install on the BrewPilot with this address
+
+The firmware accepts only a signed image. The signature is the file next to the image with .sig added
+(firmware.bin.sig, 64 bytes); every build writes it when a signing key is available (tools/sign-firmware.py).
 """
 import asyncio
-import hashlib
 import re
 import struct
 import sys
@@ -22,9 +24,12 @@ CONTROL = "6e400008-b5a3-f393-e0a9-e50e24dcca9e"
 DATA = "6e400009-b5a3-f393-e0a9-e50e24dcca9e"
 NAME = re.compile(r"BrewPilot-(?:S27|M29)-[0-9A-F]{12}")
 PHASES = ["idle", "waiting", "receiving", "restarting"]
-RESULTS = ["none", "machine not settled (boiler full, nothing running?)", "bad request", "image too large",
+RESULTS = ["none", "machine not settled (boiler full, nothing running?)",
+           "bad request (a firmware older than BLE protocol 2 takes no signed update: use the BrewPilot app or flash it over USB)",
+           "image too large",
            "timeout", "disconnected", "aborted", "flash error", "image is for another machine or PCB revision",
-           "checksum mismatch", "installed"]
+           "checksum mismatch", "installed", "bad signature (the image is not signed by the BrewPilot firmware key)"]
+SIGNATURE_SIZE = 64
 STEP = 4096
 IO_TIMEOUT = 10  # Below the board's 30 s stall timeout.
 
@@ -66,13 +71,12 @@ async def send_window(client, image, offset, chunk):
     return end
 
 
-async def begin_update(client, image):
+async def begin_update(client, image, signature):
     mtu = client.mtu_size
     if not isinstance(mtu, int) or mtu < 23:
         raise ValueError("Invalid Bluetooth MTU")
     chunk = min(508, mtu - 3 - 4)
-    # ESP32's wire checksum is not a signature.
-    command = b'\x01' + struct.pack("<I", len(image)) + hashlib.md5(image, usedforsecurity=False).digest()
+    command = b'\x03' + struct.pack("<I", len(image)) + signature
     await asyncio.wait_for(client.write_gatt_char(CONTROL, command, response=True), IO_TIMEOUT)
     for _ in range(50):
         data = await asyncio.wait_for(client.read_gatt_char(CONTROL), IO_TIMEOUT)
@@ -83,8 +87,8 @@ async def begin_update(client, image):
     raise ValueError("Machine did not enter update mode")
 
 
-async def transfer(client, image):
-    chunk = await begin_update(client, image)
+async def transfer(client, image, signature):
+    chunk = await begin_update(client, image, signature)
     confirmed = retries = 0
     while True:
         sent = await send_window(client, image, confirmed, chunk)
@@ -105,7 +109,7 @@ async def transfer(client, image):
                 raise ValueError("Firmware update stalled")
 
 
-async def upload(image, address):
+async def upload(image, signature, address):
     # The fixed 64-byte target at 0x120 must fit in the image (FirmwareUpdateSession.h).
     if not 0x160 <= len(image) <= 0xffffffff:
         raise ValueError("Invalid firmware image size")
@@ -114,7 +118,7 @@ async def upload(image, address):
         sys.exit(f"No BrewPilot with address {address} found.")
     async with BleakClient(device) as client:
         print(f"Connected to {device.name}; requesting update mode for {len(image)} bytes…")
-        await transfer(client, image)
+        await transfer(client, image, signature)
         print("\r100%\nInstalled; the machine restarts. The new firmware is kept after 30 s without a crash.")
 
 
@@ -122,12 +126,17 @@ if __name__ == "__main__":
     if len(sys.argv) == 1:
         asyncio.run(list_boards())
     elif len(sys.argv) == 3:
+        path = Path(sys.argv[1])
         try:
-            image = Path(sys.argv[1]).read_bytes()
+            image = path.read_bytes()
+            signature = path.with_name(path.name + ".sig").read_bytes()
         except OSError as error:
-            sys.exit(str(error))
+            sys.exit(f"{error}\nThe firmware accepts only signed images: build with a signing key "
+                     "(FIRMWARE_SIGNING_KEY or ~/.brewpilot-keys/firmware-signing-key.pem) so that a .sig is written.")
+        if len(signature) != SIGNATURE_SIZE:
+            sys.exit(f"{path.name}.sig must be {SIGNATURE_SIZE} bytes, not {len(signature)}.")
         try:
-            asyncio.run(upload(image, sys.argv[2]))
+            asyncio.run(upload(image, signature, sys.argv[2]))
         except ValueError as error:
             sys.exit(f"\n{error}")
         except (asyncio.TimeoutError, TimeoutError):  # Distinct before Python 3.11.
