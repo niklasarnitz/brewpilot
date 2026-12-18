@@ -2,15 +2,18 @@
 
 #include <atomic>
 #include <stdint.h>
+#include "ble/Shots.h"
 #include "ble/Telemetry.h"
 
 #include "input/ButtonEvents.h"
 #include "state/State.h"
+#include "storage/ShotHistory.h"
 #include "storage/VolumetricsHelper.h"
 
 class GroupHeadStateHandler
 {
     VolumetricsHelper &volumetricsHelper;
+    ShotHistory &history;
     const GroupHeadButtonEvent &event;
     bool &isExtracting;
 
@@ -32,10 +35,16 @@ class GroupHeadStateHandler
     static constexpr uint32_t EXTRACT_DURATION_MS = 10000;
     static constexpr uint32_t PAUSE_DURATION_MS = 5000;
 
+    // The operation's shot record, from the first time water flows until the operation ends.
+    shots::Record shot{};
+    shots::Outcome outcome = shots::Outcome::Stopped;
+    uint32_t openedAt = 0;
+    bool recording = false, wasExtracting = false;
+
 public:
     GroupHeadStateHandler(bool &isExtracting, GroupHeadButtonEvent &activeButton,
                           const GroupHeadButtonEvent &event, VolumetricsHelper &volumetricsHelper,
-                          ProgrammingTarget &programmingTarget, int groupNumber);
+                          ShotHistory &history, ProgrammingTarget &programmingTarget, int groupNumber);
 
     void handleState();
     telemetry::Group snapshot() const;
@@ -44,8 +53,12 @@ public:
     void flowMeterPulseInterrupt();
 
     void stop();
+    // Stops on a safety interlock; the shot record says it was aborted.
+    void abort();
 
 private:
+    void update();
+
     void startExtraction(uint32_t totalPulses);
     void handleScaleDose(uint32_t totalPulses);
     void handleExtraction(uint32_t currentPulses);

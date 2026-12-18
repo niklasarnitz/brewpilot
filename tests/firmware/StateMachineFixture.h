@@ -41,12 +41,14 @@ struct StateMachineFixture
     VolumetricsHelper volumes{preferences};
     State state{};
     ButtonEvent events{};
-    StateHandler handler{state, events, volumes};
+    ShotHistory history;
+    StateHandler handler{state, events, volumes, history};
     StateActor actor{state};
 
     StateMachineFixture()
     {
         testStorage.clear();
+        testBlobs.clear();
         testFailOpen = testFailWrite = false;
         testMillis = 1;
         testProbe = 0;
@@ -62,11 +64,15 @@ struct StateMachineFixture
         save(state.groupValveOpen());
     }
 
-    // Like loop() after the outputs: learned settings go to flash while no group valve is open.
+    // Like loop() after the outputs: learned settings and finished shots go to flash while no group valve is open.
     void save(bool groupValveOpen = false)
     {
         if (!groupValveOpen)
             volumes.saveLearnedSettings();
+        if (volumes.scale.settled())
+            history.commit(volumes.scale.lastShotWeight());
+        if (!groupValveOpen)
+            history.save(preferences);
     }
 
     void pulses(int group, unsigned count)

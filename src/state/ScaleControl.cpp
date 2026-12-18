@@ -1,5 +1,6 @@
 #include "state/ScaleControl.h"
 #include "ble/ScaleClient.h"
+#include "ble/Shots.h"
 
 #include <Arduino.h>
 #include <algorithm>
@@ -169,6 +170,20 @@ int ScaleControl::calibrationTarget() const
 
 bool ScaleControl::calibrating() const { return sessionShot && calibration; }
 
+bool ScaleControl::programming() const { return sessionShot && !calibration; }
+
+// A calibration weighs no shot.
+bool ScaleControl::settled() const { return !learning && (calibration || session != scale::Program::Saving); }
+
+int16_t ScaleControl::lastShotWeight() const
+{
+    return int16_t(std::clamp(shotWeight, int(shots::unknownWeight), int(INT16_MAX)));
+}
+
+uint16_t ScaleControl::lastShotTarget() const { return shotTarget; }
+
+int16_t ScaleControl::lastShotCorrection() const { return int16_t(shotCorrection); }
+
 void ScaleControl::update(scale::Sample reading)
 {
     if ((session == scale::Program::Open || session == scale::Program::Armed) &&
@@ -179,7 +194,10 @@ void ScaleControl::update(scale::Sample reading)
         return;
     const auto state = plateau();
     if (state == Plateau::Stable)
+    {
+        shotWeight = sample.tenths;
         *learning = (*learning + std::max(0, int(sample.tenths) - cutoff) + 1) / 2;
+    }
     if (state != Plateau::Waiting)
         learning = nullptr;
 }
@@ -237,6 +255,8 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent dose)
         return false;
     owner = group;
     points = 0;
+    shotTarget = 0;
+    shotCorrection = 0;
     // A continuous shot never takes an armed program; a calibration takes only its group's continuous shot.
     sessionShot = session == scale::Program::Armed &&
                   (calibration ? group == sessionTarget && dose == GroupHeadButtonEvent::CONTINUOUS
@@ -263,6 +283,9 @@ void ScaleControl::release(int group)
     if (owns(group))
     {
         if (taring) scale::cancelTare();
+        // A weight that settles after the valve closed replaces this one.
+        if (settled())
+            shotWeight = link() == scale::Link::Ready ? sample.tenths : shots::unknownWeight;
         if (sessionShot && !sessionResult.pulses)
             session = scale::Program::Failed;
         sessionShot = false;
@@ -279,7 +302,10 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         if (state == Plateau::Waiting)
             return Progress::Settling;
         if (state == Plateau::Stable)
+        {
+            shotWeight = sample.tenths;
             sessionResult = {dose, owner, calibration ? perLitre(pulses, sample.tenths) : estimatePulses()};
+        }
         return sessionResult.pulses ? Progress::Reached : Progress::Abort;
     }
     const auto elapsed = uint32_t(millis() - started);
@@ -318,6 +344,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         return Progress::Running;
     const auto index = unsigned(dose);
     int &offset = correction[owner - 1][index];
+    shotTarget = sessionShot ? sessionTarget : targets[index];
     cutoff = sessionShot ? sessionTarget : targets[index] - std::min(offset, targets[index] / 4);
     if (sessionShot && sample.tenths > 1 && (!points || sample.tenths > history[points - 1].weight))
     {
@@ -335,6 +362,8 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         return Progress::Abort;
     closedAt = stableAt = millis();
     stableWeight = sample.tenths;
+    shotWeight = sample.tenths;
+    shotCorrection = shotTarget - cutoff;
     if (sessionShot)
     {
         session = scale::Program::Saving;

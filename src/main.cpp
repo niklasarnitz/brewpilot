@@ -10,13 +10,15 @@
 #include "state/State.h"
 #include "state/StateHandler.h"
 #include "storage/PreferenceHelper.h"
+#include "storage/ShotHistory.h"
 #include "storage/VolumetricsHelper.h"
 
 PreferenceHelper preferenceHelper;
 VolumetricsHelper volumetricsHelper(preferenceHelper);
+ShotHistory shotHistory;
 ButtonEvent buttonEvent{};
 State state{};
-StateHandler stateHandler(state, buttonEvent, volumetricsHelper);
+StateHandler stateHandler(state, buttonEvent, volumetricsHelper, shotHistory);
 StateActor stateActor(state);
 InputHandler inputHandler(buttonEvent);
 
@@ -50,8 +52,10 @@ void setup()
 
     // Load Volumetric Settings
     volumetricsHelper.setup();
+    shotHistory.load(preferenceHelper);
     backflushMailbox.publish({1, 0, volumetricsHelper.backflushCycles(), backflush::Result::Saved});
     startBle();
+    publishHistory(shotHistory.entries());
 
     // Reboot, and with it switch all outputs off, if loop() ever hangs.
     enableLoopWDT();
@@ -69,11 +73,15 @@ void loop()
     stateHandler.handleState();
     stateHandler.abortUnsafeDose();
     stateActor.loop();
-    // Apply stops before writing learned settings to flash, and write nothing while a group valve is open:
-    // a flash write can stall the loop and masks the flow-meter interrupts until it completes.
+    // Apply stops before writing learned settings or finished shots to flash, and write nothing while a group
+    // valve is open: a flash write can stall the loop and masks the flow-meter interrupts until it completes.
     const bool mayWrite = !state.groupValveOpen();
     if (mayWrite)
         volumetricsHelper.saveLearnedSettings();
+    if (control.settled() && shotHistory.commit(control.lastShotWeight()))
+        publishHistory(shotHistory.entries());
+    if (mayWrite)
+        shotHistory.save(preferenceHelper);
     const bool busy = wasBusy || state.backflushSettingBusy();
     network::pause(state.updatingFirmware);
     network::processSettings(busy);

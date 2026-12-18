@@ -1,16 +1,62 @@
 #include "state/GroupHeadStateHandler.h"
 
 #include "Log.h"
+#include <algorithm>
 #include <inttypes.h>
 
 GroupHeadStateHandler::GroupHeadStateHandler(bool &isExtracting, GroupHeadButtonEvent &activeButton,
                                              const GroupHeadButtonEvent &event, VolumetricsHelper &volumetricsHelper,
-                                             ProgrammingTarget &programmingTarget, int groupNumber)
-    : volumetricsHelper(volumetricsHelper), event(event), isExtracting(isExtracting), programmingTarget(programmingTarget),
+                                             ShotHistory &history, ProgrammingTarget &programmingTarget, int groupNumber)
+    : volumetricsHelper(volumetricsHelper), history(history), event(event), isExtracting(isExtracting), programmingTarget(programmingTarget),
       ownTarget(groupNumber == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO),
       activeButton(activeButton), groupNumber(groupNumber) {}
 
 void GroupHeadStateHandler::handleState()
+{
+    update();
+    auto &scale = volumetricsHelper.scale;
+    const uint32_t now = millis();
+    if (isExtracting && !wasExtracting && !shot.group)
+    {
+        // The first time water flows in this operation: start a shot record.
+        openedAt = now;
+        // A weight dose that aborted during tare opened no record and left its outcome behind.
+        outcome = shots::Outcome::Stopped;
+        // A calibration or program shot on the other group says nothing about this one.
+        const bool ownsScale = scale.owns(groupNumber);
+        recording = activeButton != GroupHeadButtonEvent::AUTO_BACKFLUSH && !(ownsScale && scale.calibrating());
+        shot = {};
+        shot.group = uint8_t(groupNumber);
+        shot.button = uint8_t(activeButton);
+        const bool programming = programmingTarget == ownTarget || (ownsScale && scale.programming());
+        shot.flags = (ownsScale ? shots::ByWeight : 0) | (programming ? shots::Programming : 0);
+        shot.targetPulses = programming ? 0 : uint16_t(std::min<uint32_t>(targetPulses, UINT16_MAX));
+    }
+    if (!isExtracting && wasExtracting)
+    {
+        shot.durationTenths = uint16_t(std::min<uint32_t>((now - openedAt) / 100, UINT16_MAX));
+        shot.pulses = uint16_t(std::min<uint32_t>(pulseCounter.load() - pulsesAtStart, UINT16_MAX));
+    }
+    if (activeButton == GroupHeadButtonEvent::NONE && shot.group)
+    {
+        if (recording && shot.durationTenths * 100u >= shots::minimumMs)
+        {
+            shot.outcome = uint8_t(outcome);
+            if (shot.flags & shots::ByWeight)
+            {
+                shot.targetTenths = scale.lastShotTarget();
+                shot.correction = scale.lastShotCorrection();
+            }
+            history.submit(shot);
+        }
+        shot = {};
+        outcome = shots::Outcome::Stopped;
+    }
+    // A stop between passes, such as abort(), still closes this shot on the next pass.
+    wasExtracting = isExtracting;
+}
+
+void GroupHeadStateHandler::update()
 {
     if (event == GroupHeadButtonEvent::CONTINUOUS && programmingTarget == ownTarget &&
         !isExtracting)
@@ -58,6 +104,8 @@ void GroupHeadStateHandler::handleScaleDose(uint32_t totalPulses)
                                   : scale.progress(activeButton, totalPulses - pulsesAtStart);
         progress == Progress::Abort)
     {
+        if (event != GroupHeadButtonEvent::CONTINUOUS)
+            outcome = shots::Outcome::Aborted;
         stop();
         appLog("SCALE", "Group %d: weight dose canceled", groupNumber);
     }
@@ -70,6 +118,7 @@ void GroupHeadStateHandler::handleScaleDose(uint32_t totalPulses)
         isExtracting = false;
     else if (progress == Progress::Reached)
     {
+        outcome = shots::Outcome::Target;
         stop();
     }
 }
@@ -104,6 +153,7 @@ void GroupHeadStateHandler::handleExtraction(uint32_t currentPulses)
         isExtracting = false;
         appLog("BREW", "Group %d: finished at %" PRIu32 " pulses; target: %" PRIu32 "; difference: %" PRIu32,
                groupNumber, currentPulses, targetPulses, currentPulses - targetPulses);
+        outcome = shots::Outcome::Target;
         stop();
     }
 }
@@ -119,6 +169,12 @@ telemetry::Group GroupHeadStateHandler::snapshot() const
 void IRAM_ATTR GroupHeadStateHandler::flowMeterPulseInterrupt()
 {
     pulseCounter.fetch_add(1);
+}
+
+void GroupHeadStateHandler::abort()
+{
+    outcome = shots::Outcome::Aborted;
+    stop();
 }
 
 void GroupHeadStateHandler::stop()

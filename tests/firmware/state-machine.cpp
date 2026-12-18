@@ -282,8 +282,12 @@ int main()
     SCENARIO(extractionHasNoDeadline);
     SCENARIO(backflushRemainsBoundedWithoutFlow);
     SCENARIO(doseSettings);
+    SCENARIO(shotHistory);
     SCENARIO(flashWritesWaitForClosedValves);
     SCENARIO(calibration);
+    SCENARIO(weightShotRecords);
+    if constexpr (GROUP_TWO_ACTIVE) // Interaction between two groups.
+        SCENARIO(weightSessionsAreGroupScoped);
     SCENARIO(scaleSettings);
     SCENARIO(weightDoses);
     SCENARIO(weightProgramming);

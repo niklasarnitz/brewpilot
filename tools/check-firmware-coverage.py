@@ -16,7 +16,7 @@ files = {Path(f['filename']).relative_to(src): f for f in data['files']}
 # The portable BLE protocol headers are executable units in both host builds.
 sources = {p.relative_to(src) for p in src.rglob('*')
            if p.suffix in {'.h', '.hpp', '.cpp', '.c', '.cc', '.ino'} and p.resolve().is_relative_to(src)}
-protocol = {Path('ble') / name for name in ('Backflush.h', 'FirmwareUpdateSession.h', 'Scale.h', 'Telemetry.h')}
+protocol = {Path('ble') / name for name in ('Backflush.h', 'FirmwareUpdateSession.h', 'Scale.h', 'Shots.h', 'Telemetry.h')}
 headers = {p for p in sources if p.suffix in {'.h', '.hpp'}} - protocol
 inactive = ('LaCimbaliM29ButtonMatrixHandler.cpp' if args.machine == models[0]
             else 'RancilioS27ButtonMatrixHandler.cpp')

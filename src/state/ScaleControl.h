@@ -43,6 +43,9 @@ private:
     // The running weight shot belongs to the session.
     bool sessionShot = false;
     Learned sessionResult{};
+    // The latest shot's weight, its target and how early the valve closed, in tenths of a gram.
+    int shotWeight = 0, shotCorrection = 0;
+    uint16_t shotTarget = 0;
     enum class Plateau { Waiting, Stable, Invalid };
     Plateau plateau();
 
@@ -66,8 +69,14 @@ public:
     int calibrationTarget() const;
     Learned learned() const;
     void finishSession(bool saved);
-    // Whether the running weight shot is the calibration's.
+    // Whether the running weight shot is the session's.
     bool calibrating() const;
+    bool programming() const;
+    // False until the weight after the latest shot settles or that wait ends.
+    bool settled() const;
+    int16_t lastShotWeight() const;
+    uint16_t lastShotTarget() const;
+    int16_t lastShotCorrection() const;
     bool begin(int group, GroupHeadButtonEvent dose);
     void release(int group);
     bool owns(int group) const;

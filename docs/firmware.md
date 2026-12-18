@@ -78,9 +78,9 @@ Platinenrevisionen und zählen nicht.
 
 Protokoll 1 ist die erste Schnittstelle. Protokoll 2 umfasst den
 Programmiervorgang per App (Statusbyte 5 und Befehle mit Version 2 unter
-[Bezug mit Bluetooth-Waage](#bezug-mit-bluetooth-waage)) und die Charakteristik
-für [Dosen und Flowmeter-Kalibrierung](#dosen-und-flowmeter-kalibrierung). All
-das erscheint zusammen in einem Firmware-Release.
+[Bezug mit Bluetooth-Waage](#bezug-mit-bluetooth-waage)) und die Charakteristiken
+für [Dosen und Flowmeter-Kalibrierung](#dosen-und-flowmeter-kalibrierung) und den
+[Bezugsverlauf](#bezugsverlauf). All das erscheint zusammen in einem Firmware-Release.
 
 ### Anzahl der Rückspülzyklen einstellen
 
@@ -220,6 +220,47 @@ Schließen bei 200 g lehnt die Firmware ihn mit Ergebnis 1 ab. Dosen und
 Kalibrierung speichert die Firmware erst, wenn kein Gruppenventil offen ist. Bis
 die Kalibrierung gespeichert ist, ignoriert die kalibrierte Gruppe jede Taste wie
 nach der Programmierung nach Gewicht.
+
+### Bezugsverlauf
+
+`6E40000D-B5A3-F393-E0A9-E50E24DCCA9E` liefert die letzten 20 Bezüge beider
+Gruppen. Die Firmware speichert sie im Flash, sie überstehen also einen Neustart.
+Die Characteristic ist READ, NOTIFY und WRITE ohne Verschlüsselung, jedes
+Gerät in Reichweite kann sie lesen. Aufgezeichnet wird, was eine Gruppe mindestens
+fünf Sekunden lang zog (kürzere Bezüge sind Spülungen); Rückspülen,
+Kalibrierbezüge und Tee fehlen. Lernbezüge sind mit Bit 1 der Flags markiert.
+
+Zum Lesen zuerst WRITE `[1, Zähler u32]` (5 Bytes): der Zähler ist die Nummer des
+letzten Bezugs, den die App schon kennt; beim Verbinden gilt 0. Danach READ:
+höchstens acht Bezüge mit einer Nummer über dem Zähler, vom ältesten zum neuesten
+(was die 20 Plätze schon überschrieben haben, fehlt). Die App wiederholt WRITE
+und READ, bis `Anzahl` unter acht liegt. Das Paket besteht aus dem Kopf und `Anzahl` Datensätzen zu je 30 Bytes:
+
+| Kopf | Typ | Inhalt |
+| --- | --- | --- |
+| 0 | u8 | Version 1 |
+| 1 | u16 | Startzähler: Neustarts, die diese Maschine gezählt hat |
+| 3 | u32 | Nummer des neuesten Bezugs, 0 ohne Bezug |
+| 7 | u8 | Anzahl der Datensätze im Paket |
+
+| Datensatz | Typ | Inhalt |
+| --- | --- | --- |
+| 0 | u32 | Nummer des Bezugs, ab 1 und fortlaufend |
+| 4 | u32 | Unix-Zeit des Bezugsendes, 0 ohne Uhrzeit (die Uhr stellt SNTP nach dem WLAN-Aufbau) |
+| 8 | u16 | Startzähler beim Bezug |
+| 10 | u32 | Sekunden seit dem Start beim Bezugsende |
+| 14, 15 | je u8 | Gruppe 1 oder 2, Taste (Codes wie im Status) |
+| 16 | u8 | Ausgang: 0 Ziel erreicht, 1 gestoppt, 2 abgebrochen |
+| 17 | u8 | Bit 0: Bezug nach Gewicht, Bit 1: Lernbezug |
+| 18, 20, 22, 24 | je u16 | Dauer in 0,1 s ab dem ersten Wasser, Impulse, Zielimpulse (0 beim Lernen), Zielgewicht in 0,1 g (nur nach Gewicht) |
+| 26 | i16 | Endgewicht in 0,1 g, −32768 unbekannt (nur bei Bezug nach Gewicht) |
+| 28 | i16 | Nachlaufkorrektur in 0,1 g (nur nach Gewicht) |
+
+Bei NOTIFY sendet die Firmware nur den Kopf (8 Bytes), sobald sich die Nummer des
+neuesten Bezugs ändert; die Datensätze liest die App danach. Ein Bezug erscheint erst,
+wenn die Waage mit ihm fertig ist, und kommt erst ins Flash, wenn kein
+Gruppenventil offen ist; bis dahin liegt er nur im RAM. Eine Nummer ohne Datensatz
+überspringt das Paket.
 
 ## WLAN und Home Assistant
 

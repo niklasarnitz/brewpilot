@@ -1,0 +1,65 @@
+#include "storage/ShotHistory.h"
+
+#include "Log.h"
+#include <esp_timer.h>
+#include <inttypes.h>
+#include <utility>
+
+void ShotHistory::load(PreferenceHelper &preferences)
+{
+    if (!preferences.open())
+        return;
+    for (unsigned slot = 0; slot < shots::capacity; ++slot)
+    {
+        shots::Bytes bytes{};
+        shots::Record record;
+        if (preferences.readShot(slot, bytes) && shots::decode(bytes, slot, record))
+            log.records[slot] = record;
+    }
+    log.boot = uint16_t(preferences.getULong(PreferenceKey::BootCount) + 1);
+    preferences.close();
+    preferences.setULong(PreferenceKey::BootCount, log.boot);
+}
+
+void ShotHistory::submit(shots::Record record, time_t now)
+{
+    record.boot = log.boot;
+    record.uptime = uint32_t(esp_timer_get_time() / 1000000);
+    record.unixTime = now > 1700000000 ? uint32_t(now) : 0;
+    pending[record.group - 1] = record;
+}
+
+bool ShotHistory::commit(int16_t weight)
+{
+    bool changed = false;
+    for (auto &waiting : pending)
+    {
+        if (!waiting.group)
+            continue;
+        auto record = std::exchange(waiting, {});
+        changed = true;
+        record.seq = shots::newest(log) + 1;
+        // Only a weight shot owns the scale, so any other reading belongs to another drink.
+        record.weight = record.flags & shots::ByWeight ? weight : shots::unknownWeight;
+        log.records[record.seq % shots::capacity] = record;
+        unsaved[record.seq % shots::capacity] = true;
+        appLog("SHOT", "Group %d: shot %" PRIu32 " recorded, %u.%u s, %u pulses", record.group, record.seq,
+               record.durationTenths / 10, record.durationTenths % 10, record.pulses);
+    }
+    return changed;
+}
+
+void ShotHistory::save(PreferenceHelper &preferences)
+{
+    for (unsigned slot = 0; slot < shots::capacity; ++slot)
+    {
+        if (!unsaved[slot])
+            continue;
+        unsaved[slot] = false;
+        const auto &record = log.records[slot];
+        const bool saved = preferences.writeShot(slot, shots::encode(record));
+        appLog("SHOT", "Shot %" PRIu32 " %s", record.seq, saved ? "saved" : "NOT saved");
+    }
+}
+
+const shots::Log &ShotHistory::entries() const { return log; }
