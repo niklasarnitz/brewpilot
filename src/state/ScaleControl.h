@@ -38,6 +38,9 @@ class ScaleControl
     uint32_t calibrationAt = 0;
     bool calibrationShot = false;
     uint16_t calibrated = 0;
+    // The latest shot's weight, its target and how early the valve closed, in tenths of a gram.
+    int shotWeight = 0, shotCorrection = 0;
+    uint16_t shotTarget = 0;
     enum class Plateau { Waiting, Stable, Invalid };
     Plateau plateau();
 
@@ -62,6 +65,11 @@ public:
     uint16_t calibratedPulsesPerLitre() const;
     void finishCalibration(bool saved);
     bool calibrating() const;
+    // False until the weight after the latest shot settles or that wait ends.
+    bool settled() const;
+    int16_t lastShotWeight() const;
+    uint16_t lastShotTarget() const;
+    int16_t lastShotCorrection() const;
     bool begin(int group, GroupHeadButtonEvent dose);
     void release(int group);
     bool owns(int group) const;

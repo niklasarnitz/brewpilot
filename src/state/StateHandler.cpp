@@ -38,7 +38,7 @@ void StateHandler::abortUnsafeDose()
     const auto check = [&](bool extracting, GroupHeadStateHandler &group, int number) {
         if (extracting && !scale.permitsWater(number))
         {
-            group.stop();
+            group.abort();
             appLog("SCALE", "Group %d: weight dose stopped, scale lost", number);
         }
     };

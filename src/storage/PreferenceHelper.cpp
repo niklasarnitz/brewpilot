@@ -39,6 +39,29 @@ bool PreferenceHelper::writeScale(const scale::Request &settings)
     return saved;
 }
 
+namespace
+{
+// SHOT00 to SHOT19.
+std::array<char, 8> shotKey(unsigned slot)
+{
+    return {'S', 'H', 'O', 'T', char('0' + slot / 10 % 10), char('0' + slot % 10), 0};
+}
+} // namespace
+
+bool PreferenceHelper::readShot(unsigned slot, shots::Bytes &bytes)
+{
+    return preferences.getBytes(shotKey(slot).data(), bytes.data(), bytes.size()) == bytes.size();
+}
+
+bool PreferenceHelper::writeShot(unsigned slot, const shots::Bytes &bytes)
+{
+    if (!open())
+        return false;
+    const bool saved = preferences.putBytes(shotKey(slot).data(), bytes.data(), bytes.size()) == bytes.size();
+    close();
+    return saved;
+}
+
 // The on-flash name of a key, or nullptr for PreferenceKey::INVALID.
 const char *PreferenceHelper::toString(PreferenceKey key) const
 {
@@ -60,6 +83,8 @@ const char *PreferenceHelper::toString(PreferenceKey key) const
         return "FM_PPL_1";
     case PreferenceKey::PulsesPerLitreGroupTwo:
         return "FM_PPL_2";
+    case PreferenceKey::BootCount:
+        return "BOOTS";
     case PreferenceKey::INVALID:
         break;
     }

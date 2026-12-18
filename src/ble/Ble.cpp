@@ -1,6 +1,7 @@
 #include "Ble.h"
 #include "Log.h"
 #include "network/Network.h"
+#include "storage/ShotHistory.h"
 
 #include <Arduino.h>
 #include "NimBLE.h"
@@ -21,9 +22,12 @@ constexpr auto infoId = "6E400005-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto backflushId = "6E400006-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto scaleId = "6E400007-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto dosesId = "6E40000C-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto historyId = "6E40000D-B5A3-F393-E0A9-E50E24DCCA9E";
 QueueHandle_t scaleRequests;
 QueueHandle_t doseRequests;
 QueueHandle_t snapshots;
+// The newest shot the app has already read; every connection starts at 0.
+std::atomic<uint32_t> historyCursor{0};
 
 class DoseSetting : public NimBLECharacteristic
 {
@@ -39,6 +43,29 @@ class DoseSetting : public NimBLECharacteristic
 public:
     DoseSetting() : NimBLECharacteristic(dosesId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY |
                                                   NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC) {}
+};
+
+class ShotLog : public NimBLECharacteristic
+{
+    void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &) override
+    {
+        if (size == 5 && data[0] == 1)
+            historyCursor = data[1] | (data[2] << 8) | (data[3] << 16) | (uint32_t(data[4]) << 24);
+    }
+
+    void readEvent(NimBLEConnInfo &) override
+    {
+        static Published latest; // Too large for the host task's stack.
+        if (!xQueuePeek(snapshots, &latest, 0))
+            return;
+        unsigned length = 0;
+        const auto page = shots::page(latest.history, historyCursor, length);
+        setValue(page.data(), length);
+    }
+
+public:
+    ShotLog() : NimBLECharacteristic(historyId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY |
+                                                NIMBLE_PROPERTY::WRITE) {}
 };
 
 class ScaleSetting : public NimBLECharacteristic
@@ -84,6 +111,7 @@ std::atomic<unsigned> subscription{0}; // Odd while subscribed, changes on disco
 std::atomic<bool> statusSubscribed{false};
 std::atomic<bool> scaleSubscribed{false};
 std::atomic<bool> dosesSubscribed{false};
+std::atomic<bool> historySubscribed{false};
 
 class Subscription : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks
 {
@@ -91,6 +119,7 @@ public:
     NimBLECharacteristic *status = nullptr;
     NimBLECharacteristic *scaleSetting = nullptr;
     NimBLECharacteristic *doseSetting = nullptr;
+    NimBLECharacteristic *shotLog = nullptr;
 
     void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &, uint16_t value) override
     {
@@ -100,6 +129,8 @@ public:
             scaleSubscribed = value != 0;
         else if (characteristic == doseSetting)
             dosesSubscribed = value != 0;
+        else if (characteristic == shotLog)
+            historySubscribed = value != 0;
         else if ((value != 0) != bool(subscription.load() & 1))
             ++subscription;
     }
@@ -111,8 +142,10 @@ public:
         backflushMailbox.disconnect();
         xQueueReset(scaleRequests);
         xQueueReset(doseRequests);
+        historyCursor = 0;
         scaleSubscribed = false;
         dosesSubscribed = false;
+        historySubscribed = false;
         statusSubscribed = false;
         if (subscription.load() & 1)
             ++subscription;
@@ -151,8 +184,13 @@ void runBle(void *)
     callbacks.doseSetting = doseSetting;
     doseSetting->setCallbacks(&callbacks);
     service->addCharacteristic(doseSetting);
-    auto refresh = [status, scaleSetting, doseSetting]() {
+    auto *shotLog = new ShotLog();
+    callbacks.shotLog = shotLog;
+    shotLog->setCallbacks(&callbacks);
+    service->addCharacteristic(shotLog);
+    auto refresh = [status, scaleSetting, doseSetting, shotLog]() {
         static Published snapshot; // Too large for this task's stack.
+        static uint32_t announced = UINT32_MAX;
         xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
         auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
         status->setValue(bytes.data(), bytes.size());
@@ -164,6 +202,16 @@ void runBle(void *)
         doseSetting->setValue(snapshot.doses.data(), snapshot.doses.size());
         if (dosesSubscribed)
             doseSetting->notify();
+        // Announce a new shot with the bare header; the app then reads the records.
+        if (const auto newest = shots::newest(snapshot.history); newest != announced)
+        {
+            announced = newest;
+            unsigned length = 0;
+            const auto header = shots::page(snapshot.history, newest, length);
+            shotLog->setValue(header.data(), shots::headerSize);
+            if (historySubscribed)
+                shotLog->notify();
+        }
     };
     refresh(); // A valid READ value before the first connection.
     firmwareUpdate::start(service);

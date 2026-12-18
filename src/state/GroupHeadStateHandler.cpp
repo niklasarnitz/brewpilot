@@ -1,6 +1,7 @@
 #include "state/GroupHeadStateHandler.h"
 
 #include "Log.h"
+#include <algorithm>
 #include <inttypes.h>
 
 GroupHeadStateHandler::GroupHeadStateHandler(bool &isExtracting, GroupHeadButtonEvent &activeButton,
@@ -11,6 +12,47 @@ GroupHeadStateHandler::GroupHeadStateHandler(bool &isExtracting, GroupHeadButton
       activeButton(activeButton), groupNumber(groupNumber) {}
 
 void GroupHeadStateHandler::handleState()
+{
+    update();
+    auto &scale = volumetricsHelper.scale;
+    const uint32_t now = millis();
+    if (isExtracting && !wasExtracting && !shot.group)
+    {
+        // The first time water flows in this operation: start a shot record.
+        openedAt = now;
+        recording = activeButton != GroupHeadButtonEvent::AUTO_BACKFLUSH && !scale.calibrating();
+        shot = {};
+        shot.group = uint8_t(groupNumber);
+        shot.button = uint8_t(activeButton);
+        const bool programming = programmingTarget == ownTarget || scale.status()[5] == uint8_t(scale::Program::Running);
+        shot.flags = (scale.owns(groupNumber) ? shots::ByWeight : 0) | (programming ? shots::Programming : 0);
+        shot.targetPulses = programming ? 0 : uint16_t(std::min<uint32_t>(targetPulses, UINT16_MAX));
+    }
+    if (!isExtracting && wasExtracting && shot.group)
+    {
+        shot.tenths = uint16_t(std::min<uint32_t>((now - openedAt) / 100, UINT16_MAX));
+        shot.pulses = uint16_t(std::min<uint32_t>(pulseCounter.load() - pulsesAtStart, UINT16_MAX));
+    }
+    if (activeButton == GroupHeadButtonEvent::NONE && shot.group)
+    {
+        if (recording && shot.tenths * 100u >= shots::minimumMs)
+        {
+            shot.outcome = uint8_t(outcome);
+            if (shot.flags & shots::ByWeight)
+            {
+                shot.targetTenths = scale.lastShotTarget();
+                shot.correction = scale.lastShotCorrection();
+            }
+            volumetricsHelper.history.submit(shot);
+        }
+        shot = {};
+        outcome = shots::Outcome::Stopped;
+    }
+    // A stop between passes, such as abort(), still closes this shot on the next pass.
+    wasExtracting = isExtracting;
+}
+
+void GroupHeadStateHandler::update()
 {
     if (event == GroupHeadButtonEvent::CONTINUOUS && programmingTarget == ownTarget &&
         !isExtracting)
@@ -58,6 +100,8 @@ void GroupHeadStateHandler::handleScaleDose(uint32_t totalPulses)
                                   : scale.progress(activeButton, totalPulses - pulsesAtStart);
         progress == Progress::Abort)
     {
+        if (event != GroupHeadButtonEvent::CONTINUOUS)
+            outcome = shots::Outcome::Aborted;
         stop();
         appLog("SCALE", "Group %d: weight dose canceled", groupNumber);
     }
@@ -72,6 +116,7 @@ void GroupHeadStateHandler::handleScaleDose(uint32_t totalPulses)
     {
         if (scale.learnedPulses())
             volumetricsHelper.queueLearnedDose(activeButton, scale.learnedPulses());
+        outcome = shots::Outcome::Target;
         stop();
     }
 }
@@ -106,6 +151,7 @@ void GroupHeadStateHandler::handleExtraction(uint32_t currentPulses)
         isExtracting = false;
         appLog("BREW", "Group %d: finished at %" PRIu32 " pulses; target: %" PRIu32 "; difference: %" PRIu32,
                groupNumber, currentPulses, targetPulses, currentPulses - targetPulses);
+        outcome = shots::Outcome::Target;
         stop();
     }
 }
@@ -121,6 +167,12 @@ telemetry::Group GroupHeadStateHandler::snapshot() const
 void IRAM_ATTR GroupHeadStateHandler::flowMeterPulseInterrupt()
 {
     pulseCounter.fetch_add(1);
+}
+
+void GroupHeadStateHandler::abort()
+{
+    outcome = shots::Outcome::Aborted;
+    stop();
 }
 
 void GroupHeadStateHandler::stop()

@@ -1,9 +1,21 @@
 #include "StateMachineFixture.h"
 #include "Scenarios.h"
+#include "storage/ShotHistory.h"
 
 namespace
 {
 uint16_t le16(const doses::Status &status, unsigned offset) { return status[offset] | (status[offset + 1] << 8); }
+
+shots::Record stored(uint32_t seq)
+{
+    const auto &blob = testBlobs.at(seq % 20 < 10 ? "SHOT0" + std::to_string(seq % 20) : "SHOT" + std::to_string(seq % 20));
+    shots::Bytes bytes{};
+    require(blob.size() == bytes.size(), "a shot record is 30 bytes in flash");
+    std::copy(blob.begin(), blob.end(), bytes.begin());
+    shots::Record record;
+    require(shots::decode(bytes, seq % 20, record), "the flash slot holds its own shot");
+    return record;
+}
 } // namespace
 
 void doseSettings()
@@ -64,4 +76,92 @@ void doseSettings()
     reboot.setup();
     require(le16(reboot.doseStatus(), 9) == 9999 && le16(reboot.doseStatus(), 13) == 0 && le16(reboot.doseStatus(), 15) == 1990,
             "doses and calibrations survive a reboot; an impossible calibration loads as none");
+}
+
+void shotHistory()
+{
+    StateMachineFixture m;
+    auto &history = m.volumes.history;
+    m.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 7);
+    m.volumes.setup();
+    require(history.entries().boot == 1 && testStorage.at("BOOTS") == 1, "the first power-on is boot 1");
+
+    // A dose that reaches its target after 6.04 s.
+    history.tick(1800000000);
+    m.tick(Event::LEFT_SINGLE_ESPRESSO);
+    m.tick(Event::NONE, Event::NONE, false, 6000);
+    m.pulses(1, 7);
+    m.tick(Event::NONE, Event::NONE, false, 40);
+    auto record = stored(1);
+    require(record.group == 1 && record.button == 0 && record.outcome == 0 && record.flags == 0 && record.tenths == 60 &&
+                record.pulses == 7 && record.targetPulses == 7 && record.weight == shots::unknownWeight &&
+                record.unixTime == 1800000000 && record.boot == 1 && record.uptime == 6,
+            "a finished dose records its group, button, time, pulses and target");
+
+    // Too short, backflush and STOP.
+    m.tick(Event::CONTINUOUS);
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 4949);
+    m.tick(Event::AUTO_BACKFLUSH);
+    for (int i = 0; i < 20; ++i)
+        m.tick(Event::NONE, Event::NONE, false, 5000);
+    require(!m.state.groupOneIsExtracting && shots::newest(history.entries()) == 1, "flushes and backflush are not shots");
+    history.tick(0);
+    m.tick(Event::CONTINUOUS);
+    m.pulses(1, 300);
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
+    record = stored(2);
+    require(record.button == 4 && record.outcome == 1 && record.tenths == 50 && record.pulses == 300 && !record.targetPulses &&
+                !record.unixTime,
+            "STOP after 5 s records a stopped continuous shot without a wall clock");
+
+    // Keypad learning is a shot flagged as programming, with no target.
+    m.selectProgramming();
+    m.tick(Event::RIGHT_DOUBLE_ESPRESSO);
+    m.pulses(1, 40);
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 8000);
+    record = stored(3);
+    require(record.button == 3 && record.flags == shots::Programming && !record.targetPulses && record.pulses == 40,
+            "learning records a programming shot");
+
+    // 22 more shots overwrite the oldest slots; the page returns the oldest after the cursor.
+    for (int i = 0; i < 22; ++i)
+    {
+        m.tick(Event::CONTINUOUS);
+        m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
+    }
+    require(shots::newest(history.entries()) == 25 && stored(25).seq == 25 && stored(6).seq == 6, "the ring keeps 20 shots");
+    unsigned length = 0;
+    auto page = shots::page(history.entries(), 0, length);
+    require(length == 8 + 8 * 30 && page[0] == 1 && page[1] == 1 && page[2] == 0 && page[3] == 25 && page[7] == 8 &&
+                page[8] == 6 && page[8 + 7 * 30] == 13,
+            "a page holds the header and the eight oldest stored shots");
+    page = shots::page(history.entries(), 20, length);
+    require(length == 8 + 5 * 30 && page[7] == 5 && page[8] == 21, "the cursor skips shots the app already has");
+    page = shots::page(history.entries(), 25, length);
+    require(length == 8 && page[7] == 0, "nothing after the newest shot");
+    page = shots::page(shots::Log{}, 0, length);
+    require(length == 8 && page[3] == 0 && page[7] == 0, "an empty log reports no shots");
+
+    // A reboot keeps the log and counts the boot; damaged or misplaced slots are dropped.
+    testBlobs["SHOT07"] = testBlobs.at("SHOT08");
+    testBlobs["SHOT09"].resize(12);
+    PreferenceHelper rebootPreferences;
+    VolumetricsHelper reboot{rebootPreferences};
+    reboot.setup();
+    const auto &log = reboot.history.entries();
+    require(log.boot == 2 && testStorage.at("BOOTS") == 2 && shots::newest(log) == 25 && log.records[8].seq == 8 &&
+                !log.records[7].seq && !log.records[9].seq,
+            "the log survives a reboot without damaged slots");
+
+    // A failed flash write keeps the shot in RAM; uptime counts across millis() rollover.
+    testMillis = UINT32_MAX - 1000;
+    history.tick(0);
+    testMillis = 2000;
+    history.tick(0);
+    require(history.uptime() == uint32_t((uint64_t(1) << 32) / 1000 + 2), "uptime keeps counting after millis() wraps");
+    testFailWrite = true;
+    m.tick(Event::CONTINUOUS);
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
+    testFailWrite = false;
+    require(shots::newest(history.entries()) == 26 && stored(6).seq == 6, "a failed write keeps the old flash slot");
 }

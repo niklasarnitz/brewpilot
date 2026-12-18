@@ -1,5 +1,6 @@
 #include "state/ScaleControl.h"
 #include "ble/ScaleClient.h"
+#include "ble/Shots.h"
 
 #include <Arduino.h>
 #include <algorithm>
@@ -164,6 +165,17 @@ void ScaleControl::finishCalibration(bool saved)
 
 bool ScaleControl::calibrating() const { return calibrationShot; }
 
+bool ScaleControl::settled() const { return !learning && program != scale::Program::Saving; }
+
+int16_t ScaleControl::lastShotWeight() const
+{
+    return int16_t(std::clamp(shotWeight, int(shots::unknownWeight), int(INT16_MAX)));
+}
+
+uint16_t ScaleControl::lastShotTarget() const { return shotTarget; }
+
+int16_t ScaleControl::lastShotCorrection() const { return int16_t(shotCorrection); }
+
 void ScaleControl::update(scale::Sample reading)
 {
     if ((program == scale::Program::Open || program == scale::Program::Armed) &&
@@ -176,7 +188,10 @@ void ScaleControl::update(scale::Sample reading)
         return;
     const auto state = plateau();
     if (state == Plateau::Stable)
+    {
+        shotWeight = sample.tenths;
         *learning = (*learning + std::max(0, int(sample.tenths) - cutoff) + 1) / 2;
+    }
     if (state != Plateau::Waiting)
         learning = nullptr;
 }
@@ -239,6 +254,8 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent dose)
                       dose == GroupHeadButtonEvent::CONTINUOUS;
     if (calibrationShot)
         calibration = doses::Calibration::Running;
+    shotTarget = 0;
+    shotCorrection = 0;
     programShot = program == scale::Program::Armed;
     if (programShot)
         program = scale::Program::Running;
@@ -262,6 +279,9 @@ void ScaleControl::release(int group)
     if (owns(group))
     {
         if (taring) scale::cancelTare();
+        // A weight that settles after the valve closed replaces this one.
+        if (settled())
+            shotWeight = link() == scale::Link::Ready ? sample.tenths : shots::unknownWeight;
         if (calibrationShot && !calibrated)
             calibration = doses::Calibration::Failed;
         calibrationShot = false;
@@ -281,7 +301,10 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         if (state == Plateau::Waiting)
             return Progress::Settling;
         if (state == Plateau::Stable)
+        {
+            shotWeight = sample.tenths;
             correctedPulses = estimatePulses();
+        }
         return correctedPulses ? Progress::Reached : Progress::Abort;
     }
     if (calibration == doses::Calibration::Settling)
@@ -334,6 +357,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         return Progress::Running;
     const auto index = unsigned(dose);
     int &offset = correction[owner - 1][index];
+    shotTarget = programShot ? programTarget : targets[index];
     cutoff = programShot ? programTarget : targets[index] - std::min(offset, targets[index] / 4);
     if (programShot && sample.tenths > 1 && (!points || sample.tenths > history[points - 1].weight))
     {
@@ -351,6 +375,8 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         return Progress::Abort;
     closedAt = stableAt = millis();
     stableWeight = sample.tenths;
+    shotWeight = sample.tenths;
+    shotCorrection = shotTarget - cutoff;
     if (programShot)
     {
         program = scale::Program::Saving;

@@ -4,6 +4,7 @@
 
 #include <Preferences.h>
 #include "ble/Scale.h"
+#include "ble/Shots.h"
 #include "network/Packet.h"
 
 enum class PreferenceKey
@@ -17,6 +18,7 @@ enum class PreferenceKey
     BackflushCycles,
     PulsesPerLitreGroupOne,
     PulsesPerLitreGroupTwo,
+    BootCount,
 };
 
 class PreferenceHelper
@@ -32,6 +34,10 @@ public:
 
     bool readScale(scale::Request &settings);
     bool writeScale(const scale::Request &settings);
+
+    // Reads need an open handle; the write opens its own.
+    bool readShot(unsigned slot, shots::Bytes &bytes);
+    bool writeShot(unsigned slot, const shots::Bytes &bytes);
 
     bool setULong(PreferenceKey key, uint32_t value);
 

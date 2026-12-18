@@ -282,7 +282,9 @@ int main()
     SCENARIO(extractionHasNoDeadline);
     SCENARIO(backflushRemainsBoundedWithoutFlow);
     SCENARIO(doseSettings);
+    SCENARIO(shotHistory);
     SCENARIO(calibration);
+    SCENARIO(weightShotRecords);
     SCENARIO(scaleSettings);
     SCENARIO(weightDoses);
     SCENARIO(weightProgramming);

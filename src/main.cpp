@@ -11,6 +11,7 @@
 #include "state/StateHandler.h"
 #include "storage/PreferenceHelper.h"
 #include "storage/VolumetricsHelper.h"
+#include <time.h>
 
 PreferenceHelper preferenceHelper;
 VolumetricsHelper volumetricsHelper(preferenceHelper);
@@ -59,6 +60,9 @@ void setup()
 
 void loop()
 {
+    // SNTP sets the clock once Wi-Fi connects; earlier values are seconds since boot.
+    const time_t now = time(nullptr);
+    volumetricsHelper.history.tick(now > 1700000000 ? uint32_t(now) : 0);
     state.updatingFirmware = firmwareUpdate::loop(stateHandler.readyForFirmwareUpdate(), state.isFillingBoiler);
     const bool wasBusy = state.backflushSettingBusy();
     const bool wasProgramming = state.programmingTarget != ProgrammingTarget::NONE;
@@ -92,7 +96,8 @@ void loop()
     if (takeDoseRequest(doseRequest))
         volumetricsHelper.configureDoses(doseRequest, busy || programming);
     static Published published; // Rebuilt every pass; too large for the loop stack.
-    published = {stateHandler.snapshot(), control.status(), volumetricsHelper.doseStatus()};
+    published = {stateHandler.snapshot(), control.status(), volumetricsHelper.doseStatus(),
+                 volumetricsHelper.history.entries()};
     publishSnapshot(published);
 
     delay(10);

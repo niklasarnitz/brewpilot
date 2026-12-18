@@ -8,6 +8,8 @@
 // The external NVS boundary only: application helpers remain real in tests.
 inline std::map<std::string, uint32_t, std::less<>> testStorage;
 inline std::string testScaleBytes;
+// Every other byte record, such as the shot slots SHOT00 to SHOT19.
+inline std::map<std::string, std::string> testBlobs;
 inline std::string testNetworkBytes;
 inline bool testFailOpen = false;
 inline bool testFailWrite = false;
@@ -29,7 +31,7 @@ public:
     void end() { opened = false; }
     size_t getBytes(const char *key, void *data, size_t size) const
     {
-        const auto &bytes = network ? testNetworkBytes : testScaleBytes;
+        const auto &bytes = network ? testNetworkBytes : std::string(key) == "SCALE" ? testScaleBytes : testBlobs[key];
         if (!opened || (network ? std::string(key) != "config" : !testStorage.count(key)) || bytes.size() > size)
             return 0;
         std::memcpy(data, bytes.data(), bytes.size());
@@ -46,7 +48,7 @@ public:
         }
         if (!putULong(key, size))
             return 0;
-        testScaleBytes.assign(static_cast<const char *>(data), size);
+        (std::string(key) == "SCALE" ? testScaleBytes : testBlobs[key]).assign(static_cast<const char *>(data), size);
         return size;
     }
     uint32_t getULong(const char *key, uint32_t fallback) const

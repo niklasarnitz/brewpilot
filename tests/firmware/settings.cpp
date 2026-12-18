@@ -173,7 +173,7 @@ void settingsInvalidAndLoadFailure()
         require(volumes.getFlowMeterSetting(event) == 0, "non-dose events must have no dose setting");
         require(!volumes.writeFlowMeterSetting(event, 123), "non-dose events must not save a dose");
     }
-    require(testStorage.empty(), "invalid settings must not create NVS keys");
+    require(testStorage == decltype(testStorage){{"BOOTS", 1}}, "invalid settings must not create NVS keys; boot counts power-ons");
 
     require(volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 71), "seed active dose");
     require(volumes.writeTeaWaterSetting(8000), "seed active tea");

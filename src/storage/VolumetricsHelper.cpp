@@ -69,8 +69,10 @@ void VolumetricsHelper::setup()
         const auto perLitre = preferenceHelper.getULong(i ? PreferenceKey::PulsesPerLitreGroupTwo : PreferenceKey::PulsesPerLitreGroupOne);
         pulsesPerLitre[i] = perLitre <= UINT16_MAX ? uint16_t(perLitre) : 0;
     }
+    history.load(preferenceHelper);
 
     preferenceHelper.close();
+    preferenceHelper.setULong(PreferenceKey::BootCount, history.entries().boot);
 
     logVolumetricSettings();
 }
@@ -131,6 +133,9 @@ void VolumetricsHelper::saveLearnedDose()
         scale.finishCalibration(saved);
     }
     saveDose();
+    for (int group : {1, 2})
+        if (history.waiting(group) && scale.settled())
+            history.commit(group, scale.lastShotWeight(), preferenceHelper);
 }
 
 void VolumetricsHelper::saveDose()

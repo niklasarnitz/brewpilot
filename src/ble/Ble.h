@@ -2,6 +2,7 @@
 
 #include "Backflush.h"
 #include "Doses.h"
+#include "Shots.h"
 #include "FirmwareUpdate.h"
 #include "ScaleClient.h"
 #include "Telemetry.h"
@@ -14,6 +15,7 @@ struct Published
     telemetry::Snapshot machine;
     scale::Status scale;
     doses::Status doses;
+    shots::Log history;
 };
 bool latestSnapshot(Published &published);
 bool takeScaleRequest(scale::Request &request);

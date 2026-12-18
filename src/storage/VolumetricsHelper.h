@@ -7,6 +7,7 @@
 #include "input/ButtonEvents.h"
 #include "state/ScaleControl.h"
 #include "storage/PreferenceHelper.h"
+#include "storage/ShotHistory.h"
 #include "storage/VolumetricSettings.h"
 
 class VolumetricsHelper
@@ -30,6 +31,7 @@ private:
 
 public:
     ScaleControl scale;
+    ShotHistory history;
     explicit VolumetricsHelper(PreferenceHelper &preferenceHelper);
 
     void setup();
@@ -41,7 +43,7 @@ public:
     bool writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value);
     void queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses);
     void queueLearnedTea(uint32_t elapsed);
-    // Writes learned doses and calibrations after the outputs have been applied.
+    // Writes learned doses, calibrations and finished shots after the outputs have been applied.
     void saveLearnedDose();
 
     void configureDoses(const doses::Request &request, bool busy);

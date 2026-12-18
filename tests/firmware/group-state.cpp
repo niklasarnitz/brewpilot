@@ -925,8 +925,8 @@ void calibration()
     v.saveLearnedDose();
     // 400 pulses for 201.0 g: 1990.05 pulses per litre.
     require(state() == Calibration::Saved && (v.doseStatus()[13] | (v.doseStatus()[14] << 8)) == 1990 &&
-                testStorage.at("FM_PPL_1") == 1990,
-            "save pulses per litre, rounded");
+                testStorage.at("FM_PPL_1") == 1990 && !shots::newest(v.history.entries()),
+            "save pulses per litre, rounded, without recording a shot");
 
     for (int failure = 0; failure < 5; ++failure)
     {
@@ -953,4 +953,54 @@ void calibration()
                     testStorage.at("FM_PPL_1") == 1990 && (v.doseStatus()[13] | (v.doseStatus()[14] << 8)) == 1990,
                 "STOP, cancel, a removed bowl, an impossible count and a failed write keep the old calibration");
     }
+}
+
+void weightShotRecords()
+{
+    StateMachineFixture m;
+    auto &control = m.volumes.scale;
+    control.configure(brew, false, m.preferences);
+    uint32_t tare = 0;
+    const auto weigh = [&](int tenths, unsigned ms) {
+        testMillis += ms;
+        control.update({scale::Link::Ready, tenths, millis(), tare});
+        m.tick(Event::NONE, Event::NONE, false, 0);
+    };
+    const auto start = [&] {
+        control.update({scale::Link::Ready, 1200, millis(), tare});
+        m.tick(doseKeys[2]);
+        tare = control.tareRequest();
+        weigh(0, 0);
+        weigh(0, 100);
+        weigh(1, 50);
+        require(m.state.groupOneIsExtracting, "the weight shot runs after the tare");
+        for (int i = 0; i < 6; ++i)
+            weigh(100, 1000);
+    };
+    const auto newest = [&] { return shots::newest(m.volumes.history.entries()); };
+    const auto last = [&] { return m.volumes.history.entries().records[newest() % shots::capacity]; };
+
+    start();
+    weigh(241, 100);
+    require(!m.state.groupOneIsExtracting && !newest(), "a reached shot waits for its drip before it is recorded");
+    weigh(250, 600);
+    weigh(250, 900);
+    auto shot = last();
+    require(newest() == 1 && shot.button == 2 && shot.outcome == 0 && shot.flags == shots::ByWeight && shot.tenths == 61 &&
+                shot.weight == 250 && shot.targetTenths == 240 && shot.correction == 0,
+            "record the settled weight and the 24 g target");
+
+    // Half of the 1 g overshoot closes the next shot 0.5 g early.
+    start();
+    weigh(236, 100);
+    weigh(-1000, 600);
+    shot = last();
+    require(newest() == 2 && shot.weight == 236 && shot.correction == 5 && shot.targetTenths == 240,
+            "without a plateau, record the weight at the stop and the correction used");
+
+    start();
+    m.tick(Event::NONE, Event::NONE, false, 1000);
+    shot = last();
+    require(newest() == 3 && shot.outcome == 2 && shot.weight == shots::unknownWeight && shot.tenths == 70,
+            "a stale scale aborts the shot and leaves its weight unknown");
 }

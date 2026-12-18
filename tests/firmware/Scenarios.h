@@ -22,9 +22,11 @@ void backflushRemainsBoundedWithoutFlow();
 
 // history.cpp
 void doseSettings();
+void shotHistory();
 
 // group-state.cpp
 void calibration();
+void weightShotRecords();
 void scaleSettings();
 void weightDoses();
 void weightProgramming();
