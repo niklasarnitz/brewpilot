@@ -1,6 +1,7 @@
 #include "network/Settings.h"
 #include <cassert>
 #include <string>
+#include <string_view>
 
 using namespace network;
 
@@ -51,7 +52,7 @@ int main()
     assert(!valid("A", "", "ha", "u", std::string(129, 'e')));
     // Kept passwords come from the saved settings, and validation applies to the merged result.
     Settings saved{1883, "Old", "oldsecret", "ha", "u", "mqttsecret"};
-    auto merge = [&](const std::string &wifi, const std::string &user, const std::string &password) {
+    auto merge = [&](std::string_view wifi, std::string_view user, std::string_view password) {
         std::string bytes("\1\x5b\7", 3);
         bytes.append("New", 4).append(wifi).push_back('\0');
         bytes.append("ha", 3).append(user).push_back('\0');

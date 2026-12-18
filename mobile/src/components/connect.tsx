@@ -25,7 +25,7 @@ export function Connect({ request, setRequest, saved, nearby, matched, notice }:
   }
 
   function primaryAction() {
-    if (request) return { label: 'Cancel', run: () => setRequest(undefined) };
+    if (request) return { label: 'Cancel', run: () => setRequest() };
     if (saved) return { label: 'Reconnect', run: () => setRequest({ name: saved }) };
     return { label: 'Scan for machines', run: () => setRequest({ scan: true }) };
   }

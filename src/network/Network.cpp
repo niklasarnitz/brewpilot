@@ -215,7 +215,7 @@ struct Connection
     }
 };
 
-void run(void *)
+[[noreturn]] void run(void *)
 {
     WiFi.persistent(false); // Only our single NVS record owns the credentials.
     const auto base = "brewpilot/" + device;

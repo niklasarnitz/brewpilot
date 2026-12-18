@@ -160,7 +160,8 @@ void firmwareUpdateEntry()
 void firmwareUpdateTransfer()
 {
     Update update;
-    const std::string bytes = image();
+    const std::string firmware = image();
+    const std::string_view bytes = firmware;
     update.start();
 
     update.send(0, bytes.substr(0, 10));
@@ -193,7 +194,7 @@ void firmwareUpdateTransfer()
     progress.start(5000);
     const std::string large = image(target, 5000);
     for (uint32_t offset = 0; offset < 4500; offset += 500)
-        require(progress.send(offset, large.substr(offset, 500)) == (offset == 4000),
+        require(progress.send(offset, std::string_view(large).substr(offset, 500)) == (offset == 4000),
                 "progress is reported when a 4096-byte step is crossed, not per write");
 }
 

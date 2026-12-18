@@ -65,8 +65,9 @@ class UploadTests(unittest.TestCase):
 
     def test_stops_after_five_retries_without_progress(self):
         self.client.mtu_size = 185
+        replies = [status()] * 7
         with self.assertRaisesRegex(SystemExit, 'stalled'):
-            self.upload(*[status()] * 7)
+            self.upload(*replies)
         self.assertEqual(self.client.write_gatt_char.await_count, 1 + 6 * 24)
         self.assertEqual(len(self.client.write_gatt_char.await_args_list[1].args[1]), 182)
 

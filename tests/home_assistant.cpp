@@ -4,7 +4,7 @@
 #include <set>
 #include <string_view>
 
-static void checkCommand(std::string_view json, const std::string &base, const std::string &key, unsigned &numbers)
+static void checkCommand(std::string_view json, const std::string &base, std::string_view key, unsigned &numbers)
 {
     if (key == "backflush_cycles")
     {
