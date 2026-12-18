@@ -7,6 +7,7 @@ export const scale = '6e400007-b5a3-f393-e0a9-e50e24dcca9e';
 export const network = '6e40000a-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkConfig = '6e40000b-b5a3-f393-e0a9-e50e24dcca9e';
 export const doses = '6e40000c-b5a3-f393-e0a9-e50e24dcca9e';
+export const history = '6e40000d-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkLinks = ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…', 'Online'];
 
 // Use the services exposed by this installation, including older builds without an info record.
@@ -26,6 +27,7 @@ export function capabilities(characteristics: {
     networkConfig: writable(network) && !!find(networkConfig)?.isReadable,
     backflush: writable(backflush),
     doses: writable(doses) && !!find(doses)?.isNotifiable,
+    history: writable(history) && !!find(history)?.isNotifiable,
     ota: protocol === 1 && writable(control) && !!find(data)?.isWritableWithoutResponse,
   };
 }
@@ -293,6 +295,75 @@ export function calibrationPacket(id: number, command: 'cancel' | 'arm', group: 
   )
     throw new Error('Invalid calibration command');
   return Uint8Array.of(2, id, command === 'arm' ? 1 : 0, group);
+}
+
+export const outcomes = ['Finished', 'Stopped', 'Aborted'];
+
+export function decodeHistory(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const n = bytes[7];
+  if (bytes.length < 8 || bytes[0] !== 1 || n > 8 || bytes.length !== 8 + n * 30)
+    throw new Error('Invalid shot history');
+  const records = Array.from({ length: n }, (_, i) => {
+    const at = 8 + i * 30;
+    const u16 = (offset: number) => view.getUint16(at + offset, true);
+    const group = bytes[at + 14];
+    const button = bytes[at + 15];
+    const outcome = bytes[at + 16];
+    if ((group !== 1 && group !== 2) || button > 4 || outcome > 2)
+      throw new Error('Invalid shot record');
+    const weight = view.getInt16(at + 26, true);
+    return {
+      seq: view.getUint32(at, true),
+      unix: view.getUint32(at + 4, true),
+      boot: u16(8),
+      uptime: view.getUint32(at + 10, true),
+      group,
+      button,
+      outcome,
+      byWeight: !!(bytes[at + 17] & 1),
+      programming: !!(bytes[at + 17] & 2),
+      duration: u16(18),
+      pulses: u16(20),
+      targetPulses: u16(22),
+      targetWeight: u16(24),
+      weight: weight === -32768 ? null : weight,
+      correction: view.getInt16(at + 28, true),
+    };
+  });
+  return { boot: view.getUint16(1, true), newest: view.getUint32(3, true), records };
+}
+
+export type ShotRecord = ReturnType<typeof decodeHistory>['records'][number];
+
+export function historyCursor(cursor: number) {
+  if (!Number.isInteger(cursor) || cursor < 0 || cursor > 0xffffffff)
+    throw new Error('Invalid history cursor');
+  const packet = new Uint8Array(5);
+  packet[0] = 1;
+  new DataView(packet.buffer).setUint32(1, cursor, true);
+  return packet;
+}
+
+// Pages through the records newer than cursor. The firmware keeps its cursor between reads,
+// so every page sets it explicitly.
+export async function readHistory(
+  read: () => Promise<Uint8Array>,
+  write: (packet: Uint8Array) => Promise<void>,
+  cursor: number,
+) {
+  const records: ShotRecord[] = [];
+  let page: ReturnType<typeof decodeHistory> | undefined;
+  for (let i = 0; i < 8; i++) {
+    await write(historyCursor(cursor));
+    page = decodeHistory(await read());
+    const last = page.records.at(-1);
+    if (!last || last.seq <= cursor) break;
+    records.push(...page.records.filter((r) => r.seq > cursor));
+    cursor = last.seq;
+    if (cursor >= page.newest) break;
+  }
+  return { boot: page!.boot, newest: page!.newest, records };
 }
 
 export const maxCycles = 10;

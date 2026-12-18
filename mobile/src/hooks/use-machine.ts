@@ -7,6 +7,7 @@ import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
 import { UpdateProgress, uploadFirmware } from '@/ble/ota';
 import {
   backflush,
+  buttons,
   calibrationPacket,
   capabilities,
   infoId,
@@ -15,6 +16,8 @@ import {
   decodeDoses,
   doses,
   dosesPacket,
+  history,
+  readHistory,
   decodeNetwork,
   decodeNetworkConfig,
   decodeScale,
@@ -35,6 +38,20 @@ import {
   Snapshot,
   telemetry,
 } from '@/ble/protocol';
+import { loadShots, saveShots } from '@/lib/shot-store';
+import { fromRecord, mergeShots, type Sample, type Shot } from '@/lib/shots';
+
+// A group extracting right now, as the app watches it. start is Unix ms.
+export type LiveShot = {
+  group: number;
+  button: number;
+  start: number;
+  pulses: number;
+  target: number;
+  grams: number | null;
+  programming: boolean;
+  curve: Sample[];
+};
 
 type Machine = { name: string; device: Device };
 // attempt counts automatic reconnects after a connected machine was lost.
@@ -99,6 +116,8 @@ export function useMachine() {
       calibrate: (command: 'cancel' | 'arm', group: number) => Promise<void>;
     }
   >();
+  const [shots, setShots] = useState<Shot[]>([]);
+  const [live, setLive] = useState<LiveShot[]>([]);
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
@@ -115,6 +134,8 @@ export function useMachine() {
     setMqtt(undefined);
     setBalance(undefined);
     setDosing(undefined);
+    setShots([]);
+    setLive([]);
     setSnapshot(undefined);
     setReconnecting(false);
     changeRequest(next);
@@ -144,6 +165,22 @@ export function useMachine() {
     let installed = false;
     let refreshWash: (() => Promise<void>) | undefined;
     let connectedName: string | undefined;
+    // Latest values the shot recorder and history need between notifications.
+    let grams: number | null = null;
+    let scaleSettings: { mode: number; targets: number[] } | undefined;
+    let uptime = 0;
+    let boot: number | null = null;
+    let calibrating = 0;
+    let list: Shot[] = [];
+    let machine: string | undefined;
+    // Saving rewrites the machine's rows, so it waits for the load and stops if the load failed.
+    let stored: Promise<unknown> = Promise.resolve();
+    let persist = false;
+    const running: (LiveShot | undefined)[] = [undefined, undefined];
+    let ready = () => {};
+    const started = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
 
     function stopScan() {
       if (scanning) void manager?.stopDeviceScan().catch(() => {});
@@ -154,6 +191,8 @@ export function useMachine() {
     function fail(message: string, retry = false) {
       if (!active) return;
       active = false;
+      // A shot in progress cannot be followed across a reconnect.
+      setLive([]);
       const name = connectedName ?? ('name' in current ? current.name : undefined);
       const attempt = !connectedName && 'attempt' in current ? (current.attempt ?? 0) : 0;
       if (retry && name && (connectedName || attempt > 0) && attempt < maxAttempts) {
@@ -290,6 +329,7 @@ export function useMachine() {
       }
       const initial = await read();
       if (!active) return;
+      scaleSettings = { mode: initial.mode, targets: initial.targets };
       const monitor = scaleMonitor(
         initial,
         (status) => setBalance({ ...status, save, program }),
@@ -307,7 +347,9 @@ export function useMachine() {
             if (!active) return;
             if (error || !data?.value) return updateScale();
             try {
-              updateScale(decodeScale(toByteArray(data.value)));
+              const status = decodeScale(toByteArray(data.value));
+              sample(status);
+              updateScale(status);
             } catch {
               updateScale();
             }
@@ -376,6 +418,98 @@ export function useMachine() {
       };
     }
 
+    function store(incoming: Shot[]) {
+      list = mergeShots(list, incoming);
+      setShots(list);
+      const name = machine;
+      if (name)
+        stored = stored.then(() => (persist ? saveShots(name, list) : undefined)).catch(() => {
+          if (active) setNotice('Could not save the shot history on this phone.');
+        });
+    }
+
+    function publishLive() {
+      setLive(running.filter((shot): shot is LiveShot => !!shot).map((shot) => ({ ...shot })));
+    }
+
+    // Scale notifications (4 Hz) give the weight curve of every shot in progress.
+    function sample(status: ReturnType<typeof decodeScale>) {
+      grams = status.grams;
+      scaleSettings = { mode: status.mode, targets: status.targets };
+      if (!running.some(Boolean)) return;
+      const now = Date.now();
+      running.forEach((shot) => {
+        if (!shot) return;
+        shot.grams = grams;
+        shot.curve.push({ t: now - shot.start, grams, pulses: shot.pulses });
+      });
+      publishLive();
+    }
+
+    // A live shot is a group extraction outside backflush and flow meter calibration.
+    function track(state: Snapshot) {
+      uptime = state.uptime;
+      ready();
+      let changed = false;
+      state.groups.forEach((g, i) => {
+        const button = buttons.indexOf(g.button);
+        const pouring = g.extracting && !g.cycle && button <= 5 && calibrating !== i + 1;
+        const shot = running[i];
+        if (pouring && !shot) {
+          running[i] = {
+            group: i + 1,
+            button: Math.min(button, 4),
+            start: Date.now(),
+            pulses: g.pulses,
+            target: g.target,
+            grams,
+            programming: state.programming !== 'Off',
+            curve: [],
+          };
+          changed = true;
+        } else if (pouring && shot && (shot.pulses !== g.pulses || shot.target !== g.target)) {
+          shot.pulses = g.pulses;
+          shot.target = g.target;
+          changed = true;
+        } else if (!pouring && shot) {
+          running[i] = undefined;
+          finish(shot);
+          changed = true;
+        }
+      });
+      if (changed) publishLive();
+    }
+
+    // Like the firmware, keep shots that ran water for at least 5 s. Its record replaces these
+    // values when it arrives; the curve stays.
+    function finish(shot: LiveShot) {
+      const end = Date.now();
+      const duration = Math.round((end - shot.start) / 100);
+      if (duration < 50) return;
+      const byWeight = scaleSettings?.mode === 1;
+      store([
+        {
+          key: `live-${shot.start}`,
+          boot,
+          seq: null,
+          uptime,
+          time: end,
+          group: shot.group,
+          button: shot.button,
+          outcome: null,
+          byWeight,
+          programming: shot.programming,
+          duration,
+          pulses: shot.pulses,
+          targetPulses: shot.target,
+          targetWeight: byWeight && shot.button < 4 ? scaleSettings!.targets[shot.button] : 0,
+          weight: shot.grams === null ? null : Math.round(shot.grams * 10),
+          correction: 0,
+          curve: shot.curve.some((s) => s.grams !== null) ? shot.curve : undefined,
+        },
+      ]);
+    }
+
     async function watchDoses(device: Device) {
       async function read() {
         if (!active) throw new Error('Disconnected');
@@ -383,6 +517,8 @@ export function useMachine() {
         return decodeDoses(toByteArray(data.value ?? ''));
       }
       function publish(status: ReturnType<typeof decodeDoses>) {
+        calibrating =
+          status.calibration === 'running' || status.calibration === 'settling' ? status.group : 0;
         setDosing({ ...status, save, calibrate });
       }
       async function send(
@@ -436,6 +572,58 @@ export function useMachine() {
           } catch {
             // Keep the last valid status.
           }
+        }),
+      );
+    }
+
+    // Fetches all records on connect (the cursor starts at 0) and the new ones on each notify.
+    async function watchHistory(device: Device) {
+      let cursor = 0;
+      let fetching = false;
+      let again = false;
+      async function read() {
+        if (!active) throw new Error('Disconnected');
+        const data = await device.readCharacteristicForService(service, history);
+        return toByteArray(data.value ?? '');
+      }
+      async function write(packet: Uint8Array) {
+        if (!active) throw new Error('Disconnected');
+        await device.writeCharacteristicWithResponseForService(
+          service,
+          history,
+          fromByteArray(packet),
+        );
+      }
+      async function fetch() {
+        if (fetching) {
+          again = true;
+          return;
+        }
+        fetching = true;
+        try {
+          do {
+            again = false;
+            const page = await readHistory(read, write, cursor);
+            if (!active) return;
+            boot = page.boot;
+            const now = { ms: Date.now(), boot: page.boot, uptime };
+            if (page.records.length) {
+              cursor = page.records.at(-1)!.seq;
+              store(page.records.map((record) => fromRecord(record, now)));
+            }
+          } while (again && active);
+        } finally {
+          fetching = false;
+        }
+      }
+      await started;
+      await fetch();
+      subscriptions.push(
+        device.monitorCharacteristicForService(service, history, (error, data) => {
+          if (!active || error || !data?.value) return;
+          void fetch().catch(() => {
+            if (active) setNotice('Could not read the latest shot. Reconnect to retry.');
+          });
         }),
       );
     }
@@ -548,6 +736,7 @@ export function useMachine() {
                 });
               }
               setSnapshot(state);
+              track(state);
               if (!transferring) deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
             } catch {
               fail('Unsupported machine data. Check the firmware version.');
@@ -585,6 +774,22 @@ export function useMachine() {
         if (features.doses)
           void watchDoses(device).catch(() => {
             if (active) setNotice('Dose settings unavailable. Reconnect to retry.');
+          });
+        machine = name;
+        stored = loadShots(name).then(
+          (saved) => {
+            if (!active) return;
+            persist = true;
+            list = mergeShots(saved, list);
+            setShots(list);
+          },
+          () => {
+            if (active) setNotice('Could not load the shot history on this phone.');
+          },
+        );
+        if (features.history)
+          void watchHistory(device).catch(() => {
+            if (active) setNotice('Shot history unavailable. Reconnect to retry.');
           });
       } catch {
         fail('Could not connect. Check that no other device is connected.', true);
@@ -659,6 +864,8 @@ export function useMachine() {
     balance,
     wash,
     dosing,
+    shots,
+    live,
     notice,
     reconnecting,
     dismiss: () => setNotice(''),
