@@ -4,6 +4,7 @@
 #include "Log.h"
 #include "ble/Ble.h"
 #include "network/Network.h"
+#include <algorithm>
 #include <initializer_list>
 #include <utility>
 
@@ -79,6 +80,8 @@ struct RestoreReadHook
 void testFirmwareBoot()
 {
     RestoreReadHook restore;
+    for (int pin = 0; pin < 64; ++pin)
+        require(!testPinIsGpio[pin], "constructors of the global objects must not touch any pin");
     releasePanel();
     testDigitalReadHook = readPanelPin;
     testStorage.clear();
@@ -103,6 +106,22 @@ void testFirmwareBoot()
     require(bleLine == Serial.lastLine && bleLine == "[WIFI] [network] " + std::string(174, 'x') + "\n",
             "long messages must retain the current task and a final newline in one BLE queue entry");
     require(testLoopWdtEnabled, "setup must enable the loop watchdog so a hung loop reboots");
+    // Outputs come first: every relay (and on the S27 every LED) is driven inactive before any other pin is claimed.
+    std::vector<int> outputs{2, 4, 5, 15, 18};
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    outputs.insert(outputs.end(), {33, 32, 19, 13, 14});
+#endif
+    require(testClaimOrder.size() > outputs.size(), "setup claims the outputs and then the inputs");
+    for (size_t i = 0; i < outputs.size(); ++i)
+        require(std::find(outputs.begin(), outputs.end(), testClaimOrder[i]) != outputs.end(),
+                "setup must claim every output before any input or probe pin");
+    require(testPinModes[34] == INPUT && testPinModes[17] == OUTPUT && testPins[17] == LOW,
+            "setup claims the boiler probe pins with the probe voltage off");
+    require(testPinModes[12] == INPUT_PULLUP && testPinModes[23] == INPUT, "setup configures the panel inputs");
+#if defined(BREWPILOT_MACHINE_LA_CIMBALI_M29_SELECT)
+    for (int pin : {33, 32, 13, 14, 19})
+        require(testPinModes[pin] == INPUT, "M29 scan rows idle high-Z after setup");
+#endif
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
     for (int pin : {33, 32, 19, 13, 14})
         require(testPinModes[pin] == OUTPUT && testPins[pin] == HIGH, "S27 LEDs must start off");

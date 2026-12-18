@@ -7,6 +7,8 @@ struct BoilerTest : StateMachineFixture
 {
     BoilerStateHandler boiler{state.isFillingBoiler};
 
+    BoilerTest() { boiler.setup(); }
+
     void step(uint32_t elapsed = 0)
     {
         testMillis += elapsed;
@@ -36,7 +38,7 @@ struct BoilerTest : StateMachineFixture
 void boilerSamplingAndOverfill()
 {
     BoilerTest machine;
-    require(testPins[pins::OUT_BOILER_VOLTAGE] == LOW, "constructor must disable probe voltage");
+    require(testPins[pins::OUT_BOILER_VOLTAGE] == LOW, "setup must disable probe voltage");
     testProbe = 1001;
     machine.step();
     require(testPins[pins::OUT_BOILER_VOLTAGE] == HIGH && !machine.state.isFillingBoiler,

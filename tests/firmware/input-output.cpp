@@ -103,6 +103,7 @@ struct PanelDecoder
 {
     ButtonEvent events{};
     InputHandler input{events};
+    PanelDecoder() { input.setup(); }
 };
 
 PanelDecoder &panelDecoder()

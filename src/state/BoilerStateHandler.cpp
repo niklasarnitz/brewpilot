@@ -12,7 +12,9 @@ constexpr uint16_t BOILER_FILL_LEVEL = 1000; // Value for the LaCimbali M29 Sele
 } // namespace
 
 BoilerStateHandler::BoilerStateHandler(bool &isFillingBoiler)
-    : isFillingBoiler(isFillingBoiler)
+    : isFillingBoiler(isFillingBoiler) {}
+
+void BoilerStateHandler::setup()
 {
     pinMode(pins::BOILER_PROBE, INPUT);
     pinMode(pins::OUT_BOILER_VOLTAGE, OUTPUT);

@@ -27,5 +27,8 @@ private:
 public:
     explicit StateActor(const State &state);
 
+    // Drives every relay and LED inactive. Call first in setup(), before anything else can run.
+    void setup();
+
     void loop();
 };

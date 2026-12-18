@@ -10,6 +10,18 @@ StateActor::StateActor(const State &state)
       groupTwoSolenoid(pins::RELAY_GROUP_TWO, "Group Two", machineConfig.relayConfig.groupTwoInverted),
       teaWaterSolenoid(pins::RELAY_TEA, "Tea Water Cold Water", machineConfig.relayConfig.teaInverted) {}
 
+void StateActor::setup()
+{
+    pumpRelay.setup();
+    boilerFillSolenoid.setup();
+    groupOneSolenoid.setup();
+    groupTwoSolenoid.setup();
+    teaWaterSolenoid.setup();
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    ledActor.setup();
+#endif
+}
+
 void StateActor::loop()
 {
     boilerFillSolenoid.setOpen(state.isFillingBoiler);

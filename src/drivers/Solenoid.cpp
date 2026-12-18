@@ -3,6 +3,11 @@
 Solenoid::Solenoid(uint8_t pin, const char *name, bool isInverted)
     : output(pin, name, isInverted, {"Solenoid", "Open", "Close"}) {}
 
+void Solenoid::setup()
+{
+    output.setup();
+}
+
 void Solenoid::setOpen(bool newState)
 {
     output.setActive(newState);

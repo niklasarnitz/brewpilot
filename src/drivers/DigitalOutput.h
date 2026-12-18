@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 // A GPIO that drives one load, with configurable polarity and change logging.
-// It starts inactive as soon as it is constructed.
+// The constructor touches no hardware; call setup() once before setActive().
 class DigitalOutput
 {
 public:
@@ -15,6 +15,9 @@ public:
     };
 
     DigitalOutput(uint8_t pin, const char *name, bool isInverted, Labels labels, bool logChanges = true);
+
+    // Latches the inactive level, then enables the output driver.
+    void setup();
 
     void setActive(bool newState);
 

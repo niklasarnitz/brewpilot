@@ -4,6 +4,12 @@
 
 #include <Arduino.h>
 
+void LedActor::setup()
+{
+    for (auto &led : leds)
+        led.setup();
+}
+
 void LedActor::loop(const State &state)
 {
     using Button = GroupHeadButtonEvent;
