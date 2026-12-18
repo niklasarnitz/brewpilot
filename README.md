@@ -10,9 +10,9 @@ BrewPilot is ESP32 firmware and a controller PCB for the Rancilio S27 and La Cim
 
 ## Monitor a machine from your phone
 
-Every firmware build includes Bluetooth. Close any desktop BLE monitor first. In BrewPilot, tap **Scan for machines** and choose the name ending in your board’s factory MAC. The app offers **Reconnect** after the first valid status update. It never sends machine commands. Anyone in Bluetooth range can read the [status and logs](docs/firmware.md#statusprotokoll-v1) without pairing.
+Every firmware build includes Bluetooth. Close any desktop BLE monitor first. In BrewPilot, tap **Scan for machines** and choose the name ending in your board’s factory MAC. The app offers **Reconnect** after the first valid status update. It cannot start or stop water, but it changes settings (doses, backflush cycles, scale targets, Wi-Fi and MQTT) and installs firmware updates. Anyone in Bluetooth range can read the [status and logs](docs/firmware.md#statusprotokoll-v1) without pairing.
 
-The [React Native app](mobile) needs a native build, not Expo Go. From `mobile/`, run `npm ci`, then `npm run ios -- --device --configuration Release` or `npm run android -- --device`. Use a physical phone for Bluetooth. Run `node --test protocol.test.mjs` with Node 22.18+ for the packet and log tests.
+The [React Native app](mobile) needs a native build, not Expo Go. From `mobile/`, run `npm ci`, then `npm run ios -- --device --configuration Release` or `npm run android -- --device`. Use a physical phone for Bluetooth. Run `npm test` in `mobile/` with Node 26.15.1, the version CI uses, for the packet and log tests.
 
 ## State handlers decide, the actor applies
 
