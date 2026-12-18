@@ -41,6 +41,7 @@ test('show only controls available on the connected board and protocol', () => {
   assert.deepEqual(capabilities(services, 1), {
     backflush: true,
     scale: false,
+    program: false,
     network: false,
     networkConfig: false,
     logs: true,
@@ -50,7 +51,9 @@ test('show only controls available on the connected board and protocol', () => {
   assert.equal(capabilities(configurable).networkConfig, true);
   assert.equal(capabilities(configurable.slice(0, 1)).networkConfig, false);
   assert.equal(capabilities(services.slice(0, -1), 1).ota, false);
-  assert.equal(capabilities(services, 2).backflush, false);
+  assert.equal(capabilities(services, 2).ota, true);
+  assert.equal(capabilities(services, 3).backflush, false);
+  assert.equal(capabilities(services, 3).ota, false);
   assert.equal(capabilities(services).ota, false);
   assert.equal(capabilities([characteristic(backflush)]).backflush, true);
 });

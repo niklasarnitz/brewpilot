@@ -8,23 +8,30 @@ export const network = '6e40000a-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkConfig = '6e40000b-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkLinks = ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…', 'Online'];
 
+// Protocols 1 and 2 share every characteristic.
+export const oldestProtocol = 1;
+export const newestProtocol = 2;
+
 // Use the services exposed by this installation, including older builds without an info record.
 export function capabilities(characteristics: {
   uuid: string; isReadable: boolean; isWritableWithResponse: boolean;
   isWritableWithoutResponse: boolean; isNotifiable: boolean;
 }[], protocol?: number) {
   const find = (id: string) => characteristics.find((item) => item.uuid.toLowerCase() === id);
-  const compatible = protocol === 1 || !find(infoId);
+  const supported = protocol !== undefined && protocol >= oldestProtocol && protocol <= newestProtocol;
+  const compatible = supported || !find(infoId);
   const writable = (id: string) => compatible && !!find(id)?.isReadable && !!find(id)?.isWritableWithResponse;
   const control = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
   const data = '6e400009-b5a3-f393-e0a9-e50e24dcca9e';
   return {
     logs: !!find(logs)?.isNotifiable,
     scale: writable(scale) && !!find(scale)?.isNotifiable,
+    // The program-by-weight session came with protocol 2.
+    program: supported && protocol >= 2 && writable(scale) && !!find(scale)?.isNotifiable,
     network: writable(network),
     networkConfig: writable(network) && !!find(networkConfig)?.isReadable,
     backflush: writable(backflush),
-    ota: protocol === 1 && writable(control) && !!find(data)?.isWritableWithoutResponse,
+    ota: supported && writable(control) && !!find(data)?.isWritableWithoutResponse,
   };
 }
 
@@ -118,18 +125,20 @@ export async function saveNetwork(
   return waitForCommit(read, id, () => true);
 }
 
-export const scaleModes = ['Volumetric', 'Brew by weight', 'Program by weight'];
+export const scaleModes = ['Volumetric', 'Brew by weight'];
+// Byte 5: the one-time program-by-weight session.
+export const programStates = ['idle', 'open', 'armed', 'running', 'saving', 'saved', 'failed'] as const;
 export const scaleLinks = ['Off', 'Searching…', 'Connecting…', 'Connected', 'Signal lost'];
 
 export function decodeScale(bytes: Uint8Array) {
-  const [version, id, result, mode, link, reserved] = bytes;
+  const [version, id, result, mode, link, program] = bytes;
   if (
     bytes.length !== 18 ||
     version !== 1 ||
     result > 3 ||
     link > 4 ||
-    reserved !== 0 ||
-    mode >= scaleModes.length
+    program >= programStates.length ||
+    mode > 2
   )
     throw new Error('Invalid scale state');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -138,8 +147,11 @@ export function decodeScale(bytes: Uint8Array) {
   return {
     id,
     result,
-    mode,
+    // Firmware before protocol 2 had a mode 2, program by weight. Newer firmware loads it as
+    // volumetric, so the app shows it that way.
+    mode: mode === 2 ? 0 : mode,
     link,
+    programState: programStates[program],
     targets,
     grams: link === 3 ? view.getInt32(14, true) / 10 : null,
   };
@@ -219,6 +231,25 @@ export function scalePacket(id: number, mode: number, targets: number[]) {
     throw new Error('Invalid scale setting');
   return Uint8Array.of(1, id, mode, ...targets.flatMap((t) => [t & 255, t >> 8]));
 }
+
+export const programCommands = { cancel: 0, open: 1, arm: 2 } as const;
+
+// Same 11-byte write as scalePacket, version 2. Only arm carries a target in tenths of a gram.
+export function programPacket(id: number, command: keyof typeof programCommands, target = 0) {
+  if (
+    !Number.isInteger(id) ||
+    id < 1 ||
+    id > 255 ||
+    !(command in programCommands) ||
+    !Number.isInteger(target) ||
+    (command === 'arm' ? target < 10 || target > 1000 : target !== 0)
+  )
+    throw new Error('Invalid program command');
+  const packet = new Uint8Array(11);
+  packet.set([2, id, programCommands[command], target & 255, target >> 8]);
+  return packet;
+}
+
 export const maxCycles = 10;
 
 export function decodeBackflush(bytes: Uint8Array) {
@@ -253,6 +284,11 @@ export async function waitForCommit<T extends { id: number; result: number }>(
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error('Unconfirmed write');
+}
+
+// The machine's own refusal is worth showing; a Bluetooth library error (it has an errorCode) is not.
+export function errorText(e: unknown, fallback: string) {
+  return e instanceof Error && !('errorCode' in e) ? e.message : fallback;
 }
 export const machineName = /^BrewPilot-(S27|M29)-[0-9A-F]{12}$/;
 
