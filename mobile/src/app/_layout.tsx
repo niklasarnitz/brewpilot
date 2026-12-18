@@ -16,6 +16,7 @@ import { Banner } from '@/components/machine/banner';
 import { MachineContext } from '@/context/machine';
 import { useFirmware } from '@/hooks/use-firmware';
 import { useMachine } from '@/hooks/use-machine';
+import { useShotActivity } from '@/hooks/use-shot-activity';
 import { useColors } from '@/theme/colors';
 import { ThemeRoot } from '@/theme/theme-root';
 
@@ -100,6 +101,12 @@ function App() {
 function MachineApp() {
   const session = useMachine();
   const firmware = useFirmware(session.board);
+  useShotActivity(
+    session.live,
+    !!session.snapshot?.meters,
+    !!session.snapshot && !session.reconnecting,
+    session.snapshot?.uptime,
+  );
   const c = useColors();
   return (
     <ThemeProvider value={DarkTheme}>

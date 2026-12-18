@@ -39,7 +39,7 @@ import {
   telemetry,
 } from '@/ble/protocol';
 import { loadShots, saveShots } from '@/lib/shot-store';
-import { shotRecorder } from '@/lib/shot-recorder';
+import { shotRecorder, type LiveShot } from '@/lib/shot-recorder';
 import { fromRecord, mergeShots, type Shot } from '@/lib/shots';
 
 type Machine = { name: string; device: Device };
@@ -111,6 +111,7 @@ export function useMachine() {
     }
   >();
   const [shots, setShots] = useState<Shot[]>([]);
+  const [live, setLive] = useState<LiveShot[]>([]);
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
@@ -128,6 +129,7 @@ export function useMachine() {
     setBalance(undefined);
     setDosing(undefined);
     setShots([]);
+    setLive([]);
     setSnapshot(undefined);
     setReconnecting(false);
     changeRequest(next);
@@ -199,6 +201,8 @@ export function useMachine() {
     function fail(message: string, retry = false) {
       if (!active) return;
       active = false;
+      // A shot in progress cannot be followed across a reconnect.
+      setLive([]);
       const name = connectedName ?? ('name' in current ? current.name : undefined);
       const attempt = !connectedName && 'attempt' in current ? (current.attempt ?? 0) : 0;
       if (retry && name && (connectedName || attempt > 0) && attempt < maxAttempts) {
@@ -427,14 +431,16 @@ export function useMachine() {
     }
 
     function sample(status: ReturnType<typeof decodeScale>) {
-      recorder.sample(status, Date.now());
+      const shots = recorder.sample(status, Date.now());
+      if (shots) setLive(shots);
     }
 
     function track(state: Snapshot) {
       uptime = state.uptime;
       ready();
-      const { finished } = recorder.status(state, Date.now(), calibrating, boot);
+      const { live, finished } = recorder.status(state, Date.now(), calibrating, boot);
       if (finished.length) store(finished);
+      if (live) setLive(live);
     }
 
     async function watchDoses(device: Device) {
@@ -803,6 +809,7 @@ export function useMachine() {
     wash,
     dosing,
     shots,
+    live,
     notice,
     reconnecting,
     dismiss: () => setNotice(''),
