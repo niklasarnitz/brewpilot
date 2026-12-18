@@ -1,13 +1,5 @@
-import { type ReactNode, useEffect } from 'react';
-import { Linking, ScrollView, View } from 'react-native';
-import Animated, {
-  ZoomIn,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withDelay,
-  withTiming,
-} from 'react-native-reanimated';
+import { Linking, Pressable, ScrollView, View } from 'react-native';
+import Animated, { FadeIn, ZoomIn, useReducedMotion } from 'react-native-reanimated';
 import { machineName } from '@/ble/protocol';
 import { Steam } from '@/components/steam';
 import { Action } from '@/components/ui/action';
@@ -17,18 +9,6 @@ import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
 
 const model = (name: string) => machineName.exec(name)?.[1] ?? name;
-
-// Fade in with an animated style, not a layout animation. A native Host under
-// an entering animation keeps the frame it mounted with, so on Android its
-// matchContents size never reached the button and taps missed it.
-function Reveal({ children }: { children: ReactNode }) {
-  const opacity = useSharedValue(0);
-  useEffect(() => {
-    opacity.set(withDelay(540, withTiming(1, { duration: 240 })));
-  }, [opacity]);
-  const style = useAnimatedStyle(() => ({ opacity: opacity.get() }));
-  return <Animated.View style={style}>{children}</Animated.View>;
-}
 
 export function Connect({ request, setRequest, saved, nearby, matched, notice }: Session) {
   const reduced = useReducedMotion();
@@ -49,22 +29,35 @@ export function Connect({ request, setRequest, saved, nearby, matched, notice }:
           <Steam active={!!request} found={found} />
         )}
         {found && (
-          <View key={found} className="items-center gap-2">
+          // While scanning, the whole centre of the ring connects to the machine.
+          // A plain Pressable, not the native Action: a Compose Host under an
+          // entering animation keeps a zero-width frame on Android, so taps missed it.
+          <Pressable
+            key={found}
+            disabled={!scanning}
+            onPress={() => setRequest(nearby[0])}
+            accessibilityRole="button"
+            accessibilityLabel={scanning ? `Connect to ${model(found)}` : undefined}
+            android_ripple={{ color: 'rgba(255,255,255,0.12)', borderless: true, radius: 112 }}
+            className="size-56 items-center justify-center rounded-full active:opacity-70"
+          >
             <Animated.View
               entering={ZoomIn.delay(280).duration(430)}
               style={{ alignItems: 'center', gap: 8 }}
             >
               <Text variant="display">{model(found)}</Text>
-              <Text variant="detail" className="mb-1">
-                {found.slice(-12)}
-              </Text>
+              <Text variant="detail">{found.slice(-12)}</Text>
+              {scanning && (
+                <Animated.View entering={FadeIn.delay(540).duration(240)}>
+                  <View className="mt-2 rounded-full border border-accent px-6 py-2">
+                    <Text variant="headline" tone="accent">
+                      Connect
+                    </Text>
+                  </View>
+                </Animated.View>
+              )}
             </Animated.View>
-            {scanning && (
-              <Reveal>
-                <Action label="Connect" run={() => setRequest(nearby[0])} />
-              </Reveal>
-            )}
-          </View>
+          </Pressable>
         )}
       </View>
       <View className="mb-3.5 gap-2.5">
