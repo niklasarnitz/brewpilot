@@ -1,0 +1,94 @@
+name: Android APK
+
+on:
+  push:
+    branches: [master]
+    paths: [mobile/**, .github/workflows/mobile-android.yml]
+  pull_request:
+    paths: [mobile/**, .github/workflows/mobile-android.yml]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Build release APK
+    # Firmware and PCB releases have their own tags; only app releases (app-v*) get an APK attached.
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'app-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --no-install
+        env:
+          CI: 1
+
+      # The release variant is signed with the debug keystore Expo generates, so the APK sideloads
+      # but cannot be published to the Play Store. Phones only need the ARM ABIs.
+      - name: Build release APK
+        working-directory: mobile/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+
+      - name: Name the APK by version
+        id: apk
+        run: |
+          version="$(node -p "require('./app.json').expo.version")"
+          name="brewpilot-${version}-${GITHUB_SHA::7}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/$name"
+          echo "path=$RUNNER_TEMP/$name" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: brewpilot-android-apk
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+
+  attach:
+    name: Attach APK to the app release
+    needs: apk
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: brewpilot-android-apk
+          path: apk
+
+      - name: Upload APK to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" apk/*.apk --clobber
