@@ -2,7 +2,16 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { availableRelease, checkReleases, decodeInfo, verifyImage } from './firmware.ts';
-import { backflush, capabilities, infoId, logs, network, networkConfig, scale } from './protocol.ts';
+import {
+  backflush,
+  capabilities,
+  doses,
+  infoId,
+  logs,
+  network,
+  networkConfig,
+  scale,
+} from './protocol.ts';
 
 const board = { protocol: 1, machine: 'rancilio-s27', pcb: '0.3', firmware: 'v1.9.0' };
 const info = Buffer.from(JSON.stringify(board));
@@ -44,8 +53,12 @@ test('show only controls available on the connected board and protocol', () => {
     network: false,
     networkConfig: false,
     logs: true,
+    doses: false,
     ota: true,
   });
+  const added = [doses].map((uuid) => ({ ...characteristic(uuid), isNotifiable: true }));
+  assert.deepEqual(capabilities(added, 1), { ...capabilities(added, 1), doses: true });
+  assert.equal(capabilities(added.map((c) => ({ ...c, isNotifiable: false })), 1).doses, false);
   const configurable = [characteristic(network), { uuid: networkConfig, isReadable: true }];
   assert.equal(capabilities(configurable).networkConfig, true);
   assert.equal(capabilities(configurable.slice(0, 1)).networkConfig, false);

@@ -7,10 +7,14 @@ import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
 import { UpdateProgress, uploadFirmware } from '@/ble/ota';
 import {
   backflush,
+  calibrationPacket,
   capabilities,
   infoId,
   decode,
   decodeBackflush,
+  decodeDoses,
+  doses,
+  dosesPacket,
   decodeNetwork,
   decodeNetworkConfig,
   decodeScale,
@@ -89,6 +93,12 @@ export function useMachine() {
     saving: boolean;
     error: string;
   }>();
+  const [dosing, setDosing] = useState<
+    ReturnType<typeof decodeDoses> & {
+      save: (pulses: number[]) => Promise<void>;
+      calibrate: (command: 'cancel' | 'arm', group: number) => Promise<void>;
+    }
+  >();
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
@@ -104,6 +114,7 @@ export function useMachine() {
     setWash(undefined);
     setMqtt(undefined);
     setBalance(undefined);
+    setDosing(undefined);
     setSnapshot(undefined);
     setReconnecting(false);
     changeRequest(next);
@@ -365,6 +376,70 @@ export function useMachine() {
       };
     }
 
+    async function watchDoses(device: Device) {
+      async function read() {
+        if (!active) throw new Error('Disconnected');
+        const data = await device.readCharacteristicForService(service, doses);
+        return decodeDoses(toByteArray(data.value ?? ''));
+      }
+      function publish(status: ReturnType<typeof decodeDoses>) {
+        setDosing({ ...status, save, calibrate });
+      }
+      async function send(
+        packet: (id: number) => Uint8Array,
+        matches: (reply: ReturnType<typeof decodeDoses>) => boolean,
+        messages: string[],
+      ) {
+        if (writing || !active) throw new Error('Wait for the current change to finish.');
+        writing = true;
+        try {
+          const id = ((await read()).id % 255) + 1;
+          if (!active) throw new Error('Disconnected');
+          await device.writeCharacteristicWithResponseForService(
+            service,
+            doses,
+            fromByteArray(packet(id)),
+          );
+          const reply = await waitForCommit(read, id, matches);
+          if (reply.result) throw new Error(messages[reply.result]);
+          if (active) publish(reply);
+        } finally {
+          writing = false;
+        }
+      }
+      const save = (pulses: number[]) =>
+        send(
+          (id) => dosesPacket(id, pulses),
+          (r) => pulses.every((p, i) => r.pulses[i] === p),
+          [
+            '',
+            'Wait until the machine is idle and no dose is being programmed.',
+            'Machine could not save.',
+            'Enter 1 to 9999 pulses for every dose.',
+          ],
+        );
+      const calibrate = (command: 'cancel' | 'arm', group: number) =>
+        send((id) => calibrationPacket(id, command, group), () => true, [
+          '',
+          'Wait until the machine is idle and no weight shot or program by weight runs.',
+          'Machine could not save.',
+          command === 'arm'
+            ? 'This group has no flow meter or is not active.'
+            : 'The machine rejected the request.',
+        ]);
+      publish(await read());
+      subscriptions.push(
+        device.monitorCharacteristicForService(service, doses, (error, data) => {
+          if (!active || error || !data?.value) return;
+          try {
+            publish(decodeDoses(toByteArray(data.value)));
+          } catch {
+            // Keep the last valid status.
+          }
+        }),
+      );
+    }
+
     async function install(device: Device, info: Board, release: Release) {
       if (!active || writing) throw new Error('Wait for the current operation to finish.');
       writing = true;
@@ -507,6 +582,10 @@ export function useMachine() {
           void loadWash(device).catch(() => {
             if (active) setNotice('Backflush settings unavailable. Check the firmware version.');
           });
+        if (features.doses)
+          void watchDoses(device).catch(() => {
+            if (active) setNotice('Dose settings unavailable. Reconnect to retry.');
+          });
       } catch {
         fail('Could not connect. Check that no other device is connected.', true);
       }
@@ -579,6 +658,7 @@ export function useMachine() {
     mqtt,
     balance,
     wash,
+    dosing,
     notice,
     reconnecting,
     dismiss: () => setNotice(''),
