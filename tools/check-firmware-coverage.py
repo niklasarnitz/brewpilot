@@ -11,7 +11,7 @@ parser.add_argument('machine', choices=models)
 args = parser.parse_args()
 src = Path(__file__).resolve().parents[1] / 'src'
 data = json.load(sys.stdin)['data'][0]
-files = {Path(f['filename']).relative_to(src): f for f in data['files']}
+files = {Path(f['filename']).resolve().relative_to(src): f for f in data['files']}
 
 # The portable BLE protocol headers are executable units in both host builds.
 sources = {p.relative_to(src) for p in src.rglob('*')
@@ -44,7 +44,7 @@ for path in sorted(sources & files.keys()):
     source = (src / path).read_text().splitlines()
     allowed = {'lines': 0, 'functions': 0, 'regions': 0, 'branches': 0}
     for fn in data['functions']:
-        if Path(fn['filenames'][0]) != src / path:
+        if Path(fn['filenames'][0]).resolve() != src / path:
             continue
         # Absent groups' interrupt handlers are compiled but never attached.
         absent = (args.machine == models[0] and (path, fn['name']) in {
