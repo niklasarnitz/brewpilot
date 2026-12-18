@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'tools' / 'ota-upload.py'
 IMAGE = bytes(range(256)) * 18
+SIGNATURE = bytes(range(64, 128))
 
 
 def status(received=0, phase=2, result=0, size=len(IMAGE)):
@@ -30,11 +31,13 @@ class UploadTests(unittest.TestCase):
         self.bleak.BleakScanner.find_device_by_address = AsyncMock(return_value=device)
         self.output = io.StringIO()
 
-    def upload(self, *statuses, image=IMAGE):
+    def upload(self, *statuses, image=IMAGE, signature=SIGNATURE):
         self.client.read_gatt_char.side_effect = statuses
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'firmware.bin'
             path.write_bytes(image)
+            if signature is not None:
+                path.with_name('firmware.bin.sig').write_bytes(signature)
             with patch.dict(sys.modules, {'bleak': self.bleak, 'bleak.exc': MagicMock(BleakError=ConnectionError)}), \
                     patch.object(sys, 'argv', [str(SCRIPT), str(path), 'address']), redirect_stdout(self.output):
                 runpy.run_path(str(SCRIPT), run_name='__main__')
@@ -43,7 +46,9 @@ class UploadTests(unittest.TestCase):
         self.upload(status(phase=1), status(), status(4000), status(4096), status(len(IMAGE), 3, 10))
         writes = self.client.write_gatt_char.await_args_list
         self.assertTrue(writes[0].kwargs['response'])
-        self.assertEqual(writes[0].args[1][:5], b'\x01\x00\x12\x00\x00')
+        self.assertEqual(writes[0].args[1][:5], b'\x03\x00\x12\x00\x00')
+        self.assertEqual(len(writes[0].args[1]), 69)
+        self.assertEqual(writes[0].args[1][5:], SIGNATURE)
         offsets = []
         for write in writes[1:]:
             self.assertFalse(write.kwargs['response'])
@@ -53,6 +58,17 @@ class UploadTests(unittest.TestCase):
             self.assertEqual(packet[4:], IMAGE[offset:min(offset + 508, (offset // 4096 + 1) * 4096)])
         self.assertEqual(offsets, [*range(0, 4096, 508), 4000, 4096, 4604])
         self.assertIn('Installed;', self.output.getvalue())
+
+    def test_an_image_without_a_valid_signature_file_never_connects(self):
+        for signature, reason in [(None, 'only signed images'), (SIGNATURE[:-1], '64 bytes'), (SIGNATURE + b'\0', '64 bytes')]:
+            with self.subTest(signature=signature), self.assertRaisesRegex(SystemExit, reason):
+                self.upload(signature=signature)
+        self.bleak.BleakScanner.find_device_by_address.assert_not_awaited()
+        self.client.write_gatt_char.assert_not_awaited()
+
+    def test_reports_a_refused_signature(self):
+        with self.assertRaisesRegex(SystemExit, 'bad signature'):
+            self.upload(status(phase=1), status(phase=0, result=11))
 
     def test_invalid_image_and_mtu_never_start_an_update(self):
         with self.assertRaisesRegex(SystemExit, 'image size'):

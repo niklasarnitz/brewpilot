@@ -10,9 +10,16 @@ export const doses = '6e40000c-b5a3-f393-e0a9-e50e24dcca9e';
 export const history = '6e40000d-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkLinks = ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…', 'Online'];
 
-// Protocols 1 and 2 share every characteristic.
+// Protocols 1 and 2 share every characteristic; 2 signs updates.
 export const oldestProtocol = 1;
 export const newestProtocol = 2;
+
+// What a machine's protocol means for this app: 'current' is the newest the app speaks,
+// 'machine-older' can still be used but should be updated, 'app-older' needs a newer app.
+export function compatibility(protocol: number) {
+  if (protocol > newestProtocol) return 'app-older' as const;
+  return protocol < newestProtocol ? ('machine-older' as const) : ('current' as const);
+}
 
 // Use the services exposed by this installation, including older builds without an info record.
 export function capabilities(characteristics: {

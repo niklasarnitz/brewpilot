@@ -572,6 +572,8 @@ export function useMachine() {
     }
 
     function install(device: Device, info: Board, release: Release) {
+      if (info.protocol >= 2 && !release.signatureUrl)
+        return Promise.reject(new Error('This release is not signed, so the machine would refuse it.'));
       return enqueue(() => transfer(device, info, release));
     }
 
@@ -582,10 +584,14 @@ export function useMachine() {
       session.signal.addEventListener('abort', stop);
       const timeout = setTimeout(stop, 60000);
       try {
-        const response = await fetch(release.url, { signal: download.signal });
-        if (!response.ok) throw new Error('Download failed. Check your connection and try again.');
-        const image = new Uint8Array(await response.arrayBuffer());
-        const checksum = verifyImage(info, release, image);
+        const get = async (url: string) => {
+          const response = await fetch(url, { signal: download.signal });
+          if (!response.ok) throw new Error('Download failed. Check your connection and try again.');
+          return new Uint8Array(await response.arrayBuffer());
+        };
+        const image = await get(release.url);
+        const md5 = verifyImage(info, release, image);
+        const signature = release.signatureUrl ? await get(release.signatureUrl) : undefined;
         if (!active) return;
         const connection = Platform.OS === 'android' ? await device.requestMTU(517) : device;
         if (!active) return;
@@ -595,11 +601,11 @@ export function useMachine() {
         await uploadFirmware(
           connection,
           image,
-          checksum,
           (progress) => {
             if (active) setUpdating(progress);
           },
           session.signal,
+          { protocol: info.protocol, md5, signature },
         );
         installed = true;
         if (active) {

@@ -1,9 +1,16 @@
 
 Run ./tools/test-firmware.sh from the repository root (or by absolute path).
-Requires Python 3, a C99 compiler and a C++20 compiler with AddressSanitizer and
+Requires Python 3, openssl, mbedTLS 3.x or 2.28 development files (MBEDTLS_PREFIX names
+their prefix), a C99 compiler and a C++20 compiler with AddressSanitizer and
 UndefinedBehaviorSanitizer. CC and CXX select the compilers. This host suite uses
 ThrowTheSwitch/Unity v2.6.1 (unmodified C sources and MIT license in vendor/unity);
 it needs neither PlatformIO nor a network connection.
+
+The update tests check that only a signed image is selected for boot: a wrong signature, a
+signature of another image and the old unsigned request leave the flash untouched. The loop
+test links the real mbedTLS verifier against a throwaway key pair made in the test, and
+test_tooling.py signs images with tools/sign-firmware.py (openssl) and lets the same
+verifier accept 40 of them and reject a changed image.
 
 The scale test runs the real client and drivers against fake NimBLE and FreeRTOS
 interfaces. It holds the connection open mid-handshake while the main thread

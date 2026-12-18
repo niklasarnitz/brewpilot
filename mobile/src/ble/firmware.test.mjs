@@ -107,7 +107,7 @@ test('look beyond the first page and distinguish offline from no match', async (
   await assert.rejects(checkReleases(board, signal), /GitHub/);
 });
 
-test('verify the ESP32 target field and GitHub digest before generating the OTA checksum', () => {
+test('verify the ESP32 target field and GitHub digest, returning MD5 only for protocol 1', () => {
   const image = Buffer.alloc(400);
   image[0] = 0xe9;
   image.write('BrewPilot image: machine=rancilio-s27 pcb=0.3', 0x120);
@@ -119,7 +119,28 @@ test('verify the ESP32 target field and GitHub digest before generating the OTA 
     Buffer.from(verifyImage(board, download, image)),
     createHash('md5').update(image).digest(),
   );
+  assert.equal(verifyImage({ ...board, protocol: 2 }, download, image), undefined);
   assert.throws(() => verifyImage({ ...board, pcb: '0.4' }, download, image));
   image[399] = 1;
   assert.throws(() => verifyImage(board, download, image));
+});
+
+test('protocol 2 offers a release only when its .sig sits next to the image', () => {
+  const signed = { ...board, protocol: 2 };
+  const withSig = (version, size = 64) => {
+    const r = release(version);
+    return { ...r, assets: [...r.assets, { ...asset, size, name: `${r.assets[0].name}.sig` }] };
+  };
+  // No signature: nothing to offer, but protocol 1 does not need one.
+  assert.equal(availableRelease(signed, [release('2.0.0')]), undefined);
+  assert.equal(availableRelease(board, [release('2.0.0')]).signatureUrl, undefined);
+  // A newer unsigned release does not hide an older signed one.
+  const update = availableRelease(signed, [release('3.0.0'), withSig('2.0.0')]);
+  assert.equal(update.version, 'v2.0.0');
+  assert.ok(update.signatureUrl.endsWith('/fw-v2.0.0/BrewPilot-rancilio-s27-pcb-0.3-fw-v2.0.0.bin.sig'));
+  // A signature of the wrong size, or one that is not uploaded, does not count.
+  assert.equal(availableRelease(signed, [withSig('2.0.0', 63)]), undefined);
+  const pending = withSig('2.0.0');
+  pending.assets[1].state = 'new';
+  assert.equal(availableRelease(signed, [pending]), undefined);
 });

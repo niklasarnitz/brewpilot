@@ -1,11 +1,19 @@
-"""Package the OTA application from each PlatformIO environment, never the merged flash image."""
+"""Package the OTA application from each PlatformIO environment, never the merged flash image.
+
+Every image is signed (tools/sign-firmware.py) with the key from FIRMWARE_SIGNING_KEY or ~/.brewpilot-keys, so a
+release gets one .bin and one .bin.sig per image. Without a key nothing is packaged."""
 
 import configparser
+import importlib.util
 from itertools import product
 from pathlib import Path
 import re
 import shutil
 import sys
+
+spec = importlib.util.spec_from_file_location('sign_firmware', Path(__file__).with_name('sign-firmware.py'))
+signer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(signer)
 
 
 def package(tag, output):
@@ -36,10 +44,18 @@ def package(tag, output):
     missing = set(product(machines, revisions)) - images.keys()
     if not images or missing:
         raise ValueError(f'Incomplete firmware build, missing targets: {missing}')
+    key = signer.find_key()
+    if key is None:
+        raise ValueError(f'Cannot sign the release: no signing key ({signer.KEY_VARIABLE} or {signer.KEY_FILE})')
     output.mkdir(parents=True, exist_ok=True)
     for (machine, pcb), image in images.items():
-        shutil.copyfile(image, output / f'BrewPilot-{machine}-pcb-{pcb}-{tag}.bin')
+        packaged = output / f'BrewPilot-{machine}-pcb-{pcb}-{tag}.bin'
+        shutil.copyfile(image, packaged)
+        signer.sign_images([packaged], key, root=Path('.'))
 
 
 if __name__ == '__main__':
-    package(sys.argv[1], Path(sys.argv[2]))
+    try:
+        package(sys.argv[1], Path(sys.argv[2]))
+    except (ValueError, signer.SigningError) as error:
+        sys.exit(f'Error: {error}')
