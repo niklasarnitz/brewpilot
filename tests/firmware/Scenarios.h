@@ -20,10 +20,14 @@ void normalDosesAndBoilerStillStop();
 void extractionHasNoDeadline();
 void backflushRemainsBoundedWithoutFlow();
 
+// history.cpp
+void flashWritesWaitForClosedValves();
+
 // group-state.cpp
 void scaleSettings();
 void weightDoses();
 void weightProgramming();
+void programResultBlocksItsGroup();
 void doseContracts();
 void continuousAndOwnership();
 void programmingContracts();

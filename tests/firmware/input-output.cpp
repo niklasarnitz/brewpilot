@@ -146,7 +146,7 @@ struct GpioMachine : StateMachineFixture
         handler.handleState();
         handler.abortUnsafeDose();
         actor.loop();
-        volumes.saveLearnedDose();
+        save(state.groupValveOpen());
     }
 
     void expectWater(bool one, bool two, bool tea, bool fill = false)

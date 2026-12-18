@@ -24,5 +24,7 @@ struct State
     ProgrammingTarget programmingTarget = ProgrammingTarget::NONE;
 
     bool pumpRequested() const;
+    // A group valve of this machine is open. Flash writes wait while one is.
+    bool groupValveOpen() const;
     bool backflushSettingBusy() const;
 };

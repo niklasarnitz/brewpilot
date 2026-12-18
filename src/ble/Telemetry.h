@@ -26,7 +26,9 @@ constexpr auto machine = BREWPILOT_MACHINE_ID;
 #define BREWPILOT_IMAGE_TARGET "BrewPilot image: machine=" BREWPILOT_MACHINE_ID " pcb=" BREWPILOT_PCB_REV
 
 // Version of the BLE interface: status packet, info and firmware update.
-constexpr unsigned protocol = 1;
+// 2: program by weight from the app (scale status byte 5, scale command version 2).
+// Everything in protocol 2 ships together as one firmware release.
+constexpr unsigned protocol = 2;
 
 // What this image was built for, so the app can pick a matching update.
 inline auto info()

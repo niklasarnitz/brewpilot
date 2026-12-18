@@ -69,8 +69,11 @@ void loop()
     stateHandler.handleState();
     stateHandler.abortUnsafeDose();
     stateActor.loop();
-    // Apply stops before writing learned tea durations or weight-based doses to flash.
-    volumetricsHelper.saveLearnedDose();
+    // Apply stops before writing learned settings to flash, and write nothing while a group valve is open:
+    // a flash write can stall the loop and masks the flow-meter interrupts until it completes.
+    const bool mayWrite = !state.groupValveOpen();
+    if (mayWrite)
+        volumetricsHelper.saveLearnedSettings();
     const bool busy = wasBusy || state.backflushSettingBusy();
     network::pause(state.updatingFirmware);
     network::processSettings(busy);

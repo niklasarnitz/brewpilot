@@ -137,7 +137,7 @@ struct StateWriter
     // ScaleControl::status packs four little-endian targets and a signed weight in tenths of a gram.
     void writeScale(const scale::Status &status)
     {
-        static constexpr const char *modes[] = {"Volumetric", "Brew by weight", "Program by weight"};
+        static constexpr const char *modes[] = {"Volumetric", "Brew by weight"};
         static constexpr const char *links[] = {"Off", "Searching", "Connecting", "Connected", "Signal lost"};
         static constexpr const char *targets[] = {"scale_left_single", "scale_left_double",
                                                   "scale_right_single", "scale_right_double"};
