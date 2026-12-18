@@ -16,15 +16,13 @@ export function useFirmware(board: Board) {
     let active = true;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
+    function finish(error: string, release?: Release) {
+      clearTimeout(timer);
+      if (active) setResult({ board, attempt, release, error });
+    }
     checkReleases(board, controller.signal)
-      .then(
-        (release) => ({ release, error: '' }),
-        () => ({ release: undefined, error: 'Could not check GitHub for updates.' }),
-      )
-      .then((outcome) => {
-        clearTimeout(timer);
-        if (active) setResult({ board, attempt, ...outcome });
-      });
+      .then((release) => finish('', release))
+      .catch(() => finish('Could not check GitHub for updates.'));
     return () => {
       active = false;
       clearTimeout(timer);

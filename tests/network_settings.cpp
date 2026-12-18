@@ -21,10 +21,11 @@ int main()
     assert(transfer.append(off, sizeof(off)) == Chunk::Complete);
     assert(transfer.packet.decode(config, {}) && !config.port && !config.password[0]);
 
-    auto valid = [&](std::string ssid, std::string wifi, std::string host, std::string user, std::string password) {
+    auto valid = [&](const std::string &ssid, const std::string &wifi, const std::string &host,
+                     const std::string &user, const std::string &password) {
         std::string bytes("\1\xff\xff", 3);
-        for (const auto &field : {ssid, wifi, host, user, password})
-            bytes += field + '\0';
+        for (const auto *field : {&ssid, &wifi, &host, &user, &password})
+            bytes.append(*field).push_back('\0');
         for (size_t offset = 0; offset < bytes.size(); offset += 17)
         {
             const size_t n = std::min<size_t>(17, bytes.size() - offset);
@@ -40,19 +41,21 @@ int main()
     assert(valid(std::string(32, 'a'), std::string(63, 'b'), std::string(128, 'c'),
                  std::string(64, 'd'), std::string(128, 'e')));
     assert(config.port == 65535 && strlen(config.password) == 128);
+    const auto full = encode(config);
+    assert(full.length == sizeof(full.bytes) && full.bytes[full.length - 1] == 0);
+    assert(describe(config).length == 4 + 33 + 129 + 65);
     assert(!valid(std::string(33, 'a'), "", "ha", "", ""));
     assert(!valid("A", "short", "ha", "", ""));
     assert(!valid("A", "", "mqtt://ha", "", ""));
     assert(!valid("A", "", "ha", "", "secret"));
     assert(!valid("A", "", "ha", "u", std::string(129, 'e')));
     // Kept passwords come from the saved settings, and validation applies to the merged result.
-    Settings saved;
-    strcpy(saved.wifiPassword, "oldsecret");
-    strcpy(saved.password, "mqttsecret");
-    auto merge = [&](std::string wifi, std::string user, std::string password) {
+    Settings saved{1883, "Old", "oldsecret", "ha", "u", "mqttsecret"};
+    auto merge = [&](const std::string &wifi, const std::string &user, const std::string &password) {
         std::string bytes("\1\x5b\7", 3);
-        for (const auto &field : {std::string("New"), wifi, std::string("ha"), user, password})
-            bytes += field + '\0';
+        bytes.append("New", 4).append(wifi).push_back('\0');
+        bytes.append("ha", 3).append(user).push_back('\0');
+        bytes.append(password).push_back('\0');
         Packet packet;
         memcpy(packet.bytes, bytes.data(), bytes.size());
         packet.length = bytes.size();
@@ -63,7 +66,11 @@ int main()
     assert(merge("", "u", "") && !config.wifiPassword[0] && !config.password[0]);
     assert(merge(std::string(8, '\xff'), "u", "") && config.wifiPassword == std::string(8, '\xff'));
     assert(!merge("\xff", "", "\xff"));
-    strcpy(saved.wifiPassword, "");
+    memset(saved.wifiPassword, 'x', sizeof(saved.wifiPassword));
+    assert(!merge("\xff", "u", "\xff"));
+    saved.wifiPassword[sizeof(saved.wifiPassword) - 1] = 0;
+    assert(merge("\xff", "u", "\xff") && config.wifiPassword == std::string(63, 'x'));
+    saved.wifiPassword[0] = 0;
     assert(merge("\xff", "", "") && !config.wifiPassword[0]);
     assert(merge("\xff", "u", "\xff"));
 

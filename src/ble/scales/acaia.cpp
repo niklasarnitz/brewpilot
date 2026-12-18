@@ -65,8 +65,7 @@ void AcaiaScales::update() {
 
 bool AcaiaScales::tare() {
   if (!isConnected()) return false;
-  uint8_t payload[] = { 0x00 };
-  if (!sendMessage(AcaiaMessageType::TARE, payload, sizeof(payload))) return false;
+  if (const uint8_t payload[] = { 0x00 }; !sendMessage(AcaiaMessageType::TARE, payload, sizeof(payload))) return false;
   ++tareGeneration;
   return true;
 };
@@ -112,19 +111,17 @@ bool AcaiaScales::decodeAndHandleNotification() {
     return false;
   }
 
-  uint8_t* payload = dataBuffer.data() + HEADER_LENGTH;
+  const uint8_t* payload = dataBuffer.data() + HEADER_LENGTH;
   size_t payloadLength = messageLength - (HEADER_LENGTH + CHECKSUM_LENGTH);
 
-  auto checksumBytes = calculateChecksum(payload, payloadLength);
-  if (checksumBytes.first != dataBuffer[messageLength - 2] || checksumBytes.second != dataBuffer[messageLength - 1]) {
+  if (const auto [even, odd] = calculateChecksum(payload, payloadLength);
+      even != dataBuffer[messageLength - 2] || odd != dataBuffer[messageLength - 1]) {
     // The length byte may be the corrupt one. Drop only the header and resync.
     dataBuffer.erase(dataBuffer.begin(), dataBuffer.begin() + 2);
     return dataBuffer.size() >= MIN_MESSAGE_LENGTH;
   }
 
-  AcaiaMessageType messageType = static_cast<AcaiaMessageType>(dataBuffer[2]);
-
-  if (messageType == AcaiaMessageType::EVENT) {
+  if (const auto messageType = static_cast<AcaiaMessageType>(dataBuffer[2]); messageType == AcaiaMessageType::EVENT) {
     if (frameGeneration == tareGeneration.load()) handleScaleEventPayload(payload, payloadLength);
   }
   else if (messageType == AcaiaMessageType::STATUS) {
@@ -273,9 +270,9 @@ bool AcaiaScales::sendMessage(AcaiaMessageType msgType, const uint8_t* payload, 
   memcpy(bytes.get() + HEADER_LENGTH, payload, length);
 
   // Checksum
-  auto checksums = calculateChecksum(payload, length);
-  bytes[length + 3] = (checksums.first & 0xFF);
-  bytes[length + 4] = (checksums.second & 0xFF);
+  const auto [even, odd] = calculateChecksum(payload, length);
+  bytes[length + 3] = even;
+  bytes[length + 4] = odd;
 
   return commandCharacteristic->writeValue(bytes.get(), messageSize, waitResponse);
 };

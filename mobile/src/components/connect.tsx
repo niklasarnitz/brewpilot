@@ -10,12 +10,26 @@ import type { Session } from '@/context/machine';
 
 const model = (name: string) => machineName.exec(name)?.[1] ?? name;
 
-export function Connect({ request, setRequest, saved, nearby, matched, notice }: Session) {
+export function Connect({ request, setRequest, saved, nearby, matched, notice }: Readonly<Session>) {
   const reduced = useReducedMotion();
   const scanning = request && 'scan' in request;
   const found = matched ?? nearby[0]?.name;
-  const name = request ? ('name' in request ? request.name : null) : saved;
+  const name = scanning ? null : request?.name ?? saved;
   const hideSaved = !!request && name !== saved;
+
+  function connectionStatus() {
+    if (!request) return name ? 'Last connected' : 'Connect via Bluetooth to see live activity and logs.';
+    if (!scanning) return 'Connecting…';
+    if (!found) return 'Looking nearby…';
+    return `${nearby.length} ${nearby.length === 1 ? 'machine' : 'machines'} nearby`;
+  }
+
+  function primaryAction() {
+    if (request) return { label: 'Cancel', run: () => setRequest(undefined) };
+    if (saved) return { label: 'Reconnect', run: () => setRequest({ name: saved }) };
+    return { label: 'Scan for machines', run: () => setRequest({ scan: true }) };
+  }
+
   return (
     <ScrollView contentContainerClassName="grow gap-4 p-6">
       <View className="-mx-6 min-h-80 grow items-center justify-center overflow-hidden">
@@ -55,15 +69,7 @@ export function Connect({ request, setRequest, saved, nearby, matched, notice }:
           tone={request ? 'text' : 'muted'}
           className={!saved && !name ? 'min-h-12' : 'min-h-6'}
         >
-          {request
-            ? scanning
-              ? found
-                ? `${nearby.length} ${nearby.length === 1 ? 'machine' : 'machines'} nearby`
-                : 'Looking nearby…'
-              : 'Connecting…'
-            : name
-              ? 'Last connected'
-              : 'Connect via Bluetooth to see live activity and logs.'}
+          {connectionStatus()}
         </Text>
         {/* Keep the canvas centred while scanning for a different machine. */}
         {(name || saved) && (
@@ -91,11 +97,7 @@ export function Connect({ request, setRequest, saved, nearby, matched, notice }:
           <Action label="Connect" run={() => setRequest(item)} />
         </Card>
       ))}
-      <Action
-        primary
-        label={request ? 'Cancel' : saved ? 'Reconnect' : 'Scan for machines'}
-        run={() => setRequest(request ? undefined : saved ? { name: saved } : { scan: true })}
-      />
+      <Action primary {...primaryAction()} />
       {saved && (
         <View
           aria-hidden={hideSaved}

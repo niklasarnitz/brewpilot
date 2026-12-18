@@ -121,62 +121,56 @@ esp_mqtt_client_handle_t startBroker(const Settings &settings)
     return client;
 }
 
-void run(void *)
+struct Connection
 {
-    WiFi.persistent(false); // Only our single NVS record owns the credentials.
-    const auto base = "brewpilot/" + device;
-    availability = base + "/availability";
-    commandTopic = base + "/backflush/set";
-    const auto stateTopic = base + "/state";
     esp_mqtt_client_handle_t client = nullptr;
-    auto publishRetained = [&](const char *topic, const char *payload) {
-        return connected && esp_mqtt_client_publish(client, topic, payload, 0, 0, true) >= 0;
-    };
     Settings settings;
     uint32_t retry = 0, lastPublish = 0;
     std::array<uint8_t, 8> previous{};
-    TickType_t wait = portMAX_DELAY;
-    bool held = false;
-    for (;;)
+
+    bool publishRetained(const char *topic, const char *payload) const
     {
-        const bool reconfigured = xQueueReceive(configurations, &settings, wait);
-        // Pausing and resuming restart the connection like new settings do.
-        if (reconfigured || held != paused)
+        return connected && esp_mqtt_client_publish(client, topic, payload, 0, 0, true) >= 0;
+    }
+
+    void connectWifi()
+    {
+        WiFi.begin(settings.ssid, settings.wifiPassword);
+        retry = millis();
+    }
+
+    void restart(bool held)
+    {
+        if (client)
         {
-            held = paused;
-            if (client)
-            {
-                publishRetained(availability.c_str(), "offline");
-                esp_mqtt_client_destroy(client);
-                client = nullptr;
-                connected = false;
-                cycles = 0;
-            }
-            WiFi.mode(WIFI_OFF);
-            appLog("WIFI", !settings.port ? "Disabled" : held ? "Paused for the firmware update" : "Connecting");
-            if (!settings.port || held)
-            {
-                link = Link::Off;
-                // Nothing to resume without settings; otherwise look for the end of the pause.
-                wait = settings.port ? pdMS_TO_TICKS(250) : portMAX_DELAY;
-                continue;
-            }
-            link = Link::Wifi;
-            WiFi.begin(settings.ssid, settings.wifiPassword);
-            retry = millis();
+            publishRetained(availability.c_str(), "offline");
+            esp_mqtt_client_destroy(client);
+            client = nullptr;
+            connected = false;
+            cycles = 0;
         }
+        WiFi.mode(WIFI_OFF);
+        if (!settings.port || held)
+        {
+            link = Link::Off;
+            appLog("WIFI", settings.port ? "Paused for the firmware update" : "Disabled");
+            return;
+        }
+        appLog("WIFI", "Connecting");
+        link = Link::Wifi;
+        connectWifi();
+    }
+
+    bool ready()
+    {
         if (!WiFi.isConnected())
         {
             if (link != Link::Wifi)
                 appLog("WIFI", "Disconnected");
             link = Link::Wifi;
-            wait = pdMS_TO_TICKS(1000);
             if (millis() - retry >= 30000)
-            {
-                WiFi.begin(settings.ssid, settings.wifiPassword);
-                retry = millis();
-            }
-            continue;
+                connectWifi();
+            return false;
         }
         if (link == Link::Wifi)
             appLog("WIFI", "Connected");
@@ -185,36 +179,74 @@ void run(void *)
         if (!connected)
         {
             link = Link::Broker;
-            wait = pdMS_TO_TICKS(1000);
-            continue;
+            return false;
         }
         if (announce.exchange(false))
         {
+            const auto publish = [this](const char *topic, const char *payload) { return publishRetained(topic, payload); };
             if (esp_mqtt_client_subscribe(client, commandTopic.c_str(), 0) < 0 ||
-                !homeAssistant::discovery(device.c_str(), publishRetained) || !publishRetained(availability.c_str(), "online"))
+                !homeAssistant::discovery(device.c_str(), publish) || !publishRetained(availability.c_str(), "online"))
             {
                 announce = true;
-                wait = pdMS_TO_TICKS(1000);
-                continue;
+                return false;
             }
             lastPublish = millis() - 1000;
         }
         link = Link::Online;
-        wait = pdMS_TO_TICKS(100);
+        return true;
+    }
+
+    void publishState(const char *topic)
+    {
         telemetry::Snapshot machine;
         scale::Status scaleStatus;
         if (!latestSnapshot(machine, scaleStatus))
-            continue;
+            return;
         // Send transitions promptly, but sample changing weights and pulse counters at 1 Hz.
         const auto count = backflushMailbox.read().count;
         const std::array<uint8_t, 8> current{machine.flags, machine.programming, machine.one.button,
             machine.two.button, machine.updatingFirmware, scaleStatus[3], scaleStatus[4], count};
         if (current == previous && millis() - lastPublish < 1000)
-            continue;
+            return;
         previous = current;
         lastPublish = millis();
         const auto payload = homeAssistant::state(machine, scaleStatus, esp_timer_get_time() / 1000000, count);
-        esp_mqtt_client_publish(client, stateTopic.c_str(), payload.c_str(), 0, 0, false);
+        esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
+    }
+};
+
+void run(void *)
+{
+    WiFi.persistent(false); // Only our single NVS record owns the credentials.
+    const auto base = "brewpilot/" + device;
+    availability = base + "/availability";
+    commandTopic = base + "/backflush/set";
+    const auto stateTopic = base + "/state";
+    Connection connection;
+    TickType_t wait = portMAX_DELAY;
+    bool held = false;
+    for (;;)
+    {
+        const bool reconfigured = xQueueReceive(configurations, &connection.settings, wait);
+        const bool pauseRequested = paused.load();
+        if (reconfigured || held != pauseRequested)
+        {
+            held = pauseRequested;
+            connection.restart(held);
+        }
+        if (!connection.settings.port || held)
+        {
+            // Nothing to resume without settings; otherwise look for the end of the pause.
+            wait = connection.settings.port ? pdMS_TO_TICKS(250) : portMAX_DELAY;
+            continue;
+        }
+        if (!connection.ready())
+        {
+            wait = pdMS_TO_TICKS(1000);
+            continue;
+        }
+        connection.publishState(stateTopic.c_str());
+        wait = pdMS_TO_TICKS(100);
     }
 }
 } // namespace

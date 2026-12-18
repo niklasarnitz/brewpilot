@@ -64,15 +64,18 @@ export function decodeNetworkConfig(bytes: Uint8Array) {
   return { port, ssid, host, username, wifiPassword: !!(flags & 1), mqttPassword: !!(flags & 2) };
 }
 
+function validBrokerHost(host: string) {
+  const labels = host.split('.');
+  return /^[0-9.]+$/.test(host)
+    ? labels.length === 4 && labels.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && +part <= 255)
+    : labels.every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
+}
+
 export function networkPayload(settings: NetworkSettings | null) {
   if (!settings) return Uint8Array.of(0);
   const { ssid, wifiPassword, host, port, username, mqttPassword } = settings;
   if (!ssid) throw new Error('Enter the Wi-Fi network name.');
-  const labels = host.split('.');
-  const validHost = /^[0-9.]+$/.test(host)
-    ? labels.length === 4 && labels.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && +part <= 255)
-    : labels.every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
-  if (!validHost)
+  if (!validBrokerHost(host))
     throw new Error('Enter a broker hostname or IPv4 address without a scheme or port.');
   if (!/^\d+$/.test(port) || +port < 1 || +port > 65535)
     throw new Error('Enter a port from 1 to 65535.');
@@ -168,7 +171,7 @@ export function scaleMonitor(
   return {
     async update(status?: ScaleStatus) {
       if (removed) return;
-      if (status && status.id === current.id &&
+      if (status?.id === current.id &&
           (status.mode !== current.mode || status.targets.some((t, i) => t !== current.targets[i]))) return;
       // IDs are opaque. A different ID may be a new write or a delayed notification.
       if (status && status.id !== current.id) {

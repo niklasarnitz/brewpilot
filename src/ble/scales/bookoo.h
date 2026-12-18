@@ -6,7 +6,7 @@
 class BookooScales : public RemoteScales {
 
 public:
-  BookooScales(const DiscoveredDevice& device);
+  explicit BookooScales(const DiscoveredDevice& device);
   void update() override;
   bool connect() override;
   void disconnect() override;

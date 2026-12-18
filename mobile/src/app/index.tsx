@@ -1,5 +1,6 @@
 import { use } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
+import type { Snapshot } from '@/ble/protocol';
 import { Panel } from '@/components/machine/panel';
 import { ScaleCard } from '@/components/machine/scale-card';
 import { TabHeader } from '@/components/machine/tab-header';
@@ -7,6 +8,22 @@ import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { activitiesFor } from '@/lib/activities';
+
+type Group = Snapshot['groups'][number];
+
+function groupStatus(group: Group, cycles?: number) {
+  if (group.cycle) {
+    const total = cycles === undefined ? '' : `/${cycles}`;
+    return `Wash ${group.cycle}${total}`;
+  }
+  if (group.extracting) return 'Extracting';
+  return group.taring ? 'Taring' : 'Idle';
+}
+
+function groupDetail(group: Group) {
+  if (group.cycle) return group.extracting ? 'Flushing' : 'Paused';
+  return group.button === 'None' ? 'No dose' : group.button;
+}
 
 export default function Dashboard() {
   const { snapshot, wash, balance, reconnecting } = use(MachineContext)!;
@@ -22,7 +39,7 @@ export default function Dashboard() {
     ['Programming', programming, programming !== 'Off'],
   ] as const;
   const status = reconnecting ? 'Reconnecting…' : activities.join(' · ') || 'Idle';
-  const dot = reconnecting ? 'error' : activities.length ? 'live' : 'muted';
+  const activityTone = activities.length ? 'live' : 'muted';
   return (
     <ScrollView
       className="bg-page"
@@ -32,7 +49,7 @@ export default function Dashboard() {
       <TabHeader title="Machine" />
       <View className="flex-row flex-wrap items-center justify-between gap-2">
         <Text accessibilityLiveRegion="polite" className="font-medium">
-          <Text tone={dot}>● </Text>
+          <Text tone={reconnecting ? 'error' : activityTone}>● </Text>
           {status}
         </Text>
         <Text variant="detail" tone="muted">
@@ -49,22 +66,10 @@ export default function Dashboard() {
                 </Text>
                 <Panel group={g} dual={dual} />
                 <Text variant="headline" tone={g.extracting ? 'accent' : 'text'}>
-                  {g.cycle
-                    ? `Wash ${g.cycle}${wash ? `/${wash.count}` : ''}`
-                    : g.extracting
-                      ? 'Extracting'
-                      : g.taring
-                        ? 'Taring'
-                        : 'Idle'}
+                  {groupStatus(g, wash?.count)}
                 </Text>
                 <Text variant="detail" tone="muted">
-                  {g.cycle
-                    ? g.extracting
-                      ? 'Flushing'
-                      : 'Paused'
-                    : g.button === 'None'
-                      ? 'No dose'
-                      : g.button}
+                  {groupDetail(g)}
                 </Text>
                 {meters && g.extracting && !g.cycle && (
                   <>

@@ -3,7 +3,7 @@ import { buttons, Snapshot } from '@/ble/protocol';
 import { Text } from '@/components/ui/text';
 
 // A sketch of the group head: the button rail, the portafilter and the spout.
-export function Panel({ group, dual }: { group: Snapshot['groups'][number]; dual: boolean }) {
+export function Panel({ group, dual }: Readonly<{ group: Snapshot['groups'][number]; dual: boolean }>) {
   const active = buttons.indexOf(group.button);
   const order = dual ? [0, 1, 4, 2, 3] : [0, 1, 2, 3, 4];
   return (
