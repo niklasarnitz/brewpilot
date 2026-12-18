@@ -1,6 +1,7 @@
 #include "storage/VolumetricsHelper.h"
 
 #include "Log.h"
+#include "config/SelectedMachine.h"
 #include <inttypes.h>
 
 namespace
@@ -63,6 +64,11 @@ void VolumetricsHelper::setup()
     const auto stored = preferenceHelper.getULong(PreferenceKey::BackflushCycles);
     cyclesStored = backflush::valid(stored);
     cycles = cyclesStored ? uint8_t(stored) : backflush::defaultCount;
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        const auto perLitre = preferenceHelper.getULong(i ? PreferenceKey::PulsesPerLitreGroupTwo : PreferenceKey::PulsesPerLitreGroupOne);
+        pulsesPerLitre[i] = perLitre <= UINT16_MAX ? uint16_t(perLitre) : 0;
+    }
 
     preferenceHelper.close();
 
@@ -115,6 +121,20 @@ void VolumetricsHelper::queueLearnedTea(uint32_t elapsed)
 
 void VolumetricsHelper::saveLearnedDose()
 {
+    if (const auto perLitre = scale.calibratedPulsesPerLitre())
+    {
+        const int group = scale.calibrationTarget();
+        const bool saved = preferenceHelper.setULong(group == 1 ? PreferenceKey::PulsesPerLitreGroupOne : PreferenceKey::PulsesPerLitreGroupTwo, perLitre);
+        if (saved)
+            pulsesPerLitre[group - 1] = perLitre;
+        appLog("BREW", "Group %d: %u pulses per litre %s", group, perLitre, saved ? "saved" : "NOT saved");
+        scale.finishCalibration(saved);
+    }
+    saveDose();
+}
+
+void VolumetricsHelper::saveDose()
+{
     if (pendingTeaMs && !scale.owns(1) && !scale.owns(2))
     {
         const bool saved = writeTeaWaterSetting(pendingTeaMs);
@@ -123,6 +143,7 @@ void VolumetricsHelper::saveLearnedDose()
     }
     if (pendingDose == GroupHeadButtonEvent::NONE)
         return;
+    ++doseRequestId;
     const bool saved = writeFlowMeterSetting(pendingDose, pendingPulses);
     appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
     pendingDose = GroupHeadButtonEvent::NONE;
@@ -161,4 +182,52 @@ uint32_t VolumetricsHelper::getFlowMeterSetting(GroupHeadButtonEvent key) const
 uint32_t VolumetricsHelper::getTeaWaterSetting() const
 {
     return pendingTeaMs ? pendingTeaMs : volumetricSettings.teaWaterMilliseconds;
+}
+
+uint8_t VolumetricsHelper::saveDoses(const doses::Request &request, bool busy)
+{
+    uint16_t values[4];
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        values[i] = request[2 + 2 * i] | (request[3 + 2 * i] << 8);
+        if (!values[i] || values[i] > doses::maxPulses)
+            return 3;
+    }
+    if (busy)
+        return 1;
+    for (unsigned i = 0; i < 4; ++i)
+        if (values[i] != getFlowMeterSetting(GroupHeadButtonEvent(i)) &&
+            !writeFlowMeterSetting(GroupHeadButtonEvent(i), values[i]))
+            return 2;
+    return 0;
+}
+
+void VolumetricsHelper::configureDoses(const doses::Request &request, bool busy)
+{
+    if (!request[1])
+        return;
+    doseRequestId = request[1];
+    const int group = request[3];
+    if (request[0] == 1)
+        doseResult = saveDoses(request, busy);
+    else if (request[0] != 2 || request[2] > 1 ||
+             (request[2] && (!FLOWMETERS_ACTIVE || !((group == 1 && GROUP_ONE_ACTIVE) || (group == 2 && GROUP_TWO_ACTIVE)))))
+        doseResult = 3;
+    else if (request[2] && busy)
+        doseResult = 1;
+    else
+        doseResult = scale.calibrate(request[2], group);
+}
+
+doses::Status VolumetricsHelper::doseStatus() const
+{
+    doses::Status bytes{1, doseRequestId, doseResult, uint8_t(scale.calibrationState()), uint8_t(scale.calibrationTarget())};
+    for (unsigned i = 0; i < 6; ++i)
+    {
+        const uint32_t value = i < 4 ? getFlowMeterSetting(GroupHeadButtonEvent(i)) : pulsesPerLitre[i - 4];
+        const uint16_t clamped = value > UINT16_MAX ? UINT16_MAX : uint16_t(value);
+        bytes[5 + 2 * i] = uint8_t(clamped);
+        bytes[6 + 2 * i] = uint8_t(clamped >> 8);
+    }
+    return bytes;
 }

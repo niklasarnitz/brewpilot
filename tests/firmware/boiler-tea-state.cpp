@@ -322,7 +322,7 @@ void teaProgramming()
         auto &scale = machine.volumes.scale;
         scale.configure({1, 7, 1, 180, 0, 104, 1, 240, 0, 224, 1}, false, machine.preferences);
         scale.update({scale::Link::Ready, 1200, millis()});
-        require(scale.begin(1), "reserve the scale while teaching tea");
+        require(scale.begin(1, Event::LEFT_SINGLE_ESPRESSO), "reserve the scale while teaching tea");
         machine.step(false, 0, true);
         machine.step(true);
         machine.step(true, 2000);

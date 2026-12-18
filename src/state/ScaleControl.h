@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ble/Doses.h"
 #include "ble/Scale.h"
 #include "input/ButtonEvents.h"
 #include "storage/PreferenceHelper.h"
@@ -31,6 +32,12 @@ class ScaleControl
     unsigned points = 0;
     uint32_t correctedPulses = 0;
     uint32_t estimatePulses() const;
+    // Flow-meter calibration: a continuous shot into a bowl that stops at 200 g.
+    doses::Calibration calibration = doses::Calibration::Idle;
+    int calibrationGroup = 0;
+    uint32_t calibrationAt = 0;
+    bool calibrationShot = false;
+    uint16_t calibrated = 0;
     enum class Plateau { Waiting, Stable, Invalid };
     Plateau plateau();
 
@@ -44,10 +51,18 @@ public:
     void update(scale::Sample reading);
     bool enabled() const;
     uint32_t tareRequest() const;
-    bool required(GroupHeadButtonEvent dose) const;
+    bool required(GroupHeadButtonEvent dose, int group) const;
     uint32_t learnedPulses() const;
     void finishProgram(bool saved);
-    bool begin(int group);
+    // command 0 cancels, 1 arms the group; returns the BLE result code.
+    uint8_t calibrate(uint8_t command, int group);
+    doses::Calibration calibrationState() const;
+    int calibrationTarget() const;
+    // Pulses per litre of a finished calibration, until finishCalibration().
+    uint16_t calibratedPulsesPerLitre() const;
+    void finishCalibration(bool saved);
+    bool calibrating() const;
+    bool begin(int group, GroupHeadButtonEvent dose);
     void release(int group);
     bool owns(int group) const;
     bool permitsWater(int group) const;

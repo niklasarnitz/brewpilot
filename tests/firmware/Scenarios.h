@@ -20,7 +20,11 @@ void normalDosesAndBoilerStillStop();
 void extractionHasNoDeadline();
 void backflushRemainsBoundedWithoutFlow();
 
+// history.cpp
+void doseSettings();
+
 // group-state.cpp
+void calibration();
 void scaleSettings();
 void weightDoses();
 void weightProgramming();

@@ -20,7 +20,26 @@ constexpr auto statusId = "6E400004-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto infoId = "6E400005-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto backflushId = "6E400006-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto scaleId = "6E400007-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto dosesId = "6E40000C-B5A3-F393-E0A9-E50E24DCCA9E";
 QueueHandle_t scaleRequests;
+QueueHandle_t doseRequests;
+QueueHandle_t snapshots;
+
+class DoseSetting : public NimBLECharacteristic
+{
+    void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &) override
+    {
+        if (size < 2 || !data[1] || size != (data[0] == 2 ? 4 : doses::Request{}.size()))
+            return;
+        doses::Request request{};
+        std::copy(data, data + size, request.begin());
+        xQueueSend(doseRequests, &request, 0);
+    }
+
+public:
+    DoseSetting() : NimBLECharacteristic(dosesId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY |
+                                                  NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC) {}
+};
 
 class ScaleSetting : public NimBLECharacteristic
 {
@@ -60,23 +79,18 @@ public:
     }
 };
 
-struct Snapshot
-{
-    telemetry::Snapshot machine;
-    scale::Status scaleStatus;
-};
-
 QueueHandle_t lines;
-QueueHandle_t snapshots;
 std::atomic<unsigned> subscription{0}; // Odd while subscribed, changes on disconnect.
 std::atomic<bool> statusSubscribed{false};
 std::atomic<bool> scaleSubscribed{false};
+std::atomic<bool> dosesSubscribed{false};
 
 class Subscription : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks
 {
 public:
     NimBLECharacteristic *status = nullptr;
     NimBLECharacteristic *scaleSetting = nullptr;
+    NimBLECharacteristic *doseSetting = nullptr;
 
     void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &, uint16_t value) override
     {
@@ -84,6 +98,8 @@ public:
             statusSubscribed = value != 0;
         else if (characteristic == scaleSetting)
             scaleSubscribed = value != 0;
+        else if (characteristic == doseSetting)
+            dosesSubscribed = value != 0;
         else if ((value != 0) != bool(subscription.load() & 1))
             ++subscription;
     }
@@ -94,7 +110,9 @@ public:
         network::disconnected();
         backflushMailbox.disconnect();
         xQueueReset(scaleRequests);
+        xQueueReset(doseRequests);
         scaleSubscribed = false;
+        dosesSubscribed = false;
         statusSubscribed = false;
         if (subscription.load() & 1)
             ++subscription;
@@ -129,16 +147,23 @@ void runBle(void *)
     callbacks.scaleSetting = scaleSetting;
     scaleSetting->setCallbacks(&callbacks);
     service->addCharacteristic(scaleSetting);
-    auto refresh = [status, scaleSetting]() {
-        Snapshot snapshot;
+    auto *doseSetting = new DoseSetting();
+    callbacks.doseSetting = doseSetting;
+    doseSetting->setCallbacks(&callbacks);
+    service->addCharacteristic(doseSetting);
+    auto refresh = [status, scaleSetting, doseSetting]() {
+        static Published snapshot; // Too large for this task's stack.
         xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
         auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
         status->setValue(bytes.data(), bytes.size());
         if (statusSubscribed)
             status->notify();
-        scaleSetting->setValue(snapshot.scaleStatus.data(), snapshot.scaleStatus.size());
+        scaleSetting->setValue(snapshot.scale.data(), snapshot.scale.size());
         if (scaleSubscribed)
             scaleSetting->notify();
+        doseSetting->setValue(snapshot.doses.data(), snapshot.doses.size());
+        if (dosesSubscribed)
+            doseSetting->notify();
     };
     refresh(); // A valid READ value before the first connection.
     firmwareUpdate::start(service);
@@ -194,14 +219,9 @@ void queueBleLog(LogLine &line)
         xQueueSend(lines, &line, 0);
 }
 
-bool latestSnapshot(telemetry::Snapshot &machine, scale::Status &scaleStatus)
+bool latestSnapshot(Published &published)
 {
-    Snapshot snapshot;
-    if (!xQueuePeek(snapshots, &snapshot, 0))
-        return false;
-    machine = snapshot.machine;
-    scaleStatus = snapshot.scaleStatus;
-    return true;
+    return snapshots && xQueuePeek(snapshots, &published, 0) == pdTRUE;
 }
 
 bool takeScaleRequest(scale::Request &request)
@@ -209,18 +229,23 @@ bool takeScaleRequest(scale::Request &request)
     return scaleRequests && xQueueReceive(scaleRequests, &request, 0) == pdTRUE;
 }
 
-void publishSnapshot(const telemetry::Snapshot &machine, const scale::Status &scaleStatus)
+bool takeDoseRequest(doses::Request &request)
 {
-    const Snapshot snapshot{machine, scaleStatus};
+    return doseRequests && xQueueReceive(doseRequests, &request, 0) == pdTRUE;
+}
+
+void publishSnapshot(const Published &published)
+{
     if (snapshots)
-        xQueueOverwrite(snapshots, &snapshot);
+        xQueueOverwrite(snapshots, &published);
 }
 
 void startBle()
 {
     lines = xQueueCreate(16, sizeof(LogLine));
-    snapshots = xQueueCreate(1, sizeof(Snapshot));
+    snapshots = xQueueCreate(1, sizeof(Published));
     scaleRequests = xQueueCreate(1, sizeof(scale::Request));
-    if (!lines || !snapshots || !scaleRequests || xTaskCreatePinnedToCore(runBle, "ble", 8192, nullptr, 1, nullptr, 0) != pdPASS)
+    doseRequests = xQueueCreate(1, sizeof(doses::Request));
+    if (!lines || !snapshots || !scaleRequests || !doseRequests || xTaskCreatePinnedToCore(runBle, "ble", 8192, nullptr, 1, nullptr, 0) != pdPASS)
         appLog("BLE", "BLE unavailable; continuing with USB only");
 }

@@ -88,7 +88,12 @@ void loop()
     scale::Request request;
     if (takeScaleRequest(request))
         control.configure(request, busy || programming, preferenceHelper);
-    publishSnapshot(stateHandler.snapshot(), control.status());
+    doses::Request doseRequest;
+    if (takeDoseRequest(doseRequest))
+        volumetricsHelper.configureDoses(doseRequest, busy || programming);
+    static Published published; // Rebuilt every pass; too large for the loop stack.
+    published = {stateHandler.snapshot(), control.status(), volumetricsHelper.doseStatus()};
+    publishSnapshot(published);
 
     delay(10);
 }

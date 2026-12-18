@@ -134,9 +134,9 @@ void GroupHeadStateHandler::stop()
 void GroupHeadStateHandler::startExtraction(uint32_t totalPulses)
 {
     const bool isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
-    if (auto &scale = volumetricsHelper.scale; scale.required(event))
+    if (auto &scale = volumetricsHelper.scale; scale.required(event, groupNumber))
     {
-        if (!scale.begin(groupNumber))
+        if (!scale.begin(groupNumber, event))
         {
             appLog("SCALE", "Group %d: weight dose unavailable: scale not ready or in use", groupNumber);
             return;

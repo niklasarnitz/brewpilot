@@ -15,6 +15,8 @@ enum class PreferenceKey
     FlowMeterPulsesRightDoubleEspresso,
     TeaWaterMilliseconds,
     BackflushCycles,
+    PulsesPerLitreGroupOne,
+    PulsesPerLitreGroupTwo,
 };
 
 class PreferenceHelper

@@ -76,7 +76,7 @@ uint8_t ScaleControl::command(const scale::Request &request)
     const bool arm = request[2] == 2;
     if (request[2] > 2 || (arm && (weight < 10 || weight > 1000 || (program != Program::Open && program != Program::Armed))))
         return 3;
-    if (owner)
+    if (owner || calibration == doses::Calibration::Armed)
         return 1;
     program = arm ? Program::Armed : Program::Open;
     programTarget = weight;
@@ -86,13 +86,16 @@ uint8_t ScaleControl::command(const scale::Request &request)
 
 bool ScaleControl::enabled() const
 {
-    return mode == scale::Mode::Brew || program == scale::Program::Open || program == scale::Program::Armed || programShot;
+    return mode == scale::Mode::Brew || program == scale::Program::Open || program == scale::Program::Armed || programShot ||
+           calibration == doses::Calibration::Armed || calibrationShot;
 }
 
 uint32_t ScaleControl::tareRequest() const { return taring ? tareId : 0; }
 
-bool ScaleControl::required(GroupHeadButtonEvent dose) const
+bool ScaleControl::required(GroupHeadButtonEvent dose, int group) const
 {
+    if (calibration == doses::Calibration::Armed && group == calibrationGroup && dose == GroupHeadButtonEvent::CONTINUOUS)
+        return true;
     return mode == scale::Mode::Brew || (program == scale::Program::Armed && dose != GroupHeadButtonEvent::CONTINUOUS);
 }
 
@@ -123,11 +126,51 @@ void ScaleControl::finishProgram(bool saved)
         program = saved ? scale::Program::Saved : scale::Program::Failed;
 }
 
+uint8_t ScaleControl::calibrate(uint8_t command, int group)
+{
+    using doses::Calibration;
+    using scale::Program;
+    if (command == 0)
+    {
+        // Like the program session, a closed valve still gets its result saved.
+        if (calibration == Calibration::Running)
+            calibration = Calibration::Failed;
+        else if (calibration != Calibration::Settling)
+            calibration = Calibration::Idle;
+        return 0;
+    }
+    if (owner || (program >= Program::Open && program <= Program::Saving))
+        return 1;
+    calibration = Calibration::Armed;
+    calibrationGroup = group;
+    calibrationAt = millis();
+    return 0;
+}
+
+doses::Calibration ScaleControl::calibrationState() const { return calibration; }
+
+int ScaleControl::calibrationTarget() const
+{
+    return calibration == doses::Calibration::Idle ? 0 : calibrationGroup;
+}
+
+uint16_t ScaleControl::calibratedPulsesPerLitre() const { return calibrated; }
+
+void ScaleControl::finishCalibration(bool saved)
+{
+    calibration = saved ? doses::Calibration::Saved : doses::Calibration::Failed;
+    calibrated = 0;
+}
+
+bool ScaleControl::calibrating() const { return calibrationShot; }
+
 void ScaleControl::update(scale::Sample reading)
 {
     if ((program == scale::Program::Open || program == scale::Program::Armed) &&
         uint32_t(millis() - programAt) >= scale::programTimeoutMs)
         program = scale::Program::Failed;
+    if (calibration == doses::Calibration::Armed && uint32_t(millis() - calibrationAt) >= doses::armedTimeoutMs)
+        calibration = doses::Calibration::Failed;
     sample = reading;
     if (!learning)
         return;
@@ -144,7 +187,7 @@ ScaleControl::Plateau ScaleControl::plateau()
     // a removed cup, a changed connection or an implausible late addition.
     if (const auto elapsed = uint32_t(millis() - closedAt);
         link() != scale::Link::Ready || sample.tareId != tareId || elapsed >= 5000 ||
-        sample.low < cutoff - 2 || sample.high > cutoff + 50)
+        sample.low < cutoff - 2 || sample.high > cutoff + (calibrationShot ? 300 : 50))
         return Plateau::Invalid;
     if (sample.tenths != stableWeight || sample.low != sample.high)
     {
@@ -184,7 +227,7 @@ scale::Status ScaleControl::status() const
     return bytes;
 }
 
-bool ScaleControl::begin(int group)
+bool ScaleControl::begin(int group, GroupHeadButtonEvent dose)
 {
     // A write without response cannot prove tare when the scale already reads zero.
     if (owner || program == scale::Program::Saving || link() != scale::Link::Ready || sample.low <= 1)
@@ -192,6 +235,10 @@ bool ScaleControl::begin(int group)
     owner = group;
     points = 0;
     correctedPulses = 0;
+    calibrationShot = calibration == doses::Calibration::Armed && group == calibrationGroup &&
+                      dose == GroupHeadButtonEvent::CONTINUOUS;
+    if (calibrationShot)
+        calibration = doses::Calibration::Running;
     programShot = program == scale::Program::Armed;
     if (programShot)
         program = scale::Program::Running;
@@ -215,6 +262,9 @@ void ScaleControl::release(int group)
     if (owns(group))
     {
         if (taring) scale::cancelTare();
+        if (calibrationShot && !calibrated)
+            calibration = doses::Calibration::Failed;
+        calibrationShot = false;
         owner = 0;
         taring = false;
         if (programShot && !correctedPulses)
@@ -234,8 +284,22 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
             correctedPulses = estimatePulses();
         return correctedPulses ? Progress::Reached : Progress::Abort;
     }
+    if (calibration == doses::Calibration::Settling)
+    {
+        const auto state = plateau();
+        if (state == Plateau::Waiting)
+            return Progress::Settling;
+        if (state == Plateau::Stable)
+        {
+            // 1 g counts as 1 ml.
+            const uint64_t perLitre = (uint64_t(pulses) * 10000 + sample.tenths / 2) / sample.tenths;
+            calibrated = perLitre <= UINT16_MAX ? uint16_t(perLitre) : 0;
+        }
+        return calibrated ? Progress::Reached : Progress::Abort;
+    }
     const auto elapsed = uint32_t(millis() - started);
-    if (link() != scale::Link::Ready || sample.low < -20 || (programShot && program == scale::Program::Failed))
+    if (link() != scale::Link::Ready || sample.low < -20 || (programShot && program == scale::Program::Failed) ||
+        (calibrationShot && calibration == doses::Calibration::Failed))
         return Progress::Abort;
     if (taring)
     {
@@ -256,6 +320,16 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
     }
     if (sample.tareId != tareId || elapsed >= 90000)
         return Progress::Abort;
+    if (calibrationShot)
+    {
+        if (sample.high < doses::calibrationTenths)
+            return Progress::Running;
+        cutoff = doses::calibrationTenths;
+        closedAt = stableAt = millis();
+        stableWeight = sample.tenths;
+        calibration = doses::Calibration::Settling;
+        return Progress::Settling;
+    }
     if (dose == GroupHeadButtonEvent::CONTINUOUS)
         return Progress::Running;
     const auto index = unsigned(dose);

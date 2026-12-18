@@ -29,8 +29,19 @@ bool takeScaleRequest(scale::Request &request)
     request = std::exchange(scaleRequest, scale::Request{});
     return request[1] != 0;
 }
+static doses::Request doseRequest{};
+bool takeDoseRequest(doses::Request &request)
+{
+    request = std::exchange(doseRequest, doses::Request{});
+    return request[1] != 0;
+}
 static scale::Status publishedScale{};
-void publishSnapshot(const telemetry::Snapshot &, const scale::Status &status) { publishedScale = status; }
+static Published published{};
+void publishSnapshot(const Published &snapshot)
+{
+    published = snapshot;
+    publishedScale = snapshot.scale;
+}
 
 // Firmware entry points and globals from src/main.cpp.
 extern State state;
