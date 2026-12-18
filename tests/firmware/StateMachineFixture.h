@@ -59,7 +59,14 @@ struct StateMachineFixture
         handler.handleState();
         handler.abortUnsafeDose();
         actor.loop();
-        volumes.saveLearnedDose();
+        save(state.groupValveOpen());
+    }
+
+    // Like loop() after the outputs: learned settings go to flash while no group valve is open.
+    void save(bool groupValveOpen = false)
+    {
+        if (!groupValveOpen)
+            volumes.saveLearnedSettings();
     }
 
     void pulses(int group, unsigned count)

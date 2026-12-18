@@ -11,8 +11,10 @@ import {
   machineName,
   saveCycles,
   decodeScale,
+  capabilities,
   scaleMonitor,
   scalePacket,
+  programPacket,
 } from './protocol.ts';
 
 const network = {
@@ -211,26 +213,42 @@ test('scale: a stalled confirmation cannot block recovery or restore obsolete ta
   monitor.remove();
 });
 
-test('scale: signed weight only when ready, targets in panel order, modes 0 to 2', () => {
+test('scale: signed weight only when ready, targets in panel order, modes 0 and 1', () => {
   const frame = Uint8Array.of(1, 42, 0, 1, 3, 0, 10, 0, 104, 1, 200, 0, 232, 3, 243, 255, 255, 255);
   const status = decodeScale(frame);
   assert.equal(status.grams, -1.3);
   assert.equal(decodeScale(frame.with(4, 4)).grams, null);
   assert.deepEqual(status.targets, [10, 360, 200, 1000]);
   assert.deepEqual(
-    [...scalePacket(43, 2, status.targets)],
-    [1, 43, 2, 10, 0, 104, 1, 200, 0, 232, 3],
+    [...scalePacket(43, 1, status.targets)],
+    [1, 43, 1, 10, 0, 104, 1, 200, 0, 232, 3],
   );
   assert.equal(decodeScale(frame.with(3, 0)).mode, 0);
-  assert.equal(decodeScale(frame.with(3, 2)).mode, 2);
   assert.throws(() => decodeScale(frame.slice(0, 17)));
-  // Manual (mode 3) is gone, and byte 5 is reserved.
+  // Program by weight (mode 2) became a one-time session reported in byte 5. A machine on
+  // older firmware saved in mode 2 still decodes, as volumetric.
+  assert.equal(decodeScale(frame.with(3, 2)).mode, 0);
+  assert.deepEqual(decodeScale(frame.with(3, 2)).targets, status.targets);
   assert.throws(() => decodeScale(frame.with(3, 3)));
-  assert.throws(() => decodeScale(frame.with(5, 1)));
-  assert.throws(() => scalePacket(44, 3, status.targets));
+  assert.equal(status.programState, 'idle');
+  assert.equal(decodeScale(frame.with(5, 2)).programState, 'armed');
+  assert.equal(decodeScale(frame.with(5, 6)).programState, 'failed');
+  assert.throws(() => decodeScale(frame.with(5, 7)));
+  assert.throws(() => scalePacket(44, 2, status.targets));
   assert.throws(() => scalePacket(44, -1, status.targets));
   assert.throws(() => scalePacket(1, 1, [9, 360, 200, 1000]));
   assert.throws(() => scalePacket(1, 1, [10, 360, 200, 1001]));
+});
+
+test('program: commands share the scale write, only arm carries a target', () => {
+  assert.deepEqual([...programPacket(7, 'open')], [2, 7, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual([...programPacket(8, 'arm', 361)], [2, 8, 2, 105, 1, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual([...programPacket(255, 'cancel')], [2, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.throws(() => programPacket(0, 'open'));
+  assert.throws(() => programPacket(9, 'arm', 9));
+  assert.throws(() => programPacket(9, 'arm', 1001));
+  assert.throws(() => programPacket(9, 'open', 360));
+  assert.throws(() => programPacket(9, 'start'));
 });
 
 test('backflush waits for the matching commit, skipping ID zero after wrap', async () => {
@@ -329,4 +347,18 @@ test('UART fragments survive CRLF and split UTF-8 without leaking across session
   assert.deepEqual(read(Uint8Array.of(65, 195)), []);
   assert.deepEqual(read(Uint8Array.of(169, 13, 10, 66, 10, 67)), ['Aé', 'B']);
   assert.deepEqual(logReader()(Uint8Array.of(68, 10)), ['D']);
+});
+
+test('program by weight is offered from protocol 2 on; older firmware keeps its scale settings', () => {
+  const scale = {
+    uuid: '6e400007-b5a3-f393-e0a9-e50e24dcca9e', isReadable: true, isWritableWithResponse: true,
+    isWritableWithoutResponse: false, isNotifiable: true,
+  };
+  const info = { ...scale, uuid: '6e400005-b5a3-f393-e0a9-e50e24dcca9e' };
+  assert.equal(capabilities([scale, info], 2).program, true);
+  assert.equal(capabilities([scale, info], 1).program, false);
+  assert.equal(capabilities([scale, info], 1).scale, true);
+  // Builds from before the info record are older still.
+  assert.equal(capabilities([scale]).program, false);
+  assert.equal(capabilities([info], 2).program, false);
 });

@@ -70,11 +70,16 @@ beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
 
 `6E400005-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ als JSON, wofür die
 Firmware gebaut wurde, etwa
-`{"protocol":1,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0"}`.
+`{"protocol":2,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0"}`.
 `protocol` ist die Version der BLE-Schnittstelle, `pcb` die Platinenrevision
 aus `platformio.ini` und `firmware` die Version aus dem letzten Firmware-Tag
 `fw-vX.Y.Z` (ohne `fw-`), sonst der Commit. Tags wie `v0.3` bezeichnen
 Platinenrevisionen und zählen nicht.
+
+Protokoll 1 ist die erste Schnittstelle. Protokoll 2 umfasst den
+Programmiervorgang per App (Statusbyte 5 und Befehle mit Version 2 unter
+[Bezug mit Bluetooth-Waage](#bezug-mit-bluetooth-waage)). All das erscheint
+zusammen in einem Firmware-Release.
 
 ### Anzahl der Rückspülzyklen einstellen
 
@@ -109,10 +114,17 @@ Das Handy darf danach offline gehen.
 * **Brew by weight (1):** Tasse aufstellen,
   Verbindung abwarten und Dosistaste drücken. Ohne Waage sind alle Bezüge
   gesperrt, auch Dauerbezug. Bei Dauerbezug selbst mit STOP beenden.
-* **Program by weight (2):** Dauerbezug bis zur Programmierauswahl halten,
-  loslassen, Tasse aufstellen und Dosistaste drücken. Beim Zielgewicht speichert
-  der ESP32 die gezählten Impulse. Normale Bezüge nutzen danach das Flowmeter
-  ohne Waage. Abbruch und fehlende Impulse erhalten die bisherige Einstellung.
+* **Program by weight:** In der App das Ziel für einen Bezug einstellen,
+  Tasse aufstellen und Dosistaste drücken. Ein Dauerbezug übernimmt das Ziel
+  nie, auch nicht bei Brew by weight. Nach dem Stopp die Tasse bis zur
+  Speicherbestätigung stehen lassen. Gespeichert wird erst, wenn kein
+  Gruppenventil offen ist. Bis dahin ignoriert die Gruppe dieses Bezugs jede
+  Taste, auch Continuous. Volumetrische Bezüge der anderen Gruppe und Tee
+  laufen normal. Der ESP32 zieht das Mehrgewicht vom Gewicht beim Stopp ab
+  und ermittelt die Impulszahl zwischen den benachbarten Messpunkten dieses
+  Bezugs. Frühere Bezüge spielen keine Rolle. Fehlen
+  Messpunkte oder Impulse, liegt das Endgewicht mehr als 5 g über dem Ziel
+  oder wird es innerhalb von fünf Sekunden nicht stabil, bleibt die alte Dosis.
 
 Die Maschine startet auch ohne Waage. Sie wechselt nie automatisch den Modus.
 **Die Tasse aufstellen, nicht selbst tarieren.** Bei bereits genullter Waage
@@ -124,7 +136,7 @@ STOP funktioniert schon während der Tara.
 
 Für die Nachlaufkorrektur die Tasse nach dem automatischen Stopp noch etwa
 zwei Sekunden stehen lassen. Der ESP32 wartet mindestens 1,5 Sekunden auf ein
-für 0,5 Sekunden konstantes Endgewicht. Er mittelt den gemessenen Nachlauf mit
+für 0,5 Sekunden konstantes Endgewicht. Nur bei **Brew by weight** mittelt er den Nachlauf mit
 der bisherigen Korrektur je Gruppe und Taste. Bei 36 g Ziel und 38 g Endgewicht
 schließt er beim zweiten Bezug bei 35 g. Die Korrektur beträgt höchstens 5 g
 und höchstens ein Viertel des Ziels. Neustart und Zieländerung setzen sie zurück.
@@ -142,9 +154,9 @@ nie selbsttätig wieder.
 
 | Offset | Typ | Inhalt |
 | --- | --- | --- |
-| 0–3 | je u8 | Version 1, Anfrage-ID, Ergebnis wie bei Rückspülzyklen, Modus |
+| 0–3 | je u8 | Version 1, Anfrage-ID, Ergebnis wie bei Rückspülzyklen, Modus (0 volumetrisch, 1 nach Gewicht) |
 | 4 | u8 | 0 aus, 1 Suche, 2 Verbindungsaufbau, 3 Messwert aktuell, 4 Messwert veraltet |
-| 5 | u8 | Reserviert, immer 0 |
+| 5 | u8 | Programmiervorgang: 0 keiner, 1 Waage verbinden, 2 Ziel gesetzt, 3 Bezug läuft, 4 speichert, 5 gespeichert, 6 nicht gespeichert |
 | 6–13 | 4 × u16 | Ziele in 0,1 g in der Reihenfolge der Tastencodes 0–3, ab Werk 18/36/24/48 g |
 | 14–17 | i32 | Messwert der Waage in 0,1 g, nur bei Status 3 gültig |
 
@@ -154,6 +166,15 @@ die Firmware alles zusammen in `brewpilot/SCALE`. Vor der nächsten Änderung
 auf die passende ID im Status warten und das Ergebnis prüfen. Die IDs müssen
 nicht fortlaufend sein. Die Firmware ignoriert Pakete mit falscher Länge oder
 ID 0. Sie überschreiben weder offene Anfragen noch die letzte Bestätigung.
+Ein gespeicherter Modus 2 aus Firmware 0.1.0 lädt als volumetrisch.
+
+Den Programmiervorgang steuert dasselbe WRITE mit Version 2:
+`[2, neue ID, Befehl, Ziel low, Ziel high, 6 × 0]`. Befehl 0 bricht ab, 1
+verbindet die Waage, 2 setzt das Ziel in 0,1 g (10–1000, nur nach 1). Befehle
+gelten auch bei laufendem Boiler oder Bezug, nur während eines Gewichtsbezugs
+antwortet die Firmware mit Ergebnis 1. Nichts davon wird gespeichert. Hat der
+Bezug das Ziel erreicht, lehnt die Firmware auch den Abbruch mit Ergebnis 1 ab
+und speichert die neue Dosis.
 
 ## WLAN und Home Assistant
 

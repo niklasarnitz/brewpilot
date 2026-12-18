@@ -52,9 +52,10 @@ void GroupHeadStateHandler::handleState()
 void GroupHeadStateHandler::handleScaleDose(uint32_t totalPulses)
 {
     using Progress = ScaleControl::Progress;
+    auto &scale = volumetricsHelper.scale;
     if (const auto progress = event == GroupHeadButtonEvent::CONTINUOUS
                                   ? Progress::Abort
-                                  : volumetricsHelper.scale.progress(activeButton);
+                                  : scale.progress(activeButton, totalPulses - pulsesAtStart);
         progress == Progress::Abort)
     {
         stop();
@@ -65,10 +66,10 @@ void GroupHeadStateHandler::handleScaleDose(uint32_t totalPulses)
         pulsesAtStart = totalPulses;
         isExtracting = true;
     }
+    else if (progress == Progress::Settling)
+        isExtracting = false;
     else if (progress == Progress::Reached)
     {
-        if (programmingTarget == ownTarget)
-            volumetricsHelper.queueLearnedDose(activeButton, totalPulses - pulsesAtStart);
         stop();
     }
 }
@@ -131,11 +132,11 @@ void GroupHeadStateHandler::stop()
 void GroupHeadStateHandler::startExtraction(uint32_t totalPulses)
 {
     const bool isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
-    if (auto &scale = volumetricsHelper.scale; scale.required(programmingTarget == ownTarget))
+    if (auto &scale = volumetricsHelper.scale; scale.required(event, groupNumber))
     {
-        if (!scale.begin(groupNumber))
+        if (!scale.begin(groupNumber, event))
         {
-            appLog("SCALE", "Group %d: weight dose unavailable: scale not ready or in use", groupNumber);
+            appLog("SCALE", "Group %d: weight dose unavailable: scale not ready, in use or saving a result", groupNumber);
             return;
         }
         targetPulses = 0;

@@ -26,7 +26,7 @@ export function ScaleCard({ balance }: Readonly<{ balance: NonNullable<Session['
           Reconnect to the machine to see live scale updates.
         </Text>
       ) : (
-        (balance.mode === 1 || balance.mode === 2) &&
+        balance.mode === 1 &&
         balance.grams === null && (
           <Text variant="detail" tone="muted">
             Turn on the scale nearby. Weight-based shots require a live connection and stop if it

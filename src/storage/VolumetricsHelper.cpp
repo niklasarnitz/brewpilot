@@ -2,6 +2,7 @@
 
 #include "Log.h"
 #include <inttypes.h>
+#include <utility>
 
 namespace
 {
@@ -104,8 +105,7 @@ backflush::Result VolumetricsHelper::saveBackflushCycles(uint8_t count, bool bus
 
 void VolumetricsHelper::queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses)
 {
-    pendingDose = event;
-    pendingPulses = pulses;
+    learnedDoses[unsigned(event)] = {true, pulses};
 }
 
 void VolumetricsHelper::queueLearnedTea(uint32_t elapsed)
@@ -113,19 +113,28 @@ void VolumetricsHelper::queueLearnedTea(uint32_t elapsed)
     if (elapsed) pendingTeaMs = elapsed;
 }
 
-void VolumetricsHelper::saveLearnedDose()
+void VolumetricsHelper::saveLearnedSettings()
 {
+    if (const auto learned = scale.learned(); learned.pulses)
+    {
+        const bool saved = writeFlowMeterSetting(learned.dose, learned.pulses);
+        appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
+        scale.finishSession(saved);
+    }
     if (pendingTeaMs && !scale.owns(1) && !scale.owns(2))
     {
         const bool saved = writeTeaWaterSetting(pendingTeaMs);
         appLog("TEA", "Tea duration %ssaved; left programming", saved ? "" : "NOT ");
         pendingTeaMs = 0;
     }
-    if (pendingDose == GroupHeadButtonEvent::NONE)
-        return;
-    const bool saved = writeFlowMeterSetting(pendingDose, pendingPulses);
-    appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
-    pendingDose = GroupHeadButtonEvent::NONE;
+    for (unsigned slot = 0; slot < unsigned(GroupHeadButtonEvent::NONE); ++slot)
+    {
+        const auto learned = std::exchange(learnedDoses[slot], {});
+        if (!learned.queued)
+            continue;
+        const bool saved = writeFlowMeterSetting(GroupHeadButtonEvent(slot), learned.pulses);
+        appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
+    }
 }
 
 bool VolumetricsHelper::writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value)
