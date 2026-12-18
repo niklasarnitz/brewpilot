@@ -23,6 +23,7 @@
         "react-native-ble-plx",
         {
           "neverForLocation": true,
+          "modes": ["central"],
           "bluetoothAlwaysPermission": "Connect to your espresso machine to view activity, read logs and set backflush cycles."
         }
       ],
@@ -30,7 +31,8 @@
       "expo-status-bar",
       "expo-image",
       "expo-router",
-      "expo-sqlite"
+      "expo-sqlite",
+      "expo-widgets"
     ]
   }
 }
