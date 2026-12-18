@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "Arduino.h"
@@ -14,7 +15,7 @@ inline std::vector<std::vector<uint8_t>> notified;
 
 namespace NIMBLE_PROPERTY
 {
-constexpr uint32_t READ = 1, WRITE = 2, WRITE_NR = 4, NOTIFY = 8, WRITE_ENC = 16;
+constexpr uint32_t READ = 1, WRITE = 2, WRITE_NR = 4, NOTIFY = 8, WRITE_ENC = 16, READ_ENC = 32;
 }
 
 class NimBLEConnInfo
@@ -32,10 +33,11 @@ class NimBLECharacteristic
 public:
     NimBLECharacteristic(const char *, uint32_t) {}
     virtual ~NimBLECharacteristic() = default;
+    virtual void readEvent(NimBLEConnInfo &) {}
     virtual void writeEvent(const uint8_t *, uint16_t, NimBLEConnInfo &) {}
 
     void setValue(const uint8_t *data, size_t size) { value.assign(data, data + size); }
-    void notify()
+    void notify() const
     {
         if (fake::bleHostBlocked)
             throw WouldBlock("notified while the NimBLE host was blocked");
@@ -49,8 +51,8 @@ private:
 class NimBLEService
 {
 public:
-    std::vector<NimBLECharacteristic *> characteristics;
-    void addCharacteristic(NimBLECharacteristic *characteristic) { characteristics.push_back(characteristic); }
+    std::vector<std::unique_ptr<NimBLECharacteristic>> characteristics;
+    void addCharacteristic(NimBLECharacteristic *characteristic) { characteristics.emplace_back(characteristic); }
 };
 
 struct NimBLEDevice

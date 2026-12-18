@@ -40,6 +40,16 @@ const maxAttempts = 4;
 const savedKey = 'last-machine';
 let manager: BleManager | undefined;
 
+function matchesScale(mode: number, targets: number[]) {
+  return (reply: ReturnType<typeof decodeScale>) =>
+    reply.mode === mode && targets.every((value, i) => reply.targets[i] === value);
+}
+
+function addNearby(machine: Machine) {
+  return (old: Machine[]) =>
+    old.some((item) => item.name === machine.name) ? old : [...old, machine];
+}
+
 async function allowed() {
   if (Platform.OS !== 'android') return true;
   const p = PermissionsAndroid.PERMISSIONS;
@@ -131,7 +141,7 @@ export function useMachine() {
       if (!active) return;
       active = false;
       const name = connectedName ?? ('name' in current ? current.name : undefined);
-      const attempt = connectedName ? 0 : 'attempt' in current ? (current.attempt ?? 0) : 0;
+      const attempt = !connectedName && 'attempt' in current ? (current.attempt ?? 0) : 0;
       if (retry && name && (connectedName || attempt > 0) && attempt < maxAttempts) {
         setReconnecting(true);
         changeRequest({ name, attempt: attempt + 1 });
@@ -226,11 +236,7 @@ export function useMachine() {
             scale,
             fromByteArray(scalePacket(id, mode, targets)),
           );
-          const reply = await waitForCommit(
-            read,
-            id,
-            (r) => r.mode === mode && targets.every((v, i) => r.targets[i] === v),
-          );
+          const reply = await waitForCommit(read, id, matchesScale(mode, targets));
           if (reply.result)
             throw new Error(
               [
@@ -249,20 +255,25 @@ export function useMachine() {
       if (!active) return;
       const monitor = scaleMonitor(initial, (status) => setBalance({ ...status, save }), read);
       subscriptions.push(monitor);
+      function updateScale(status?: ReturnType<typeof decodeScale>) {
+        monitor.update(status).catch(() => {
+          if (active) setNotice('Scale status unavailable. Reconnect to retry.');
+        });
+      }
       try {
         subscriptions.push(
           device.monitorCharacteristicForService(service, scale, (error, data) => {
             if (!active) return;
-            if (error || !data?.value) return monitor.update();
+            if (error || !data?.value) return updateScale();
             try {
-              monitor.update(decodeScale(toByteArray(data.value)));
+              updateScale(decodeScale(toByteArray(data.value)));
             } catch {
-              monitor.update();
+              updateScale();
             }
           }),
         );
       } catch {
-        monitor.update();
+        updateScale();
       }
     }
 
@@ -376,15 +387,12 @@ export function useMachine() {
       try {
         await device.connect({ timeout: 10000 });
         if (!active) return;
-        const disconnected = () =>
-          fail(
-            installed
-              ? 'Firmware installed. Reconnect after the machine restarts.'
-              : transferring
-                ? 'Update interrupted. Reconnect to check the installed version.'
-                : 'Connection lost. Reconnect to resume.',
-            true,
-          );
+        function disconnected() {
+          if (installed) return fail('Firmware installed. Reconnect after the machine restarts.', true);
+          if (transferring)
+            return fail('Update interrupted. Reconnect to check the installed version.', true);
+          fail('Connection lost. Reconnect to resume.', true);
+        }
         subscriptions.push(device.onDisconnected(disconnected));
         device = await device.discoverAllServicesAndCharacteristics();
         const characteristics = await device.characteristicsForService(service);
@@ -511,9 +519,7 @@ export function useMachine() {
                   clearTimeout(timer);
                   timer = setTimeout(stopScan, 8000);
                 }
-                setNearby((old) =>
-                  old.some((item) => item.name === name) ? old : [...old, { name, device }],
-                );
+                setNearby(addNearby({ name, device }));
               }
             })
             .catch(() => fail('Could not start scanning. Check Bluetooth permissions.'));

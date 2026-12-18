@@ -47,6 +47,8 @@ public:
 
 private:
     void startExtraction(uint32_t totalPulses);
+    void handleScaleDose(uint32_t totalPulses);
+    void handleExtraction(uint32_t currentPulses);
 
     void startAutoBackflush();
 

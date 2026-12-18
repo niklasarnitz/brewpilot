@@ -136,7 +136,7 @@ struct GpioMachine : StateMachineFixture
 
     // The scenarios describe settled contacts: every key change happened 20 ms before the last tick, so
     // the debounce time has passed by this one. keyDebounce() covers the debounce itself.
-    void tick(uint32_t elapsed = 50)
+    void tickPanel(uint32_t elapsed = 50)
     {
         testMillis -= 20;
         panelDecoder().input.sampleKeys();
@@ -166,39 +166,39 @@ struct GpioMachine : StateMachineFixture
     void selectFromPanel(unsigned group = 0)
     {
         panelKeys[group][stopKey] = true;
-        tick();
+        tickPanel();
         expectWater(group == 0 && !chordWindow, group == 1, false);
         for (int sample = 2; sample < 41; ++sample)
         {
-            tick();
+            tickPanel();
             expectWater(group == 0 && unsigned(sample - 1) * 50 >= chordWindow, group == 1, false);
         }
-        tick();
+        tickPanel();
         expectWater(false, false, false);
         const auto owner = group == 0 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO;
         require((group == 0 ? events.groupOne : events.groupTwo) == Event::CONTINUOUS_HELD &&
                     state.programmingTarget == owner,
                 "a two-second hold must enter programming without water");
-        tick();
+        tickPanel();
         require((group == 0 ? events.groupOne : events.groupTwo) == Event::NONE && state.programmingTarget == owner,
                 "held panel key must not repeatedly enter programming");
         panelKeys[group][stopKey] = false;
-        tick();
+        tickPanel();
     }
 
     void selectTeaFromPanel()
     {
         panelTea = true;
         for (int sample = 1; sample <= 41; ++sample)
-            tick();
+            tickPanel();
         expectWater(false, false, false);
         require(events.tea == ButtonEventType::BUTTON_HELD && state.programmingTarget == ProgrammingTarget::TEA,
                 "holding Tea for two seconds reserves its own programming session");
-        tick();
+        tickPanel();
         require(events.tea == ButtonEventType::BUTTON_NONE && state.programmingTarget == ProgrammingTarget::TEA,
                 "the next Tea sample must not repeat or cancel programming");
         panelTea = false;
-        tick();
+        tickPanel();
     }
 };
 
@@ -215,62 +215,62 @@ void physicalS27Leds()
 {
     GpioMachine machine;
     panelKeys[0][stopKey] = true;
-    machine.tick();
+    machine.tickPanel();
     expectLeds(0);
-    machine.tick(150);
+    machine.tickPanel(150);
     expectLeds(1u << stopKey);
     releasePanel();
-    machine.tick();
+    machine.tickPanel();
     expectLeds(1u << stopKey);
     panelKeys[0][stopKey] = true;
-    machine.tick();
+    machine.tickPanel();
     expectLeds(0);
     releasePanel();
-    machine.tick();
+    machine.tickPanel();
 
     machine.selectFromPanel();
     testMillis = 3499;
-    machine.tick(0);
+    machine.tickPanel(0);
     expectLeds(1u << stopKey);
-    machine.tick(1);
+    machine.tickPanel(1);
     expectLeds(0);
     panelKeys[0][2] = true;
-    machine.tick();
+    machine.tickPanel();
     expectLeds(1u << 2);
     releasePanel();
-    machine.tick(450);
+    machine.tickPanel(450);
     expectLeds((1u << 2) | (1u << stopKey));
     panelKeys[0][stopKey] = true;
-    machine.tick();
+    machine.tickPanel();
     expectLeds(0);
     releasePanel();
-    machine.tick();
+    machine.tickPanel();
 
     panelKeys[0][0] = panelKeys[0][backflushKey] = true;
     testMillis = UINT32_MAX - 200;
-    machine.tick();
+    machine.tickPanel();
     expectLeds(1);
     releasePanel();
     // One full sweep, including both turns and the millis() rollover.
     for (unsigned mask : {3u, 6u, 12u, 24u, 16u, 24u, 12u, 6u, 3u, 1u})
     {
-        machine.tick(100);
+        machine.tickPanel(100);
         expectLeds(mask);
-        machine.tick(50);
+        machine.tickPanel(50);
     }
     expectLeds(1);
-    machine.tick(8500);
+    machine.tickPanel(8500);
     machine.expectWater(false, false, false);
     expectLeds(12);
-    machine.tick(50);
+    machine.tickPanel(50);
     expectLeds(4);
     panelKeys[0][stopKey] = true;
-    machine.tick();
+    machine.tickPanel();
     expectLeds(0);
     releasePanel();
-    machine.tick();
+    machine.tickPanel();
     panelKeys[0][0] = panelKeys[0][backflushKey] = true;
-    machine.tick();
+    machine.tickPanel();
     expectLeds(1);
 }
 #endif
@@ -282,45 +282,45 @@ void physicalDoseButtons()
         for (unsigned key = 0; key < 4; ++key)
         {
             GpioMachine machine;
-            machine.tick();
+            machine.tickPanel();
             machine.expectWater(false, false, false);
             panelKeys[group][key] = true;
-            machine.tick();
+            machine.tickPanel();
             if (key == 0 && chordWindow)
-                machine.tick(chordWindow);
+                machine.tickPanel(chordWindow);
             require(machine.events.groupOne == (group == 0 ? panelEvents[key] : Event::NONE) &&
                         machine.events.groupTwo == (group == 1 ? panelEvents[key] : Event::NONE),
                     "physical dose contact must decode to exactly its group and dose");
             machine.expectWater(group == 0, group == 1, false);
-            machine.tick();
+            machine.tickPanel();
             require(machine.events.groupOne == Event::NONE && machine.events.groupTwo == Event::NONE,
                     "held physical dose contact must not repeat its event");
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
             expectLeds(1u << key);
             releasePanel();
-            machine.tick();
+            machine.tickPanel();
             expectLeds(1u << key);
 #endif
             if constexpr (machineConfig.hasFlowMeters)
             {
                 machine.pulses(group + 1, targets[key] - 1);
-                machine.tick();
+                machine.tickPanel();
                 machine.expectWater(group == 0, group == 1, false);
                 machine.pulses(group + 1, 1);
-                machine.tick();
+                machine.tickPanel();
             }
             else
             {
-                machine.tick(10000);
+                machine.tickPanel(10000);
                 machine.expectWater(group == 0, group == 1, false);
                 panelKeys[group][stopKey] = true;
-                machine.tick();
+                machine.tickPanel();
             }
             machine.expectWater(false, false, false);
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
             expectLeds(0);
 #endif
-            machine.tick();
+            machine.tickPanel();
             machine.expectWater(false, false, false);
             require(machine.volumes.getFlowMeterSetting(panelEvents[key]) == targets[key],
                     "physical normal extraction must not overwrite its setting");
@@ -331,7 +331,7 @@ void physicalTeaAndStopPriority()
 {
     GpioMachine machine;
     panelTea = true;
-    machine.tick();
+    machine.tickPanel();
     require(machine.events.tea == ButtonEventType::BUTTON_PRESSED, "physical tea press must emit a tea event");
     machine.expectWater(false, false, true);
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
@@ -339,63 +339,63 @@ void physicalTeaAndStopPriority()
 #endif
     for (int sample = 2; sample < 41; ++sample)
     {
-        machine.tick();
+        machine.tickPanel();
         require(machine.events.tea == ButtonEventType::BUTTON_NONE, "holding tea for less than two seconds must not emit another press");
         machine.expectWater(false, false, true);
     }
-    machine.tick();
+    machine.tickPanel();
     require(machine.state.programmingTarget == ProgrammingTarget::TEA,
             "holding Tea for two seconds must arm Tea programming without any group hold");
     machine.expectWater(false, false, false);
-    machine.tick();
+    machine.tickPanel();
     machine.expectWater(false, false, false);
     releasePanel();
-    machine.tick();
+    machine.tickPanel();
     panelTea = true;
-    machine.tick();
+    machine.tickPanel();
     machine.expectWater(false, false, true);
     panelTea = false;
-    machine.tick(4100);
+    machine.tickPanel(4100);
     machine.expectWater(false, false, true);
     panelTea = true;
-    machine.tick(0);
+    machine.tickPanel(0);
     machine.expectWater(false, false, false);
     require(machine.volumes.getTeaWaterSetting() == 4100 &&
                 machine.state.programmingTarget == ProgrammingTarget::NONE,
             "physical tea presses start learning and save only its duration");
     releasePanel();
-    machine.tick();
+    machine.tickPanel();
 
     panelKeys[0][0] = panelKeys[0][backflushKey] = true;
-    machine.tick();
+    machine.tickPanel();
     require(machine.events.groupOne == Event::AUTO_BACKFLUSH, "physical chord must start backflush");
     machine.expectWater(true, false, false);
     panelKeys[0][stopKey] = false;
-    machine.tick();
+    machine.tickPanel();
     panelKeys[0][stopKey] = true;
-    machine.tick();
+    machine.tickPanel();
     require(machine.events.groupOne == Event::CONTINUOUS, "physical stop must outrank the chord");
     machine.expectWater(false, false, false);
     panelKeys[0][0] = panelKeys[0][3] = false;
-    machine.tick();
+    machine.tickPanel();
     panelKeys[0][0] = panelKeys[0][3] = true;
-    machine.tick();
+    machine.tickPanel();
     machine.expectWater(false, false, false);
     require(machine.events.groupOne == Event::NONE, "held stop must block newly pressed chord keys");
     panelKeys[0][stopKey] = false;
-    machine.tick();
+    machine.tickPanel();
     machine.expectWater(false, false, false);
     releasePanel();
-    machine.tick();
+    machine.tickPanel();
     panelKeys[0][0] = panelKeys[0][backflushKey] = true;
-    machine.tick();
+    machine.tickPanel();
     machine.expectWater(true, false, false);
     releasePanel();
-    machine.tick(10000);
+    machine.tickPanel(10000);
     machine.expectWater(false, false, false);
     panelKeys[0][stopKey] = true;
-    machine.tick();
-    machine.tick(5000);
+    machine.tickPanel();
+    machine.tickPanel(5000);
     machine.expectWater(false, false, false);
 }
 
@@ -409,7 +409,7 @@ void physicalLoopJitter()
         testMillis = start;
         testProbe = 1001;
         panelKeys[0][stopKey] = panelTea = true;
-        machine.tick(0);
+        machine.tickPanel(0);
         machine.expectWater(chordWindow == 0, false, true);
         panelTea = false;
 
@@ -419,10 +419,11 @@ void physicalLoopJitter()
             {
                 const uint32_t previous = elapsed;
                 elapsed += interval;
-                machine.tick(interval);
+                machine.tickPanel(interval);
                 const bool held = previous < 2000 && elapsed >= 2000;
                 const bool started = previous < chordWindow && elapsed >= chordWindow;
-                require(machine.events.groupOne == (held ? Event::CONTINUOUS_HELD : started ? Event::CONTINUOUS : Event::NONE),
+                const auto press = started ? Event::CONTINUOUS : Event::NONE;
+                require(machine.events.groupOne == (held ? Event::CONTINUOUS_HELD : press),
                         "STOP must emit Held once on the first scan at or after 2000 ms");
                 if (elapsed < 2000)
                     require(testPins[pins::OUT_BOILER_VOLTAGE] == (elapsed < 50 ? HIGH : LOW),
@@ -438,29 +439,29 @@ void physicalProlongedBoilerFilling()
     {
         GpioMachine machine;
         testProbe = 1001;
-        machine.tick();
-        machine.tick();
+        machine.tickPanel();
+        machine.tickPanel();
         machine.expectWater(false, false, false, true);
         panelKeys[group][stopKey] = true;
         panelTea = true;
-        machine.tick(119999);
+        machine.tickPanel(119999);
         if constexpr (chordWindow != 0)
-            machine.tick(chordWindow);
+            machine.tickPanel(chordWindow);
         machine.expectWater(group == 0, group == 1, true, true);
-        machine.tick(1);
+        machine.tickPanel(1);
         machine.expectWater(group == 0, group == 1, true, true);
         releasePanel();
-        machine.tick();
+        machine.tickPanel();
         machine.expectWater(group == 0, group == 1, true, true);
         testProbe = 0;
-        machine.tick(2001);
-        machine.tick(50);
+        machine.tickPanel(2001);
+        machine.tickPanel(50);
         machine.expectWater(group == 0, group == 1, true, true);
-        machine.tick(2001);
-        machine.tick(50);
+        machine.tickPanel(2001);
+        machine.tickPanel(50);
         machine.expectWater(group == 0, group == 1, false);
         panelKeys[group][stopKey] = true;
-        machine.tick();
+        machine.tickPanel();
         machine.expectWater(false, false, false);
     }
 }
@@ -476,40 +477,40 @@ void physicalGroupProgramming()
             const auto owner = group == 0 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO;
             panelTea = true;
             for (int sample = 1; sample <= 41; ++sample)
-                machine.tick();
+                machine.tickPanel();
             require(machine.events.tea == ButtonEventType::BUTTON_HELD && machine.state.programmingTarget == owner,
                     "physical Tea hold cannot steal an armed group session");
             releasePanel();
-            machine.tick(1050);
+            machine.tickPanel(1050);
             machine.expectWater(false, false, false);
             if (panelGroups == 2)
             {
                 const unsigned other = 1 - group;
                 panelKeys[other][stopKey] = true;
                 for (int sample = 1; sample <= 41; ++sample)
-                    machine.tick();
+                    machine.tickPanel();
                 require(machine.state.programmingTarget == owner,
                         "physical Continuous hold on the other panel cannot steal programming");
                 machine.expectWater(other == 0, other == 1, false);
                 releasePanel();
-                machine.tick();
+                machine.tickPanel();
                 panelKeys[other][stopKey] = true;
-                machine.tick();
+                machine.tickPanel();
                 machine.expectWater(false, false, false);
                 releasePanel();
-                machine.tick();
+                machine.tickPanel();
             }
             panelKeys[group][key] = true;
-            machine.tick();
+            machine.tickPanel();
             machine.expectWater(group == 0, group == 1, false);
             releasePanel();
-            machine.tick();
+            machine.tickPanel();
             if constexpr (machineConfig.hasFlowMeters)
                 machine.pulses(group + 1, oldTargets[key] + 3);
-            machine.tick(240000);
+            machine.tickPanel(240000);
             machine.expectWater(group == 0, group == 1, false);
             panelKeys[group][stopKey] = true;
-            machine.tick();
+            machine.tickPanel();
             machine.expectWater(false, false, false);
             require(machine.state.programmingTarget == ProgrammingTarget::NONE,
                     "only the selected panel's Continuous ends its programming session");
@@ -531,12 +532,12 @@ void physicalTeaProgrammingWithMissingOrShortDuration()
         GpioMachine machine(duration);
         machine.selectTeaFromPanel();
         panelTea = true;
-        machine.tick();
+        machine.tickPanel();
         machine.expectWater(false, false, true);
         releasePanel();
-        machine.tick(2300);
+        machine.tickPanel(2300);
         panelTea = true;
-        machine.tick(0);
+        machine.tickPanel(0);
         machine.expectWater(false, false, false);
         require(machine.volumes.getTeaWaterSetting() == 2300 && machine.state.programmingTarget == ProgrammingTarget::NONE,
                 "physical Tea hold can program an unset duration or one shorter than the hold threshold");
@@ -557,19 +558,19 @@ void mixedPanelSessions()
             if (panelGroups == 2)
                 panelKeys[1][(key + 1) % 4] = true;
             panelTea = true;
-            machine.tick();
+            machine.tickPanel();
             if (key == 0 && chordWindow)
-                machine.tick(chordWindow);
+                machine.tickPanel(chordWindow);
             machine.expectWater(true, panelGroups == 2, true);
             releasePanel();
-            machine.tick();
+            machine.tickPanel();
             panelKeys[0][stopKey] = true;
-            machine.tick();
+            machine.tickPanel();
             machine.expectWater(false, panelGroups == 2, true);
             if (panelGroups == 2)
                 panelKeys[1][stopKey] = true;
             panelTea = true;
-            machine.tick();
+            machine.tickPanel();
             machine.expectWater(false, false, false);
         }
         else if (session % 3 == 1)
@@ -577,36 +578,36 @@ void mixedPanelSessions()
             panelKeys[0][0] = panelKeys[0][backflushKey] = true;
             if (panelGroups == 2)
                 panelKeys[1][stopKey] = true;
-            machine.tick();
+            machine.tickPanel();
             machine.expectWater(true, panelGroups == 2, false);
             releasePanel();
-            machine.tick();
+            machine.tickPanel();
             panelKeys[0][stopKey] = true;
             if (panelGroups == 2)
                 panelKeys[1][stopKey] = true;
-            machine.tick();
+            machine.tickPanel();
             machine.expectWater(false, false, false);
         }
         else
         {
             machine.selectTeaFromPanel();
             panelTea = true;
-            machine.tick();
+            machine.tickPanel();
             machine.expectWater(false, false, true);
             require(machine.state.programmingTarget == ProgrammingTarget::TEA, "physical tea must own learning");
             panelTea = false;
             const uint32_t learned = 4100 + session * 7;
-            machine.tick(learned - 50);
+            machine.tickPanel(learned - 50);
             machine.expectWater(false, false, true);
             panelTea = true;
-            machine.tick();
+            machine.tickPanel();
             machine.expectWater(false, false, false);
             require(machine.volumes.getTeaWaterSetting() == learned &&
                         machine.state.programmingTarget == ProgrammingTarget::NONE,
                     "physical tea learning must save only this session's elapsed time and release ownership");
         }
         releasePanel();
-        machine.tick();
+        machine.tickPanel();
         machine.expectWater(false, false, false);
         require(machine.state.programmingTarget == ProgrammingTarget::NONE, "mixed session must finish without stale programming");
         require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 5 &&
@@ -622,28 +623,28 @@ void physicalKeysWaitForReleaseAfterUpdate()
     machine.state.updatingFirmware = true;
     panelKeys[0][0] = true; // The S27 starts a solitary dose key on release, after its chord window.
     panelTea = true;
-    machine.tick();
+    machine.tickPanel();
     machine.state.updatingFirmware = false;
-    machine.tick();
+    machine.tickPanel();
     releasePanel();
     for (int sample = 0; sample < 5; ++sample)
-        machine.tick();
+        machine.tickPanel();
     machine.expectWater(false, false, false);
     require(machine.state.programmingTarget == ProgrammingTarget::NONE,
             "keys pressed during an update act neither during nor after it");
 
     panelKeys[0][0] = true;
-    machine.tick();
+    machine.tickPanel();
     if (chordWindow)
-        machine.tick(chordWindow);
+        machine.tickPanel(chordWindow);
     machine.expectWater(true, false, false);
 }
 
-// Unlike tick(), one pass of the real 10 ms loop with no settling beforehand.
+// Unlike tickPanel(), one pass of the real 10 ms loop with no settling beforehand.
 void keyDebounce()
 {
     GpioMachine machine;
-    machine.tick();
+    machine.tickPanel();
     auto loop = [&](bool tea, int passes = 1) {
         panelTea = tea;
         while (passes--)

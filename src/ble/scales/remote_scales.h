@@ -11,7 +11,7 @@
 
 class DiscoveredDevice {
 public:
-  DiscoveredDevice(const NimBLEAdvertisedDevice* device) : 
+  explicit DiscoveredDevice(const NimBLEAdvertisedDevice* device) :
   name(device->getName()), address(device->getAddress()) {}
   const std::string& getName() const { return name; }
   const NimBLEAddress& getAddress() const { return address; }
@@ -27,7 +27,7 @@ public:
   void setDisconnectCallback(void (*callback)()) { disconnected = callback; }
   bool cleanupPending() const { return client != nullptr; }
 
-  std::string getDeviceName() const { return device.getName(); }
+  const std::string& getDeviceName() const { return device.getName(); }
 
   virtual bool tare() = 0;
   virtual bool isConnected() = 0;
@@ -37,7 +37,7 @@ public:
 
   virtual ~RemoteScales() { clientCleanup(); }
 protected:
-  RemoteScales(const DiscoveredDevice& device);
+  explicit RemoteScales(const DiscoveredDevice& discovered);
 
   bool clientConnect();
   void clientCleanup();

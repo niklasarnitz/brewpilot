@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StateMachineFixture.h"
+#include <iterator>
 
 // Physical contacts from the two panel pinouts, independent of the firmware's
 // IN_/OUT_ aliases. S27 switches go to ground; M29 switches go to scan rows.
@@ -27,7 +28,7 @@ inline constexpr PanelContact panelContacts[][5] = {
 // The board's SSR drive stage is active high for both machines.
 inline constexpr int outputOn = HIGH;
 inline constexpr int outputOff = LOW;
-inline constexpr unsigned panelGroups = sizeof(panelContacts) / sizeof(panelContacts[0]);
+inline constexpr unsigned panelGroups = std::size(panelContacts);
 inline bool panelKeys[panelGroups][5]{};
 inline bool panelTea = false;
 

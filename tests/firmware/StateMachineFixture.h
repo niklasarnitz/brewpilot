@@ -31,6 +31,12 @@ inline void require(bool condition, const char *message)
 // Only the hardware boundary is simulated; handlers and persistence are real.
 struct StateMachineFixture
 {
+    static ButtonEventType teaEvent(bool pressed, bool held)
+    {
+        if (held) return ButtonEventType::BUTTON_HELD;
+        return pressed ? ButtonEventType::BUTTON_PRESSED : ButtonEventType::BUTTON_NONE;
+    }
+
     PreferenceHelper preferences;
     VolumetricsHelper volumes{preferences};
     State state{};
@@ -49,8 +55,7 @@ struct StateMachineFixture
     void tick(Event one = Event::NONE, Event two = Event::NONE, bool tea = false, uint32_t elapsed = 50, bool teaHeld = false)
     {
         testMillis += elapsed;
-        events = {one, teaHeld ? ButtonEventType::BUTTON_HELD :
-                           (tea ? ButtonEventType::BUTTON_PRESSED : ButtonEventType::BUTTON_NONE), two};
+        events = {one, teaEvent(tea, teaHeld), two};
         handler.handleState();
         handler.abortUnsafeDose();
         actor.loop();

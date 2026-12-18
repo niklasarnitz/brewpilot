@@ -6,7 +6,7 @@
 #include <string>
 
 // The external NVS boundary only: application helpers remain real in tests.
-inline std::map<std::string, uint32_t> testStorage;
+inline std::map<std::string, uint32_t, std::less<>> testStorage;
 inline std::string testScaleBytes;
 inline std::string testNetworkBytes;
 inline bool testFailOpen = false;
@@ -27,7 +27,7 @@ public:
         return opened;
     }
     void end() { opened = false; }
-    size_t getBytes(const char *key, void *data, size_t size)
+    size_t getBytes(const char *key, void *data, size_t size) const
     {
         const auto &bytes = network ? testNetworkBytes : testScaleBytes;
         if (!opened || (network ? std::string(key) != "config" : !testStorage.count(key)) || bytes.size() > size)
@@ -49,11 +49,11 @@ public:
         testScaleBytes.assign(static_cast<const char *>(data), size);
         return size;
     }
-    uint32_t getULong(const char *key, uint32_t fallback)
+    uint32_t getULong(const char *key, uint32_t fallback) const
     {
         return opened && testStorage.count(key) ? testStorage.at(key) : fallback;
     }
-    size_t putULong(const char *key, uint32_t value)
+    size_t putULong(const char *key, uint32_t value) const
     {
         if (!opened || readOnly || testFailWrite)
             return 0;

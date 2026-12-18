@@ -25,13 +25,15 @@ inline uint32_t millis() { return fake::now; }
 
 struct FakeSerial
 {
-    void printf(const char *, ...) {}
-} inline Serial;
+    void printf(const char *, ...) const {}
+};
+inline FakeSerial Serial;
 
 struct FakeEsp
 {
-    void restart() { fake::restarted = true; }
-} inline ESP;
+    void restart() const { fake::restarted = true; }
+};
+inline FakeEsp ESP;
 
 using SemaphoreHandle_t = bool *;
 using TickType_t = uint32_t;

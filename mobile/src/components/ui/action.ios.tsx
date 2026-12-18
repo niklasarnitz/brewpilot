@@ -3,26 +3,22 @@ import { Host } from '@expo/ui';
 import { Button, Text } from '@expo/ui/swift-ui';
 import { buttonStyle, controlSize, disabled, frame } from '@expo/ui/swift-ui/modifiers';
 
-const glass = parseInt(Platform.Version as string, 10) >= 26;
+const glass = Number.parseInt(Platform.Version as string, 10) >= 26;
+const prominent = glass ? 'glassProminent' : 'borderedProminent';
+const regular = glass ? 'glass' : 'bordered';
 
 export function Action({
   label,
   run,
   primary = false,
   off = false,
-}: {
+}: Readonly<{
   label: string;
   run: () => void;
   primary?: boolean;
   off?: boolean;
-}) {
-  const variant = primary
-    ? glass
-      ? 'glassProminent'
-      : 'borderedProminent'
-    : glass
-      ? 'glass'
-      : 'bordered';
+}>) {
+  const variant = primary ? prominent : regular;
   return (
     <Host
       matchContents={primary ? { vertical: true } : true}

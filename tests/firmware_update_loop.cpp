@@ -32,8 +32,8 @@ int main()
 {
     NimBLEService service;
     firmwareUpdate::start(&service);
-    auto *control = service.characteristics.at(0);
-    auto *data = service.characteristics.at(1);
+    auto *control = service.characteristics.at(0).get();
+    auto *data = service.characteristics.at(1).get();
     NimBLEConnInfo phone(7);
     auto request = [&] {
         uint8_t enter[21]{1, uint8_t(imageSize), uint8_t(imageSize >> 8)};

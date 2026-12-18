@@ -4,7 +4,7 @@ import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
 
-export function ScaleCard({ balance }: { balance: NonNullable<Session['balance']> }) {
+export function ScaleCard({ balance }: Readonly<{ balance: NonNullable<Session['balance']> }>) {
   const lost = balance.monitorLost || balance.link === 4;
   return (
     <Card className="gap-3">

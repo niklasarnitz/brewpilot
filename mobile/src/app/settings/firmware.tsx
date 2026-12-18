@@ -13,6 +13,7 @@ export default function FirmwareSettings() {
   const { snapshot, updating, wash, firmware } = session;
   const board = session.board!;
   const { release, checking, error, setError, check } = firmware;
+  const checkLabel = error ? 'Retry' : 'Check for updates';
   const busy = isBusy(session) || !snapshot || snapshot.uptime < 30 || !!wash?.saving;
 
   async function install() {
@@ -83,7 +84,7 @@ export default function FirmwareSettings() {
       {board.install && !release && (
         <Action
           primary
-          label={checking ? 'Checking…' : error ? 'Retry' : 'Check for updates'}
+          label={checking ? 'Checking…' : checkLabel}
           off={checking}
           run={check}
         />

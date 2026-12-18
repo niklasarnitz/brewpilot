@@ -1,0 +1,86 @@
+import asyncio
+import io
+from contextlib import redirect_stdout
+from pathlib import Path
+import runpy
+import struct
+import sys
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'tools' / 'ota-upload.py'
+IMAGE = bytes(range(256)) * 18
+
+
+def status(received=0, phase=2, result=0, size=len(IMAGE)):
+    return struct.pack('<BBBBII', 1, phase, result, 0, received, size)
+
+
+class UploadTests(unittest.TestCase):
+    def setUp(self):
+        self.client = MagicMock(mtu_size=517)
+        self.client.write_gatt_char = AsyncMock()
+        self.client.read_gatt_char = AsyncMock()
+        self.bleak = MagicMock()
+        self.bleak.BleakClient.return_value.__aenter__.return_value = self.client
+        device = MagicMock()
+        device.name = 'BrewPilot-S27-123456789ABC'
+        self.bleak.BleakScanner.find_device_by_address = AsyncMock(return_value=device)
+        self.output = io.StringIO()
+
+    def upload(self, *statuses, image=IMAGE):
+        self.client.read_gatt_char.side_effect = statuses
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'firmware.bin'
+            path.write_bytes(image)
+            with patch.dict(sys.modules, {'bleak': self.bleak, 'bleak.exc': MagicMock(BleakError=ConnectionError)}), \
+                    patch.object(sys, 'argv', [str(SCRIPT), str(path), 'address']), redirect_stdout(self.output):
+                runpy.run_path(str(SCRIPT), run_name='__main__')
+
+    def test_reads_final_confirmation_without_notifications_and_resends_dropped_bytes(self):
+        self.upload(status(phase=1), status(), status(4000), status(4096), status(len(IMAGE), 3, 10))
+        writes = self.client.write_gatt_char.await_args_list
+        self.assertTrue(writes[0].kwargs['response'])
+        self.assertEqual(writes[0].args[1][:5], b'\x01\x00\x12\x00\x00')
+        offsets = []
+        for write in writes[1:]:
+            self.assertFalse(write.kwargs['response'])
+            packet = write.args[1]
+            offset, = struct.unpack_from('<I', packet)
+            offsets.append(offset)
+            self.assertEqual(packet[4:], IMAGE[offset:min(offset + 508, (offset // 4096 + 1) * 4096)])
+        self.assertEqual(offsets, [*range(0, 4096, 508), 4000, 4096, 4604])
+        self.assertIn('Installed;', self.output.getvalue())
+
+    def test_invalid_image_and_mtu_never_start_an_update(self):
+        with self.assertRaisesRegex(SystemExit, 'image size'):
+            self.upload(image=bytes(351))
+        self.bleak.BleakScanner.find_device_by_address.assert_not_awaited()
+        self.client.mtu_size = 22
+        with self.assertRaisesRegex(SystemExit, 'MTU'):
+            self.upload()
+        self.client.write_gatt_char.assert_not_awaited()
+
+    def test_stops_after_five_retries_without_progress(self):
+        self.client.mtu_size = 185
+        replies = [status()] * 7
+        with self.assertRaisesRegex(SystemExit, 'stalled'):
+            self.upload(*replies)
+        self.assertEqual(self.client.write_gatt_char.await_count, 1 + 6 * 24)
+        self.assertEqual(len(self.client.write_gatt_char.await_args_list[1].args[1]), 182)
+
+    def test_rejects_invalid_or_unconfirmed_status(self):
+        for replies, reason in [
+            ([b''], 'length'), ([status(phase=99)], 'Invalid'), ([status(phase=0, result=8)], 'another machine'),
+            ([status(size=1)], 'size'), ([status(1)], 'offset'),
+            ([status(), status(4000), status(3999)], 'backwards'),
+            ([status(), status(4096), status(len(IMAGE), 3, 0)], 'not confirmed'),
+            ([status(), status(4096), ConnectionError('reboot')], 'not confirmed'),
+            ([status(), TimeoutError()], 'timed out'),
+            ([asyncio.TimeoutError()], 'timed out'),
+        ]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(SystemExit, reason):
+                self.upload(*replies)
+        self.assertNotIn('Installed;', self.output.getvalue())

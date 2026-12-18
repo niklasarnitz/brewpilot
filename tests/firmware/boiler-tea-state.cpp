@@ -219,8 +219,7 @@ struct TeaTest : StateMachineFixture
     void step(bool pressed = false, uint32_t elapsed = 0, bool held = false)
     {
         testMillis += elapsed;
-        events.tea = held ? ButtonEventType::BUTTON_HELD :
-                           (pressed ? ButtonEventType::BUTTON_PRESSED : ButtonEventType::BUTTON_NONE);
+        events.tea = teaEvent(pressed, held);
         const auto previous = testStorage;
         tea.handleState();
         require(testStorage == previous, "tea learning must wait for physical outputs");
