@@ -7,6 +7,7 @@ import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
 import { UpdateProgress, uploadFirmware } from '@/ble/ota';
 import {
   backflush,
+  buttons,
   calibrationPacket,
   capabilities,
   infoId,
@@ -15,6 +16,8 @@ import {
   decodeDoses,
   doses,
   dosesPacket,
+  history,
+  readHistory,
   decodeNetwork,
   decodeNetworkConfig,
   decodeScale,
@@ -35,6 +38,9 @@ import {
   Snapshot,
   telemetry,
 } from '@/ble/protocol';
+import { loadShots, saveShots } from '@/lib/shot-store';
+import { shotRecorder } from '@/lib/shot-recorder';
+import { fromRecord, mergeShots, type Shot } from '@/lib/shots';
 
 type Machine = { name: string; device: Device };
 // attempt counts automatic reconnects after a connected machine was lost.
@@ -104,6 +110,7 @@ export function useMachine() {
       end: (group: number) => Promise<void>;
     }
   >();
+  const [shots, setShots] = useState<Shot[]>([]);
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
@@ -120,6 +127,7 @@ export function useMachine() {
     setMqtt(undefined);
     setBalance(undefined);
     setDosing(undefined);
+    setShots([]);
     setSnapshot(undefined);
     setReconnecting(false);
     changeRequest(next);
@@ -152,6 +160,20 @@ export function useMachine() {
     let installed = false;
     let refreshWash: (() => Promise<void>) | undefined;
     let connectedName: string | undefined;
+    const recorder = shotRecorder(buttons);
+    // Latest values the shot recorder and history need between notifications.
+    let uptime = 0;
+    let boot: number | null = null;
+    let calibrating = 0;
+    let list: Shot[] = [];
+    let machine: string | undefined;
+    // Saving rewrites the machine's rows, so it waits for the load and stops if the load failed.
+    let stored: Promise<unknown> = Promise.resolve();
+    let persist = false;
+    let ready = () => {};
+    const started = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
 
     function enqueue<T>(job: () => Promise<T>): Promise<T> {
       if (!active || installed) return Promise.reject(new Error('Disconnected'));
@@ -312,6 +334,7 @@ export function useMachine() {
         });
       const initial = await read();
       if (!active) return;
+      sample(initial);
       const monitor = scaleMonitor(
         initial,
         (status) => setBalance({ ...status, save, program, end }),
@@ -329,7 +352,9 @@ export function useMachine() {
             if (!active) return;
             if (error || !data?.value) return updateScale();
             try {
-              updateScale(decodeScale(toByteArray(data.value)));
+              const status = decodeScale(toByteArray(data.value));
+              sample(status);
+              updateScale(status);
             } catch {
               updateScale();
             }
@@ -391,6 +416,27 @@ export function useMachine() {
       };
     }
 
+    function store(incoming: Shot[]) {
+      list = mergeShots(list, incoming);
+      setShots(list);
+      const name = machine;
+      if (name)
+        stored = stored.then(() => (persist ? saveShots(name, list) : undefined)).catch(() => {
+          if (active) setNotice('Could not save the shot history on this phone.');
+        });
+    }
+
+    function sample(status: ReturnType<typeof decodeScale>) {
+      recorder.sample(status, Date.now());
+    }
+
+    function track(state: Snapshot) {
+      uptime = state.uptime;
+      ready();
+      const { finished } = recorder.status(state, Date.now(), calibrating, boot);
+      if (finished.length) store(finished);
+    }
+
     async function watchDoses(device: Device) {
       async function read() {
         if (!active) throw new Error('Disconnected');
@@ -398,6 +444,8 @@ export function useMachine() {
         return decodeDoses(toByteArray(data.value ?? ''));
       }
       function publish(status: ReturnType<typeof decodeDoses>) {
+        calibrating =
+          status.calibration === 'running' || status.calibration === 'settling' ? status.group : 0;
         setDosing({ ...status, save, calibrate, end });
       }
       async function run(
@@ -461,6 +509,60 @@ export function useMachine() {
           }
         }),
       );
+    }
+
+    // Fetches all records on connect (the cursor starts at 0) and the new ones on each notify.
+    async function watchHistory(device: Device) {
+      let cursor = 0;
+      let fetching = false;
+      let again = false;
+      async function read() {
+        if (!active) throw new Error('Disconnected');
+        const data = await device.readCharacteristicForService(service, history);
+        return toByteArray(data.value ?? '');
+      }
+      async function write(packet: Uint8Array) {
+        if (!active) throw new Error('Disconnected');
+        await device.writeCharacteristicWithResponseForService(
+          service,
+          history,
+          fromByteArray(packet),
+        );
+      }
+      async function pull() {
+        if (fetching) {
+          again = true;
+          return;
+        }
+        fetching = true;
+        try {
+          do {
+            again = false;
+            const page = await readHistory(read, write, cursor);
+            if (!active) return;
+            boot = page.boot;
+            const now = { ms: Date.now(), boot: page.boot, uptime };
+            if (page.records.length) {
+              cursor = page.records.at(-1)!.seq;
+              store(page.records.map((record) => fromRecord(record, now)));
+            }
+          } while (again && active);
+        } finally {
+          fetching = false;
+        }
+      }
+      await started;
+      if (!active) return;
+      // Subscribe before the first read, so a shot that ends during it still triggers a pull.
+      subscriptions.push(
+        device.monitorCharacteristicForService(service, history, (error, data) => {
+          if (!active || error || !data?.value) return;
+          void pull().catch(() => {
+            if (active) setNotice('Could not read the latest shot. Reconnect to retry.');
+          });
+        }),
+      );
+      await pull();
     }
 
     function install(device: Device, info: Board, release: Release) {
@@ -572,6 +674,7 @@ export function useMachine() {
                 });
               }
               setSnapshot(state);
+              track(state);
               if (!transferring) deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
             } catch {
               fail('Unsupported machine data. Check the firmware version.');
@@ -609,6 +712,22 @@ export function useMachine() {
         if (features.doses)
           void watchDoses(device).catch(() => {
             if (active) setNotice('Dose settings unavailable. Reconnect to retry.');
+          });
+        machine = name;
+        stored = loadShots(name).then(
+          (saved) => {
+            if (!active) return;
+            persist = true;
+            list = mergeShots(saved, list);
+            setShots(list);
+          },
+          () => {
+            if (active) setNotice('Could not load the shot history on this phone.');
+          },
+        );
+        if (features.history)
+          void watchHistory(device).catch(() => {
+            if (active) setNotice('Shot history unavailable. Reconnect to retry.');
           });
       } catch {
         fail('Could not connect. Check that no other device is connected.', true);
@@ -683,6 +802,7 @@ export function useMachine() {
     balance,
     wash,
     dosing,
+    shots,
     notice,
     reconnecting,
     dismiss: () => setNotice(''),

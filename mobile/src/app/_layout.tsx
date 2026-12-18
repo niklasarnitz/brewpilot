@@ -117,6 +117,10 @@ function MachineApp() {
                   <NativeTabs.Trigger.Icon sf="cup.and.saucer.fill" md="coffee" />
                   <NativeTabs.Trigger.Label>Machine</NativeTabs.Trigger.Label>
                 </NativeTabs.Trigger>
+                <NativeTabs.Trigger name="history">
+                  <NativeTabs.Trigger.Icon sf="clock.arrow.circlepath" md="history" />
+                  <NativeTabs.Trigger.Label>History</NativeTabs.Trigger.Label>
+                </NativeTabs.Trigger>
                 <NativeTabs.Trigger name="logs" hidden={!session.hasLogs}>
                   <NativeTabs.Trigger.Icon sf="terminal.fill" md="terminal" />
                   <NativeTabs.Trigger.Label>Logs</NativeTabs.Trigger.Label>
