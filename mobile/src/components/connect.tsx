@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { Linking, Pressable, ScrollView, View } from 'react-native';
 import Animated, { FadeIn, ZoomIn, useReducedMotion } from 'react-native-reanimated';
 import { machineName } from '@/ble/protocol';
@@ -16,6 +17,7 @@ export function Connect({ request, setRequest, saved, nearby, matched, notice }:
   const found = matched ?? nearby[0]?.name;
   const name = request ? ('name' in request ? request.name : null) : saved;
   const hideSaved = !!request && name !== saved;
+  const connectFound = useCallback(() => setRequest(nearby[0]), [setRequest, nearby]);
   return (
     <ScrollView contentContainerClassName="grow gap-4 p-6">
       <View className="-mx-6 min-h-80 grow items-center justify-center overflow-hidden">
@@ -35,27 +37,25 @@ export function Connect({ request, setRequest, saved, nearby, matched, notice }:
           <Pressable
             key={found}
             disabled={!scanning}
-            onPress={() => setRequest(nearby[0])}
+            onPress={connectFound}
             accessibilityRole="button"
             accessibilityLabel={scanning ? `Connect to ${model(found)}` : undefined}
-            android_ripple={{ color: 'rgba(255,255,255,0.12)', borderless: true, radius: 112 }}
             className="size-56 items-center justify-center rounded-full active:opacity-70"
           >
-            <Animated.View
-              entering={ZoomIn.delay(280).duration(430)}
-              style={{ alignItems: 'center', gap: 8 }}
-            >
-              <Text variant="display">{model(found)}</Text>
-              <Text variant="detail">{found.slice(-12)}</Text>
-              {scanning && (
-                <Animated.View entering={FadeIn.delay(540).duration(240)}>
-                  <View className="mt-2 rounded-full border border-accent px-6 py-2">
-                    <Text variant="headline" tone="accent">
-                      Connect
-                    </Text>
-                  </View>
-                </Animated.View>
-              )}
+            <Animated.View entering={ZoomIn.delay(280).duration(430)}>
+              <View className="items-center gap-2">
+                <Text variant="display">{model(found)}</Text>
+                <Text variant="detail">{found.slice(-12)}</Text>
+                {scanning && (
+                  <Animated.View entering={FadeIn.delay(540).duration(240)}>
+                    <View className="mt-2 rounded-full border border-accent px-6 py-2">
+                      <Text variant="headline" tone="accent">
+                        Connect
+                      </Text>
+                    </View>
+                  </Animated.View>
+                )}
+              </View>
             </Animated.View>
           </Pressable>
         )}
