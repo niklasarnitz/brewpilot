@@ -1,6 +1,7 @@
 import { use } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import type { Snapshot } from '@/ble/protocol';
+import { LiveShot } from '@/components/machine/live-shot';
 import { Panel } from '@/components/machine/panel';
 import { ScaleCard } from '@/components/machine/scale-card';
 import { TabHeader } from '@/components/machine/tab-header';
@@ -27,7 +28,7 @@ function groupDetail(group: Group) {
 }
 
 export default function Dashboard() {
-  const { snapshot, wash, balance, reconnecting } = use(MachineContext)!;
+  const { snapshot, wash, balance, reconnecting, live } = use(MachineContext)!;
   const { fontScale } = useWindowDimensions();
   const state = snapshot!;
   const { groups, tea, filling, programming, pump, meters, uptime } = state;
@@ -57,6 +58,9 @@ export default function Dashboard() {
           Up {Math.floor(uptime / 3600)}h {Math.floor(uptime / 60) % 60}m
         </Text>
       </View>
+      {live.map((shot) => (
+        <LiveShot key={shot.group} shot={shot} meters={meters} />
+      ))}
       <View className={fontScale > 1.3 ? 'gap-3' : 'flex-row gap-3'}>
         {groups.map(
           (g, i) =>
