@@ -44,7 +44,8 @@ void backflushPauseRollover();
 
 // boiler-tea-state.cpp
 void boilerSamplingAndOverfill();
-void boilerFillingHasNoDeadline();
+void boilerFillLimit();
+void boilerFaultKeepsMachineUsable();
 void firmwareUpdateNeedsSettledMachine();
 void firmwareUpdateKeepsBoilerFilled();
 void teaNormalOperation();

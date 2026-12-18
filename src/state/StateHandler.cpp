@@ -4,7 +4,7 @@
 
 StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper,
                            ShotHistory &history)
-    : state(state), scale(volumetricsHelper.scale), boilerStateHandler(state.isFillingBoiler),
+    : state(state), scale(volumetricsHelper.scale), boilerStateHandler(state.isFillingBoiler, state.boilerFillFault),
       groupOneStateHandler(state.groupOneIsExtracting, state.groupOneActiveButton,
                            buttonEvent.groupOne, volumetricsHelper, history, state.programmingTarget, 1),
       groupTwoStateHandler(state.groupTwoIsExtracting, state.groupTwoActiveButton,
@@ -36,7 +36,15 @@ void StateHandler::handleState()
         groupOneStateHandler.handleState();
     if constexpr (GROUP_TWO_ACTIVE)
         groupTwoStateHandler.handleState();
-    teaStateHandler.handleState();
+    // Tea draws hot water from the boiler, which cannot refill after a fill fault.
+    if (!state.boilerFillFault)
+        teaStateHandler.handleState();
+    else
+    {
+        state.isExtractingTeaWater = false;
+        if (state.programmingTarget == ProgrammingTarget::TEA)
+            state.programmingTarget = ProgrammingTarget::NONE;
+    }
 }
 
 void StateHandler::abortUnsafeDose()
@@ -65,7 +73,7 @@ telemetry::Snapshot StateHandler::snapshot() const
                           (state.groupTwoIsExtracting << 4) | (GROUP_ONE_ACTIVE << 5) |
                           (GROUP_TWO_ACTIVE << 6) | (FLOWMETERS_ACTIVE << 7);
     return {flags, uint8_t(state.programmingTarget), groupOneStateHandler.snapshot(), groupTwoStateHandler.snapshot(),
-            state.updatingFirmware};
+            state.updatingFirmware, state.boilerFillFault};
 }
 
 void IRAM_ATTR StateHandler::groupOneFlowMeterPulseInterrupt()

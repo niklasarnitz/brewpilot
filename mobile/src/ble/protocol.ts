@@ -10,7 +10,7 @@ export const doses = '6e40000c-b5a3-f393-e0a9-e50e24dcca9e';
 export const history = '6e40000d-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkLinks = ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…', 'Online'];
 
-// Protocols 1 and 2 share every characteristic; 2 signs updates.
+// Protocols 1 and 2 share every characteristic; 2 changes the status byte 4 and signs updates.
 export const oldestProtocol = 1;
 export const newestProtocol = 2;
 
@@ -436,7 +436,9 @@ export const buttons = [
 const targets = ['Off', 'Group 1', 'Group 2', 'Hot water'];
 
 export function decode(bytes: Uint8Array) {
-  const [version, flags, first, second, target, cycle1, cycle2, model] = bytes;
+  const [version, flags, first, second, targetByte, cycle1, cycle2, model] = bytes;
+  // Protocol 2: bit 7 of byte 4 latches "boiler fill timed out"; the target is the low 7 bits.
+  const target = targetByte & 0x7f;
   if (
     bytes.length !== 20 ||
     version !== 1 ||
@@ -456,6 +458,7 @@ export function decode(bytes: Uint8Array) {
     pump: !!(flags & 2),
     tea: !!(flags & 4),
     meters: !!(flags & 128),
+    boilerFault: !!(targetByte & 0x80),
     programming: targets[target],
     uptime: view.getUint32(16, true),
     groups: [first, second].map((button, i) => ({

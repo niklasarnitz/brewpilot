@@ -31,7 +31,7 @@ export default function Dashboard() {
   const { snapshot, wash, balance, reconnecting, live, board } = use(MachineContext)!;
   const { fontScale } = useWindowDimensions();
   const state = snapshot!;
-  const { groups, tea, filling, programming, pump, meters, uptime } = state;
+  const { groups, tea, filling, programming, pump, meters, uptime, boilerFault } = state;
   const appOutdated = !!board && compatibility(board.protocol) === 'app-older';
   const activities = activitiesFor(state);
   const dual = groups.every((g) => g.enabled);
@@ -59,6 +59,18 @@ export default function Dashboard() {
           Up {Math.floor(uptime / 3600)}h {Math.floor(uptime / 60) % 60}m
         </Text>
       </View>
+      {boilerFault && (
+        <Card accessibilityRole="alert" className="gap-1.5 border border-error">
+          <Text variant="headline" tone="error">
+            Boiler fill timed out
+          </Text>
+          <Text>
+            The boiler did not fill within 2 minutes, so filling and hot water are off. After you
+            have fixed the cause, switch the machine off and on again. The fault stays until the
+            machine restarts.
+          </Text>
+        </Card>
+      )}
       {appOutdated && (
         <Card className="gap-2">
           <Text variant="headline">Update the app</Text>

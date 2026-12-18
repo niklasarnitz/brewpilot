@@ -33,7 +33,7 @@ int main()
     const uint8_t mac[] = {0, 1, 2, 3, 0xab, 0xff};
     const std::string device = telemetry::deviceName(mac).data();
     const std::string base = "brewpilot/" + device;
-    const telemetry::Snapshot machine{0xf3, 2, {3, 0, 70000, UINT32_MAX}, {6, 10, 12, 34}, true};
+    const telemetry::Snapshot machine{0xf3, 2, {3, 0, 70000, UINT32_MAX}, {6, 10, 12, 34}, true, true};
     scale::Status status{1, 9, 2, 1, 3, 1, 10, 0, 104, 1, 1, 2, 232, 3, 255, 255, 255, 255};
     // Doses 1, 300, 9999, 0x1234; group 2 calibrated at 0xABCD pulses per litre.
     const doses::Status doseStatus{1, 4, 0, 0, 0, 1, 0, 44, 1, 15, 39, 0x34, 0x12, 0, 0, 0xcd, 0xab};
@@ -42,7 +42,7 @@ int main()
     history.records[20 % shots::capacity] = {20, 0, 1, 40, 1, 0, 0, 0, 255, 99, 99, 0, shots::unknownWeight, 0};
     const auto state = homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 10);
     assert(state.size() < 1400);
-    for (auto expected : {R"("tea":"OFF")", R"("group1_taring":"ON")", R"("group2_extracting":"ON")",
+    for (auto expected : {R"("tea":"OFF")", R"("boiler_fault":"ON")", R"("group1_taring":"ON")", R"("group2_extracting":"ON")",
                           R"("group1_button":"Right double")", R"("group2_cycle":10)", R"("group1_pulses":70000)",
                           R"("group1_target":4294967295)", R"("programming":"Group 2")", R"("scale_weight":-0.1)",
                           R"("scale_left_double":36.0)", R"("scale_right_double":100.0)", R"("uptime":4294967295)",
@@ -53,6 +53,11 @@ int main()
                           R"("last_shot_duration":28.7)", R"("last_shot_pulses":140)", R"("last_shot_weight":-3.5)"})
         assert(state.find(expected) != std::string::npos);
     puts(state.c_str());
+    auto healthy = machine;
+    healthy.boilerFault = false;
+    const auto healthyState = homeAssistant::state(healthy, status, doseStatus, history, UINT32_MAX, 10);
+    assert(healthyState.find(R"("boiler_fault":"OFF")") != std::string::npos &&
+           healthyState.find(R"("filling":"ON")") != std::string::npos);
     status[0] = status[1] = status[2] = 0;
     assert(homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 10) == state);
     status[4] = uint8_t(scale::Link::Stale);
@@ -86,12 +91,15 @@ int main()
         assert(json.find(base + "/state") != std::string::npos);
         assert(json.find("{{ value_json." + key + " }}") != std::string::npos);
         assert(state.find("\"" + key + "\":") != std::string::npos);
+        if (key == "boiler_fault")
+            assert(topic.find("homeassistant/binary_sensor/") == 0 &&
+                   json.find(R"("device_class":"problem")") != std::string_view::npos);
         checkCommand(topic, json, base, key, numbers, selects);
         puts(payload);
         return true;
     };
     assert(homeAssistant::discovery(device.c_str(), publish));
-    assert(keys.size() == 41 && numbers == 9 && selects == 1);
+    assert(keys.size() == 42 && numbers == 9 && selects == 1);
     std::set<std::string, std::less<>> retired;
     for (auto key : {"scale_mode", "scale_left_single", "scale_left_double", "scale_right_single", "scale_right_double"})
         retired.insert("homeassistant/sensor/" + device + "/" + key + "/config");
