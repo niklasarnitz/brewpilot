@@ -868,34 +868,89 @@ void backflushPauseRollover() { backflushRollover(true); }
 
 namespace
 {
-void prolongedExtractionContracts(int number)
+constexpr uint32_t noPulseLimit = 15000;
+
+// Commits the shot the group just submitted and returns the newest record.
+shots::Record lastShot(GroupFixture &f)
 {
+    f.save();
+    const auto &log = f.history.entries();
+    return log.records[shots::newest(log) % shots::capacity];
+}
+
+void noPulseContracts(int number)
+{
+    require(machineConfig.hasFlowMeters && machineConfig.noPulseLimitMs == noPulseLimit,
+            "machines with flow meters stop a shot after 15 s without a pulse");
+    const auto idle = [](GroupFixture &f) { return f.group.snapshot().button == uint8_t(Event::NONE); };
     for (uint32_t start : {1u, 0xfffff000u})
     {
         GroupFixture f(number);
         testMillis = start;
-        require(f.volumes.writeFlowMeterSetting(doseKeys[0], 7), "seed missing-pulse dose");
-        for (Event mode : {Event::CONTINUOUS, doseKeys[0]})
-        {
-            f.step(mode);
-            f.step(Event::NONE, 9999);
-            require(f.extracting, "missing initial pulses leave extraction active before ten seconds");
-            f.step(Event::NONE, 1);
-            require(f.extracting, "missing initial pulses do not stop extraction at ten seconds");
-            f.step(Event::NONE, 1);
-            require(f.extracting, "missing initial pulses do not stop extraction after ten seconds");
-            f.flow(1);
-            f.step();
-            f.step(Event::NONE, 9999);
-            require(f.extracting, "stalled flow leaves extraction active before ten seconds");
-            f.step(Event::NONE, 1);
-            require(f.extracting, "stalled flow does not stop extraction at ten seconds");
-            f.step(Event::NONE, 1);
-            require(f.extracting, "stalled flow does not stop extraction after ten seconds");
-            f.step(Event::CONTINUOUS);
-            require(!f.extracting && f.volumes.getFlowMeterSetting(doseKeys[0]) == 7,
-                    "manual stop still ends extraction without changing the dose");
-        }
+
+        // A dose that never sees a pulse: dead flow meter.
+        require(f.volumes.writeFlowMeterSetting(doseKeys[0], 100), "seed a dose");
+        f.step(doseKeys[0]);
+        f.step(Event::NONE, noPulseLimit - 1);
+        require(f.extracting, "a dose without any pulse still runs at 14999 ms");
+        f.step(Event::NONE, 1);
+        require(!f.extracting && idle(f), "a dose without any pulse stops at 15000 ms");
+        auto shot = lastShot(f);
+        require(shot.outcome == uint8_t(shots::Outcome::Aborted) && shot.durationTenths == 150 && shot.pulses == 0 &&
+                    shot.targetPulses == 100 && shot.flags == 0 && shot.button == 0,
+                "the shot record says aborted");
+        require(f.volumes.getFlowMeterSetting(doseKeys[0]) == 100, "a stopped dose keeps its setting");
+
+        // Each pulse restarts the 15 s, even a pulse that arrives exactly at the limit.
+        f.step(doseKeys[0]);
+        f.flow(1);
+        f.step(Event::NONE, 10000);
+        f.step(Event::NONE, noPulseLimit - 1);
+        require(f.extracting, "14999 ms after the last pulse the dose still runs");
+        f.flow(1);
+        f.step(Event::NONE, 1);
+        require(f.extracting, "a pulse at 15000 ms after the last one keeps the dose running");
+        f.step(Event::NONE, noPulseLimit - 1);
+        require(f.extracting, "the limit counts from the newest pulse");
+        f.step(Event::NONE, 1);
+        require(!f.extracting && idle(f), "no pulse for 15000 ms stops a dose that had flow");
+        shot = lastShot(f);
+        require(shot.outcome == uint8_t(shots::Outcome::Aborted) && shot.durationTenths == 400 && shot.pulses == 2,
+                "a stalled dose records its pulses and duration");
+
+        // Continuous has no limit, with or without flow.
+        f.step(Event::CONTINUOUS);
+        f.step(Event::NONE, 240000);
+        require(f.extracting, "a continuous shot without any pulse is never cut off");
+        f.flow(1);
+        f.step(Event::NONE, 240000);
+        require(f.extracting, "a continuous shot with stalled flow is never cut off");
+        f.step(Event::CONTINUOUS);
+        require(!f.extracting, "STOP ends the continuous shot");
+        shot = lastShot(f);
+        require(shot.outcome == uint8_t(shots::Outcome::Stopped) && shot.button == uint8_t(Event::CONTINUOUS),
+                "STOP is recorded as stopped, not aborted");
+
+        // A learning shot stops the same way and saves nothing.
+        f.select();
+        f.step(doseKeys[1]);
+        f.flow(2);
+        f.step();
+        f.step(Event::NONE, noPulseLimit - 1);
+        require(f.extracting && f.state.programmingTarget == f.own, "learning runs at 14999 ms without a pulse");
+        f.step(Event::NONE, 1);
+        require(!f.extracting && f.state.programmingTarget == ProgrammingTarget::NONE && idle(f),
+                "learning stops at 15000 ms without a pulse and releases programming");
+        const auto before = testStorage;
+        shot = lastShot(f);
+        require(testStorage != before, "the aborted shot itself is still recorded in flash");
+        require(shot.outcome == uint8_t(shots::Outcome::Aborted) && shot.flags == shots::Programming && shot.pulses == 2,
+                "the learning shot is recorded as an aborted programming shot");
+        require(f.volumes.getFlowMeterSetting(doseKeys[1]) == 0 && !testStorage.count("FM_P_L_D") &&
+                    f.volumes.doseStatus()[1] == 0,
+                "an aborted learning shot saves no dose");
+
+        // Flow that keeps arriving is never cut off, however long the shot runs.
         for (bool learning : {false, true})
         {
             require(f.volumes.writeFlowMeterSetting(doseKeys[0], 7), "seed safety dose");
@@ -915,28 +970,43 @@ void prolongedExtractionContracts(int number)
             require(f.extracting, "flowing extraction survives until 119999 milliseconds");
             f.flow(1);
             f.step(Event::NONE, 1);
-            require(f.extracting, "flowing extraction has no cutoff at 120000 milliseconds");
-            f.step(Event::NONE, 120000);
-            require(f.extracting, "flowing extraction has no cutoff beyond two minutes");
+            require(f.extracting, "steady flow has no cutoff at 120000 milliseconds");
             f.step(Event::CONTINUOUS);
-            f.save(); // The loop saves after the valve has closed.
+            f.save();
             require(!f.extracting && f.state.programmingTarget == ProgrammingTarget::NONE,
                     "manual stop ends prolonged extraction");
             require(f.volumes.getFlowMeterSetting(doseKeys[0]) == (learning ? 120 : 7),
                     "only learning saves the pulse count after prolonged extraction");
         }
+
+        // Stalled flow below the limit leaves learning alone; STOP still saves.
         f.select();
         f.step(doseKeys[0]);
         f.flow(2);
         f.step();
         f.step(Event::NONE, 10001);
-        require(f.extracting && f.state.programmingTarget == f.own,
-                "stalled flow does not abort a learning extraction");
+        require(f.extracting && f.state.programmingTarget == f.own, "10 s without a pulse does not stop learning");
         f.step(Event::CONTINUOUS);
         f.save();
         require(!f.extracting && f.state.programmingTarget == ProgrammingTarget::NONE &&
                     f.volumes.getFlowMeterSetting(doseKeys[0]) == 2,
                 "manual stop saves the learned dose after stalled flow");
+
+        // A weight dose stops at its weight, never for missing pulses.
+        auto &control = f.volumes.scale;
+        control.configure(brew, false, f.preferences);
+        control.update({scale::Link::Ready, 50, millis()});
+        f.step(doseKeys[3]);
+        const auto tare = f.tare();
+        for (uint32_t elapsed = 0; elapsed <= noPulseLimit + 5000; elapsed += 500)
+        {
+            testMillis += 500;
+            control.update({scale::Link::Ready, 100, millis(), tare});
+            f.step();
+        }
+        require(f.extracting && control.owns(number), "a weight dose below its target runs on without pulses");
+        f.step(Event::CONTINUOUS);
+        control.configure(volumetric, false, f.preferences);
     }
 }
 } // namespace
@@ -944,7 +1014,7 @@ void prolongedExtractionContracts(int number)
 void prolongedGroupExtractions()
 {
     for (int number : {1, 2})
-        prolongedExtractionContracts(number);
+        noPulseContracts(number);
 }
 
 namespace

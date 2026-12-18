@@ -17,7 +17,7 @@ void programmingDoesNotCaptureOtherDrinks();
 void programmingCancelPreservesLastDose();
 void stopWinsOverBackflush();
 void normalDosesAndBoilerStillStop();
-void extractionHasNoDeadline();
+void extractionNoPulseLimit();
 void backflushRemainsBoundedWithoutFlow();
 
 // history.cpp

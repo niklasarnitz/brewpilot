@@ -29,10 +29,10 @@ and write failure, successful reload, sampling/timing boundaries, clock rollover
 backflush without flow, and the boiler fill limit.
 A boiler fill that runs 120 s stops, latches a fault until the machine restarts and blocks tea; it is
 checked on both sides of the limit, across clock rollover, with the fault bit in
-the status packet and the blinking S27 LEDs.
-Missing or stalled flowmeter pulses do not abort extraction or learning;
-regressions check both groups across the former ten-second and two-minute cutoffs,
-with manual stopping and learning-save after prolonged extraction.
+the status packet and the blinking S27 LEDs. A dose or learning shot with no
+flow-meter pulse for 15 s is aborted (a learning shot saves nothing); the tests check
+14999 ms against 15000 ms, that each pulse restarts the time, and that continuous
+shots, backflush and steady flow beyond two minutes are not cut off.
 Learned doses, tea durations, calibrations and shot records reach flash only while no
 group valve is open; the tests check that they wait in RAM and are written in the pass
 that closes the last valve.
