@@ -32,7 +32,8 @@
       "expo-image",
       "expo-router",
       "expo-sqlite",
-      "expo-widgets"
+      "expo-widgets",
+      "./plugins/with-release-signing"
     ]
   }
 }

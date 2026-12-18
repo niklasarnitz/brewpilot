@@ -17,12 +17,13 @@ void programmingDoesNotCaptureOtherDrinks();
 void programmingCancelPreservesLastDose();
 void stopWinsOverBackflush();
 void normalDosesAndBoilerStillStop();
-void extractionHasNoDeadline();
+void extractionNoPulseLimit();
 void backflushRemainsBoundedWithoutFlow();
 
 // history.cpp
 void doseSettings();
 void shotHistory();
+void flashWritesWaitForClosedValves();
 
 // group-state.cpp
 void calibration();
@@ -41,7 +42,8 @@ void backflushPauseRollover();
 
 // boiler-tea-state.cpp
 void boilerSamplingAndOverfill();
-void boilerFillingHasNoDeadline();
+void boilerFillLimit();
+void boilerFaultKeepsMachineUsable();
 void firmwareUpdateNeedsSettledMachine();
 void firmwareUpdateKeepsBoilerFilled();
 void teaNormalOperation();

@@ -164,6 +164,14 @@ void runBle(void *)
     }
     const auto name = telemetry::deviceName(mac);
     NimBLEDevice::init(name.data());
+    // Pairing needs no button and no passkey ("just works"), but uses LE Secure Connections (ECDH) and stores
+    // the keys in NVS, so a phone pairs once and reconnects encrypted. The identity key lets the phone's
+    // changing private address be matched to its bond. Without a PIN, pairing does not authenticate the
+    // phone. NimBLE keeps three bonds and replaces the oldest when a fourth phone pairs.
+    NimBLEDevice::setSecurityAuth(true, false, true);
+    NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+    NimBLEDevice::setSecurityInitKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);
+    NimBLEDevice::setSecurityRespKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);
     auto *server = NimBLEDevice::createServer();
     server->setCallbacks(&callbacks);
     server->advertiseOnDisconnect(true);

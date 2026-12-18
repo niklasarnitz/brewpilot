@@ -26,7 +26,8 @@ constexpr auto machine = BREWPILOT_MACHINE_ID;
 #define BREWPILOT_IMAGE_TARGET "BrewPilot image: machine=" BREWPILOT_MACHINE_ID " pcb=" BREWPILOT_PCB_REV
 
 // Version of the BLE interface: status packet, info and firmware update.
-constexpr unsigned protocol = 1;
+// 2: signed update request (command 3), update result 11, bit 7 of status byte 4 is the boiler fill fault.
+constexpr unsigned protocol = 2;
 
 // What this image was built for, so the app can pick a matching update.
 inline auto info()
@@ -60,11 +61,14 @@ struct Snapshot
     Group one;
     Group two;
     bool updatingFirmware = false;
+    // The boiler fill ran past its limit and stays off until power cycle.
+    bool boilerFault = false;
 };
 
 inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime)
 {
-    std::array<uint8_t, 20> bytes{1, s.flags, s.one.button, s.two.button, s.programming,
+    // Byte 4: the programming target in the low bits, the boiler fill fault in bit 7.
+    std::array<uint8_t, 20> bytes{1, s.flags, s.one.button, s.two.button, uint8_t(s.programming | (s.boilerFault << 7)),
                                   s.one.cycle, s.two.cycle, model};
     unsigned offset = 8;
     for (uint32_t pulses : {s.one.current, s.one.target, s.two.current, s.two.target})

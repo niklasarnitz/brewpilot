@@ -5,7 +5,9 @@ namespace
 {
 struct BoilerTest : StateMachineFixture
 {
-    BoilerStateHandler boiler{state.isFillingBoiler};
+    BoilerStateHandler boiler{state.isFillingBoiler, state.boilerFillFault};
+
+    BoilerTest() { boiler.setup(); }
 
     void step(uint32_t elapsed = 0)
     {
@@ -36,7 +38,7 @@ struct BoilerTest : StateMachineFixture
 void boilerSamplingAndOverfill()
 {
     BoilerTest machine;
-    require(testPins[pins::OUT_BOILER_VOLTAGE] == LOW, "constructor must disable probe voltage");
+    require(testPins[pins::OUT_BOILER_VOLTAGE] == LOW, "setup must disable probe voltage");
     testProbe = 1001;
     machine.step();
     require(testPins[pins::OUT_BOILER_VOLTAGE] == HIGH && !machine.state.isFillingBoiler,
@@ -71,31 +73,6 @@ void boilerSamplingAndOverfill()
     require(machine.state.isFillingBoiler, "dry sample after overfill must restart filling");
 }
 
-void boilerFillingHasNoDeadline()
-{
-    for (uint32_t start : {1u, 0xfffff000u, UINT32_MAX - 20u})
-    {
-        BoilerTest machine;
-        testMillis = start;
-        machine.sample(1001, 0);
-        uint32_t previous = 0;
-        for (uint32_t elapsed : {119999u, 120000u, 120001u, 240000u})
-        {
-            machine.step(elapsed - previous);
-            machine.step(50);
-            require(machine.state.isFillingBoiler,
-                    "dry boiler must keep filling beyond two minutes, including clock rollover");
-            previous = elapsed;
-        }
-        machine.sample(1000);
-        require(machine.state.isFillingBoiler, "full probe after prolonged filling still enters overfill");
-        machine.sample(1000);
-        require(!machine.state.isFillingBoiler, "full boiler stops after normal overfill without acknowledgement");
-        machine.sample(1001);
-        require(machine.state.isFillingBoiler, "later dry probe starts a new fill without acknowledgement");
-    }
-}
-
 namespace
 {
 // The same event on every group this machine has.
@@ -109,6 +86,155 @@ bool relayOn(uint8_t pin, bool inverted)
     return testPins[pin] == (inverted ? LOW : HIGH);
 }
 } // namespace
+
+namespace
+{
+constexpr uint32_t fillLimit = 120000;
+
+struct LogCapture
+{
+    std::string text;
+    LogCapture() { testLogSink = &text; }
+    ~LogCapture() { testLogSink = nullptr; }
+    bool has(const char *needle) const { return text.find(needle) != std::string::npos; }
+};
+} // namespace
+
+void boilerFillLimit()
+{
+    require(machineConfig.boilerFillLimitMs == fillLimit, "a boiler fill may run for 120 s");
+    for (uint32_t start : {1u, 0xfffff000u, UINT32_MAX - 20u})
+    {
+        // A probe stuck dry: the fill ends at exactly 120 s and never starts again.
+        BoilerTest machine;
+        LogCapture log;
+        testMillis = start;
+        machine.sample(1001, 0);
+        require(machine.state.isFillingBoiler, "a dry probe starts the fill");
+        const uint32_t began = testMillis;
+        for (uint32_t elapsed : {50u, 60000u, fillLimit - 1})
+        {
+            testMillis = uint32_t(began + elapsed);
+            machine.step();
+            require(machine.state.isFillingBoiler && !machine.state.boilerFillFault && !log.has("Fill fault"),
+                    "the fill runs until 119999 ms, including across clock rollover");
+        }
+        testMillis = uint32_t(began + fillLimit);
+        machine.step();
+        require(!machine.state.isFillingBoiler && machine.state.boilerFillFault &&
+                    testPins[pins::OUT_BOILER_VOLTAGE] == LOW,
+                "the fill stops at exactly 120000 ms and latches the fault");
+        require(log.has("[BOILER] [loopTask] Fill fault"), "the fault is logged");
+        for (uint16_t probe : {1001, 0, 1001})
+            for (int sample = 0; sample < 4; ++sample)
+            {
+                testProbe = probe;
+                machine.step(2001);
+                machine.step(50);
+                require(!machine.state.isFillingBoiler && machine.state.boilerFillFault,
+                        "a latched fault never fills again, whatever the probe reads");
+                require(testPins[pins::OUT_BOILER_VOLTAGE] == LOW, "the probe stays unpowered after the fault");
+            }
+    }
+
+    // The limit counts one continuous fill, not the time since the first one.
+    BoilerTest machine;
+    machine.sample(1001, 0);
+    uint32_t began = testMillis;
+    testMillis = began + fillLimit - 22001;
+    machine.sample(1000);
+    machine.sample(1000);
+    require(!machine.state.isFillingBoiler && !machine.state.boilerFillFault, "a normal fill ends without a fault");
+    machine.sample(1001);
+    require(machine.state.isFillingBoiler, "the next dry reading starts a new fill");
+    began = testMillis;
+    testMillis = began + fillLimit - 1;
+    machine.step();
+    require(machine.state.isFillingBoiler && !machine.state.boilerFillFault,
+            "the second fill has its own 120 s, more than 120 s after the first began");
+    testMillis = began + fillLimit;
+    machine.step();
+    require(!machine.state.isFillingBoiler && machine.state.boilerFillFault, "the second fill ends at its own limit");
+}
+
+void boilerFaultKeepsMachineUsable()
+{
+    StateMachineFixture machine;
+    auto frame = [&] { return telemetry::encode(machine.handler.snapshot(), 0); };
+    machine.volumes.writeTeaWaterSetting(3000);
+    require(!(frame()[4] & 0x80), "no fault is reported while the boiler fills normally");
+    testProbe = 1001;
+    machine.tick();
+    machine.tick();
+    require(machine.state.isFillingBoiler && !machine.handler.snapshot().boilerFault, "the boiler is filling");
+    const uint32_t began = testMillis;
+    testMillis = began + fillLimit - 1;
+    machine.tick(Event::NONE, Event::NONE, false, 0);
+    require(machine.state.isFillingBoiler && frame()[4] == 0, "no fault at 119999 ms");
+    machine.tick(Event::NONE, Event::NONE, false, 1);
+    require(!machine.state.isFillingBoiler && machine.state.boilerFillFault && frame()[4] == 0x80,
+            "the fault is bit 7 of byte 4 of the status packet");
+    require(!relayOn(pins::RELAY_BOILER_FILL, machineConfig.relayConfig.boilerFillInverted) &&
+                !relayOn(pins::RELAY_PUMP, machineConfig.relayConfig.pumpInverted),
+            "the fill valve closes and the pump stops");
+    require(!machine.handler.readyForFirmwareUpdate(), "a boiler that never filled is not confirmed full");
+
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    const int leds[] = {33, 32, 19, 13, 14};
+    auto atPhase = [&](uint32_t phase, Event one = Event::NONE) {
+        testMillis = (testMillis / 1000 + 1) * 1000 + phase;
+        machine.tick(one, Event::NONE, false, 0);
+    };
+    auto lit = [&](bool expected) {
+        for (int pin : leds)
+            if ((testPins[pin] == LOW) != expected)
+                return false;
+        return true;
+    };
+    atPhase(0);
+    require(lit(true), "all five LEDs light at the start of a blink");
+    atPhase(499);
+    require(lit(true), "they stay lit for the first half second");
+    atPhase(500);
+    require(lit(false), "they go out for the second half second");
+    atPhase(999);
+    require(lit(false), "they stay dark until the next second");
+    atPhase(0, Event::CONTINUOUS);
+    require(machine.state.groupOneIsExtracting && testPins[14] == LOW && testPins[33] == HIGH &&
+                testPins[32] == HIGH && testPins[19] == HIGH && testPins[13] == HIGH,
+            "a running drink shows only its own LED, not the fault blink");
+    atPhase(500, Event::CONTINUOUS);
+    require(!machine.state.groupOneIsExtracting && lit(false), "STOP ends the drink; the blink resumes in its dark phase");
+    atPhase(0);
+    require(lit(true), "an idle group blinks again after the drink");
+    machine.selectProgramming();
+    atPhase(100);
+    require(testPins[14] == LOW && testPins[33] == HIGH && testPins[32] == HIGH && testPins[19] == HIGH &&
+                testPins[13] == HIGH,
+            "programming selection keeps its own LED pattern");
+    machine.tick(Event::CONTINUOUS);
+#endif
+
+    // The machine still makes drinks. Only the boiler stays off.
+    auto [one, two] = onGroups(Event::CONTINUOUS);
+    machine.tick(one, two);
+    require((machine.state.groupOneIsExtracting || machine.state.groupTwoIsExtracting) &&
+                relayOn(pins::RELAY_PUMP, machineConfig.relayConfig.pumpInverted) &&
+                !relayOn(pins::RELAY_BOILER_FILL, machineConfig.relayConfig.boilerFillInverted),
+            "a group drink runs with the pump while the boiler fill stays off");
+    machine.tick(one, two);
+    machine.tick(Event::NONE, Event::NONE, true);
+    require(machine.state.isExtractingTeaWater, "tea still runs");
+    machine.tick(Event::NONE, Event::NONE, true);
+    machine.selectProgramming(activeGroups[0]);
+    require(frame()[4] == 0x81, "the programming target keeps the low bits beside the fault bit");
+    machine.tick(activeGroups[0] == 1 ? Event::CONTINUOUS : Event::NONE,
+                 activeGroups[0] == 2 ? Event::CONTINUOUS : Event::NONE);
+    testProbe = 0;
+    for (int i = 0; i < 10; ++i)
+        machine.tick(Event::NONE, Event::NONE, false, 2001);
+    require(machine.state.boilerFillFault && !machine.state.isFillingBoiler, "the fault survives until power cycle");
+}
 
 void firmwareUpdateNeedsSettledMachine()
 {
@@ -224,7 +350,7 @@ struct TeaTest : StateMachineFixture
         tea.handleState();
         require(testStorage == previous, "tea learning must wait for physical outputs");
         actor.loop();
-        volumes.saveLearnedDose();
+        volumes.saveLearnedDose(state.groupValveOpen());
         require(testPins[pins::RELAY_TEA] ==
                     ((state.isExtractingTeaWater != machineConfig.relayConfig.teaInverted) ? HIGH : LOW),
                 "tea valve must reflect extraction state with configured polarity");

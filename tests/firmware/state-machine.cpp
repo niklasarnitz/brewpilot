@@ -11,8 +11,8 @@ void bleTelemetry()
             "advertised name must preserve factory MAC order and leading zeros");
     const std::string info = telemetry::info().data();
     require(info == (machineConfig.groupTwoActive
-                         ? R"({"protocol":1,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test"})"
-                         : R"({"protocol":1,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test"})"),
+                         ? R"({"protocol":2,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test"})"
+                         : R"({"protocol":2,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test"})"),
             "info names the machine, PCB revision and firmware the update check matches against");
 
     StateMachineFixture machine;
@@ -279,10 +279,11 @@ int main()
     SCENARIO(stopWinsOverBackflush);
     if constexpr (GROUP_TWO_ACTIVE) // Interaction between two groups.
         SCENARIO(normalDosesAndBoilerStillStop);
-    SCENARIO(extractionHasNoDeadline);
+    SCENARIO(extractionNoPulseLimit);
     SCENARIO(backflushRemainsBoundedWithoutFlow);
     SCENARIO(doseSettings);
     SCENARIO(shotHistory);
+    SCENARIO(flashWritesWaitForClosedValves);
     SCENARIO(calibration);
     SCENARIO(weightShotRecords);
     SCENARIO(scaleSettings);
@@ -297,7 +298,8 @@ int main()
     SCENARIO(backflushExtractionRollover);
     SCENARIO(backflushPauseRollover);
     SCENARIO(boilerSamplingAndOverfill);
-    SCENARIO(boilerFillingHasNoDeadline);
+    SCENARIO(boilerFillLimit);
+    SCENARIO(boilerFaultKeepsMachineUsable);
     SCENARIO(firmwareUpdateNeedsSettledMachine);
     SCENARIO(firmwareUpdateKeepsBoilerFilled);
     SCENARIO(firmwareUpdateEntry);

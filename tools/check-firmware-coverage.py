@@ -11,7 +11,7 @@ parser.add_argument('machine', choices=models)
 args = parser.parse_args()
 src = Path(__file__).resolve().parents[1] / 'src'
 data = json.load(sys.stdin)['data'][0]
-files = {Path(f['filename']).relative_to(src): f for f in data['files']}
+files = {Path(f['filename']).resolve().relative_to(src): f for f in data['files']}
 
 # The portable BLE protocol headers are executable units in both host builds.
 sources = {p.relative_to(src) for p in src.rglob('*')
@@ -22,7 +22,7 @@ inactive = ('LaCimbaliM29ButtonMatrixHandler.cpp' if args.machine == models[0]
             else 'RancilioS27ButtonMatrixHandler.cpp')
 # The host loop substitutes the ESP32 adapters at link time.
 unused = {Path('input/matrix') / inactive, Path('ble/Ble.cpp'), Path('ble/FirmwareUpdate.cpp'),
-          Path('ble/ScaleClient.cpp'), Path('network/Network.cpp')}
+          Path('ble/FirmwareSignature.cpp'), Path('ble/ScaleClient.cpp'), Path('network/Network.cpp')}
 # The scale packet suite links the real drivers separately against fake NimBLE.
 unused.update(p for p in sources if p.parent == Path('ble/scales') and p.suffix == '.cpp')
 if args.machine == models[0]:
@@ -44,7 +44,7 @@ for path in sorted(sources & files.keys()):
     source = (src / path).read_text().splitlines()
     allowed = {'lines': 0, 'functions': 0, 'regions': 0, 'branches': 0}
     for fn in data['functions']:
-        if Path(fn['filenames'][0]) != src / path:
+        if Path(fn['filenames'][0]).resolve() != src / path:
             continue
         # Absent groups' interrupt handlers are compiled but never attached.
         absent = (args.machine == models[0] and (path, fn['name']) in {

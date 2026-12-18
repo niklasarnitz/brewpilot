@@ -51,6 +51,9 @@ struct StateMachineFixture
         testFailOpen = testFailWrite = false;
         testMillis = 1;
         testProbe = 0;
+        // Like setup(): outputs first, then the other pins.
+        actor.setup();
+        handler.setup();
     }
 
     void tick(Event one = Event::NONE, Event two = Event::NONE, bool tea = false, uint32_t elapsed = 50, bool teaHeld = false)
@@ -60,7 +63,7 @@ struct StateMachineFixture
         handler.handleState();
         handler.abortUnsafeDose();
         actor.loop();
-        volumes.saveLearnedDose();
+        volumes.saveLearnedDose(state.groupValveOpen());
     }
 
     void pulses(int group, unsigned count)

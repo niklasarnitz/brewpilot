@@ -28,19 +28,26 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends clang-18 libclang-rt-18-dev
+          sudo apt-get install --yes --no-install-recommends clang-18 libclang-rt-18-dev libmbedtls-dev
           ./tools/test-firmware.sh
       - name: Build all machine and PCB environments
+        env:
+          FIRMWARE_SIGNING_KEY: ${{ secrets.FIRMWARE_SIGNING_KEY }}
         run: |
           test "$(git describe --tags --match 'fw-v*' --always --dirty)" = "$TAG"
           python -m pip install --only-binary :all: --require-hashes -r .github/firmware-requirements.txt
           pio run
-      - name: Package OTA images by embedded target
+      - name: Package and sign OTA images by embedded target
+        # Fails without the key: a release without signatures could not be installed over Bluetooth.
+        env:
+          FIRMWARE_SIGNING_KEY: ${{ secrets.FIRMWARE_SIGNING_KEY }}
         run: python tools/package-firmware.py "$TAG" "$RUNNER_TEMP/firmware"
       - uses: actions/upload-artifact@v4
         with:
           name: firmware
-          path: ${{ runner.temp }}/firmware/*.bin
+          path: |
+            ${{ runner.temp }}/firmware/*.bin
+            ${{ runner.temp }}/firmware/*.bin.sig
           if-no-files-found: error
 
   attach:
@@ -54,9 +61,9 @@ jobs:
         with:
           name: firmware
           path: firmware
-      - name: Attach binaries to the firmware release
+      - name: Attach binaries and signatures to the firmware release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" firmware/*.bin --clobber
+        run: gh release upload "$TAG" firmware/*.bin firmware/*.bin.sig --clobber

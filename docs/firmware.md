@@ -10,15 +10,21 @@
 
 ```sh
 ./tools/build-firmware.sh  # beide Maschinen, kein Upload
-./tools/test-firmware.sh   # Hosttests, C++20-Compiler mit ASan/UBSan erforderlich
+./tools/test-firmware.sh   # Hosttests, C++20-Compiler mit ASan/UBSan und mbedTLS-Entwicklungsdateien erforderlich
 ```
 
 Maschine über `rancilio-s27` beziehungsweise `la-cimbali-m29-select` wählen.
+Jeder Build schreibt neben `firmware.bin` die Signatur `firmware.bin.sig`
+(siehe [Signierte Images](#signierte-images)). Die Hosttests brauchen mbedTLS
+3.x oder 2.28 (`brew install mbedtls@3`, `apt install libmbedtls-dev`, sonst
+`MBEDTLS_PREFIX` auf das Installationsverzeichnis setzen) und `openssl`.
 
 Für ein Firmware-Release auf GitHub einen Release mit dem Tag `fw-vX.Y.Z`
 veröffentlichen. GitHub Actions baut alle PlatformIO-Umgebungen und hängt pro
-Maschine und Platinenrevision eine OTA-Datei an, zum Beispiel
-`BrewPilot-rancilio-s27-pcb-0.3-fw-v1.2.0.bin`. Für eine neue Platinenrevision
+Maschine und Platinenrevision eine OTA-Datei und ihre Signatur an, zum Beispiel
+`BrewPilot-rancilio-s27-pcb-0.3-fw-v1.2.0.bin` und
+`BrewPilot-rancilio-s27-pcb-0.3-fw-v1.2.0.bin.sig`. Ohne das Secret
+`FIRMWARE_SIGNING_KEY` bricht das Release ab. Für eine neue Platinenrevision
 in `platformio.ini` je Maschine eine eigene Umgebung ergänzen. Die bisherigen
 Umgebungen behalten ihre Revision. PCB-Releases wie `v0.3` lösen keinen Build aus.
 
@@ -39,9 +45,23 @@ Auf dem Handy in nRF Connect für das Log die Benachrichtigungen für
 Nordic UART TX (`6E400003-B5A3-F393-E0A9-E50E24DCCA9E`) einschalten.
 
 Geräte in Reichweite können ohne Kopplung ab dem Verbinden mitlesen. Änderungen
-an Rückspülzyklen, Waagenmodus und Zielgewichten erfordern eine verschlüsselte Verbindung.
+an Rückspülzyklen, Waagenmodus, Zielgewichten, Dosen, Kalibrierung und WLAN sowie
+Firmware-Updates erfordern eine verschlüsselte Verbindung.
 Es gibt keinen Fernstart und keinen Logverlauf. Bei vollem Puffer verwirft die
 Firmware neue BLE-Zeilen. USB-Serial bleibt aktiv, auch für die Startmeldungen.
+
+### Kopplung
+
+Die Maschine koppelt per LE Secure Connections (ECDH) mit Bonding und ohne PIN:
+Das Handy muss weder eine Taste an der Maschine drücken noch einen Code eingeben
+(„Just Works“, `NoInputNoOutput`, ohne MITM-Schutz). Die Maschine speichert die Schlüssel
+im Flash, ein bereits gekoppeltes Handy verbindet sich danach
+sofort verschlüsselt. Sie hält bis zu drei Kopplungen und ersetzt
+beim vierten Handy die älteste. Kann ein Handy kein Secure Connections, koppelt
+sie mit Legacy Pairing, denn „nur Secure Connections“ ist nicht eingestellt. Das Verfahren verschlüsselt die Verbindung, prüft
+aber nicht, welches Gerät koppelt: Jedes Handy in Reichweite kann koppeln und
+dann Einstellungen ändern. Firmware-Updates schützt zusätzlich die
+[Signatur](#signierte-images).
 
 ### Statusprotokoll v1
 
@@ -55,7 +75,7 @@ alle Zahlen ohne Vorzeichen, mehrbyteige Werte in Little-Endian.
 | 0 | u8 | Version 1 |
 | 1 | u8 | Bits 0–7: Kessel füllt, Pumpe angefordert, Tee läuft, Bezug Gruppe 1, Bezug Gruppe 2, Gruppe 1 vorhanden, Gruppe 2 vorhanden, Flowmeter vorhanden |
 | 2, 3 | je u8 | Aktive Taste Gruppe 1 bzw. 2: 0 links einfach, 1 links doppelt, 2 rechts einfach, 3 rechts doppelt, 4 Dauerbezug, 5 Dauerbezug gehalten, 6 Rückspülen (auch in Pausen), 7 keine |
-| 4 | u8 | Programmierziel: 0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee |
+| 4 | u8 | Bits 0–6: Programmierziel (0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee). Bit 7: Kesselfüllfehler, siehe [Boilerfüllung](#boilerfüllung-und-bezüge-begrenzen) (ab Protokoll 2) |
 | 5, 6 | je u8 | Rückspülzyklus Gruppe 1 bzw. 2: 1–10 einschließlich anschließender Pause, sonst 0 |
 | 7 | u8 | Modell: 1 S27, 2 M29 |
 | 8, 10 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 1 |
@@ -67,11 +87,18 @@ beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
 
 `6E400005-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ als JSON, wofür die
 Firmware gebaut wurde, etwa
-`{"protocol":1,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0"}`.
+`{"protocol":2,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0"}`.
 `protocol` ist die Version der BLE-Schnittstelle, `pcb` die Platinenrevision
 aus `platformio.ini` und `firmware` die Version aus dem letzten Firmware-Tag
 `fw-vX.Y.Z` (ohne `fw-`), sonst der Commit. Tags wie `v0.3` bezeichnen
 Platinenrevisionen und zählen nicht.
+
+Protokoll 1 ist die erste Schnittstelle. Protokoll 2 bedeutet: Die
+Update-Anfrage ist signiert (Befehl 3, siehe [Update-Protokoll](#update-protokoll)),
+das Update-Ergebnis 11 „falsche Signatur“ existiert, und Bit 7 von Statusbyte 4
+meldet den Kesselfüllfehler. Die App liest `protocol` beim Verbinden. Meldet die
+Maschine ein neueres Protokoll, als die App kennt, bittet die App, die App zu
+aktualisieren. Meldet sie ein älteres, bietet die App das Firmware-Update an.
 
 ### Anzahl der Rückspülzyklen einstellen
 
@@ -162,6 +189,88 @@ verbindet die Waage, 2 setzt das Ziel in 0,1 g (10–1000, nur nach 1). Befehle
 gelten auch bei laufendem Boiler oder Bezug, nur während eines Gewichtsbezugs
 antwortet die Firmware mit Ergebnis 1. Nichts davon wird gespeichert.
 
+### Dosen und Flowmeter-Kalibrierung
+
+`6E40000C-B5A3-F393-E0A9-E50E24DCCA9E` im selben Service (READ, NOTIFY etwa alle
+250 ms, WRITE verschlüsselt mit Antwort) enthält die vier Impulsdosen und die
+Flowmeter-Kalibrierung. Die Dosen sind für beide Gruppen gemeinsam. Alle Zahlen
+sind Little-Endian.
+
+READ und NOTIFY liefern 17 Bytes:
+
+| Offset | Typ | Inhalt |
+| --- | --- | --- |
+| 0 | u8 | Version 1 |
+| 1, 2 | je u8 | ID der letzten Anfrage (beim Start 0) und Ergebnis: 0 gespeichert, 1 belegt, 2 Speicherfehler, 3 ungültige Anfrage. Speichert die Maschine eine am Panel gelernte Dosis, erhöht sie die ID |
+| 3 | u8 | Kalibrierung: 0 aus, 1 bereit, 2 läuft, 3 wartet auf stabiles Gewicht, 4 gespeichert, 5 fehlgeschlagen |
+| 4 | u8 | Gruppe (1 oder 2), die kalibriert wird; 0 im Zustand „aus“ |
+| 5–12 | 4 × u16 | Dosen in Impulsen in der Reihenfolge der Tastencodes 0–3 (links einfach, links doppelt, rechts einfach, rechts doppelt) |
+| 13–16 | 2 × u16 | Impulse pro Liter von Gruppe 1 und Gruppe 2, 0 ohne Kalibrierung |
+
+WRITE mit Antwort, nur mit ID von 1 bis 255 (ID 0 und Pakete falscher Länge ignoriert die Firmware):
+
+* `[1, ID, 4 × u16]` (10 Bytes) setzt alle vier Dosen, je 1 bis 9999 Impulse.
+  Die Firmware speichert nur geänderte Werte. Ein Wert außerhalb des
+  Bereichs ergibt Ergebnis 3, ohne etwas zu speichern.
+* `[2, ID, Befehl, Gruppe]` (4 Bytes): Befehl 0 bricht die Kalibrierung ab, Befehl 1
+  bereitet sie für Gruppe 1 oder 2 vor. Ergebnis 3 bei anderen Befehlen, bei einer
+  Gruppe ohne Flowmeter und auf Maschinen ohne Flowmeter.
+
+Änderungen und Kalibrierstart lehnt die Firmware mit Ergebnis 1 ab, solange der Kessel
+füllt, Tee oder ein Gruppenbezug läuft, gerade rückgespült, programmiert oder
+aktualisiert wird. Der Kalibrierstart zusätzlich, solange ein Gewichtsbezug oder die
+Programmierung nach Gewicht die Waage belegt.
+
+Kalibrieren: Waage verbinden, Tasse aufstellen, Befehl 1 senden und an der
+bereiten Gruppe **Continuous** drücken (die Waage tariert wie bei jedem Gewichtsbezug).
+Bei 200 g schließt das Ventil. Nach stabilem Gewicht speichert die Firmware
+`Impulse × 10000 / Gewicht in 0,1 g` als Impulse pro Liter (1 g zählt als 1 ml); Zustand
+4 bestätigt das. Zustand 5 meldet den Fehler: kein Bezug innerhalb von 120 Sekunden,
+Verbindungsverlust der Waage, Befehl 0 während des Bezugs, ein Ergebnis über 65535
+Impulse pro Liter. Befehl 0 vor dem Bezug setzt auf Zustand 0 zurück. Dosen und
+Kalibrierung speichert die Firmware erst, wenn kein Gruppenventil offen ist.
+
+### Bezugsverlauf
+
+`6E40000D-B5A3-F393-E0A9-E50E24DCCA9E` liefert die letzten 20 Bezüge beider
+Gruppen. Die Firmware speichert sie im Flash, sie überstehen also einen Neustart.
+Die Characteristic ist READ, NOTIFY und WRITE ohne Verschlüsselung, jedes
+Gerät in Reichweite kann sie lesen. Aufgezeichnet wird, was eine Gruppe mindestens
+fünf Sekunden lang zog (kürzere Bezüge sind Spülungen); Rückspülen,
+Kalibrierbezüge und Tee fehlen. Lernbezüge sind mit Bit 1 der Flags markiert.
+
+Zum Lesen zuerst WRITE `[1, Zähler u32]` (5 Bytes): der Zähler ist die Nummer des
+letzten Bezugs, den die App schon kennt; beim Verbinden gilt 0. Danach READ:
+höchstens acht Bezüge mit einer Nummer über dem Zähler, vom ältesten zum neuesten
+(was die 20 Plätze schon überschrieben haben, fehlt). Die App wiederholt WRITE
+und READ, bis `Anzahl` unter acht liegt. Das Paket besteht aus dem Kopf und `Anzahl` Datensätzen zu je 30 Bytes:
+
+| Kopf | Typ | Inhalt |
+| --- | --- | --- |
+| 0 | u8 | Version 1 |
+| 1 | u16 | Startzähler: Neustarts, die diese Maschine gezählt hat |
+| 3 | u32 | Nummer des neuesten Bezugs, 0 ohne Bezug |
+| 7 | u8 | Anzahl der Datensätze im Paket |
+
+| Datensatz | Typ | Inhalt |
+| --- | --- | --- |
+| 0 | u32 | Nummer des Bezugs, ab 1 und fortlaufend |
+| 4 | u32 | Unix-Zeit des Bezugsendes, 0 ohne Uhrzeit (die Uhr stellt SNTP nach dem WLAN-Aufbau) |
+| 8 | u16 | Startzähler beim Bezug |
+| 10 | u32 | Sekunden seit dem Start beim Bezugsende |
+| 14, 15 | je u8 | Gruppe 1 oder 2, Taste (Codes wie im Status) |
+| 16 | u8 | Ausgang: 0 Ziel erreicht, 1 gestoppt, 2 abgebrochen |
+| 17 | u8 | Bit 0: Bezug nach Gewicht, Bit 1: Lernbezug |
+| 18, 20, 22, 24 | je u16 | Dauer in 0,1 s ab dem ersten Wasser, Impulse, Zielimpulse (0 beim Lernen), Zielgewicht in 0,1 g (nur nach Gewicht) |
+| 26 | i16 | Endgewicht in 0,1 g, −32768 unbekannt (nur bei Bezug nach Gewicht) |
+| 28 | i16 | Nachlaufkorrektur in 0,1 g (nur nach Gewicht) |
+
+Bei NOTIFY sendet die Firmware nur den Kopf (8 Bytes), sobald sich die Nummer des
+neuesten Bezugs ändert; die Datensätze liest die App danach. Ein Bezug erscheint erst,
+wenn die Waage mit ihm fertig ist, und kommt erst ins Flash, wenn kein
+Gruppenventil offen ist; bis dahin liegt er nur im RAM. Eine Nummer ohne Datensatz
+überspringt das Paket.
+
 ## WLAN und Home Assistant
 
 WLAN ist ab Werk aus. In der App bei stehender Maschine unter **Wi-Fi & MQTT → Set up**
@@ -176,13 +285,28 @@ behalten das gespeicherte Passwort.
 MQTT läuft **ohne TLS**. Nur in einem vertrauenswürdigen lokalen Netz verwenden.
 In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
 mit dem Standardpräfix `homeassistant` aktivieren. Unter dem Bluetooth-Gerätenamen
-erscheinen die Maschinen- und Gruppenzustände, Waage, Zielgewichte, Laufzeit und
-Rückspülzyklen. Nur die Anzahl der Rückspülzyklen ist einstellbar (1–10).
-Änderungen während des Betriebs verwirft die Maschine. Ein Fernstart ist nicht möglich.
+erscheinen die Maschinen- und Gruppenzustände, der Binärsensor `boiler_fault`
+(„Boiler fill fault“, Geräteklasse Problem; EIN nach einem
+[Kesselfüllfehler](#boilerfüllung-und-bezüge-begrenzen)), Waage, Zielgewichte, Dosen,
+Impulse pro Liter, der letzte Bezug (Gruppe, Taste, Dauer, Impulse, Gewicht), die Zahl
+der Bezüge, Laufzeit und Rückspülzyklen. Einstellbar sind die Rückspülzyklen,
+die vier Dosen, die vier Zielgewichte und der Waagenmodus. Die Maschine verwirft jede
+Änderung, solange der Kessel füllt, Tee oder ein Gruppenbezug läuft, gerade rückgespült
+oder aktualisiert wird. Dosen, Zielgewichte und Waagenmodus verwirft sie
+zusätzlich während des Programmierens. Ein Fernstart ist nicht möglich.
 
 Unter `brewpilot/<Gerätename>/` veröffentlicht die Maschine `state` als JSON jede
 Sekunde und `availability` als `online` oder `offline` (Retain und Last Will).
-`backflush/set` erwartet eine ganze Zahl ohne Retain. Der nächste Status zeigt den
+Befehle gehen an `brewpilot/<Gerätename>/<Schlüssel>/set`, ohne Retain:
+
+| Schlüssel | Inhalt |
+| --- | --- |
+| `backflush` | Rückspülzyklen, ganze Zahl 1–10 |
+| `dose_left_single`, `dose_left_double`, `dose_right_single`, `dose_right_double` | Dosis in Impulsen, ganze Zahl 1–9999 |
+| `scale_left_single`, `scale_left_double`, `scale_right_single`, `scale_right_double` | Zielgewicht in g, 1–100, ganze Zahl oder eine Nachkommastelle wie `36.5` |
+| `scale_mode` | Text `Volumetric` oder `Brew by weight` |
+
+Alles andere ignoriert die Maschine. Der nächste Status zeigt den
 tatsächlich gespeicherten Wert. Bei Verbindungsaufbau sendet die Maschine die
 Discovery-Konfigurationen erneut mit Retain.
 
@@ -203,17 +327,31 @@ jeweils nullterminiert. Flags: Bit 0 WLAN-Passwort gesetzt, Bit 1 MQTT-Passwort 
 
 ## Firmware über Bluetooth aktualisieren
 
-Einmal per USB geflasht, nimmt die Firmware Updates über Bluetooth an. Vom Mac
-aus (vorher `ble-monitor.py` beenden):
+Einmal per USB geflasht, nimmt die Firmware signierte Updates über Bluetooth an.
+Vom Mac aus (vorher `ble-monitor.py` beenden; `ota-upload.py` startet über `uv`
+und installiert `bleak` selbst):
 
 ```sh
-pio run -e rancilio-s27
+pio run -e rancilio-s27                    # schreibt firmware.bin und firmware.bin.sig
 ./tools/ota-upload.py                      # listet BrewPilots in Reichweite
 ./tools/ota-upload.py .pio/build/rancilio-s27/firmware.bin <Adresse>
 ```
 
-Der Uploader spielt nur auf die angegebene Maschine auf. Verpasst er eine
-Statusmeldung, fragt er den Stand nach 5 Sekunden ab und sendet ab dort weiter.
+Ohne Argumente scannt `ota-upload.py` zehn Sekunden und listet Adresse und Name
+jeder Maschine (`BrewPilot-S27-…` oder `BrewPilot-M29-…`). Mit Image und Adresse
+liest es das Image und die Datei `<Image>.sig` daneben (genau 64 Bytes), sucht die
+Maschine mit dieser Adresse (bis 30 Sekunden) und prüft ihren Namen. Es sendet die
+signierte Anfrage `[3, Größe, MD5, Signatur]`, wartet, bis die Maschine den Update-Modus
+meldet, und schickt das Image in Fenstern zu 4096 Bytes. Nach jedem Fenster liest es den
+Stand der Maschine und macht ab dem gemeldeten Offset weiter, falls Pakete verloren
+gingen. Bleibt der Stand sechsmal hintereinander gleich, bricht es ab. Jeden
+Bluetooth-Zugriff bricht es nach 10 Sekunden ab. Es spielt nur auf die
+angegebene Maschine auf und meldet „Installed“ erst, wenn die Maschine den Neustart
+bestätigt. Fehlt die Signaturdatei oder sind es nicht 64 Bytes, verbindet es gar
+nicht erst. Meldet die Maschine ein Ergebnis wie „bad signature“ oder „image is for
+another machine or PCB revision“, zeigt es den Klartext und endet mit Fehler.
+Eine Maschine mit Protokoll 1 kennt nur die alte, unsignierte Anfrage und antwortet
+„bad request“. Das erste Update auf Protokoll 2 erledigt die App oder USB.
 
 Den Update-Modus gibt es nur auf Anfrage über Bluetooth und nur bei ruhender
 Maschine: Kessel zuletzt als voll gemessen, keine Füllung, Pumpe aus, kein
@@ -236,11 +374,12 @@ Störimpulse auf dem Tastaturkabel lösen so nichts aus.
 Beim Anfordern löscht die Firmware den Update-Bereich noch nicht. Sie löscht
 ihn erst beim Schreiben, meist in 64-KiB-Blöcken (am Rand in 4-KiB-Sektoren).
 
-Das Update endet mit einem Neustart, wenn das Image vollständig ist, seine MD5
-stimmt und sein 64-Byte-Zielfeld bei Offset `0x120` exakt dem der laufenden
-Firmware entspricht (`BrewPilot image: machine=<Maschine> pcb=<Revision>`, mit
-Nullen aufgefüllt). Ein falsches Zielfeld bricht ab, sobald es vollständig
-empfangen ist. Erst nach allen Prüfungen wählt die Firmware das Image für den
+Das Update endet mit einem Neustart, wenn das Image vollständig ist, seine
+Signatur gültig ist, seine MD5 stimmt und sein 64-Byte-Zielfeld bei Offset `0x120`
+exakt dem der laufenden Firmware entspricht (`BrewPilot image: machine=<Maschine>
+pcb=<Revision>`, mit Nullen aufgefüllt). Ein falsches Zielfeld bricht ab, sobald es
+vollständig empfangen ist. Die Signatur prüft die Firmware nach dem letzten Byte und
+vor der MD5. Erst nach allen Prüfungen wählt die Firmware das Image für den
 nächsten Start aus. Läuft gerade eine Sicherheitsfüllung, wartet der Neustart,
 bis sie fertig ist. Beim Neustart sind die Ausgänge etwa 1–2 Sekunden aus. Ein Abbruch
 durch die App, ein Verbindungsabbruch oder 30 Sekunden ohne Daten beenden den
@@ -251,18 +390,49 @@ wieder die alte: Absturz, Loop-Watchdog, aber auch Ausschalten der Maschine.
 lassen.** Eine Firmware, die nie per Bluetooth sichtbar wird, bleibt auf Probe
 und wird beim nächsten Neustart verworfen.
 
-**Noch ohne Signatur:** Jedes gekoppelte Gerät in Reichweite kann bei ruhender
-Maschine ein Image für dieselbe Maschine und Platine aufspielen.
+### Signierte Images
+
+Die Firmware installiert nur Images, die mit dem BrewPilot-Firmwareschlüssel
+signiert sind. Die Signatur ist ECDSA P-256 über den SHA-256 des ganzen Images, 64
+rohe Bytes (r, dann s, je 32 Bytes Big-Endian). Sie liegt in einer eigenen Datei neben dem
+Image, deren Name der des Images plus `.sig` ist (`firmware.bin.sig`). Die MD5 der
+Anfrage schützt nur vor Übertragungsfehlern, sie beweist keine Herkunft.
+
+Den SHA-256 bildet die Firmware, während das Image eintrifft, und prüft die
+Signatur mit mbedTLS, bevor sie das Image für den nächsten Start auswählt. Bei
+falscher Signatur bricht sie das Update mit Ergebnis 11 „falsche Signatur“ ab. Die
+alte Firmware läuft weiter, und nichts wird zum Booten ausgewählt. Das gilt für
+ein verändertes Image, für eine Signatur eines anderen Images und für eine
+Signatur eines anderen Schlüssels. Der öffentliche Schlüssel steht in
+`src/ble/FirmwareSigningKey.h` und ist einkompiliert.
+
+Jeder Build wird signiert: `pio run`, `./tools/build-firmware.sh` und das
+Release-Paket erzeugen `<Image>.sig`. Der private Schlüssel (PEM) kommt aus der
+Umgebungsvariable `FIRMWARE_SIGNING_KEY` (der PEM-Text, wie im GitHub-Secret desselben
+Namens) oder, wenn sie fehlt, aus `~/.brewpilot-keys/firmware-signing-key.pem`.
+Ohne Schlüssel (zum Beispiel ein Pull Request aus einem Fork) baut die Firmware
+trotzdem, schreibt `UNSIGNED` ins Log und löscht eine alte `.sig`; ein solches
+Image lässt sich nur per USB flashen. Von Hand signiert
+`./tools/sign-firmware.py Image.bin…` (benötigt `openssl`; `--require-key` macht
+einen fehlenden Schlüssel zum Fehler). Das Werkzeug verweigert einen Schlüssel,
+dessen öffentlicher Teil nicht der einkompilierte ist, und gibt den Schlüssel
+nie aus. Der private Schlüssel gehört nie ins Repository, in Logs oder in Chats.
+Mit einem neuen Schlüssel nehmen Maschinen nur noch Images dieses Schlüssels an;
+das erste Image mit dem neuen öffentlichen Schlüssel muss noch mit dem alten
+signiert sein.
+
+Kopplung schützt Updates nicht: Jedes Handy in Reichweite kann [koppeln](#kopplung),
+aber ohne Signatur keine Firmware installieren.
 
 ### Update-Protokoll
 
 Beide Characteristics liegen im BrewPilot-Service und verlangen eine
-verschlüsselte Verbindung. Gekoppelt wird ohne PIN („Just Works“): das
-verschlüsselt die Verbindung, prüft aber nicht, welches Gerät koppelt. Zahlen sind Little-Endian.
+verschlüsselte Verbindung (gekoppelt wird wie unter [Kopplung](#kopplung)
+beschrieben). Zahlen sind Little-Endian.
 
 | Characteristic | Richtung | Inhalt |
 | --- | --- | --- |
-| `6E400008-B5A3-F393-E0A9-E50E24DCCA9E` | WRITE | `01`, u32 Größe, 16 Byte MD5: Update anfordern; `02`: abbrechen |
+| `6E400008-B5A3-F393-E0A9-E50E24DCCA9E` | WRITE | `03`, u32 Größe, 16 Byte MD5, 64 Byte Signatur: Update anfordern (85 Bytes); `02`: abbrechen. Die alte Anfrage `01`, u32 Größe, MD5 (Protokoll 1) lehnt die Firmware mit „ungültige Anfrage“ ab |
 | `6E400008-…` | READ, NOTIFY | Status, 12 Bytes: Version 1, Phase, Ergebnis, 0, u32 empfangen, u32 Größe |
 | `6E400009-B5A3-F393-E0A9-E50E24DCCA9E` | WRITE ohne Antwort | u32 Offset, bis 508 Bytes Image |
 
@@ -270,7 +440,7 @@ Phasen: 0 bereit, 1 wartet auf die Maschine, 2 empfängt (Update-Modus),
 3 startet neu. Ergebnisse: 0 keines, 1 Maschine nicht ruhend, 2 ungültige
 Anfrage, 3 Image zu groß, 4 Zeitüberschreitung, 5 Verbindung getrennt,
 6 abgebrochen, 7 Flash-Fehler, 8 Image für andere Maschine oder Platine,
-9 MD5 falsch, 10 installiert.
+9 MD5 falsch, 10 installiert, 11 falsche Signatur.
 
 Die Firmware meldet den Status bei jedem Phasenwechsel, alle 4096 Bytes und bei
 jedem verworfenen Paket (falscher Offset oder über die Größe hinaus). Pakete mit falschem Offset verwirft sie; die App
@@ -336,24 +506,44 @@ Konfiguration mit eigenem Maschinen-Makro und PlatformIO-Environment anlegen.
     .hasFlowMeters = false,
 ```
 
-`false` deaktiviert die Flowmeter-Interrupts. Fehlende oder ausbleibende
-Flowmeter-Impulse lösen keinen eigenen Abbruch aus, unabhängig von dieser Einstellung.
+`false` deaktiviert die Flowmeter-Interrupts und die Impulsüberwachung (siehe unten).
 Sie ersetzt keine Volumetrik durch eine Zeitdosierung: Ohne Sensoren Continuous
 mit manuellem Stop verwenden. Gespeicherte Impulsdosen können ohne Impulse nicht
 automatisch erreicht und neue Impulsdosen nicht gelernt werden. Ein Bezug über
 eine bereits gespeicherte Dosistaste muss ohne Impulse manuell gestoppt werden.
 
-Gruppenbezüge haben keine maximale Laufzeit: Dosierungen enden beim Erreichen
+### Boilerfüllung und Bezüge begrenzen
+
+Beide Grenzen stehen als `boilerFillLimitMs` und `noPulseLimitMs` in der
+Maschinenkonfiguration (`src/config/machines/`), bei S27 und M29 gleich.
+
+**Kesselfüllung, 120 s:** Eine Füllung, die 120 Sekunden nach ihrem Beginn nicht
+beendet ist (die Sonde meldet nicht „voll“), stoppt die Firmware. Sie schließt
+Füllventil, schaltet die Pumpe aus und setzt einen Fehler, der bis zum Aus- und
+Einschalten der Maschine bleibt. Es gibt keine Quittierung. Danach füllt die
+Maschine nicht mehr nach, und es gibt kein Firmware-Update, weil der Kessel nicht
+als voll gilt („nicht bereit“). Bezüge, Tee und Rückspülen funktionieren weiter. Den
+Fehler melden Bit 7 von Statusbyte 4 (BLE), der MQTT-Sensor `boiler_fault` und
+die LEDs: Bei der S27 blinken im Leerlauf alle fünf LEDs gemeinsam mit 1 Hz (je
+0,5 s an und aus); während eines Bezugs oder Programmierens zeigen sie wie gewohnt
+die Taste. Die M29 hat keine Panel-LEDs. Bei einem Fehler Maschine ausschalten,
+Wasserzufuhr, Pumpe und Sonde prüfen. Eine dauerhaft „leer“ meldende oder
+ausgefallene Sonde löst so den Fehler aus, statt die Pumpe trocken weiterlaufen zu lassen.
+
+**Dosis und Lernbezug, 15 s ohne Impuls:** Bei einem Impulsbezug (Dosistaste) und beim
+Lernbezug einer Dosis stoppt die Firmware, wenn 15 Sekunden lang kein
+Flowmeter-Impuls kommt. Jeder Impuls setzt die Zeit neu. Ein Lernbezug speichert in
+diesem Fall nichts. Ursache ist meist ein ausgefallenes Flowmeter oder ein leerer
+Tank. Continuous-Bezüge, Rückspülen und Gewichtsbezüge (die haben ihre eigene
+Grenze von 90 s, siehe Waage) gehören nicht dazu, ebenso wenig Tee. Bei `hasFlowMeters = false` gibt es
+diese Überwachung nicht.
+
+Sonst haben Gruppenbezüge keine maximale Laufzeit: Dosierungen enden beim Erreichen
 der gespeicherten Impulszahl oder durch Continuous; Continuous- und Lernbezüge
-enden manuell. Das gilt auch über zwei Minuten hinaus und bei ausbleibenden
-Impulsen. Beim Rückspülen läuft die Pumpe je Zyklus 10 s. Zwischen zwei Zyklen
+enden manuell, auch über zwei Minuten hinaus. Beim Rückspülen läuft die Pumpe je Zyklus
+10 s. Zwischen zwei Zyklen
 liegen 5 s Pause. Voreingestellt sind fünf Zyklen, einstellbar sind 1 bis 10.
 Normaler Tee behält seine gespeicherte Zeitdosierung.
-
-Die Boilerfüllung hat keine maximale Laufzeit und keine Fehlersperre oder
-Quittierung. Sie läuft, solange die Sonde „leer“ meldet, und endet nach einem
-„voll“-Sample und der bestehenden Nachfüllverzögerung. Eine dauerhaft „leer“
-meldende oder ausgefallene Sonde wird nicht durch einen Füllzeit-Timeout abgefangen.
 
 ## Gruppendosis programmieren
 
@@ -362,6 +552,7 @@ meldende oder ausgefallene Sonde wird nicht durch einen Füllzeit-Timeout abgefa
    reserviert und wartet auf die Auswahl einer ihrer vier Dosistasten.
 2. Continuous loslassen und die gewünschte Dosistaste **derselben Gruppe** drücken.
    Dieser Bezug lernt die Impulszahl und ignoriert die bisher gespeicherte Dosis.
+   Kommt 15 Sekunden lang kein Impuls, bricht er ab und speichert nichts.
 3. Mit Continuous **derselben Gruppe** stoppen und speichern. Die Programmierung
    endet damit. Vor der Dosisauswahl bricht diese Taste den Modus ohne Wasser ab.
 

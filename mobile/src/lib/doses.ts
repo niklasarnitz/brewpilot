@@ -18,3 +18,20 @@ export function parseDose(text: string, perLitre: number | null) {
   const pulses = perLitre ? toPulses(Number(value), perLitre) : Number(value);
   return pulses >= 1 && pulses <= 9999 ? pulses : 0;
 }
+
+// The text of each dose field: millilitres with a calibration, else pulses. Empty when unset.
+export function doseDrafts(pulses: number[], perLitre: number | null) {
+  return pulses.map((p) => (p ? formatDose(p, perLitre) : ''));
+}
+
+// Which flow meter calibrations the dose form uses: ml of the first calibrated active group
+// (its pulses per litre), else pulses. other is group 2's calibration when group 1 sets the unit.
+export function doseUnit(perLitre: number[], active: boolean[]) {
+  const calibrated = perLitre.map((p, i) => (active[i] && p ? p : null));
+  const unit = calibrated.findIndex((p) => p !== null);
+  return {
+    calibrated,
+    perLitre: unit < 0 ? null : calibrated[unit],
+    other: unit === 0 ? calibrated[1] : null,
+  };
+}

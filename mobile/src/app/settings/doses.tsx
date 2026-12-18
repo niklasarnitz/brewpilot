@@ -9,20 +9,28 @@ import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { isBusy } from '@/lib/activities';
-import { formatDose, parseDose, toMl } from '@/lib/doses';
+import { doseDrafts, doseUnit, parseDose, toMl } from '@/lib/doses';
+
+// The form's drafts are text in the current unit (ml or pulses), so it remounts when a
+// calibration changes. Otherwise "70" typed as pulses would be read as 70 ml.
+export default function Doses() {
+  const { dosing, snapshot } = use(MachineContext)!;
+  const { calibrated } = doseUnit(
+    dosing!.perLitre,
+    snapshot!.groups.map((g) => g.enabled),
+  );
+  return <DoseForm key={calibrated.join('/')} />;
+}
 
 // Doses are shared by both groups; each group converts pulses with its own flow meter calibration.
-export default function Doses() {
+function DoseForm() {
   const session = use(MachineContext)!;
   const dosing = session.dosing!;
   const busy = isBusy(session);
   const active = session.snapshot!.groups.map((g) => g.enabled);
-  const calibrated = dosing.perLitre.map((p, i) => (active[i] && p ? p : null));
   // Edit in ml of the first calibrated active group, else in pulses.
-  const unit = calibrated.findIndex((p) => p !== null);
-  const perLitre = unit < 0 ? null : calibrated[unit];
-  const other = unit === 0 ? calibrated[1] : null;
-  const [values, setValues] = useState(dosing.pulses.map((p) => (p ? formatDose(p, perLitre) : '')));
+  const { calibrated, perLitre, other } = doseUnit(dosing.perLitre, active);
+  const [values, setValues] = useState(doseDrafts(dosing.pulses, perLitre));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const pulses = values.map((v) => parseDose(v, perLitre));

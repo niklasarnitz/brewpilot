@@ -197,7 +197,13 @@ void settingsInvalidAndLoadFailure()
 void standaloneDeviceDrivers()
 {
     const auto before = Serial.writes;
+    testPinIsGpio[54] = false;
+    testPinModes[54] = -1;
     DigitalOutput quiet(54, "test LED", true, {"LED", "On", "Off"}, false);
+    require(!testPinIsGpio[54] && testPinModes[54] == -1, "a constructor must not touch the pin");
+    quiet.setup();
+    require(testPinModes[54] == OUTPUT && testPins[54] == HIGH && !quiet.isActive(),
+            "an inverted output is inactive (HIGH) once set up");
     quiet.setActive(true);
     require(quiet.isActive() && testPins[54] == LOW, "silent output must still drive the pin");
     quiet.setActive(false);
@@ -230,6 +236,11 @@ void standaloneDeviceDrivers()
         };
         Relay relay(relayPin, "test relay", inverted);
         Solenoid solenoid(solenoidPin, "test solenoid", inverted);
+        require(!testPinIsGpio[relayPin] && !testPinIsGpio[solenoidPin] && testPinModes[relayPin] == INPUT &&
+                    testPinModes[solenoidPin] == INPUT && testPins[relayPin] == LOW && testPins[solenoidPin] == LOW,
+                "constructing a driver must not touch its pin");
+        relay.setup();
+        solenoid.setup();
         testGpioChangeHook = nullptr;
         const auto initialLogs = Serial.writes;
         require(!glitched, "drivers must never drive their active level while starting up");

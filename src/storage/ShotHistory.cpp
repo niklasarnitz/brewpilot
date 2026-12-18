@@ -102,12 +102,12 @@ void ShotHistory::load(PreferenceHelper &preferences)
     log.boot = uint16_t(preferences.getULong(PreferenceKey::BootCount) + 1);
 }
 
-void ShotHistory::tick(uint32_t unixTime)
+void ShotHistory::tick(time_t unixTime)
 {
     const uint32_t now = millis();
     wraps += now < lastMillis;
     lastMillis = now;
-    unixNow = unixTime;
+    unixNow = unixTime > 1700000000 ? uint32_t(unixTime) : 0;
 }
 
 uint32_t ShotHistory::uptime() const
@@ -126,7 +126,7 @@ void ShotHistory::submit(shots::Record record)
 
 bool ShotHistory::waiting(int group) const { return pending[group - 1].group != 0; }
 
-void ShotHistory::commit(int group, int16_t weight, PreferenceHelper &preferences)
+void ShotHistory::commit(int group, int16_t weight)
 {
     auto record = pending[group - 1];
     pending[group - 1] = {};
@@ -134,9 +134,22 @@ void ShotHistory::commit(int group, int16_t weight, PreferenceHelper &preference
     // Only a weight shot owns the scale, so any other reading belongs to another drink.
     record.weight = record.flags & shots::ByWeight ? weight : shots::unknownWeight;
     log.records[record.seq % shots::capacity] = record;
-    const bool saved = preferences.writeShot(record.seq % shots::capacity, shots::encode(record));
-    appLog("SHOT", "Group %d: shot %" PRIu32 " %s, %u.%u s, %u pulses", group, record.seq,
-           saved ? "saved" : "NOT saved", record.tenths / 10, record.tenths % 10, record.pulses);
+    unsaved[record.seq % shots::capacity] = true;
+    appLog("SHOT", "Group %d: shot %" PRIu32 " recorded, %u.%u s, %u pulses", group, record.seq,
+           record.tenths / 10, record.tenths % 10, record.pulses);
+}
+
+void ShotHistory::save(PreferenceHelper &preferences)
+{
+    for (unsigned slot = 0; slot < shots::capacity; ++slot)
+    {
+        if (!unsaved[slot])
+            continue;
+        unsaved[slot] = false;
+        const auto &record = log.records[slot];
+        const bool saved = preferences.writeShot(slot, shots::encode(record));
+        appLog("SHOT", "Shot %" PRIu32 " %s", record.seq, saved ? "saved" : "NOT saved");
+    }
 }
 
 const shots::Log &ShotHistory::entries() const { return log; }

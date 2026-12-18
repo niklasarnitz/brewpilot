@@ -4,6 +4,7 @@
 #include "config/SelectedMachine.h"
 #include <algorithm>
 #include <inttypes.h>
+#include <utility>
 
 namespace
 {
@@ -36,6 +37,20 @@ DoseSlot doseSlot(GroupHeadButtonEvent event)
 
     return {nullptr, PreferenceKey::INVALID};
 }
+
+constexpr PreferenceKey perLitreKeys[2] = {PreferenceKey::PulsesPerLitreGroupOne, PreferenceKey::PulsesPerLitreGroupTwo};
+
+// Flow-meter calibration needs a flow meter on that group. Group 0 and groups above 2 do not exist.
+bool calibratable(unsigned group)
+{
+    if constexpr (FLOWMETERS_ACTIVE)
+    {
+        constexpr bool installed[] = {false, GROUP_ONE_ACTIVE, GROUP_TWO_ACTIVE, false};
+        return installed[std::min(group, 3u)];
+    }
+    else
+        return false;
+}
 } // namespace
 
 void VolumetricsHelper::logVolumetricSettings() const
@@ -67,7 +82,7 @@ void VolumetricsHelper::setup()
     cycles = cyclesStored ? uint8_t(stored) : backflush::defaultCount;
     for (unsigned i = 0; i < 2; ++i)
     {
-        const auto perLitre = preferenceHelper.getULong(i ? PreferenceKey::PulsesPerLitreGroupTwo : PreferenceKey::PulsesPerLitreGroupOne);
+        const auto perLitre = preferenceHelper.getULong(perLitreKeys[i]);
         pulsesPerLitre[i] = perLitre <= UINT16_MAX ? uint16_t(perLitre) : 0;
     }
     history.load(preferenceHelper);
@@ -113,8 +128,7 @@ backflush::Result VolumetricsHelper::saveBackflushCycles(uint8_t count, bool bus
 
 void VolumetricsHelper::queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses)
 {
-    pendingDose = event;
-    pendingPulses = pulses;
+    learnedDoses[unsigned(event)] = {true, pulses};
 }
 
 void VolumetricsHelper::queueLearnedTea(uint32_t elapsed)
@@ -122,38 +136,46 @@ void VolumetricsHelper::queueLearnedTea(uint32_t elapsed)
     if (elapsed) pendingTeaMs = elapsed;
 }
 
-void VolumetricsHelper::saveLearnedDose()
+void VolumetricsHelper::saveLearnedDose(bool groupValveOpen)
+{
+    // A flash write can stall the loop and, with the GPIO interrupts masked meanwhile, delay a flow-meter
+    // pulse of the other group. Everything waits here, in RAM, until no group valve is open.
+    if (!groupValveOpen)
+        saveSettings();
+    for (int group : {1, 2})
+        if (history.waiting(group) && scale.settled())
+            history.commit(group, scale.lastShotWeight());
+    if (!groupValveOpen)
+        history.save(preferenceHelper);
+}
+
+void VolumetricsHelper::saveSettings()
 {
     if (const auto perLitre = scale.calibratedPulsesPerLitre())
     {
         const int group = scale.calibrationTarget();
-        const bool saved = preferenceHelper.setULong(group == 1 ? PreferenceKey::PulsesPerLitreGroupOne : PreferenceKey::PulsesPerLitreGroupTwo, perLitre);
+        const bool saved = preferenceHelper.setULong(perLitreKeys[group - 1], perLitre);
         if (saved)
             pulsesPerLitre[group - 1] = perLitre;
         appLog("BREW", "Group %d: %u pulses per litre %s", group, perLitre, saved ? "saved" : "NOT saved");
         scale.finishCalibration(saved);
     }
-    saveDose();
-    for (int group : {1, 2})
-        if (history.waiting(group) && scale.settled())
-            history.commit(group, scale.lastShotWeight(), preferenceHelper);
-}
-
-void VolumetricsHelper::saveDose()
-{
     if (pendingTeaMs && !scale.owns(1) && !scale.owns(2))
     {
         const bool saved = writeTeaWaterSetting(pendingTeaMs);
         appLog("TEA", "Tea duration %ssaved; left programming", saved ? "" : "NOT ");
         pendingTeaMs = 0;
     }
-    if (pendingDose == GroupHeadButtonEvent::NONE)
-        return;
-    ++doseRequestId;
-    const bool saved = writeFlowMeterSetting(pendingDose, pendingPulses);
-    appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
-    pendingDose = GroupHeadButtonEvent::NONE;
-    scale.finishProgram(saved);
+    for (unsigned slot = 0; slot < unsigned(GroupHeadButtonEvent::NONE); ++slot)
+    {
+        const auto learned = std::exchange(learnedDoses[slot], {});
+        if (!learned.queued)
+            continue;
+        ++doseRequestId;
+        const bool saved = writeFlowMeterSetting(GroupHeadButtonEvent(slot), learned.pulses);
+        appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
+        scale.finishProgram(saved);
+    }
 }
 
 bool VolumetricsHelper::writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value)
@@ -217,7 +239,7 @@ void VolumetricsHelper::configureDoses(const doses::Request &request, bool busy)
     if (request[0] == 1)
         doseResult = saveDoses(request, busy);
     else if (request[0] != 2 || request[2] > 1 ||
-             (request[2] && (!FLOWMETERS_ACTIVE || !((group == 1 && GROUP_ONE_ACTIVE) || (group == 2 && GROUP_TWO_ACTIVE)))))
+             (request[2] && !calibratable(group)))
         doseResult = 3;
     else if (request[2] && busy)
         doseResult = 1;

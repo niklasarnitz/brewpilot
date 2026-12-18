@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -45,6 +46,17 @@ class CoverageGateTests(unittest.TestCase):
                 result = self.check(self.report(counters))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("UNREACHABLE (not covered)", result.stdout)
+
+    def test_accepts_reports_through_a_symlinked_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            link = Path(tmp) / "checkout"
+            link.symlink_to(ROOT, target_is_directory=True)
+            report = self.report([0, 162])
+            for file in report["data"][0]["files"]:
+                file["filename"] = str(link / Path(file["filename"]).relative_to(ROOT))
+            result = self.check(report)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("UNREACHABLE (not covered)", result.stdout)
 
     def test_rejects_another_uncovered_branch(self):
         for counters in ([0, 162], [162, 0]):

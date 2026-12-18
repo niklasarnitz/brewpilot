@@ -21,6 +21,8 @@ private:
 public:
     StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper);
 
+    // Claims the boiler probe pins. Call once from setup().
+    void setup();
     void handleState();
     // Stops a weight dose whose scale stopped reporting since handleState(). Call before writing outputs.
     void abortUnsafeDose();

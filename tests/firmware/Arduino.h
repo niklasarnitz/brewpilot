@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 inline constexpr int INPUT = 0;
 inline constexpr int OUTPUT = 1;
@@ -20,6 +21,8 @@ inline int testPinModes[64]{};
 inline bool testPinIsGpio[64]{};
 struct TestInterrupt { void (*callback)() = nullptr; int mode = 0; unsigned registrations = 0; };
 inline TestInterrupt testInterrupts[64]{};
+// Pins in the order pinMode() first claimed them.
+inline std::vector<int> testClaimOrder;
 // Optional physical keyboard model: reads depend on the actual scan outputs.
 inline int (*testDigitalReadHook)(int) = nullptr;
 inline void (*testGpioChangeHook)() = nullptr;
@@ -27,6 +30,8 @@ inline uint32_t millis() { return testMillis; }
 inline void pinMode(int pin, int mode)
 {
     testPinModes[pin] = mode;
+    if (!testPinIsGpio[pin])
+        testClaimOrder.push_back(pin);
     testPinIsGpio[pin] = true;
     if (testGpioChangeHook)
         testGpioChangeHook();
@@ -57,6 +62,9 @@ inline void attachInterrupt(int pin, void (*callback)(), int mode)
 inline const char *testTaskName = "loopTask";
 inline const char *pcTaskGetName(void *) { return testTaskName; }
 
+// While set, every log line is appended here, so a test can look for one that is not the last.
+inline std::string *testLogSink = nullptr;
+
 struct TestSerial
 {
     unsigned writes = 0;
@@ -66,6 +74,8 @@ struct TestSerial
     {
         ++writes;
         lastLine.assign(reinterpret_cast<const char *>(data), size);
+        if (testLogSink)
+            testLogSink->append(lastLine);
     }
 };
 inline TestSerial Serial;

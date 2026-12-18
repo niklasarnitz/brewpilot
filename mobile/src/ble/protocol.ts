@@ -10,13 +10,25 @@ export const doses = '6e40000c-b5a3-f393-e0a9-e50e24dcca9e';
 export const history = '6e40000d-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkLinks = ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…', 'Online'];
 
+// Protocols 1 and 2 share every characteristic; 2 changes the status byte 4 and signs updates.
+export const oldestProtocol = 1;
+export const newestProtocol = 2;
+
+// What a machine's protocol means for this app: 'current' is the newest the app speaks,
+// 'machine-older' can still be used but should be updated, 'app-older' needs a newer app.
+export function compatibility(protocol: number) {
+  if (protocol > newestProtocol) return 'app-older' as const;
+  return protocol < newestProtocol ? ('machine-older' as const) : ('current' as const);
+}
+
 // Use the services exposed by this installation, including older builds without an info record.
 export function capabilities(characteristics: {
   uuid: string; isReadable: boolean; isWritableWithResponse: boolean;
   isWritableWithoutResponse: boolean; isNotifiable: boolean;
 }[], protocol?: number) {
   const find = (id: string) => characteristics.find((item) => item.uuid.toLowerCase() === id);
-  const compatible = protocol === 1 || !find(infoId);
+  const supported = protocol !== undefined && protocol >= oldestProtocol && protocol <= newestProtocol;
+  const compatible = supported || !find(infoId);
   const writable = (id: string) => compatible && !!find(id)?.isReadable && !!find(id)?.isWritableWithResponse;
   const control = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
   const data = '6e400009-b5a3-f393-e0a9-e50e24dcca9e';
@@ -28,7 +40,7 @@ export function capabilities(characteristics: {
     backflush: writable(backflush),
     doses: writable(doses) && !!find(doses)?.isNotifiable,
     history: writable(history) && !!find(history)?.isNotifiable,
-    ota: protocol === 1 && writable(control) && !!find(data)?.isWritableWithoutResponse,
+    ota: supported && writable(control) && !!find(data)?.isWritableWithoutResponse,
   };
 }
 
@@ -73,6 +85,25 @@ function validBrokerHost(host: string) {
   return /^[0-9.]+$/.test(host)
     ? labels.length === 4 && labels.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && +part <= 255)
     : labels.every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
+}
+
+// The form's text and which saved passwords it still holds. A held password that was not
+// retyped becomes null, which networkPayload sends as the keep marker (a lone 0xFF byte).
+export function networkSettings(
+  draft: Omit<NetworkSettings, 'wifiPassword' | 'mqttPassword'> & {
+    wifiPassword: string;
+    mqttPassword: string;
+  },
+  kept: { wifiPassword: boolean; mqttPassword: boolean },
+): NetworkSettings {
+  const secret = (key: 'wifiPassword' | 'mqttPassword') =>
+    kept[key] && !draft[key] ? null : draft[key];
+  return {
+    ...draft,
+    wifiPassword: secret('wifiPassword'),
+    // Without a username the broker gets no credentials, so drop a kept password.
+    mqttPassword: draft.username ? secret('mqttPassword') : draft.mqttPassword,
+  };
 }
 
 export function networkPayload(settings: NetworkSettings | null) {
@@ -416,7 +447,9 @@ export const buttons = [
 const targets = ['Off', 'Group 1', 'Group 2', 'Hot water'];
 
 export function decode(bytes: Uint8Array) {
-  const [version, flags, first, second, target, cycle1, cycle2, model] = bytes;
+  const [version, flags, first, second, targetByte, cycle1, cycle2, model] = bytes;
+  // Protocol 2: bit 7 of byte 4 latches "boiler fill timed out"; the target is the low 7 bits.
+  const target = targetByte & 0x7f;
   if (
     bytes.length !== 20 ||
     version !== 1 ||
@@ -436,6 +469,7 @@ export function decode(bytes: Uint8Array) {
     pump: !!(flags & 2),
     tea: !!(flags & 4),
     meters: !!(flags & 128),
+    boilerFault: !!(targetByte & 0x80),
     programming: targets[target],
     uptime: view.getUint32(16, true),
     groups: [first, second].map((button, i) => ({

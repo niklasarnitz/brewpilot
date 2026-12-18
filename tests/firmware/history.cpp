@@ -62,7 +62,8 @@ void doseSettings()
         require(status()[1] == bad[1] && status()[2] == 3 && status()[3] == 0, "reject unknown versions, commands and groups");
     }
     v.configureDoses({2, 14, 1, 2}, false);
-    require(status()[2] == (GROUP_TWO_ACTIVE ? 0 : 3) && status()[4] == (GROUP_TWO_ACTIVE ? 2 : 0),
+    require(status()[2] == (machineConfig.groupTwoActive ? 0 : 3) &&
+                status()[4] == (machineConfig.groupTwoActive ? 2 : 0),
             "only an installed group can be calibrated");
     v.configureDoses({2, 15, 0, 0}, true);
     require(status()[2] == 0 && status()[3] == 0, "cancel works even while busy");
@@ -86,6 +87,9 @@ void doseSettings()
     v.apply({Kind::Target, 0, 200}, true);
     require(v.scale.status()[2] == 1 && v.scale.status()[6] == 180, "a busy machine keeps its scale targets");
 
+    // A dose above 65535 pulses cannot be reported in 16 bits; it saturates.
+    require(v.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 70000) && le16(status(), 11) == 65535,
+            "an oversized dose is reported as 65535");
     PreferenceHelper rebootPreferences;
     VolumetricsHelper reboot{rebootPreferences};
     testStorage["FM_PPL_1"] = 70000;
@@ -162,13 +166,19 @@ void shotHistory()
     // A reboot keeps the log and counts the boot; damaged or misplaced slots are dropped.
     testBlobs["SHOT07"] = testBlobs.at("SHOT08");
     testBlobs["SHOT09"].resize(12);
+    testBlobs["SHOT10"] = std::string(shots::recordSize, '\0'); // An empty slot is not a shot.
     PreferenceHelper rebootPreferences;
     VolumetricsHelper reboot{rebootPreferences};
     reboot.setup();
     const auto &log = reboot.history.entries();
     require(log.boot == 2 && testStorage.at("BOOTS") == 2 && shots::newest(log) == 25 && log.records[8].seq == 8 &&
-                !log.records[7].seq && !log.records[9].seq,
+                !log.records[7].seq && !log.records[9].seq && !log.records[10].seq,
             "the log survives a reboot without damaged slots");
+    unsigned gapLength = 0;
+    const auto gapPage = shots::page(log, 5, gapLength);
+    require(gapLength == 8 + 8 * 30 && gapPage[7] == 8 && gapPage[8] == 6 && gapPage[8 + 30] == 8 &&
+                gapPage[8 + 60] == 11 && gapPage[8 + 7 * 30] == 16,
+            "a page skips the numbers whose slots did not survive");
 
     // A failed flash write keeps the shot in RAM; uptime counts across millis() rollover.
     testMillis = UINT32_MAX - 1000;
@@ -181,4 +191,72 @@ void shotHistory()
     m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
     testFailWrite = false;
     require(shots::newest(history.entries()) == 26 && stored(6).seq == 6, "a failed write keeps the old flash slot");
+
+    // So does a flash that cannot be opened at all.
+    const auto slot7 = testBlobs.at("SHOT07");
+    testFailOpen = true;
+    m.tick(Event::CONTINUOUS);
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
+    testFailOpen = false;
+    require(shots::newest(history.entries()) == 27 && history.entries().records[7].seq == 27 &&
+                testBlobs.at("SHOT07") == slot7,
+            "when flash cannot be opened the shot stays in the log in RAM only");
+
+    // A wall clock before 2023-11-14 is not a date: shots then carry no time. The limit itself is not a date.
+    const auto stamp = [&](time_t clock) {
+        history.tick(clock);
+        shots::Record record;
+        record.group = 1;
+        record.tenths = 100;
+        history.submit(record);
+        history.commit(1, shots::unknownWeight);
+        history.save(m.preferences);
+        const auto &log = history.entries();
+        return log.records[shots::newest(log) % shots::capacity].unixTime;
+    };
+    require(stamp(1700000000) == 0 && stamp(1700000001) == 1700000001 && stamp(86400) == 0 &&
+                stamp(1800000000) == 1800000000,
+            "only a clock after 1700000000 stamps shots with a time");
+}
+
+void flashWritesWaitForClosedValves()
+{
+    StateMachineFixture m;
+    auto &v = m.volumes;
+    // A learned dose, a learned tea duration and a finished shot, while a group valve is open.
+    v.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 33);
+    v.queueLearnedTea(4200);
+    shots::Record shot;
+    shot.group = 1;
+    shot.tenths = 100;
+    shot.pulses = 5;
+    v.history.submit(shot);
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        v.saveLearnedDose(true);
+        require(testStorage.empty() && testBlobs.empty(), "nothing is written to flash while a group valve is open");
+    }
+    require(shots::newest(v.history.entries()) == 1 && v.getTeaWaterSetting() == 4200,
+            "the shot is in the log and the tea duration applies while the writes wait");
+    v.saveLearnedDose(false);
+    require(testStorage.at("FM_P_L_D") == 33 && testStorage.at("T_M") == 4200 && testBlobs.count("SHOT01") &&
+                v.doseStatus()[1] == 1 && v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
+            "all of it is written as soon as no valve is open");
+    const auto written = testStorage;
+    v.saveLearnedDose(false);
+    require(testStorage == written, "each write happens once");
+
+    // The same through the machine: tea learning finishes while a group still pours.
+    StateMachineFixture n;
+    n.tick(Event::CONTINUOUS);
+    n.tick(Event::NONE, Event::NONE, false, 2000, true);
+    require(n.state.programmingTarget == ProgrammingTarget::TEA, "tea programming is selected during the drink");
+    n.tick(Event::NONE, Event::NONE, true);
+    n.tick(Event::NONE, Event::NONE, true, 4100);
+    require(n.state.programmingTarget == ProgrammingTarget::NONE && n.state.groupValveOpen() &&
+                !testStorage.count("T_M") && n.volumes.getTeaWaterSetting() == 4100,
+            "the learned tea duration waits for the group valve");
+    n.tick(Event::CONTINUOUS);
+    require(!n.state.groupValveOpen() && testStorage.at("T_M") == 4100,
+            "it is written in the loop pass that closes the last group valve");
 }

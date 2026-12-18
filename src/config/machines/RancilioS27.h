@@ -25,6 +25,8 @@ constexpr MachineConfig config = {
     .groupTwoActive = false,
     .hasFlowMeters = true,
     .backflushChord = BackflushChord::FirstDoseAndStop,
+    .boilerFillLimitMs = 120000,
+    .noPulseLimitMs = 15000,
 };
 
 // Both the group panel and the separate tea switch close to GND.

@@ -4,12 +4,17 @@
 
 bool State::pumpRequested() const
 {
-    bool requested = isFillingBoiler;
+    return isFillingBoiler || groupValveOpen();
+}
+
+bool State::groupValveOpen() const
+{
+    bool open = false;
     if constexpr (GROUP_ONE_ACTIVE)
-        requested |= groupOneIsExtracting;
+        open |= groupOneIsExtracting;
     if constexpr (GROUP_TWO_ACTIVE)
-        requested |= groupTwoIsExtracting;
-    return requested;
+        open |= groupTwoIsExtracting;
+    return open;
 }
 
 bool State::backflushSettingBusy() const

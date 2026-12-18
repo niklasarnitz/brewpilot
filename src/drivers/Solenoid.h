@@ -9,6 +9,8 @@ class Solenoid
 public:
     Solenoid(uint8_t pin, const char *name, bool isInverted = false);
 
+    void setup();
+
     void setOpen(bool newState);
 
     bool isOpen() const;

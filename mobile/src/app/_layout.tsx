@@ -1,8 +1,9 @@
 import '@/global.css';
-import { useEffect, useState } from 'react';
+import { use, useEffect, useRef, useState } from 'react';
 import * as storage from 'expo-secure-store';
 import { ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { DarkTheme, ThemeProvider } from 'expo-router/react-navigation';
 import Animated, { FadeIn, FadeOutUp, useReducedMotion } from 'react-native-reanimated';
@@ -13,10 +14,13 @@ import { Action } from '@/components/ui/action';
 import { Image } from '@/components/ui/image';
 import { Text } from '@/components/ui/text';
 import { Banner } from '@/components/machine/banner';
+import { compatibility } from '@/ble/protocol';
 import { MachineContext } from '@/context/machine';
 import { useFirmware } from '@/hooks/use-firmware';
 import { useMachine } from '@/hooks/use-machine';
 import { useShotActivity } from '@/hooks/use-shot-activity';
+import { isBusy } from '@/lib/activities';
+import { shouldOfferFirmware } from '@/lib/app-update';
 import { useColors } from '@/theme/colors';
 import { ThemeRoot } from '@/theme/theme-root';
 
@@ -114,6 +118,7 @@ function MachineApp() {
           <Animated.View key="monitor" entering={FadeIn.duration(260)} style={{ flex: 1 }}>
             <MachineContext value={{ ...session, firmware }}>
               <Banner />
+              <FirmwarePrompt />
               <NativeTabs tintColor={c.accent}>
                 <NativeTabs.Trigger name="index">
                   <NativeTabs.Trigger.Icon sf="cup.and.saucer.fill" md="coffee" />
@@ -143,4 +148,21 @@ function MachineApp() {
       </SafeAreaView>
     </ThemeProvider>
   );
+}
+
+// A machine on an older protocol opens the firmware update screen once per connection, with the
+// latest matching release ready. This component lives only while connected, so its ref resets.
+function FirmwarePrompt() {
+  const session = use(MachineContext)!;
+  const { board, firmware } = session;
+  const offered = useRef(false);
+  const offer =
+    !!board?.install &&
+    shouldOfferFirmware(compatibility(board.protocol), !!firmware.release, !isBusy(session));
+  useEffect(() => {
+    if (!offer || offered.current) return;
+    offered.current = true;
+    router.push('/settings/firmware', { withAnchor: true });
+  }, [offer]);
+  return null;
 }

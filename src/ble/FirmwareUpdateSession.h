@@ -31,6 +31,7 @@ enum class Result : uint8_t
     WrongImage, // Built for another machine or PCB revision.
     ChecksumMismatch,
     Installed,
+    BadSignature, // The image is not signed by the BrewPilot firmware key; nothing was selected for boot.
 };
 
 // Writes the image; FirmwareUpdate.cpp backs it with the Arduino Update library.
@@ -47,9 +48,25 @@ protected:
     ~Flash() = default;
 };
 
-constexpr uint8_t enterCommand = 1; // [1][u32 size][16 byte MD5]
+// Checks that the image was signed by the firmware key: ECDSA P-256 over the SHA-256 of the whole image.
+// FirmwareSignature.cpp backs it with mbedTLS; tests substitute their own.
+class Verifier
+{
+public:
+    static constexpr size_t signatureSize = 64; // r, then s, 32 bytes each, big-endian.
+
+    virtual void begin() = 0;                                // A new image starts.
+    virtual void update(const uint8_t *data, size_t size) = 0; // The next bytes of the image, in order.
+    // The image is complete. True only for a valid signature over everything passed to update().
+    virtual bool verify(const uint8_t (&signature)[signatureSize]) = 0;
+
+protected:
+    ~Verifier() = default;
+};
+
+constexpr uint8_t enterCommand = 3; // [3][u32 size][16 byte MD5][64 byte signature]. 1 was the unsigned request.
 constexpr uint8_t abortCommand = 2; // [2]
-constexpr size_t enterSize = 21;
+constexpr size_t enterSize = 1 + 4 + 16 + Verifier::signatureSize;
 constexpr size_t offsetSize = 4;    // Data writes: [u32 offset][payload]
 constexpr size_t maxPayload = 508;  // 512-byte attribute minus the offset.
 // ESP-IDF places .rodata_custom_desc right after its 256-byte app description, so every BrewPilot image
@@ -67,8 +84,8 @@ class Session
 {
 public:
     // target is this firmware's own field; only an image with the same 64 bytes at targetOffset is installed.
-    Session(Flash &flash, const char (&target)[targetSize], uint32_t capacity)
-        : flash(flash), target(target), capacity(capacity) {}
+    Session(Flash &flash, Verifier &verifier, const char (&target)[targetSize], uint32_t capacity)
+        : flash(flash), verifier(verifier), target(target), capacity(capacity) {}
 
     // Each mutating call returns true when the app should be sent the new status.
 
@@ -90,6 +107,7 @@ public:
         if (requested > capacity)
             return report(Result::TooLarge);
         std::memcpy(md5, data + 5, sizeof(md5));
+        std::memcpy(signature, data + 21, sizeof(signature));
         size = requested;
         received = 0;
         owner = connection;
@@ -111,11 +129,15 @@ public:
             return stop(Result::WrongImage);
         if (!flash.write(data + offsetSize, payload))
             return stop(Result::FlashError);
+        verifier.update(data + offsetSize, payload);
         const uint32_t before = received;
         received += payload;
         lastProgress = now;
         if (received < size)
             return received / progressStep != before / progressStep;
+        // Only a signed image may be selected for boot, so this comes before flash.finish().
+        if (!verifier.verify(signature))
+            return stop(Result::BadSignature);
         if (const Result finished = flash.finish(); finished != Result::Installed)
             return stop(finished);
         phase = Phase::Restarting;
@@ -140,6 +162,7 @@ public:
                 return stop(Result::Busy);
             if (!flash.begin(size, md5))
                 return stop(Result::FlashError);
+            verifier.begin();
             phase = Phase::Receiving;
             lastProgress = now;
             std::memset(seen, 0, sizeof(seen));
@@ -192,6 +215,7 @@ private:
     }
 
     Flash &flash;
+    Verifier &verifier;
     const char (&target)[targetSize];
     uint32_t capacity;
 
@@ -203,6 +227,7 @@ private:
     uint32_t lastProgress = 0;
     uint32_t restartAt = 0;
     uint8_t md5[16]{};
+    uint8_t signature[Verifier::signatureSize]{};
     uint8_t seen[targetSize]{};
 };
 } // namespace ota

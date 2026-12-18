@@ -3,6 +3,7 @@
 #include "Log.h"
 
 #include "config/BoardPins.h"
+#include "config/SelectedMachine.h"
 
 namespace
 {
@@ -11,8 +12,10 @@ constexpr uint32_t PROBE_SETTLE_TIME_MS = 50;
 constexpr uint16_t BOILER_FILL_LEVEL = 1000; // Value for the LaCimbali M29 Select DT2 / R
 } // namespace
 
-BoilerStateHandler::BoilerStateHandler(bool &isFillingBoiler)
-    : isFillingBoiler(isFillingBoiler)
+BoilerStateHandler::BoilerStateHandler(bool &isFillingBoiler, bool &fillFault)
+    : isFillingBoiler(isFillingBoiler), fillFault(fillFault) {}
+
+void BoilerStateHandler::setup()
 {
     pinMode(pins::BOILER_PROBE, INPUT);
     pinMode(pins::OUT_BOILER_VOLTAGE, OUTPUT);
@@ -38,7 +41,21 @@ bool BoilerStateHandler::confirmedFull() const
 
 void BoilerStateHandler::handleState()
 {
+    if (fillFault)
+        return;
     const uint32_t now = millis();
+    if (isFillingBoiler && uint32_t(now - fillStartedAt) >= machineConfig.boilerFillLimitMs)
+    {
+        // A probe stuck dry or a missing water supply would otherwise run the pump dry. Only a power cycle
+        // clears this, so someone looks at the machine first.
+        appLog("BOILER", "Fill fault: still filling after %u s; filling stopped until power cycle",
+               unsigned(machineConfig.boilerFillLimitMs / 1000));
+        isFillingBoiler = false;
+        fillFault = true;
+        digitalWrite(pins::OUT_BOILER_VOLTAGE, LOW);
+        hasTurnedOnBoilerProbeVoltage = false;
+        return;
+    }
     if (uint32_t(now - lastCheckTime) > BOILER_FILL_WAIT_TIME_MS || lastCheckTime == 0)
     {
         if (!hasTurnedOnBoilerProbeVoltage)
@@ -61,6 +78,7 @@ void BoilerStateHandler::handleState()
             {
                 appLog("BOILER", "Start filling");
                 isFillingBoiler = true;
+                fillStartedAt = now;
                 internalState = BoilerState::BOILER_BELOW_TARGET;
             }
             break;

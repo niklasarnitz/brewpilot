@@ -11,6 +11,8 @@ import {
   machineName,
   saveCycles,
   decodeScale,
+  compatibility,
+  networkSettings,
   scaleMonitor,
   scalePacket,
   programPacket,
@@ -306,6 +308,7 @@ test('v1: simultaneous extraction and paused cleaning, little-endian counts', ()
     pump: true,
     tea: false,
     meters: true,
+    boilerFault: false,
     programming: 'Group 1',
     uptime: 65541,
     groups: [
@@ -343,4 +346,39 @@ test('UART fragments survive CRLF and split UTF-8 without leaking across session
   assert.deepEqual(read(Uint8Array.of(65, 195)), []);
   assert.deepEqual(read(Uint8Array.of(169, 13, 10, 66, 10, 67)), ['Aé', 'B']);
   assert.deepEqual(logReader()(Uint8Array.of(68, 10)), ['D']);
+});
+
+test('v2: bit 7 of the status target byte is the boiler fault, the rest is the target', () => {
+  const frame = Uint8Array.of(1, 0xea, 3, 6, 2, 0, 4, 2, 1, 2, 2, 3, 0, 0, 0, 0, 5, 0, 1, 0);
+  assert.equal(decode(frame).boilerFault, false);
+  assert.equal(decode(frame).programming, 'Group 2');
+  const faulted = decode(frame.with(4, 0x82));
+  assert.equal(faulted.boilerFault, true);
+  assert.equal(faulted.programming, 'Group 2');
+  assert.equal(decode(frame.with(4, 0x80)).programming, 'Off');
+  assert.equal(decode(frame.with(4, 0x80)).boilerFault, true);
+  assert.throws(() => decode(frame.with(4, 0x84)));
+});
+
+test('compatibility: older machines can be updated, newer ones need a newer app', () => {
+  assert.equal(compatibility(1), 'machine-older');
+  assert.equal(compatibility(2), 'current');
+  assert.equal(compatibility(3), 'app-older');
+});
+
+test('network: untouched saved passwords become the keep marker, edited ones are sent', () => {
+  const draft = { ...network, username: 'u', wifiPassword: '', mqttPassword: '' };
+  const kept = { wifiPassword: true, mqttPassword: true };
+  assert.deepEqual(networkSettings(draft, kept).wifiPassword, null);
+  assert.deepEqual(networkSettings(draft, kept).mqttPassword, null);
+  assert.deepEqual(
+    [...networkPayload(networkSettings(draft, kept))],
+    [1, 91, 7, ...Buffer.from('Café\0'), 0xff, 0, ...Buffer.from('mqtt.local\0u\0'), 0xff, 0],
+  );
+  // Typed passwords win; a removed saved password is sent empty.
+  const typed = networkSettings({ ...draft, wifiPassword: 'longenough' }, kept);
+  assert.equal(typed.wifiPassword, 'longenough');
+  assert.equal(networkSettings(draft, { wifiPassword: false, mqttPassword: true }).wifiPassword, '');
+  // Without a username the MQTT password is dropped, not kept.
+  assert.equal(networkSettings({ ...draft, username: '' }, kept).mqttPassword, '');
 });

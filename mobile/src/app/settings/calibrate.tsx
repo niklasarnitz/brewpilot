@@ -42,11 +42,10 @@ export default function Calibrate() {
   }
 
   // Leaving an armed session ends it, so the next Continuous press pours a normal shot.
+  // end() queues behind a write still in flight and checks the machine's own state.
   useEffect(
     () => () => {
-      const current = latest.current;
-      if (current.calibration === 'armed' && current.group === group)
-        void current.calibrate('cancel', group).catch(() => {});
+      void latest.current.end(group).catch(() => {});
     },
     [group],
   );

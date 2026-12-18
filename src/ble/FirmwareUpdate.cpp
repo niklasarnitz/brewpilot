@@ -7,8 +7,10 @@
 #include <atomic>
 #include <esp_ota_ops.h>
 
+#include "FirmwareSignature.h"
 #include "FirmwareUpdateSession.h"
 #include "Telemetry.h"
+#include <ble/FirmwareSigningKey.h>
 
 #if !defined(CONFIG_APP_ROLLBACK_ENABLE)
 #error "Firmware updates need a framework built with CONFIG_APP_ROLLBACK_ENABLE"
@@ -36,7 +38,7 @@ constexpr auto dataId = "6E400009-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr uint32_t CONFIRM_AFTER_MS = 30000;
 
 // Update erases sector by sector while writing and writes the image's first bytes only in end(),
-// after the MD5 check, so an interrupted or rejected image can never boot.
+// after the signature and MD5 checks, so an interrupted or rejected image can never boot.
 class UpdateFlash final : public ota::Flash
 {
     bool begin(uint32_t size, const uint8_t (&md5)[16]) override
@@ -78,7 +80,8 @@ uint32_t updateCapacity()
 struct Shared
 {
     SemaphoreHandle_t lock = xSemaphoreCreateMutex();
-    ota::Session session{flash, brewpilotImageTarget, updateCapacity()};
+    ota::SignatureVerifier verifier{ota::signingKey};
+    ota::Session session{flash, verifier, brewpilotImageTarget, updateCapacity()};
 };
 
 // Created on first use at runtime, not during static initialisation.
@@ -107,7 +110,7 @@ void publish()
     auto *characteristic = control.load();
     if (!characteristic)
         return;
-    const auto &[lock, session] = shared();
+    [[maybe_unused]] const auto &[lock, verifier, session] = shared();
     xSemaphoreTake(publishing(), portMAX_DELAY);
     xSemaphoreTake(lock, portMAX_DELAY);
     const auto status = session.status();
@@ -120,7 +123,7 @@ void publish()
 // Runs fn under the lock, then sends the status when fn reports a change. BLE tasks only.
 template <typename Fn> void changeSession(Fn fn)
 {
-    auto &[lock, session] = shared();
+    [[maybe_unused]] auto &[lock, verifier, session] = shared();
     xSemaphoreTake(lock, portMAX_DELAY);
     const bool changed = fn(session);
     xSemaphoreGive(lock);
@@ -215,7 +218,7 @@ bool loop(bool settled, bool boilerFilling)
 
     // The loop never waits on BLE: it only tries this lock, which the BLE side may hold while a flash
     // sector is erased, and leaves notifications, which wait for the NimBLE host, to the BLE task.
-    auto &[lock, session] = shared();
+    [[maybe_unused]] auto &[lock, verifier, session] = shared();
     if (xSemaphoreTake(lock, 0) != pdTRUE)
         return updateMode;
     // Read the clock under the lock, so it is never older than the latest write's progress time.

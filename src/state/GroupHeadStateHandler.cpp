@@ -1,6 +1,7 @@
 #include "state/GroupHeadStateHandler.h"
 
 #include "Log.h"
+#include "config/SelectedMachine.h"
 #include <algorithm>
 #include <inttypes.h>
 
@@ -28,7 +29,7 @@ void GroupHeadStateHandler::handleState()
         shot.flags = (scale.owns(groupNumber) ? shots::ByWeight : 0) | (programming ? shots::Programming : 0);
         shot.targetPulses = programming ? 0 : uint16_t(std::min<uint32_t>(targetPulses, UINT16_MAX));
     }
-    if (!isExtracting && wasExtracting && shot.group)
+    if (!isExtracting && wasExtracting)
     {
         shot.tenths = uint16_t(std::min<uint32_t>((now - openedAt) / 100, UINT16_MAX));
         shot.pulses = uint16_t(std::min<uint32_t>(pulseCounter.load() - pulsesAtStart, UINT16_MAX));
@@ -124,6 +125,18 @@ void GroupHeadStateHandler::handleScaleDose(uint32_t totalPulses)
 void GroupHeadStateHandler::handleExtraction(uint32_t currentPulses)
 {
     const bool isContinuous = activeButton == GroupHeadButtonEvent::CONTINUOUS;
+    bool noPulse = false;
+    if constexpr (FLOWMETERS_ACTIVE)
+    {
+        // Continuous shots, backflush and weight doses never get here with a dose in progress.
+        const uint32_t now = millis();
+        if (currentPulses != lastPulseCount)
+        {
+            lastPulseCount = currentPulses;
+            lastPulseAt = now;
+        }
+        noPulse = !isContinuous && uint32_t(now - lastPulseAt) >= machineConfig.noPulseLimitMs;
+    }
     if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programmingTarget == ProgrammingTarget::NONE)
     {
         stop();
@@ -153,6 +166,13 @@ void GroupHeadStateHandler::handleExtraction(uint32_t currentPulses)
                groupNumber, currentPulses, targetPulses, currentPulses - targetPulses);
         outcome = shots::Outcome::Target;
         stop();
+    }
+    else if (noPulse)
+    {
+        // A dead flow meter or an empty tank. A learning shot saves nothing.
+        appLog("BREW", "Group %d: no flow-meter pulse for %u s at %" PRIu32 " pulses; stopped", groupNumber,
+               unsigned(machineConfig.noPulseLimitMs / 1000), currentPulses);
+        abort();
     }
 }
 
@@ -203,6 +223,8 @@ void GroupHeadStateHandler::startExtraction(uint32_t totalPulses)
     if (isContinuous || targetPulses != 0 || programmingTarget == ownTarget)
     {
         pulsesAtStart = totalPulses;
+        lastPulseCount = 0;
+        lastPulseAt = millis();
         activeButton = event;
         isExtracting = true;
         if (isContinuous)

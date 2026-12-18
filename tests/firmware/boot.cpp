@@ -4,6 +4,7 @@
 #include "Log.h"
 #include "ble/Ble.h"
 #include "network/Network.h"
+#include <algorithm>
 #include <utility>
 
 static std::string bleLine;
@@ -65,6 +66,8 @@ struct RestoreReadHook
 void testFirmwareBoot()
 {
     RestoreReadHook restore;
+    for (int pin = 0; pin < 64; ++pin)
+        require(!testPinIsGpio[pin], "constructors of the global objects must not touch any pin");
     releasePanel();
     testDigitalReadHook = readPanelPin;
     testStorage.clear();
@@ -76,6 +79,9 @@ void testFirmwareBoot()
     testPinModes[16] = testPinModes[35] = -1;
 
     testStorage["FM_P_L_S"] = 3;
+    testStorage["FM_P_L_D"] = 4;
+    testStorage["FM_P_R_S"] = 5;
+    testStorage["FM_P_R_D"] = 6;
     testLoopWdtEnabled = false;
     setup();
     require(bleStarted, "setup must start BLE on every machine");
@@ -86,6 +92,22 @@ void testFirmwareBoot()
     require(bleLine == Serial.lastLine && bleLine == "[WIFI] [network] " + std::string(174, 'x') + "\n",
             "long messages must retain the current task and a final newline in one BLE queue entry");
     require(testLoopWdtEnabled, "setup must enable the loop watchdog so a hung loop reboots");
+    // Outputs come first: every relay (and on the S27 every LED) is driven inactive before any other pin is claimed.
+    std::vector<int> outputs{2, 4, 5, 15, 18};
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    outputs.insert(outputs.end(), {33, 32, 19, 13, 14});
+#endif
+    require(testClaimOrder.size() > outputs.size(), "setup claims the outputs and then the inputs");
+    for (size_t i = 0; i < outputs.size(); ++i)
+        require(std::find(outputs.begin(), outputs.end(), testClaimOrder[i]) != outputs.end(),
+                "setup must claim every output before any input or probe pin");
+    require(testPinModes[34] == INPUT && testPinModes[17] == OUTPUT && testPins[17] == LOW,
+            "setup claims the boiler probe pins with the probe voltage off");
+    require(testPinModes[12] == INPUT_PULLUP && testPinModes[23] == INPUT, "setup configures the panel inputs");
+#if defined(BREWPILOT_MACHINE_LA_CIMBALI_M29_SELECT)
+    for (int pin : {33, 32, 13, 14, 19})
+        require(testPinModes[pin] == INPUT, "M29 scan rows idle high-Z after setup");
+#endif
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
     for (int pin : {33, 32, 19, 13, 14})
         require(testPinModes[pin] == OUTPUT && testPins[pin] == HIGH, "S27 LEDs must start off");
@@ -157,11 +179,16 @@ void testFirmwareBoot()
     const scale::Request settings{1, 7, 0, 100, 0, 110, 0, 120, 0, 130, 0};
     networkCommand = {network::Command::Kind::Cycles, 0, 8};
     scaleRequest = settings;
+    doseRequest = doses::Request{1, 20, 10, 0, 20, 0, 30, 0, 40, 0};
     loop();
     require(backflushMailbox.read().count != 8 && publishedScale[1] == 7 && publishedScale[2] == 1,
             "an active dose must reject network and BLE settings");
+    require(published.doses[1] == 20 && published.doses[2] == 1 && testStorage.at("FM_P_L_D") == 4,
+            "an active dose must reject a BLE dose change as busy");
     if constexpr (machineConfig.hasFlowMeters)
     {
+        const time_t clockBefore = time(nullptr);
+        testMillis += 5000; // Long enough to count as a shot.
         for (int i = 0; i < 3; ++i)
             testInterrupts[16].callback();
         loop();
@@ -169,10 +196,23 @@ void testFirmwareBoot()
         if (machineConfig.groupTwoActive)
         {
             require(state.groupTwoIsExtracting, "GPIO16 callbacks must not advance group two");
+            require(shots::newest(published.history) == 1 && !testStorage.count("SHOT01"),
+                    "the finished shot is in the log, but not in flash while group two's valve is open");
             for (int i = 0; i < 3; ++i)
                 testInterrupts[35].callback();
             loop();
             require(!state.groupTwoIsExtracting, "GPIO35 callbacks must finish group two's dose");
+        }
+        const time_t clockAfter = time(nullptr);
+        const unsigned shotCount = 1 + machineConfig.groupTwoActive;
+        require(shots::newest(published.history) == shotCount && testStorage.count("SHOT01") &&
+                    testStorage.count("SHOT02") == machineConfig.groupTwoActive,
+                "once no valve is open the loop writes every finished shot to flash");
+        for (unsigned seq = 1; seq <= shotCount; ++seq)
+        {
+            const auto &shot = published.history.records[seq % shots::capacity];
+            require(shot.seq == seq && shot.unixTime >= clockBefore && shot.unixTime <= clockAfter,
+                    "loop() stamps each shot with the wall clock");
         }
         panelTea = true;
         loop();
@@ -187,6 +227,14 @@ void testFirmwareBoot()
         scaleRequest = settings;
         loop();
         require(publishedScale[2] == 1 && !testStorage.count("SCALE"), "selection must block scale changes");
+        networkCommand = {network::Command::Kind::Dose, 0, 55};
+        loop();
+        require(published.doses[2] == 1 && testStorage.at("FM_P_L_S") == 3,
+                "a Home Assistant dose change must wait while programming is selected");
+        doseRequest = doses::Request{1, 21, 10, 0, 20, 0, 30, 0, 40, 0};
+        loop();
+        require(published.doses[1] == 21 && published.doses[2] == 1 && testStorage.at("FM_P_L_S") == 3,
+                "a BLE dose change must wait while programming is selected");
         state.programmingTarget = ProgrammingTarget::NONE;
         networkCommand = {network::Command::Kind::Cycles, 0, 8};
         scaleRequest = settings;
@@ -195,6 +243,17 @@ void testFirmwareBoot()
                 "network changes must reach BLE and flash when idle");
         require(publishedScale[2] == 0 && publishedScale[6] == 100 && testStorage.count("SCALE"),
                 "the idle loop must save and publish BLE scale changes");
+        doseRequest = doses::Request{1, 22, 10, 0, 20, 0, 30, 0, 40, 0};
+        loop();
+        require(published.doses[1] == 22 && published.doses[2] == 0 && testStorage.at("FM_P_L_S") == 10 &&
+                    testStorage.at("FM_P_L_D") == 20 && testStorage.at("FM_P_R_S") == 30 &&
+                    testStorage.at("FM_P_R_D") == 40 && (published.doses[5] | (published.doses[6] << 8)) == 10,
+                "the idle loop must save and publish BLE dose changes");
+        networkCommand = {network::Command::Kind::Dose, 3, 77};
+        loop();
+        require(testStorage.at("FM_P_R_D") == 77 && testStorage.at("FM_P_L_S") == 10 &&
+                    (published.doses[11] | (published.doses[12] << 8)) == 77,
+                "the idle loop must apply a Home Assistant dose change");
 
         auto byWeight = settings;
         byWeight[1] = 8;

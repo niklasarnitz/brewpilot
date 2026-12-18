@@ -33,6 +33,12 @@ void IRAM_ATTR groupTwoFlowMeterHandler()
 
 void setup()
 {
+    // Constructors of the globals above touch no hardware. Outputs come first so every relay is driven
+    // inactive before anything else runs.
+    stateActor.setup();
+    stateHandler.setup();
+    inputHandler.setup();
+
     Serial.begin(115200);
 
     // R9 / R8 provide external 10k pull-ups for the flow meters.
@@ -61,8 +67,7 @@ void setup()
 void loop()
 {
     // SNTP sets the clock once Wi-Fi connects; earlier values are seconds since boot.
-    const time_t now = time(nullptr);
-    volumetricsHelper.history.tick(now > 1700000000 ? uint32_t(now) : 0);
+    volumetricsHelper.history.tick(time(nullptr));
     state.updatingFirmware = firmwareUpdate::loop(stateHandler.readyForFirmwareUpdate(), state.isFillingBoiler);
     const bool wasBusy = state.backflushSettingBusy();
     const bool wasProgramming = state.programmingTarget != ProgrammingTarget::NONE;
@@ -73,8 +78,9 @@ void loop()
     stateHandler.handleState();
     stateHandler.abortUnsafeDose();
     stateActor.loop();
-    // Apply stops before writing learned tea durations or weight-based doses to flash.
-    volumetricsHelper.saveLearnedDose();
+    // Apply stops before writing learned tea durations or weight-based doses to flash, and write nothing
+    // while a group valve is open: a flash write masks the flow-meter interrupts until it completes.
+    volumetricsHelper.saveLearnedDose(state.groupValveOpen());
     const bool busy = wasBusy || state.backflushSettingBusy();
     network::pause(state.updatingFirmware);
     network::processSettings(busy);

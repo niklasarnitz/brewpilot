@@ -3,13 +3,18 @@
 #include "Log.h"
 
 StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper)
-    : state(state), scale(volumetricsHelper.scale), boilerStateHandler(state.isFillingBoiler),
+    : state(state), scale(volumetricsHelper.scale), boilerStateHandler(state.isFillingBoiler, state.boilerFillFault),
       groupOneStateHandler(state.groupOneIsExtracting, state.groupOneActiveButton,
                            buttonEvent.groupOne, volumetricsHelper, state.programmingTarget, 1),
       groupTwoStateHandler(state.groupTwoIsExtracting, state.groupTwoActiveButton,
                            buttonEvent.groupTwo, volumetricsHelper, state.programmingTarget, 2),
       teaStateHandler(buttonEvent.tea,
                       state.isExtractingTeaWater, volumetricsHelper, state.programmingTarget) {}
+
+void StateHandler::setup()
+{
+    boilerStateHandler.setup();
+}
 
 void StateHandler::handleState()
 {
@@ -59,7 +64,7 @@ telemetry::Snapshot StateHandler::snapshot() const
                           (state.groupTwoIsExtracting << 4) | (GROUP_ONE_ACTIVE << 5) |
                           (GROUP_TWO_ACTIVE << 6) | (FLOWMETERS_ACTIVE << 7);
     return {flags, uint8_t(state.programmingTarget), groupOneStateHandler.snapshot(), groupTwoStateHandler.snapshot(),
-            state.updatingFirmware};
+            state.updatingFirmware, state.boilerFillFault};
 }
 
 void IRAM_ATTR StateHandler::groupOneFlowMeterPulseInterrupt()

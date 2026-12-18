@@ -52,10 +52,9 @@ export default function ProgramByWeight() {
     const initial = latest.current.programState;
     if (initial !== 'running' && initial !== 'saving') void send('open');
     // Leaving before a dose key was pressed ends the session and releases the scale.
+    // end() queues behind a write still in flight and checks the machine's own state.
     return () => {
-      const current = latest.current;
-      if (current.programState === 'open' || current.programState === 'armed')
-        void current.program('cancel').catch(() => {});
+      void latest.current.end().catch(() => {});
     };
     // Runs once per visit; send reads the latest session through the ref.
   }, []);

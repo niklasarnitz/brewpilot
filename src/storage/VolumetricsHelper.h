@@ -19,14 +19,19 @@ private:
     uint8_t cycles = backflush::defaultCount;
     bool cyclesStored = false;
     PreferenceHelper &preferenceHelper;
-    GroupHeadButtonEvent pendingDose = GroupHeadButtonEvent::NONE;
-    uint32_t pendingPulses = 0;
+    // Doses learned on the keypad or by weight, by button, until the next flash write.
+    struct LearnedDose
+    {
+        bool queued = false;
+        uint32_t pulses = 0;
+    };
+    LearnedDose learnedDoses[unsigned(GroupHeadButtonEvent::NONE) + 1]{};
     uint32_t pendingTeaMs = 0;
     uint16_t pulsesPerLitre[2]{};
     uint8_t doseRequestId = 0, doseResult = 0;
 
     uint8_t saveDoses(const doses::Request &request, bool busy);
-    void saveDose();
+    void saveSettings();
 
     void logVolumetricSettings() const;
 
@@ -44,8 +49,9 @@ public:
     bool writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value);
     void queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses);
     void queueLearnedTea(uint32_t elapsed);
-    // Writes learned doses, calibrations and finished shots after the outputs have been applied.
-    void saveLearnedDose();
+    // Writes learned doses, tea durations, calibrations and finished shots after the outputs have been
+    // applied. While a group valve is open they wait in RAM, because a flash write delays flow-meter pulses.
+    void saveLearnedDose(bool groupValveOpen);
 
     void configureDoses(const doses::Request &request, bool busy);
     doses::Status doseStatus() const;

@@ -18,11 +18,15 @@ struct State
     bool isExtractingTeaWater = false;
     // While a BLE firmware update runs, only the boiler keeps working.
     bool updatingFirmware = false;
+    // The boiler fill ran past its limit. Latched until power cycle; nothing fills the boiler meanwhile.
+    bool boilerFillFault = false;
 
     GroupHeadButtonEvent groupOneActiveButton = GroupHeadButtonEvent::NONE;
     GroupHeadButtonEvent groupTwoActiveButton = GroupHeadButtonEvent::NONE;
     ProgrammingTarget programmingTarget = ProgrammingTarget::NONE;
 
     bool pumpRequested() const;
+    // A group valve of this machine is open. Flash writes wait while one is.
+    bool groupValveOpen() const;
     bool backflushSettingBusy() const;
 };

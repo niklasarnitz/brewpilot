@@ -1,6 +1,8 @@
 #include "Scenarios.h"
 #include "StateMachineFixture.h"
 #include "ble/FirmwareUpdateSession.h"
+#include <array>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,6 +47,46 @@ struct FakeFlash final : ota::Flash
     void abort() override { aborted = true; }
 };
 
+using Signature = std::array<uint8_t, ota::Verifier::signatureSize>;
+
+// Stands in for the mbedTLS verifier, which tests/ota_signature.cpp runs against signatures from the signing
+// tool. A signature is valid for exactly the image it was made for: an FNV-1a hash of the image, spread to 64 bytes.
+Signature sign(std::string_view image)
+{
+    uint64_t hash = 14695981039346656037ull;
+    for (const char byte : image)
+        hash = (hash ^ uint8_t(byte)) * 1099511628211ull;
+    Signature signature{};
+    for (size_t i = 0; i < signature.size(); ++i)
+        signature[i] = uint8_t(hash >> (8 * (i % 8))) ^ uint8_t(i);
+    return signature;
+}
+
+struct FakeVerifier final : ota::Verifier
+{
+    bool began = false;
+    int verified = 0;
+    std::string hashed;
+
+    void begin() override
+    {
+        began = true;
+        hashed.clear();
+    }
+
+    void update(const uint8_t *data, size_t size) override { hashed.append(reinterpret_cast<const char *>(data), size); }
+
+    bool verify(const uint8_t (&signature)[signatureSize]) override
+    {
+        ++verified;
+        const Signature expected = sign(hashed);
+        return std::memcmp(signature, expected.data(), expected.size()) == 0;
+    }
+};
+
+static_assert(ota::enterSize == 85 && ota::enterCommand == 3 && uint8_t(ota::Result::BadSignature) == 11,
+              "the request is [3][u32 size][16 byte MD5][64 byte signature]; a bad signature is result 11");
+
 constexpr char target[ota::targetSize] = "BrewPilot image: machine=test pcb=0.3";
 constexpr uint16_t phone = 7, stranger = 9;
 constexpr uint32_t capacity = 16384;
@@ -61,19 +103,23 @@ std::string image(const char *field = target, uint32_t size = imageSize)
     return bytes;
 }
 
-std::vector<uint8_t> enter(uint32_t size)
+// A request for an image of `size` bytes; by default signed for the image that the tests send.
+std::vector<uint8_t> enter(uint32_t size, std::optional<Signature> signature = std::nullopt)
 {
     std::vector<uint8_t> bytes{ota::enterCommand, uint8_t(size), uint8_t(size >> 8), uint8_t(size >> 16),
                                uint8_t(size >> 24)};
     for (uint8_t i = 0; i < 16; ++i)
         bytes.push_back(uint8_t(0xa0 + i));
+    const Signature sent = signature.value_or(sign(image(target, size)));
+    bytes.insert(bytes.end(), sent.begin(), sent.end());
     return bytes;
 }
 
 struct Update
 {
     FakeFlash flash;
-    ota::Session session{flash, target, capacity};
+    FakeVerifier verifier;
+    ota::Session session{flash, verifier, target, capacity};
 
     bool control(std::vector<uint8_t> bytes, uint16_t connection = phone)
     {
@@ -142,10 +188,25 @@ void firmwareUpdateEntry()
 
     Update malformed;
     auto wrongCommand = enter(1000);
-    wrongCommand[0] = 3;
+    wrongCommand[0] = 4;
     require(malformed.control(wrongCommand) && malformed.result() == Result::BadRequest,
             "an unknown command of the right length is refused");
-    require(malformed.control({3}) && malformed.result() == Result::BadRequest, "an unknown one-byte command is refused");
+    require(malformed.control({4}) && malformed.result() == Result::BadRequest, "an unknown one-byte command is refused");
+    // The unsigned request of protocol 1 is [1][u32 size][16 byte MD5]; it must never start an update.
+    Update legacy;
+    std::vector<uint8_t> old{1, 0xe8, 3, 0, 0};
+    old.insert(old.end(), 16, 0xa0);
+    require(legacy.control(old) && legacy.result() == Result::BadRequest && legacy.phase() == Phase::Idle &&
+                !legacy.session.poll(true, 0) && !legacy.flash.began && !legacy.session.active(),
+            "the old request without a signature is refused");
+    auto oldCommand = enter(1000);
+    oldCommand[0] = 1;
+    require(legacy.control(oldCommand) && legacy.result() == Result::BadRequest && !legacy.flash.began,
+            "the old command with a signature attached is refused too");
+    auto padded = enter(1000);
+    padded.push_back(0);
+    require(legacy.control(padded) && legacy.result() == Result::BadRequest,
+            "a request longer than the signed request is refused");
     auto shortRequest = enter(1000);
     shortRequest.pop_back();
     require(malformed.control(shortRequest) && malformed.result() == Result::BadRequest, "a short request is refused");
@@ -182,6 +243,8 @@ void firmwareUpdateTransfer()
     for (size_t offset = 10; offset < bytes.size(); offset += 7)
         update.send(uint32_t(offset), bytes.substr(offset, 7), 5000);
     require(update.flash.written == bytes && update.flash.finished, "the whole image is written once, in order");
+    require(update.verifier.hashed == bytes && update.verifier.verified == 1,
+            "the signature is checked once, over exactly the bytes written");
     require(update.phase() == Phase::Restarting && update.result() == Result::Installed && update.session.active(),
             "an installed image keeps update mode until the restart");
     require(!update.session.restartDue(5999) && update.session.restartDue(6000),
@@ -217,6 +280,37 @@ void firmwareUpdateRejections()
         update.start();
         update.sendAll(misplaced);
         require(update.result() == Result::WrongImage, "the target text only counts at its fixed offset");
+    }
+    {
+        // A signature that fails ends the update after the last byte, and flash.finish() never selects the image.
+        Signature flipped = sign(image());
+        flipped[63] ^= 1;
+        std::string changed = image();
+        changed[0x200] ^= 1;
+        const std::pair<const char *, std::pair<std::string, Signature>> cases[] = {
+            {"a wrong signature", {image(), flipped}},
+            {"a signature made for a different image", {changed, sign(image())}},
+            {"all-zero signature", {image(), Signature{}}},
+        };
+        for (const auto &[name, sent] : cases)
+        {
+            Update update;
+            update.control(enter(imageSize, sent.second));
+            update.session.poll(true, 0);
+            update.sendAll(sent.first);
+            require(update.result() == Result::BadSignature && update.phase() == Phase::Idle && update.flash.aborted &&
+                        !update.flash.finished && !update.session.active() && update.verifier.verified == 1 &&
+                        update.session.status()[2] == 11,
+                    name);
+            // A new request after the refusal starts clean, hashes only its own image and installs.
+            update.flash.aborted = false;
+            update.control(enter(imageSize));
+            update.session.poll(true, 0);
+            update.sendAll(image());
+            require(update.result() == Result::Installed && update.flash.finished &&
+                        update.verifier.hashed == image(),
+                    "the next, correctly signed update is installed");
+        }
     }
     {
         Update update;
