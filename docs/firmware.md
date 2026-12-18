@@ -78,7 +78,7 @@ alle Zahlen ohne Vorzeichen, mehrbyteige Werte in Little-Endian.
 | 0 | u8 | Version 1 |
 | 1 | u8 | Bits 0–7: Kessel füllt, Pumpe angefordert, Tee läuft, Bezug Gruppe 1, Bezug Gruppe 2, Gruppe 1 vorhanden, Gruppe 2 vorhanden, Flowmeter vorhanden |
 | 2, 3 | je u8 | Aktive Taste Gruppe 1 bzw. 2: 0 links einfach, 1 links doppelt, 2 rechts einfach, 3 rechts doppelt, 4 Dauerbezug, 5 Dauerbezug gehalten, 6 Rückspülen (auch in Pausen), 7 keine |
-| 4 | u8 | Bits 0–6: Programmierziel (0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee). Bit 7: Kesselfüllfehler, siehe [Boilerfüllung](#boilerfüllung-begrenzen) (ab Protokoll 2) |
+| 4 | u8 | Bits 0–6: Programmierziel (0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee). Bit 7: Kesselfüllfehler, siehe [Boilerfüllung](#boilerfüllung-und-bezüge-begrenzen) (ab Protokoll 2) |
 | 5, 6 | je u8 | Rückspülzyklus Gruppe 1 bzw. 2: 1–10 einschließlich anschließender Pause, sonst 0 |
 | 7 | u8 | Modell: 1 S27, 2 M29 |
 | 8, 10 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 1 |
@@ -304,7 +304,7 @@ In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discov
 mit dem Standardpräfix `homeassistant` aktivieren. Unter dem Bluetooth-Gerätenamen
 erscheinen die Maschinen- und Gruppenzustände, der Binärsensor `boiler_fault`
 („Boiler fill fault“, Geräteklasse Problem; EIN nach einem
-[Kesselfüllfehler](#boilerfüllung-begrenzen)), Waage, Zielgewichte, Dosen,
+[Kesselfüllfehler](#boilerfüllung-und-bezüge-begrenzen)), Waage, Zielgewichte, Dosen,
 Impulse pro Liter, der letzte Bezug (Gruppe, Taste, Dauer, Impulse, Gewicht), die Zahl
 der Bezüge, Laufzeit und Rückspülzyklen. Einstellbar sind die Rückspülzyklen,
 die vier Dosen, die vier Zielgewichte und der Waagenmodus. Die Maschine verwirft jede
@@ -523,24 +523,16 @@ Konfiguration mit eigenem Maschinen-Makro und PlatformIO-Environment anlegen.
     .hasFlowMeters = false,
 ```
 
-`false` deaktiviert die Flowmeter-Interrupts. Fehlende oder ausbleibende
-Flowmeter-Impulse lösen keinen eigenen Abbruch aus, unabhängig von dieser Einstellung.
+`false` deaktiviert die Flowmeter-Interrupts und die Impulsüberwachung (siehe unten).
 Sie ersetzt keine Volumetrik durch eine Zeitdosierung: Ohne Sensoren Continuous
 mit manuellem Stop verwenden. Gespeicherte Impulsdosen können ohne Impulse nicht
 automatisch erreicht und neue Impulsdosen nicht gelernt werden. Ein Bezug über
 eine bereits gespeicherte Dosistaste muss ohne Impulse manuell gestoppt werden.
 
-Gruppenbezüge haben keine maximale Laufzeit: Dosierungen enden beim Erreichen
-der gespeicherten Impulszahl oder durch Continuous; Continuous- und Lernbezüge
-enden manuell. Das gilt auch über zwei Minuten hinaus und bei ausbleibenden
-Impulsen. Beim Rückspülen läuft die Pumpe je Zyklus 10 s. Zwischen zwei Zyklen
-liegen 5 s Pause. Voreingestellt sind fünf Zyklen, einstellbar sind 1 bis 10.
-Normaler Tee behält seine gespeicherte Zeitdosierung.
+### Boilerfüllung und Bezüge begrenzen
 
-### Boilerfüllung begrenzen
-
-Die Grenze steht als `boilerFillLimitMs` in der Maschinenkonfiguration
-(`src/config/machines/`), bei S27 und M29 gleich.
+Beide Grenzen stehen als `boilerFillLimitMs` und `noPulseLimitMs` in der
+Maschinenkonfiguration (`src/config/machines/`), bei S27 und M29 gleich.
 
 **Kesselfüllung, 120 s:** Eine Füllung, die 120 Sekunden nach ihrem Beginn nicht
 beendet ist (die Sonde meldet nicht „voll“), stoppt die Firmware. Sie schließt
@@ -558,6 +550,21 @@ die Taste. Die M29 hat keine Panel-LEDs. Bei einem Fehler Maschine ausschalten,
 Wasserzufuhr, Pumpe und Sonde prüfen. Eine dauerhaft „leer“ meldende oder
 ausgefallene Sonde löst so den Fehler aus, statt die Pumpe trocken weiterlaufen zu lassen.
 
+**Dosis und Lernbezug, 15 s ohne Impuls:** Bei einem Impulsbezug (Dosistaste) und beim
+Lernbezug einer Dosis stoppt die Firmware, wenn 15 Sekunden lang kein
+Flowmeter-Impuls kommt. Jeder Impuls setzt die Zeit neu. Ein Lernbezug speichert in
+diesem Fall nichts. Ursache ist meist ein ausgefallenes Flowmeter oder ein leerer
+Tank. Continuous-Bezüge, Rückspülen und Gewichtsbezüge (die haben ihre eigene
+Grenze von 90 s, siehe Waage) gehören nicht dazu, ebenso wenig Tee. Bei `hasFlowMeters = false` gibt es
+diese Überwachung nicht.
+
+Sonst haben Gruppenbezüge keine maximale Laufzeit: Dosierungen enden beim Erreichen
+der gespeicherten Impulszahl oder durch Continuous; Continuous- und Lernbezüge
+enden manuell, auch über zwei Minuten hinaus. Beim Rückspülen läuft die Pumpe je Zyklus
+10 s. Zwischen zwei Zyklen
+liegen 5 s Pause. Voreingestellt sind fünf Zyklen, einstellbar sind 1 bis 10.
+Normaler Tee behält seine gespeicherte Zeitdosierung.
+
 ## Gruppendosis programmieren
 
 1. An einer inaktiven Gruppe Continuous drücken und etwa zwei Sekunden halten.
@@ -565,6 +572,7 @@ ausgefallene Sonde löst so den Fehler aus, statt die Pumpe trocken weiterlaufen
    reserviert und wartet auf die Auswahl einer ihrer vier Dosistasten.
 2. Continuous loslassen und die gewünschte Dosistaste **derselben Gruppe** drücken.
    Dieser Bezug lernt die Impulszahl und ignoriert die bisher gespeicherte Dosis.
+   Kommt 15 Sekunden lang kein Impuls, bricht er ab und speichert nichts.
 3. Mit Continuous **derselben Gruppe** stoppen und speichern. Die Programmierung
    endet damit. Vor der Dosisauswahl bricht diese Taste den Modus ohne Wasser ab.
 

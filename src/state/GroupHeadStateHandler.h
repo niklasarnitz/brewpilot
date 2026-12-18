@@ -26,6 +26,9 @@ class GroupHeadStateHandler
     // Only the ISR increments this monotonic counter; the loop never resets it.
     std::atomic<uint32_t> pulseCounter{0};
     uint32_t pulsesAtStart = 0;
+    // The latest pulse count seen while a dose or learning shot runs, and when it last changed.
+    uint32_t lastPulseCount = 0;
+    uint32_t lastPulseAt = 0;
 
     int groupNumber;
 

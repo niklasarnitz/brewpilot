@@ -36,4 +36,8 @@ struct MachineConfig
     // A boiler fill that has run this long without ending is a fault: the probe is stuck dry or the supply
     // is gone. The fill stops and stays off until the machine restarts.
     uint32_t boilerFillLimitMs;
+
+    // A group shot that doses by flow-meter pulses, or learns a dose, stops after this long without a
+    // new pulse. Needs hasFlowMeters; continuous shots, backflush and weight doses are exempt.
+    uint32_t noPulseLimitMs;
 };

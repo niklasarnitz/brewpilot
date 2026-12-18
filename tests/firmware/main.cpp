@@ -171,7 +171,7 @@ void normalDosesAndBoilerStillStop()
     require(!machine.state.isFillingBoiler, "full boiler must stop normally");
 }
 
-void extractionHasNoDeadline()
+void extractionNoPulseLimit()
 {
     for (uint32_t start : {1u, 0xfffff000u})
         for (Event mode : {Event::NONE, Event::CONTINUOUS, Event::LEFT_SINGLE_ESPRESSO})
@@ -179,24 +179,39 @@ void extractionHasNoDeadline()
             Machine machine;
             testMillis = start;
             const bool learning = mode == Event::NONE;
+            const bool limited = mode != Event::CONTINUOUS;
             if (learning)
                 machine.selectProgramming();
             machine.tick(learning ? Event::LEFT_SINGLE_ESPRESSO : mode);
+            machine.pulses(1, 3); // Fewer than the 7 pulses of the dose.
+            machine.tick(Event::NONE, Event::NONE, false, 0);
             const uint32_t began = testMillis;
-            for (uint32_t elapsed : {9999u, 10000u, 10001u, 119999u, 120000u, 120001u, 240000u})
+            const auto valvesOpen = [&] {
+                return (testPins[pins::RELAY_GROUP_ONE] == HIGH) != machineConfig.relayConfig.groupOneInverted &&
+                       (testPins[pins::RELAY_PUMP] == HIGH) != machineConfig.relayConfig.pumpInverted;
+            };
+            for (uint32_t elapsed : {9999u, 14999u})
             {
                 testMillis = uint32_t(began + elapsed);
                 machine.tick(Event::NONE, Event::NONE, false, 0);
-                require(machine.state.groupOneIsExtracting, "dose, continuous and learning have no elapsed-time cutoff");
-                require((testPins[pins::RELAY_GROUP_ONE] == HIGH) != machineConfig.relayConfig.groupOneInverted &&
-                            (testPins[pins::RELAY_PUMP] == HIGH) != machineConfig.relayConfig.pumpInverted,
-                        "prolonged extraction keeps the group valve and pump active");
+                require(machine.state.groupOneIsExtracting && valvesOpen(), "extraction runs until 14999 ms without a pulse");
             }
-            machine.pulses(1, 3);
-            machine.tick(Event::CONTINUOUS, Event::NONE, false, 0);
-            require(!machine.state.groupOneIsExtracting &&
-                        machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == (learning ? 3 : 7),
-                    "manual stop remains effective and only learning saves after prolonged extraction");
+            machine.tick(Event::NONE, Event::NONE, false, 1);
+            require(machine.state.groupOneIsExtracting == !limited && valvesOpen() == !limited,
+                    "a dose or learning shot stops at 15000 ms without a pulse and closes valve and pump; continuous goes on");
+            for (uint32_t elapsed : {15001u, 119999u, 120000u, 240000u})
+            {
+                testMillis = uint32_t(began + elapsed);
+                machine.tick(Event::NONE, Event::NONE, false, 0);
+                require(machine.state.groupOneIsExtracting == !limited && valvesOpen() == !limited,
+                        "the stop holds, and a continuous shot has no elapsed-time cutoff");
+            }
+            if (!limited)
+                machine.tick(Event::CONTINUOUS, Event::NONE, false, 0);
+            require(!machine.state.groupOneIsExtracting && machine.state.programmingTarget == ProgrammingTarget::NONE &&
+                        machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 7 &&
+                        testStorage.at("FM_P_L_S") == 7,
+                    "no stop path changes the saved dose, and a stopped learning shot leaves programming");
         }
 }
 
@@ -206,7 +221,7 @@ void backflushRemainsBoundedWithoutFlow()
     machine.tick(Event::AUTO_BACKFLUSH);
     for (int cycle = 0; cycle < 5; ++cycle)
     {
-        require(machine.state.groupOneIsExtracting, "each backflush extraction must start");
+        require(machine.state.groupOneIsExtracting, "each backflush extraction must start, though no pulse ever arrives and the no-pulse limit is 15 s");
         machine.tick(Event::NONE, Event::NONE, false, 9999);
         require(machine.state.groupOneIsExtracting, "backflush must last ten seconds without flow");
         machine.tick(Event::NONE, Event::NONE, false, 1);
