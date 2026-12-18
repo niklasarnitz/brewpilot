@@ -85,17 +85,29 @@ void loop()
     const bool busy = wasBusy || state.backflushSettingBusy();
     network::pause(state.updatingFirmware);
     network::processSettings(busy);
-    if (const auto count = network::takeCycles())
+    const bool programming = wasProgramming || state.programmingTarget != ProgrammingTarget::NONE;
+    network::Command command;
+    if (network::takeCommand(command))
     {
-        if (volumetricsHelper.saveBackflushCycles(count, busy) == backflush::Result::Saved)
+        using Kind = network::Command::Kind;
+        // The network task queues only valid settings, never Kind::None.
+        if (command.kind == Kind::Cycles)
         {
-            auto reply = backflushMailbox.read();
-            reply.count = count;
-            backflushMailbox.publish(reply);
+            if (volumetricsHelper.saveBackflushCycles(uint8_t(command.value), busy) == backflush::Result::Saved)
+            {
+                auto reply = backflushMailbox.read();
+                reply.count = uint8_t(command.value);
+                backflushMailbox.publish(reply);
+            }
         }
+        else if (command.kind == Kind::Mode)
+            control.setMode(scale::Mode(command.value), busy || programming, preferenceHelper);
+        else if (command.kind == Kind::Target)
+            control.setTarget(command.index, command.value, busy || programming, preferenceHelper);
+        else
+            volumetricsHelper.setDose(command.index, command.value, busy || programming);
     }
     volumetricsHelper.processBackflushSetting(backflushMailbox, busy);
-    const bool programming = wasProgramming || state.programmingTarget != ProgrammingTarget::NONE;
     scale::Request request;
     if (takeScaleRequest(request))
         control.configure(request, busy || programming, preferenceHelper);

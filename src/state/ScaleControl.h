@@ -53,11 +53,16 @@ private:
     uint8_t command(const scale::Request &request);
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
     uint8_t change(bool calibrating, scale::Program state, uint16_t weightOrGroup);
+    // The mode and targets as the record kept in flash.
+    scale::Request settings() const;
     uint8_t save(const scale::Request &settings, bool busy, PreferenceHelper &preferences);
 
 public:
     void load(PreferenceHelper &preferences);
     void configure(const scale::Request &request, bool busy, PreferenceHelper &preferences);
+    // Home Assistant changes one setting; these return the BLE result code and leave the app's request ID alone.
+    uint8_t setMode(scale::Mode value, bool busy, PreferenceHelper &preferences);
+    uint8_t setTarget(unsigned index, uint16_t tenths, bool busy, PreferenceHelper &preferences);
     scale::Status status() const;
     void update(scale::Sample reading);
     bool enabled() const;

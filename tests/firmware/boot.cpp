@@ -4,20 +4,25 @@
 #include "Log.h"
 #include "ble/Ble.h"
 #include "network/Network.h"
+#include <initializer_list>
 #include <utility>
 
 static std::string bleLine;
 void queueBleLog(LogLine &line) { bleLine.assign(line.bytes, line.length); }
 backflush::Mailbox backflushMailbox;
 static bool bleStarted = false;
-static uint8_t networkCycles = 0;
+static network::Command networkCommand{};
 static scale::Request scaleRequest{};
 void startBle() { bleStarted = true; }
 static bool updating = false, networkPaused = false, scaleWanted = false;
 bool firmwareUpdate::loop(bool, bool) { return updating; }
 void network::processSettings(bool) {}
 void network::pause(bool paused) { networkPaused = paused; }
-uint8_t network::takeCycles() { return std::exchange(networkCycles, 0); }
+bool network::takeCommand(network::Command &command)
+{
+    command = std::exchange(networkCommand, network::Command{});
+    return command.kind != network::Command::Kind::None;
+}
 static scale::Sample scaleSample{};
 scale::Sample scale::pollClient(bool enabled, uint32_t)
 {
@@ -54,6 +59,16 @@ void loop();
 
 namespace
 {
+// Runs one loop pass for each Home Assistant command.
+void sendCommands(std::initializer_list<network::Command> commands)
+{
+    for (const auto &command : commands)
+    {
+        networkCommand = command;
+        loop();
+    }
+}
+
 struct RestoreReadHook
 {
     int (*previous)(int) = testDigitalReadHook;
@@ -157,7 +172,7 @@ void testFirmwareBoot()
             "a physical group two dose must start through the firmware loop exactly when group two exists");
     releasePanel();
     const scale::Request settings{1, 7, 0, 100, 0, 110, 0, 120, 0, 130, 0};
-    networkCycles = 8;
+    networkCommand = {network::Command::Kind::Cycles, 0, 8};
     scaleRequest = settings;
     doseRequest = doses::Request{1, 20, 10, 0, 20, 0, 30, 0, 40, 0};
     loop();
@@ -165,6 +180,11 @@ void testFirmwareBoot()
             "an active dose must reject network and BLE settings");
     require(published.doses[1] == 20 && published.doses[2] == 1 && testStorage.at("FM_P_L_D") == 4,
             "an active dose must reject a BLE dose change as busy");
+    using Kind = network::Command::Kind;
+    sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
+    require(publishedScale[1] == 7 && publishedScale[3] == 0 && publishedScale[6] == 180 &&
+                testStorage.at("FM_P_L_S") == 3 && !testStorage.count("SCALE"),
+            "an active dose must reject Home Assistant settings");
     if constexpr (machineConfig.hasFlowMeters)
     {
         const time_t clockBefore = time(nullptr);
@@ -207,12 +227,16 @@ void testFirmwareBoot()
         scaleRequest = settings;
         loop();
         require(publishedScale[2] == 1 && !testStorage.count("SCALE"), "selection must block scale changes");
+        sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
+        require(testStorage.at("FM_P_L_S") == 3 && publishedScale[3] == 0 && publishedScale[6] == 180 &&
+                    !testStorage.count("SCALE"),
+                "Home Assistant settings must wait while programming is selected");
         doseRequest = doses::Request{1, 21, 10, 0, 20, 0, 30, 0, 40, 0};
         loop();
         require(published.doses[1] == 21 && published.doses[2] == 1 && testStorage.at("FM_P_L_S") == 3,
                 "a BLE dose change must wait while programming is selected");
         state.programmingTarget = ProgrammingTarget::NONE;
-        networkCycles = 8;
+        networkCommand = {network::Command::Kind::Cycles, 0, 8};
         scaleRequest = settings;
         loop();
         require(backflushMailbox.read().count == 8 && testStorage.at("BF_CYCLES") == 8,
@@ -225,6 +249,15 @@ void testFirmwareBoot()
                     testStorage.at("FM_P_L_D") == 20 && testStorage.at("FM_P_R_S") == 30 &&
                     testStorage.at("FM_P_R_D") == 40 && (published.doses[5] | (published.doses[6] << 8)) == 10,
                 "the idle loop must save and publish BLE dose changes");
+        networkCommand = {network::Command::Kind::Dose, 3, 77};
+        loop();
+        require(testStorage.at("FM_P_R_D") == 77 && testStorage.at("FM_P_L_S") == 10 &&
+                    (published.doses[11] | (published.doses[12] << 8)) == 77,
+                "the idle loop must apply a Home Assistant dose change");
+        sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 1, 150}});
+        require(publishedScale[1] == 7 && publishedScale[2] == 0 && publishedScale[3] == 1 &&
+                    publishedScale[6] == 100 && (publishedScale[8] | (publishedScale[9] << 8)) == 150,
+                "the idle loop must apply the Home Assistant scale mode and one target, keeping the app's request");
 
         auto byWeight = settings;
         byWeight[1] = 8;

@@ -219,6 +219,16 @@ uint8_t VolumetricsHelper::saveDoses(const doses::Request &request, bool busy)
     return 0;
 }
 
+uint8_t VolumetricsHelper::setDose(unsigned index, uint32_t pulses, bool busy)
+{
+    if (index >= 4 || pulses < doses::minPulses || pulses > doses::maxPulses)
+        return 3;
+    if (busy)
+        return 1;
+    const auto button = GroupHeadButtonEvent(index);
+    return pulses == getFlowMeterSetting(button) || writeFlowMeterSetting(button, pulses) ? 0 : 2;
+}
+
 void VolumetricsHelper::configureDoses(const doses::Request &request, bool busy)
 {
     if (!request[1])

@@ -26,6 +26,12 @@ void doseSettings()
     v.configureDoses({1, 0, 10, 0}, false);
     require(status()[1] == 0, "ID 0 is reserved and ignored");
 
+    // Home Assistant sets one dose while the other three are still unset, and leaves the app's acknowledgement alone.
+    v.setDose(2, 250, false);
+    require(le16(status(), 9) == 250 && testStorage.at("FM_P_R_S") == 250 && !testStorage.count("FM_P_L_S") &&
+                status()[1] == 0 && status()[2] == 0,
+            "a Home Assistant dose is stored without the other doses and without a BLE request ID");
+
     // Left single 10, left double 300, right single 9999, right double 0x1234.
     const doses::Request set{1, 7, 10, 0, 44, 1, 15, 39, 0x34, 0x12};
     v.configureDoses(set, true);
@@ -69,6 +75,32 @@ void doseSettings()
     v.configureDoses({2, 16, 1, 1}, true);
     require(status()[2] == 1 && status()[3] == 0, "arming waits for an idle machine");
 
+    // Home Assistant changes one value; the request ID and result stay the app's.
+    v.setDose(2, 250, false);
+    require(status()[1] == 16 && le16(status(), 9) == 250 && le16(status(), 5) == 10 && testStorage.at("FM_P_R_S") == 250,
+            "a Home Assistant dose changes only its button");
+    v.setDose(0, 20, true);
+    v.setDose(0, 10000, false);
+    require(status()[1] == 16 && le16(status(), 5) == 10 && testStorage.at("FM_P_L_S") == 10,
+            "Home Assistant cannot change doses on a busy machine or beyond 9999 pulses");
+    testFailWrite = true;
+    require(v.setDose(4, 20, false) == 3 && v.setDose(0, 0, false) == 3 && v.setDose(2, 250, false) == 0,
+            "an unknown button or zero pulses are invalid; an unchanged dose needs no flash write");
+    require(v.setDose(2, 260, false) == 2 && le16(status(), 9) == 250 && testStorage.at("FM_P_R_S") == 250,
+            "a failed flash write keeps the previous dose");
+    testFailWrite = false;
+    v.saveBackflushCycles(7, false);
+    require(v.backflushCycles() == 7, "Home Assistant still sets backflush cycles");
+    v.scale.setMode(scale::Mode::Brew, false, m.preferences);
+    v.scale.setTarget(3, 425, false, m.preferences);
+    const auto scale = v.scale.status();
+    require(scale[2] == 0 && scale[3] == 1 && (scale[12] | (scale[13] << 8)) == 425 && scale[6] == 180,
+            "Home Assistant sets the scale mode and one target, keeping the others");
+    require(v.scale.setTarget(0, 200, true, m.preferences) == 1 && v.scale.status()[2] == 0 && v.scale.status()[6] == 180,
+            "a busy machine keeps its scale targets, and the result of the app's last request");
+    require(v.scale.setTarget(4, 200, false, m.preferences) == 3 && v.scale.status() == scale,
+            "an unknown target index changes nothing");
+
     // A dose above 65535 pulses cannot be reported in 16 bits; it saturates.
     require(v.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 70000) && le16(status(), 11) == 65535,
             "an oversized dose is reported as 65535");
@@ -77,7 +109,7 @@ void doseSettings()
     testStorage["FM_PPL_1"] = 70000;
     testStorage["FM_PPL_2"] = 1990;
     reboot.setup();
-    require(le16(reboot.doseStatus(), 9) == 9999 && le16(reboot.doseStatus(), 13) == 0 && le16(reboot.doseStatus(), 15) == 1990,
+    require(le16(reboot.doseStatus(), 9) == 250 && le16(reboot.doseStatus(), 13) == 0 && le16(reboot.doseStatus(), 15) == 1990,
             "doses and calibrations survive a reboot; an impossible calibration loads as none");
 }
 

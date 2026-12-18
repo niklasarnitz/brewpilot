@@ -72,6 +72,34 @@ uint8_t ScaleControl::save(const scale::Request &settings, bool busy, Preference
     return 0;
 }
 
+scale::Request ScaleControl::settings() const
+{
+    scale::Request record{1, 0, uint8_t(mode)};
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        record[3 + 2 * i] = uint8_t(targets[i]);
+        record[4 + 2 * i] = uint8_t(targets[i] >> 8);
+    }
+    return record;
+}
+
+uint8_t ScaleControl::setMode(scale::Mode value, bool busy, PreferenceHelper &preferences)
+{
+    auto record = settings();
+    record[2] = uint8_t(value);
+    return save(record, busy, preferences);
+}
+
+uint8_t ScaleControl::setTarget(unsigned index, uint16_t tenths, bool busy, PreferenceHelper &preferences)
+{
+    if (index >= 4)
+        return 3;
+    auto record = settings();
+    record[3 + 2 * index] = uint8_t(tenths);
+    record[4 + 2 * index] = uint8_t(tenths >> 8);
+    return save(record, busy, preferences);
+}
+
 // [2, id, operation, target low, target high, unused...]: 0 cancels, 1 connects the scale, 2 arms the target.
 uint8_t ScaleControl::command(const scale::Request &request)
 {
