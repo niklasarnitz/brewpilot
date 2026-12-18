@@ -113,6 +113,9 @@ void runBle(void *)
     }
     const auto name = telemetry::deviceName(mac);
     NimBLEDevice::init(name.data());
+    // Keep the keys after the first pairing. Without bonding, every encrypted read
+    // or write (Wi-Fi, scale, backflush, firmware update) makes the phone pair again.
+    NimBLEDevice::setSecurityAuth(true, false, true);
     auto *server = NimBLEDevice::createServer();
     server->setCallbacks(&callbacks);
     server->advertiseOnDisconnect(true);
