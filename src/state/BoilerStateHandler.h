@@ -13,8 +13,10 @@ private:
     };
 
     bool &isFillingBoiler;
+    bool &fillFault;
 
     uint32_t lastCheckTime = 0;
+    uint32_t fillStartedAt = 0;
     uint32_t probePoweredAt = 0;
 
     bool hasTurnedOnBoilerProbeVoltage = false;
@@ -25,7 +27,7 @@ private:
     bool readBoilerProbe();
 
 public:
-    explicit BoilerStateHandler(bool &isFillingBoiler);
+    BoilerStateHandler(bool &isFillingBoiler, bool &fillFault);
 
     // Claims the probe pins. Call once before handleState().
     void setup();

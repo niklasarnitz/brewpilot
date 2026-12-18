@@ -302,7 +302,8 @@ int main()
     SCENARIO(backflushExtractionRollover);
     SCENARIO(backflushPauseRollover);
     SCENARIO(boilerSamplingAndOverfill);
-    SCENARIO(boilerFillingHasNoDeadline);
+    SCENARIO(boilerFillLimit);
+    SCENARIO(boilerFaultKeepsMachineUsable);
     SCENARIO(firmwareUpdateNeedsSettledMachine);
     SCENARIO(firmwareUpdateKeepsBoilerFilled);
     SCENARIO(firmwareUpdateEntry);

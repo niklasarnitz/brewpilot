@@ -62,6 +62,9 @@ inline void attachInterrupt(int pin, void (*callback)(), int mode)
 inline const char *testTaskName = "loopTask";
 inline const char *pcTaskGetName(void *) { return testTaskName; }
 
+// While set, every log line is appended here, so a test can look for one that is not the last.
+inline std::string *testLogSink = nullptr;
+
 struct TestSerial
 {
     unsigned writes = 0;
@@ -71,6 +74,8 @@ struct TestSerial
     {
         ++writes;
         lastLine.assign(reinterpret_cast<const char *>(data), size);
+        if (testLogSink)
+            testLogSink->append(lastLine);
     }
 };
 inline TestSerial Serial;

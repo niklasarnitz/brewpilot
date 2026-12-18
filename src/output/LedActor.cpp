@@ -15,6 +15,15 @@ void LedActor::loop(const State &state)
     using Button = GroupHeadButtonEvent;
     const auto active = state.groupOneActiveButton;
     const uint32_t now = millis();
+    const bool programming = state.programmingTarget == ProgrammingTarget::GROUP_ONE;
+    if (state.boilerFillFault && active == Button::NONE && !programming)
+    {
+        // The boiler is not being filled. All five LEDs blink together while the group is idle.
+        wasBackflushing = false;
+        for (auto &led : leds)
+            led.setActive(now % 1000 < 500);
+        return;
+    }
     if (active == Button::AUTO_BACKFLUSH)
     {
         if (!wasBackflushing)
@@ -36,7 +45,6 @@ void LedActor::loop(const State &state)
     leds[1].setActive(active == Button::LEFT_DOUBLE_ESPRESSO);
     leds[2].setActive(active == Button::RIGHT_SINGLE_ESPRESSO);
     leds[3].setActive(active == Button::RIGHT_DOUBLE_ESPRESSO);
-    const bool programming = state.programmingTarget == ProgrammingTarget::GROUP_ONE;
     leds[4].setActive(active == Button::CONTINUOUS || (programming && now % 1000 < 500));
 }
 

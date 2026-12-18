@@ -17,7 +17,7 @@ namespace homeAssistant
 template <typename Publish>
 bool discovery(const char *device, Publish publish)
 {
-    enum class Kind { Sensor, Binary, Weight, Duration, Pulses, Cycles, Mode, Target, Dose };
+    enum class Kind { Sensor, Binary, Problem, Weight, Duration, Pulses, Cycles, Mode, Target, Dose };
     struct Entity
     {
         const char *key;
@@ -26,6 +26,7 @@ bool discovery(const char *device, Publish publish)
     };
     static constexpr Entity entities[] = {
         {"filling", "Boiler filling", Kind::Binary},
+        {"boiler_fault", "Boiler fill fault", Kind::Problem},
         {"pump", "Pump", Kind::Binary},
         {"tea", "Hot water", Kind::Binary},
         {"meters", "Flow meters enabled", Kind::Binary},
@@ -77,7 +78,7 @@ bool discovery(const char *device, Publish publish)
     };
     for (const auto &entity : entities)
     {
-        if (entity.kind == Kind::Binary)
+        if (entity.kind == Kind::Binary || entity.kind == Kind::Problem)
             topic = "homeassistant/binary_sensor";
         else if (entity.kind == Kind::Mode)
             topic = "homeassistant/select";
@@ -109,6 +110,8 @@ bool discovery(const char *device, Publish publish)
             json.append(R"(,"command_topic":")").append(base).append("/");
             json.append(entity.kind == Kind::Cycles ? "backflush" : entity.key).append("/set\"");
         }
+        if (entity.kind == Kind::Problem)
+            json += R"(,"device_class":"problem")";
         if (entity.kind == Kind::Weight || entity.kind == Kind::Target)
             json += R"(,"device_class":"weight","unit_of_measurement":"g")";
         if (entity.kind == Kind::Duration)
@@ -290,6 +293,7 @@ inline std::string state(const telemetry::Snapshot &machine, const scale::Status
     json = '{';
     StateWriter writer{json};
     writer.binary("filling", machine.flags & 1);
+    writer.binary("boiler_fault", machine.boilerFault);
     writer.binary("pump", machine.flags & 2);
     writer.binary("tea", machine.flags & 4);
     writer.binary("meters", machine.flags & 128);

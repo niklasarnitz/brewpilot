@@ -445,7 +445,7 @@ void physicalProlongedBoilerFilling()
         machine.expectWater(false, false, false, true);
         panelKeys[group][stopKey] = true;
         panelTea = true;
-        machine.tickPanel(119999);
+        machine.tickPanel(100000);
         if constexpr (chordWindow != 0)
             machine.tickPanel(chordWindow);
         machine.expectWater(group == 0, group == 1, true, true);

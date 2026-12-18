@@ -78,7 +78,7 @@ alle Zahlen ohne Vorzeichen, mehrbyteige Werte in Little-Endian.
 | 0 | u8 | Version 1 |
 | 1 | u8 | Bits 0–7: Kessel füllt, Pumpe angefordert, Tee läuft, Bezug Gruppe 1, Bezug Gruppe 2, Gruppe 1 vorhanden, Gruppe 2 vorhanden, Flowmeter vorhanden |
 | 2, 3 | je u8 | Aktive Taste Gruppe 1 bzw. 2: 0 links einfach, 1 links doppelt, 2 rechts einfach, 3 rechts doppelt, 4 Dauerbezug, 5 Dauerbezug gehalten, 6 Rückspülen (auch in Pausen), 7 keine |
-| 4 | u8 | Programmierziel: 0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee |
+| 4 | u8 | Bits 0–6: Programmierziel (0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee). Bit 7: Kesselfüllfehler, siehe [Boilerfüllung](#boilerfüllung-begrenzen) (ab Protokoll 2) |
 | 5, 6 | je u8 | Rückspülzyklus Gruppe 1 bzw. 2: 1–10 einschließlich anschließender Pause, sonst 0 |
 | 7 | u8 | Modell: 1 S27, 2 M29 |
 | 8, 10 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 1 |
@@ -101,11 +101,12 @@ Programmiervorgang per App (Statusbyte 5 und Befehle mit Version 2 unter
 [Bezug mit Bluetooth-Waage](#bezug-mit-bluetooth-waage)), die Charakteristiken
 für [Dosen und Flowmeter-Kalibrierung](#dosen-und-flowmeter-kalibrierung) und den
 [Bezugsverlauf](#bezugsverlauf), die signierte Update-Anfrage (Befehl 3, siehe
-[Update-Protokoll](#update-protokoll)) und das Update-Ergebnis 11 „falsche
-Signatur“. All das erscheint zusammen in einem Firmware-Release. Die App liest
-`protocol` beim Verbinden. Meldet die Maschine ein neueres Protokoll, als die
-App kennt, bittet die App, die App zu aktualisieren. Meldet sie ein älteres,
-bietet die App das Firmware-Update an.
+[Update-Protokoll](#update-protokoll)), das Update-Ergebnis 11 „falsche
+Signatur“ und den Kesselfüllfehler in Bit 7 von Statusbyte 4. All das erscheint
+zusammen in einem Firmware-Release. Die App liest `protocol` beim Verbinden.
+Meldet die Maschine ein neueres Protokoll, als die App kennt, bittet die App,
+die App zu aktualisieren. Meldet sie ein älteres, bietet die App das
+Firmware-Update an.
 
 ### Anzahl der Rückspülzyklen einstellen
 
@@ -301,7 +302,9 @@ behalten das gespeicherte Passwort.
 MQTT läuft **ohne TLS**. Nur in einem vertrauenswürdigen lokalen Netz verwenden.
 In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
 mit dem Standardpräfix `homeassistant` aktivieren. Unter dem Bluetooth-Gerätenamen
-erscheinen die Maschinen- und Gruppenzustände, Waage, Zielgewichte, Dosen,
+erscheinen die Maschinen- und Gruppenzustände, der Binärsensor `boiler_fault`
+(„Boiler fill fault“, Geräteklasse Problem; EIN nach einem
+[Kesselfüllfehler](#boilerfüllung-begrenzen)), Waage, Zielgewichte, Dosen,
 Impulse pro Liter, der letzte Bezug (Gruppe, Taste, Dauer, Impulse, Gewicht), die Zahl
 der Bezüge, Laufzeit und Rückspülzyklen. Einstellbar sind die Rückspülzyklen,
 die vier Dosen, die vier Zielgewichte und der Waagenmodus. Die Maschine verwirft jede
@@ -534,10 +537,26 @@ Impulsen. Beim Rückspülen läuft die Pumpe je Zyklus 10 s. Zwischen zwei Zykle
 liegen 5 s Pause. Voreingestellt sind fünf Zyklen, einstellbar sind 1 bis 10.
 Normaler Tee behält seine gespeicherte Zeitdosierung.
 
-Die Boilerfüllung hat keine maximale Laufzeit und keine Fehlersperre oder
-Quittierung. Sie läuft, solange die Sonde „leer“ meldet, und endet nach einem
-„voll“-Sample und der bestehenden Nachfüllverzögerung. Eine dauerhaft „leer“
-meldende oder ausgefallene Sonde wird nicht durch einen Füllzeit-Timeout abgefangen.
+### Boilerfüllung begrenzen
+
+Die Grenze steht als `boilerFillLimitMs` in der Maschinenkonfiguration
+(`src/config/machines/`), bei S27 und M29 gleich.
+
+**Kesselfüllung, 120 s:** Eine Füllung, die 120 Sekunden nach ihrem Beginn nicht
+beendet ist (die Sonde meldet nicht „voll“), stoppt die Firmware. Sie schließt
+Füllventil, schaltet die Pumpe aus und setzt einen Fehler, der bis zum nächsten
+Neustart der Maschine bleibt. Es gibt keine Quittierung. Danach füllt die
+Maschine nicht mehr nach, und es gibt kein Firmware-Update, weil der Kessel nicht
+als voll gilt („nicht bereit“). Bezüge und Rückspülen funktionieren weiter. Tee
+nimmt Wasser aus dem Kessel: Ein laufender Tee stoppt, eine Tee-Programmierung
+endet ohne Speichern, und Tee startet nicht mehr. Meldet die Sonde erst kurz vor
+der Grenze „voll“, endet die Füllung normal mit der kurzen Überfüllung danach. Den
+Fehler melden Bit 7 von Statusbyte 4 (BLE), der MQTT-Sensor `boiler_fault` und
+die LEDs: Bei der S27 blinken im Leerlauf alle fünf LEDs gemeinsam mit 1 Hz (je
+0,5 s an und aus); während eines Bezugs oder Programmierens zeigen sie wie gewohnt
+die Taste. Die M29 hat keine Panel-LEDs. Bei einem Fehler Maschine ausschalten,
+Wasserzufuhr, Pumpe und Sonde prüfen. Eine dauerhaft „leer“ meldende oder
+ausgefallene Sonde löst so den Fehler aus, statt die Pumpe trocken weiterlaufen zu lassen.
 
 ## Gruppendosis programmieren
 
