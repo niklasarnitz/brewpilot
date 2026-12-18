@@ -13,6 +13,7 @@ import {
   decodeScale,
   capabilities,
   compatibility,
+  networkSettings,
   scaleMonitor,
   scalePacket,
   programPacket,
@@ -368,4 +369,21 @@ test('program by weight is offered from protocol 2 on; older firmware keeps its 
   // Builds from before the info record are older still.
   assert.equal(capabilities([scale]).program, false);
   assert.equal(capabilities([info], 2).program, false);
+});
+
+test('network: untouched saved passwords become the keep marker, edited ones are sent', () => {
+  const draft = { ...network, username: 'u', wifiPassword: '', mqttPassword: '' };
+  const kept = { wifiPassword: true, mqttPassword: true };
+  assert.deepEqual(networkSettings(draft, kept).wifiPassword, null);
+  assert.deepEqual(networkSettings(draft, kept).mqttPassword, null);
+  assert.deepEqual(
+    [...networkPayload(networkSettings(draft, kept))],
+    [1, 91, 7, ...Buffer.from('Café\0'), 0xff, 0, ...Buffer.from('mqtt.local\0u\0'), 0xff, 0],
+  );
+  // Typed passwords win; a removed saved password is sent empty.
+  const typed = networkSettings({ ...draft, wifiPassword: 'longenough' }, kept);
+  assert.equal(typed.wifiPassword, 'longenough');
+  assert.equal(networkSettings(draft, { wifiPassword: false, mqttPassword: true }).wifiPassword, '');
+  // Without a username the MQTT password is dropped, not kept.
+  assert.equal(networkSettings({ ...draft, username: '' }, kept).mqttPassword, '');
 });

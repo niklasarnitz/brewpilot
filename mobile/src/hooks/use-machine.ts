@@ -78,12 +78,18 @@ export function useMachine() {
   const [matched, setMatched] = useState<string>();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [hasLogs, setHasLogs] = useState(false);
-  const [board, setBoard] = useState<Board & { install?: (release: Release) => Promise<void> }>();
+  const [board, setBoard] = useState<
+    Board & { name: string; install?: (release: Release) => Promise<void> }
+  >();
   const [updating, setUpdating] = useState<UpdateProgress>();
   const [mqtt, setMqtt] = useState<{
     link: number | null;
-    // Undefined on firmware that cannot report its saved settings.
+    // Undefined on firmware that cannot report its saved settings, or when reading them failed.
     config?: ReturnType<typeof decodeNetworkConfig>;
+    // The characteristic exists but its read failed; saved passwords must be kept.
+    configFailed: boolean;
+    // Reads the saved settings again after a failed read.
+    reload: () => Promise<void>;
     save: (payload: Uint8Array) => Promise<string>;
   }>();
   const [balance, setBalance] = useState<
@@ -206,7 +212,11 @@ export function useMachine() {
       const name = connectedName ?? ('name' in current ? current.name : undefined);
       const attempt = !connectedName && 'attempt' in current ? (current.attempt ?? 0) : 0;
       if (retry && name && (connectedName || attempt > 0) && attempt < maxAttempts) {
+        // Drop what belongs to the dead session. Its writes can no longer finish.
         setReconnecting(true);
+        setWash((old) => old && { ...old, saving: false });
+        if (!installed) setUpdating(undefined);
+        setBalance((old) => old && { ...old, grams: null, monitorLost: true });
         changeRequest({ name, attempt: attempt + 1 });
         return;
       }
@@ -224,10 +234,23 @@ export function useMachine() {
 
     function watchNetwork(device: Device, configurable: boolean) {
       let config: ReturnType<typeof decodeNetworkConfig> | undefined;
-      async function loadConfig() {
+      // The characteristic exists but could not be read: saved passwords must be kept.
+      let configFailed = false;
+      async function loadConfig(attempts = 3) {
         if (!configurable) return;
-        const data = await device.readCharacteristicForService(service, networkConfig);
-        config = decodeNetworkConfig(toByteArray(data.value ?? ''));
+        for (let i = 0; i < attempts && active; i++) {
+          try {
+            const data = await device.readCharacteristicForService(service, networkConfig);
+            config = decodeNetworkConfig(toByteArray(data.value ?? ''));
+            configFailed = false;
+            return;
+          } catch {
+            if (i < attempts - 1) await new Promise((resolve) => setTimeout(resolve, 500));
+          }
+        }
+        if (!active) return;
+        config = undefined;
+        configFailed = true;
       }
       async function read() {
         if (!active) throw new Error('Disconnected');
@@ -244,11 +267,20 @@ export function useMachine() {
           if (!active) return;
           if (!writing())
             setMqtt((previous) =>
-              link === null && !previous ? undefined : { link, config, save },
+              link === null && !previous
+                ? undefined
+                : { link, config, configFailed, reload, save },
             );
           if (!writing() && link === 3) await refreshWash?.();
         }
         if (active) networkTimer = setTimeout(poll, 3000);
+      }
+      // Reading is queued like a write, so it never overlaps a save.
+      function reload() {
+        return enqueue(async () => {
+          await loadConfig(1);
+          if (active) setMqtt((previous) => previous && { ...previous, config, configFailed });
+        });
       }
       async function save(payload: Uint8Array) {
         try {
@@ -261,8 +293,8 @@ export function useMachine() {
                 fromByteArray(packet),
               );
             });
-            if (reply.result === 0) await loadConfig().catch(() => {});
-            if (active) setMqtt({ link: reply.link, config, save });
+            if (reply.result === 0) await loadConfig();
+            if (active) setMqtt({ link: reply.link, config, configFailed, reload, save });
             return [
               '',
               'Wait until the machine is idle.',
@@ -274,9 +306,7 @@ export function useMachine() {
           return 'Save not confirmed. Check Bluetooth pairing and reconnect.';
         }
       }
-      void loadConfig()
-        .catch(() => {})
-        .then(poll);
+      void loadConfig().then(poll);
     }
 
     async function watchScale(device: Device, programmable: boolean) {
@@ -671,6 +701,7 @@ export function useMachine() {
                     return fail('Machine information does not match its status.');
                   setBoard({
                     ...board,
+                    name,
                     install: features.ota
                       ? (release) => install(device, board, release)
                       : undefined,
