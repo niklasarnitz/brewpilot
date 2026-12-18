@@ -118,11 +118,4 @@ struct Transfer
         return data[2] & 0x80 ? Chunk::Complete : Chunk::More;
     }
 };
-
-inline uint8_t command(const char *data, int length)
-{
-    if (length == 1 && data[0] >= '1' && data[0] <= '9')
-        return data[0] - '0';
-    return length == 2 && data[0] == '1' && data[1] == '0' ? 10 : 0;
-}
 } // namespace network

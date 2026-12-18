@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Command.h"
 #include <stdint.h>
 
 class NimBLEService;
@@ -10,5 +11,6 @@ void disconnected();
 void processSettings(bool busy);
 // While paused, WiFi and MQTT are off so that a firmware update has the radio to itself.
 void pause(bool paused);
-uint8_t takeCycles();
+// A setting changed from Home Assistant since the last call.
+bool takeCommand(Command &command);
 }

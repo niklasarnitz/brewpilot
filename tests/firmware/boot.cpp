@@ -10,14 +10,18 @@ static std::string bleLine;
 void queueBleLog(LogLine &line) { bleLine.assign(line.bytes, line.length); }
 backflush::Mailbox backflushMailbox;
 static bool bleStarted = false;
-static uint8_t networkCycles = 0;
+static network::Command networkCommand{};
 static scale::Request scaleRequest{};
 void startBle() { bleStarted = true; }
 static bool updating = false, networkPaused = false, scaleWanted = false;
 bool firmwareUpdate::loop(bool, bool) { return updating; }
 void network::processSettings(bool) {}
 void network::pause(bool paused) { networkPaused = paused; }
-uint8_t network::takeCycles() { return std::exchange(networkCycles, 0); }
+bool network::takeCommand(network::Command &command)
+{
+    command = std::exchange(networkCommand, network::Command{});
+    return command.kind != network::Command::Kind::None;
+}
 scale::Sample scale::pollClient(bool enabled, uint32_t)
 {
     scaleWanted = enabled;
@@ -151,7 +155,7 @@ void testFirmwareBoot()
             "a physical group two dose must start through the firmware loop exactly when group two exists");
     releasePanel();
     const scale::Request settings{1, 7, 0, 100, 0, 110, 0, 120, 0, 130, 0};
-    networkCycles = 8;
+    networkCommand = {network::Command::Kind::Cycles, 0, 8};
     scaleRequest = settings;
     loop();
     require(backflushMailbox.read().count != 8 && publishedScale[1] == 7 && publishedScale[2] == 1,
@@ -184,7 +188,7 @@ void testFirmwareBoot()
         loop();
         require(publishedScale[2] == 1 && !testStorage.count("SCALE"), "selection must block scale changes");
         state.programmingTarget = ProgrammingTarget::NONE;
-        networkCycles = 8;
+        networkCommand = {network::Command::Kind::Cycles, 0, 8};
         scaleRequest = settings;
         loop();
         require(backflushMailbox.read().count == 8 && testStorage.at("BF_CYCLES") == 8,

@@ -69,12 +69,29 @@ void doseSettings()
     v.configureDoses({2, 16, 1, 1}, true);
     require(status()[2] == 1 && status()[3] == 0, "arming waits for an idle machine");
 
+    // Home Assistant changes one value and reports it under a new request ID.
+    using Kind = network::Command::Kind;
+    v.apply({Kind::Dose, 2, 250}, false);
+    require(status()[1] == 17 && le16(status(), 9) == 250 && le16(status(), 5) == 10 && testStorage.at("FM_P_R_S") == 250,
+            "a Home Assistant dose changes only its button");
+    v.apply({Kind::Dose, 0, 20}, true);
+    require(status()[2] == 1 && le16(status(), 5) == 10, "Home Assistant cannot change doses on a busy machine");
+    v.apply({Kind::Cycles, 0, 7}, false);
+    require(v.backflushCycles() == 7, "Home Assistant still sets backflush cycles");
+    v.apply({Kind::Mode, 0, 1}, false);
+    v.apply({Kind::Target, 3, 425}, false);
+    const auto scale = v.scale.status();
+    require(scale[2] == 0 && scale[3] == 1 && (scale[12] | (scale[13] << 8)) == 425 && scale[6] == 180,
+            "Home Assistant sets the scale mode and one target, keeping the others");
+    v.apply({Kind::Target, 0, 200}, true);
+    require(v.scale.status()[2] == 1 && v.scale.status()[6] == 180, "a busy machine keeps its scale targets");
+
     PreferenceHelper rebootPreferences;
     VolumetricsHelper reboot{rebootPreferences};
     testStorage["FM_PPL_1"] = 70000;
     testStorage["FM_PPL_2"] = 1990;
     reboot.setup();
-    require(le16(reboot.doseStatus(), 9) == 9999 && le16(reboot.doseStatus(), 13) == 0 && le16(reboot.doseStatus(), 15) == 1990,
+    require(le16(reboot.doseStatus(), 9) == 250 && le16(reboot.doseStatus(), 13) == 0 && le16(reboot.doseStatus(), 15) == 1990,
             "doses and calibrations survive a reboot; an impossible calibration loads as none");
 }
 

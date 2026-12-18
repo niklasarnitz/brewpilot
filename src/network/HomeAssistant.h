@@ -1,6 +1,10 @@
 #pragma once
 
+#include "ble/Doses.h"
 #include "ble/Scale.h"
+#include "ble/Shots.h"
+#include "network/Command.h"
+#include <algorithm>
 #include "ble/Telemetry.h"
 #include <iterator>
 #include <string>
@@ -11,7 +15,7 @@ namespace homeAssistant
 template <typename Publish>
 bool discovery(const char *device, Publish publish)
 {
-    enum class Kind { Sensor, Binary, Weight, Duration, Number };
+    enum class Kind { Sensor, Binary, Weight, Duration, Pulses, Cycles, Mode, Target, Dose };
     struct Entity
     {
         const char *key;
@@ -32,6 +36,7 @@ bool discovery(const char *device, Publish publish)
         {"group1_cycle", "Group 1 backflush cycle", Kind::Sensor},
         {"group1_pulses", "Group 1 pulses", Kind::Sensor},
         {"group1_target", "Group 1 target pulses", Kind::Sensor},
+        {"group1_calibration", "Group 1 pulses per litre", Kind::Sensor},
         {"group2_enabled", "Group 2 enabled", Kind::Binary},
         {"group2_extracting", "Group 2 extracting", Kind::Binary},
         {"group2_taring", "Group 2 taring", Kind::Binary},
@@ -39,15 +44,26 @@ bool discovery(const char *device, Publish publish)
         {"group2_cycle", "Group 2 backflush cycle", Kind::Sensor},
         {"group2_pulses", "Group 2 pulses", Kind::Sensor},
         {"group2_target", "Group 2 target pulses", Kind::Sensor},
-        {"scale_mode", "Scale mode", Kind::Sensor},
+        {"group2_calibration", "Group 2 pulses per litre", Kind::Sensor},
+        {"scale_mode", "Scale mode", Kind::Mode},
         {"scale_link", "Scale connection", Kind::Sensor},
-        {"scale_left_single", "Left single target", Kind::Weight},
-        {"scale_left_double", "Left double target", Kind::Weight},
-        {"scale_right_single", "Right single target", Kind::Weight},
-        {"scale_right_double", "Right double target", Kind::Weight},
+        {"scale_left_single", "Left single target", Kind::Target},
+        {"scale_left_double", "Left double target", Kind::Target},
+        {"scale_right_single", "Right single target", Kind::Target},
+        {"scale_right_double", "Right double target", Kind::Target},
         {"scale_weight", "Scale weight", Kind::Weight},
+        {"dose_left_single", "Left single dose", Kind::Dose},
+        {"dose_left_double", "Left double dose", Kind::Dose},
+        {"dose_right_single", "Right single dose", Kind::Dose},
+        {"dose_right_double", "Right double dose", Kind::Dose},
+        {"shots", "Shots recorded", Kind::Sensor},
+        {"last_shot_group", "Last shot group", Kind::Sensor},
+        {"last_shot_button", "Last shot button", Kind::Sensor},
+        {"last_shot_duration", "Last shot duration", Kind::Duration},
+        {"last_shot_pulses", "Last shot pulses", Kind::Pulses},
+        {"last_shot_weight", "Last shot weight", Kind::Weight},
         {"uptime", "Uptime", Kind::Duration},
-        {"backflush_cycles", "Backflush cycles", Kind::Number},
+        {"backflush_cycles", "Backflush cycles", Kind::Cycles},
     };
 
     const std::string base = std::string("brewpilot/") + device;
@@ -58,7 +74,9 @@ bool discovery(const char *device, Publish publish)
     {
         if (entity.kind == Kind::Binary)
             topic = "homeassistant/binary_sensor";
-        else if (entity.kind == Kind::Number)
+        else if (entity.kind == Kind::Mode)
+            topic = "homeassistant/select";
+        else if (entity.kind >= Kind::Cycles)
             topic = "homeassistant/number";
         else
             topic = "homeassistant/sensor";
@@ -73,20 +91,79 @@ bool discovery(const char *device, Publish publish)
         json.append(R"(","sw_version":")").append(BREWPILOT_FIRMWARE_VERSION);
         json.append(R"(","hw_version":")").append(BREWPILOT_PCB_REV);
         json.append(R"("},"value_template":"{{ value_json.)").append(entity.key).append(" }}\"");
-        if (entity.kind == Kind::Weight)
+        if (entity.kind >= Kind::Cycles)
+        {
+            // Backflush keeps the topic of firmware 0.1.
+            json.append(R"(,"command_topic":")").append(base).append("/");
+            json.append(entity.kind == Kind::Cycles ? "backflush" : entity.key).append("/set\"");
+        }
+        if (entity.kind == Kind::Weight || entity.kind == Kind::Target)
             json += R"(,"device_class":"weight","unit_of_measurement":"g")";
         if (entity.kind == Kind::Duration)
             json += R"(,"device_class":"duration","unit_of_measurement":"s")";
-        if (entity.kind == Kind::Number)
-        {
-            json.append(R"(,"command_topic":")").append(base).append("/backflush/set\"");
+        if (entity.kind == Kind::Pulses || entity.kind == Kind::Dose)
+            json += R"(,"unit_of_measurement":"pulses")";
+        if (entity.kind == Kind::Cycles)
             json += R"(,"command_template":"{{ value | int }}","min":1,"max":10,"step":1)";
-        }
+        if (entity.kind == Kind::Target)
+            json += R"(,"min":1,"max":100,"step":0.1,"mode":"box")";
+        if (entity.kind == Kind::Dose)
+            json += R"(,"command_template":"{{ value | int }}","min":1,"max":9999,"step":1,"mode":"box")";
+        if (entity.kind == Kind::Mode)
+            json += R"(,"options":["Volumetric","Brew by weight"])";
         json += '}';
         if (json.size() >= 1400 || !publish(topic.c_str(), json.c_str()))
             return false;
     }
     return true;
+}
+
+// A setting from the topic brewpilot/<device>/<key>/set, or Kind::None when invalid.
+inline network::Command command(const std::string &key, const char *data, size_t length)
+{
+    using Kind = network::Command::Kind;
+    static constexpr const char *suffixes[] = {"left_single", "left_double", "right_single", "right_double"};
+    const std::string value(data, length);
+    if (key == "scale_mode")
+    {
+        if (value == "Volumetric" || value == "Brew by weight")
+            return {Kind::Mode, 0, uint16_t(value != "Volumetric")};
+        return {};
+    }
+    // Whole numbers; weights also take one significant decimal, as in "36.5" or "36.50".
+    auto parse = [&](bool tenths, uint32_t low, uint32_t high) -> int32_t {
+        constexpr auto digits = "0123456789";
+        const auto point = value.find('.');
+        const auto whole = value.substr(0, point);
+        const auto fraction = point == std::string::npos ? std::string() : value.substr(point + 1);
+        if (whole.empty() || whole.size() > 4 || (whole.size() > 1 && whole[0] == '0') ||
+            whole.find_first_not_of(digits) != std::string::npos ||
+            (point != std::string::npos && (!tenths || fraction.empty() || fraction.size() > 3 ||
+                                            fraction.find_first_not_of(digits) != std::string::npos ||
+                                            fraction.find_first_not_of('0', 1) != std::string::npos)))
+            return -1;
+        const uint32_t number = std::stoul(whole) * (tenths ? 10 : 1) + (fraction.empty() ? 0 : fraction[0] - '0');
+        return number >= low && number <= high ? int32_t(number) : -1;
+    };
+    if (key == "backflush")
+    {
+        const auto count = parse(false, 1, 10);
+        return count < 0 ? network::Command{} : network::Command{Kind::Cycles, 0, uint16_t(count)};
+    }
+    for (uint8_t i = 0; i < 4; ++i)
+    {
+        if (key == std::string("scale_") + suffixes[i])
+        {
+            const auto tenths = parse(true, 10, 1000);
+            return tenths < 0 ? network::Command{} : network::Command{Kind::Target, i, uint16_t(tenths)};
+        }
+        if (key == std::string("dose_") + suffixes[i])
+        {
+            const auto pulses = parse(false, 1, doses::maxPulses);
+            return pulses < 0 ? network::Command{} : network::Command{Kind::Dose, i, uint16_t(pulses)};
+        }
+    }
+    return {};
 }
 
 struct StateWriter
@@ -119,10 +196,11 @@ struct StateWriter
         json += char('0' + magnitude % 10);
     }
 
-    void writeGroup(const telemetry::Group &group, uint8_t flags, unsigned i)
+    static constexpr const char *buttons[] = {"Left single", "Left double", "Right single", "Right double",
+                                               "Continuous", "Continuous held", "Backflush", "None"};
+
+    void writeGroup(const telemetry::Group &group, uint8_t flags, unsigned i, uint16_t calibration)
     {
-        static constexpr const char *buttons[] = {"Left single", "Left double", "Right single", "Right double",
-                                                   "Continuous", "Continuous held", "Backflush", "None"};
         const bool enabled = flags & (32 << i);
         const bool extracting = flags & (8 << i);
         binary(i ? "group2_enabled" : "group1_enabled", enabled);
@@ -132,6 +210,7 @@ struct StateWriter
         field(i ? "group2_cycle" : "group1_cycle") += std::to_string(group.cycle);
         field(i ? "group2_pulses" : "group1_pulses") += std::to_string(group.current);
         field(i ? "group2_target" : "group1_target") += std::to_string(group.target);
+        field(i ? "group2_calibration" : "group1_calibration") += std::to_string(calibration);
     }
 
     // ScaleControl::status packs four little-endian targets and a signed weight in tenths of a gram.
@@ -151,10 +230,42 @@ struct StateWriter
         else
             field("scale_weight") += "null";
     }
+
+    void writeDoses(const doses::Status &status)
+    {
+        static constexpr const char *keys[] = {"dose_left_single", "dose_left_double",
+                                               "dose_right_single", "dose_right_double"};
+        for (unsigned i = 0; i < std::size(keys); ++i)
+            field(keys[i]) += std::to_string(status[5 + 2 * i] | (status[6 + 2 * i] << 8));
+    }
+
+    void writeShots(const shots::Log &history)
+    {
+        uint32_t newest = 0;
+        for (const auto &record : history.records)
+            newest = std::max(newest, record.seq);
+        field("shots") += std::to_string(newest);
+        if (!newest)
+        {
+            for (auto key : {"last_shot_group", "last_shot_button", "last_shot_duration", "last_shot_pulses", "last_shot_weight"})
+                field(key) += "null";
+            return;
+        }
+        const auto &shot = history.records[newest % shots::capacity];
+        field("last_shot_group") += std::to_string(shot.group);
+        label("last_shot_button", buttons, shot.button);
+        field("last_shot_duration");
+        json.append(std::to_string(shot.tenths / 10)).append(".").append(1, char('0' + shot.tenths % 10));
+        field("last_shot_pulses") += std::to_string(shot.pulses);
+        if (shot.weight == shots::unknownWeight)
+            field("last_shot_weight") += "null";
+        else
+            grams("last_shot_weight", shot.weight);
+    }
 };
 
 inline std::string state(const telemetry::Snapshot &machine, const scale::Status &scaleStatus,
-                         uint32_t uptime, uint8_t cycles)
+                         const doses::Status &doseStatus, const shots::Log &history, uint32_t uptime, uint8_t cycles)
 {
     static constexpr const char *programming[] = {"Off", "Group 1", "Group 2", "Hot water"};
     std::string json;
@@ -167,9 +278,11 @@ inline std::string state(const telemetry::Snapshot &machine, const scale::Status
     writer.binary("meters", machine.flags & 128);
     writer.binary("updating", machine.updatingFirmware);
     writer.label("programming", programming, machine.programming);
-    writer.writeGroup(machine.one, machine.flags, 0);
-    writer.writeGroup(machine.two, machine.flags, 1);
+    writer.writeGroup(machine.one, machine.flags, 0, doseStatus[13] | (doseStatus[14] << 8));
+    writer.writeGroup(machine.two, machine.flags, 1, doseStatus[15] | (doseStatus[16] << 8));
     writer.writeScale(scaleStatus);
+    writer.writeDoses(doseStatus);
+    writer.writeShots(history);
     writer.field("uptime") += std::to_string(uptime);
     writer.field("backflush_cycles") += std::to_string(cycles);
     json += '}';

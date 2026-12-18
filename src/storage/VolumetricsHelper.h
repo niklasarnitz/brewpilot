@@ -2,6 +2,7 @@
 
 #include "ble/Backflush.h"
 #include "ble/Doses.h"
+#include "network/Command.h"
 #include <stdint.h>
 
 #include "input/ButtonEvents.h"
@@ -48,6 +49,8 @@ public:
 
     void configureDoses(const doses::Request &request, bool busy);
     doses::Status doseStatus() const;
+    // A Home Assistant change, applied like the matching BLE write.
+    void apply(const network::Command &command, bool busy);
 
     bool writeTeaWaterSetting(uint32_t value);
 

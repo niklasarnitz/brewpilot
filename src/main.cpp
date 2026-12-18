@@ -78,17 +78,19 @@ void loop()
     const bool busy = wasBusy || state.backflushSettingBusy();
     network::pause(state.updatingFirmware);
     network::processSettings(busy);
-    if (const auto count = network::takeCycles())
+    const bool programming = wasProgramming || state.programmingTarget != ProgrammingTarget::NONE;
+    network::Command command;
+    if (network::takeCommand(command))
     {
-        if (volumetricsHelper.saveBackflushCycles(count, busy) == backflush::Result::Saved)
+        volumetricsHelper.apply(command, busy || (command.kind != network::Command::Kind::Cycles && programming));
+        if (command.kind == network::Command::Kind::Cycles && volumetricsHelper.backflushCycles() == command.value)
         {
             auto reply = backflushMailbox.read();
-            reply.count = count;
+            reply.count = uint8_t(command.value);
             backflushMailbox.publish(reply);
         }
     }
     volumetricsHelper.processBackflushSetting(backflushMailbox, busy);
-    const bool programming = wasProgramming || state.programmingTarget != ProgrammingTarget::NONE;
     scale::Request request;
     if (takeScaleRequest(request))
         control.configure(request, busy || programming, preferenceHelper);

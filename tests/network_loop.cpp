@@ -4,10 +4,12 @@
 #include "ble/Ble.h"
 #include "network/Network.h"
 #include "storage/PreferenceHelper.h"
+#include "storage/ShotHistory.h"
 
 backflush::Mailbox backflushMailbox;
 void appLog(const char *, const char *, ...) {}
 bool latestSnapshot(Published &) { return false; }
+uint32_t shots::newest(const shots::Log &) { return 0; }
 network::Packet PreferenceHelper::readNetwork() { return network::encode({1883, "first", "", "old"}); }
 bool PreferenceHelper::writeNetwork(const network::Packet &) { return true; }
 

@@ -2,6 +2,7 @@
 
 #include "Log.h"
 #include "config/SelectedMachine.h"
+#include <algorithm>
 #include <inttypes.h>
 
 namespace
@@ -235,4 +236,36 @@ doses::Status VolumetricsHelper::doseStatus() const
         bytes[6 + 2 * i] = uint8_t(clamped >> 8);
     }
     return bytes;
+}
+
+void VolumetricsHelper::apply(const network::Command &command, bool busy)
+{
+    using Kind = network::Command::Kind;
+    if (command.kind == Kind::Cycles)
+    {
+        saveBackflushCycles(uint8_t(command.value), busy);
+        return;
+    }
+    if (command.kind == Kind::Dose)
+    {
+        const auto status = doseStatus();
+        doses::Request request{1, uint8_t(status[1] % 255 + 1)};
+        std::copy(status.begin() + 5, status.begin() + 13, request.begin() + 2);
+        request[2 + 2 * command.index] = uint8_t(command.value);
+        request[3 + 2 * command.index] = uint8_t(command.value >> 8);
+        configureDoses(request, busy);
+        return;
+    }
+    // Mode and Target: resend the saved scale settings with one value changed.
+    const auto status = scale.status();
+    scale::Request request{1, uint8_t(status[1] % 255 + 1), status[3]};
+    std::copy(status.begin() + 6, status.begin() + 14, request.begin() + 3);
+    if (command.kind == Kind::Mode)
+        request[2] = uint8_t(command.value);
+    else
+    {
+        request[3 + 2 * command.index] = uint8_t(command.value);
+        request[4 + 2 * command.index] = uint8_t(command.value >> 8);
+    }
+    scale.configure(request, busy, preferenceHelper);
 }
