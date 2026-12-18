@@ -12,6 +12,7 @@ import {
   saveCycles,
   decodeScale,
   capabilities,
+  compatibility,
   scaleMonitor,
   scalePacket,
   programPacket,
@@ -347,6 +348,12 @@ test('UART fragments survive CRLF and split UTF-8 without leaking across session
   assert.deepEqual(read(Uint8Array.of(65, 195)), []);
   assert.deepEqual(read(Uint8Array.of(169, 13, 10, 66, 10, 67)), ['Aé', 'B']);
   assert.deepEqual(logReader()(Uint8Array.of(68, 10)), ['D']);
+});
+
+test('compatibility: older machines can be updated, newer ones need a newer app', () => {
+  assert.equal(compatibility(1), 'machine-older');
+  assert.equal(compatibility(2), 'current');
+  assert.equal(compatibility(3), 'app-older');
 });
 
 test('program by weight is offered from protocol 2 on; older firmware keeps its scale settings', () => {

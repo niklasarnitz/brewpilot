@@ -1,6 +1,6 @@
 import { use } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
-import type { Snapshot } from '@/ble/protocol';
+import { compatibility, type Snapshot } from '@/ble/protocol';
 import { LiveShot } from '@/components/machine/live-shot';
 import { Panel } from '@/components/machine/panel';
 import { ScaleCard } from '@/components/machine/scale-card';
@@ -28,10 +28,11 @@ function groupDetail(group: Group) {
 }
 
 export default function Dashboard() {
-  const { snapshot, wash, balance, reconnecting, live } = use(MachineContext)!;
+  const { snapshot, wash, balance, reconnecting, live, board } = use(MachineContext)!;
   const { fontScale } = useWindowDimensions();
   const state = snapshot!;
   const { groups, tea, filling, programming, pump, meters, uptime } = state;
+  const appOutdated = !!board && compatibility(board.protocol) === 'app-older';
   const activities = activitiesFor(state);
   const dual = groups.every((g) => g.enabled);
   const rows = [
@@ -58,6 +59,15 @@ export default function Dashboard() {
           Up {Math.floor(uptime / 3600)}h {Math.floor(uptime / 60) % 60}m
         </Text>
       </View>
+      {appOutdated && (
+        <Card className="gap-2">
+          <Text variant="headline">Update the app</Text>
+          <Text variant="detail" tone="muted">
+            This machine speaks a newer version of the BrewPilot protocol than this app. Settings
+            stay off until you update the app.
+          </Text>
+        </Card>
+      )}
       {live.map((shot) => (
         <LiveShot key={shot.group} shot={shot} meters={meters} />
       ))}
