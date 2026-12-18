@@ -18,10 +18,11 @@ bool firmwareUpdate::loop(bool, bool) { return updating; }
 void network::processSettings(bool) {}
 void network::pause(bool paused) { networkPaused = paused; }
 uint8_t network::takeCycles() { return std::exchange(networkCycles, 0); }
+static scale::Sample scaleSample{};
 scale::Sample scale::pollClient(bool enabled, uint32_t)
 {
     scaleWanted = enabled;
-    return {};
+    return scaleSample;
 }
 void scale::cancelTare() {}
 bool takeScaleRequest(scale::Request &request)
@@ -42,6 +43,8 @@ void publishSnapshot(const Published &snapshot)
     published = snapshot;
     publishedScale = snapshot.scale;
 }
+static shots::Log publishedHistory{};
+void publishHistory(const shots::Log &log) { publishedHistory = log; }
 
 // Firmware entry points and globals from src/main.cpp.
 extern State state;
@@ -164,6 +167,8 @@ void testFirmwareBoot()
             "an active dose must reject a BLE dose change as busy");
     if constexpr (machineConfig.hasFlowMeters)
     {
+        const time_t clockBefore = time(nullptr);
+        testMillis += 5000; // Long enough to count as a shot.
         for (int i = 0; i < 3; ++i)
             testInterrupts[16].callback();
         loop();
@@ -171,10 +176,23 @@ void testFirmwareBoot()
         if (machineConfig.groupTwoActive)
         {
             require(state.groupTwoIsExtracting, "GPIO16 callbacks must not advance group two");
+            require(shots::newest(publishedHistory) == 1 && !testStorage.count("SHOT01"),
+                    "the finished shot is in the log, but not in flash while group two's valve is open");
             for (int i = 0; i < 3; ++i)
                 testInterrupts[35].callback();
             loop();
             require(!state.groupTwoIsExtracting, "GPIO35 callbacks must finish group two's dose");
+        }
+        const time_t clockAfter = time(nullptr);
+        const unsigned shotCount = 1 + machineConfig.groupTwoActive;
+        require(shots::newest(publishedHistory) == shotCount && testStorage.count("SHOT01") &&
+                    testStorage.count("SHOT02") == machineConfig.groupTwoActive,
+                "once no valve is open the loop writes every finished shot to flash");
+        for (unsigned seq = 1; seq <= shotCount; ++seq)
+        {
+            const auto &shot = publishedHistory.records[seq % shots::capacity];
+            require(shot.seq == seq && shot.unixTime >= clockBefore && shot.unixTime <= clockAfter,
+                    "loop() stamps each shot with the wall clock");
         }
         panelTea = true;
         loop();
@@ -227,6 +245,38 @@ void testFirmwareBoot()
         loop();
         loop();
         require(!scaleWanted && publishedScale[1] == 9 && publishedScale[2] == 0, "volumetric mode releases the scale");
+
+        // A weight shot enters the history only after the weight in the cup has settled.
+        byWeight[1] = 10;
+        scaleRequest = byWeight;
+        const auto weigh = [](int tenths, uint32_t tare = 0) {
+            scaleSample = {scale::Link::Ready, tenths, testMillis, tare};
+            loop();
+        };
+        weigh(1250);
+        panelKeys[0][0] = true;
+        for (int i = 0; i < 3; ++i)
+            weigh(1250);
+        releasePanel();
+        for (int i = 0; i < 3; ++i)
+            weigh(1250);
+        const auto tare = volumetricsHelper.scale.tareRequest();
+        require(tare && !state.groupOneIsExtracting, "a weight dose tares the scale before water flows");
+        for (int i = 0; i < 12; ++i)
+            weigh(0, tare);
+        require(state.groupOneIsExtracting, "a stable zero opens the valve");
+        const auto shotsBefore = shots::newest(publishedHistory);
+        testMillis += shots::minimumMs;
+        weigh(100, tare);
+        require(!state.groupOneIsExtracting && shots::newest(publishedHistory) == shotsBefore,
+                "the valve closes at the target, but the shot waits for the drip");
+        weigh(101, tare);
+        testMillis += 1500;
+        weigh(101, tare);
+        const auto &weighed = publishedHistory.records[(shotsBefore + 1) % shots::capacity];
+        require(shots::newest(publishedHistory) == shotsBefore + 1 && weighed.flags == shots::ByWeight &&
+                    weighed.weight == 101,
+                "the settled weight completes the shot record");
     }
     else
     {

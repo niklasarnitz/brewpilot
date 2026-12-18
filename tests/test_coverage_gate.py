@@ -17,7 +17,7 @@ class CoverageGateTests(unittest.TestCase):
     def report(self, counters):
         group = BOILER.with_name("GroupHeadStateHandler.cpp")
         main = ROOT / "src/main.cpp"
-        protocol = [ROOT / "src/ble" / name for name in ("Backflush.h", "FirmwareUpdateSession.h", "Scale.h", "Telemetry.h")]
+        protocol = [ROOT / "src/ble" / name for name in ("Backflush.h", "FirmwareUpdateSession.h", "Scale.h", "Shots.h", "Telemetry.h")]
         headers = [BOILER, group, *sorted(set((ROOT / "src").rglob("*.cpp")) - {BOILER, group, main}), *protocol, main]
         files = [{
             "filename": str(header),

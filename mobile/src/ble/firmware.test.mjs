@@ -6,6 +6,7 @@ import {
   backflush,
   capabilities,
   doses,
+  history,
   infoId,
   logs,
   network,
@@ -55,11 +56,14 @@ test('show only controls available on the connected board and protocol', () => {
     networkConfig: false,
     logs: true,
     doses: false,
+    history: false,
     ota: true,
   });
-  const added = [doses].map((uuid) => ({ ...characteristic(uuid), isNotifiable: true }));
-  assert.deepEqual(capabilities(added, 1), { ...capabilities(added, 1), doses: true });
+  const added = [doses, history].map((uuid) => ({ ...characteristic(uuid), isNotifiable: true }));
+  assert.deepEqual(capabilities(added, 1), { ...capabilities(added, 1), doses: true, history: true });
   assert.equal(capabilities(added.map((c) => ({ ...c, isNotifiable: false })), 1).doses, false);
+  assert.equal(capabilities([...services, ...added], 2).history, true);
+  assert.equal(capabilities([...services, ...added], 3).history, false);
   const configurable = [characteristic(network), { uuid: networkConfig, isReadable: true }];
   assert.equal(capabilities(configurable).networkConfig, true);
   assert.equal(capabilities(configurable.slice(0, 1)).networkConfig, false);

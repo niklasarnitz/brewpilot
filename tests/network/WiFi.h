@@ -36,3 +36,4 @@ bool xQueueReceive(QueueHandle_t, network::Settings *, TickType_t);
 void xQueueOverwrite(QueueHandle_t, const network::Settings *);
 inline bool xQueueReceive(QueueHandle_t, network::Transfer *, TickType_t) { return false; }
 inline bool xQueueSend(QueueHandle_t, const network::Transfer *, TickType_t) { return false; }
+inline void configTime(long, int, const char *, const char *) {}

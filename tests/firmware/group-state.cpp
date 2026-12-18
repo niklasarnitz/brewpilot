@@ -17,7 +17,7 @@ struct GroupFixture : StateMachineFixture
 
     explicit GroupFixture(int number = 1)
         : group(extracting, number == 1 ? state.groupOneActiveButton : state.groupTwoActiveButton,
-                event, volumes, state.programmingTarget, number),
+                event, volumes, history, state.programmingTarget, number),
           own(number == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO) {}
 
     void step(Event next = Event::NONE, uint32_t elapsed = 0)
@@ -543,6 +543,8 @@ void programResultBlocksItsGroup()
     weigh(0, 100);
     weigh(1, 50);
     require(m.state.groupOneIsExtracting && session() == Program::Running, "group one pours the program shot");
+    for (int i = 0; i < 5; ++i)
+        weigh(100, 1000);
     m.pulses(1, 9);
     weigh(181, 100);
     weigh(181, 1500);
@@ -564,8 +566,14 @@ void programResultBlocksItsGroup()
     m.tick(doseKeys[1]);
     require(m.state.groupOneIsExtracting, "then group one's dose key works");
     m.pulses(1, 3);
-    m.tick();
+    m.tick(Event::NONE, Event::NONE, false, 5000);
     require(!m.state.groupOneIsExtracting, "and stops at its dose");
+    const auto &log = m.history.entries();
+    const auto &program = log.records[1], &dose = log.records[3];
+    require(shots::newest(log) == 3 && program.group == 1 && program.flags == (shots::ByWeight | shots::Programming) &&
+                program.weight == 181 && log.records[2].group == 2 && dose.group == 1 &&
+                dose.button == uint8_t(doseKeys[1]) && dose.flags == 0 && dose.pulses == 3,
+            "both shots on group one are recorded, the program shot with its settled weight");
 }
 
 void doseContracts()
@@ -1021,8 +1029,9 @@ void calibrationOf(int number)
     require(!control.owns(number) && state() == Calibration::Settling, "a stable weight ends the shot");
     f.save();
     // 400 pulses for 201.0 g: 1990.05 pulses per litre.
-    require(state() == Calibration::Saved && perLitre() == 1990 && testStorage.at(perLitreKey) == 1990,
-            "save pulses per litre, rounded");
+    require(state() == Calibration::Saved && perLitre() == 1990 &&
+                testStorage.at(perLitreKey) == 1990 && !shots::newest(f.history.entries()),
+            "save pulses per litre, rounded, without recording a shot");
 
     for (int failure = 0; failure < 5; ++failure)
     {
@@ -1056,4 +1065,113 @@ void calibration()
 {
     for (int number : activeGroups)
         calibrationOf(number);
+}
+
+void weightShotRecords()
+{
+    StateMachineFixture m;
+    auto &control = m.volumes.scale;
+    control.configure(brew, false, m.preferences);
+    uint32_t tare = 0;
+    const auto weigh = [&](int tenths, unsigned ms) {
+        testMillis += ms;
+        control.update({scale::Link::Ready, tenths, millis(), tare});
+        m.tick(Event::NONE, Event::NONE, false, 0);
+    };
+    const auto start = [&] {
+        control.update({scale::Link::Ready, 1200, millis(), tare});
+        m.tick(doseKeys[2]);
+        tare = control.tareRequest();
+        weigh(0, 0);
+        weigh(0, 100);
+        weigh(1, 50);
+        require(m.state.groupOneIsExtracting, "the weight shot runs after the tare");
+        for (int i = 0; i < 6; ++i)
+            weigh(100, 1000);
+    };
+    const auto newest = [&] { return shots::newest(m.history.entries()); };
+    const auto last = [&] { return m.history.entries().records[newest() % shots::capacity]; };
+
+    start();
+    weigh(241, 100);
+    require(!m.state.groupOneIsExtracting && !newest(), "a reached shot waits for its drip before it is recorded");
+    weigh(250, 600);
+    weigh(250, 900);
+    auto shot = last();
+    require(newest() == 1 && shot.button == 2 && shot.outcome == 0 && shot.flags == shots::ByWeight && shot.durationTenths == 61 &&
+                shot.weight == 250 && shot.targetTenths == 240 && shot.correction == 0,
+            "record the settled weight and the 24 g target");
+
+    // Half of the 1 g overshoot closes the next shot 0.5 g early.
+    start();
+    weigh(236, 100);
+    weigh(-1000, 600);
+    shot = last();
+    require(newest() == 2 && shot.weight == 236 && shot.correction == 5 && shot.targetTenths == 240,
+            "without a plateau, record the weight at the stop and the correction used");
+
+    start();
+    m.tick(Event::NONE, Event::NONE, false, 1000);
+    shot = last();
+    require(newest() == 3 && shot.outcome == 2 && shot.weight == shots::unknownWeight && shot.durationTenths == 70,
+            "a stale scale aborts the shot and leaves its weight unknown");
+
+    // A weight dose that fails its tare pours nothing and records nothing; the next shot starts clean.
+    control.update({scale::Link::Ready, 1200, millis(), tare});
+    m.tick(doseKeys[2]);
+    m.tick(Event::NONE, Event::NONE, false, 3000);
+    require(!control.owns(1) && !m.state.groupOneIsExtracting && newest() == 3, "a failed tare is not a shot");
+    control.configure(volumetric, false, m.preferences);
+    m.tick(Event::CONTINUOUS);
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
+    shot = last();
+    require(newest() == 4 && shot.button == uint8_t(Event::CONTINUOUS) && shot.outcome == uint8_t(shots::Outcome::Stopped),
+            "a shot stopped by hand after a failed tare is recorded as stopped, not aborted");
+}
+
+// Two groups: a weight session on group two does not mark or hide group one's volumetric shots.
+void weightSessionsAreGroupScoped()
+{
+    StateMachineFixture m;
+    auto &control = m.volumes.scale;
+    auto &v = m.volumes;
+    v.writeFlowMeterSetting(doseKeys[0], 7);
+    uint32_t tare = 0;
+    const auto weigh = [&](int tenths, unsigned ms, Event one = Event::NONE) {
+        testMillis += ms;
+        control.update({scale::Link::Ready, tenths, millis(), tare});
+        m.tick(one, Event::NONE, false, 0);
+    };
+    // Starts the armed weight shot on group two, then a 6.1 s dose of seven pulses on group one.
+    const auto pourBoth = [&](Event two) {
+        control.update({scale::Link::Ready, 50, millis()});
+        m.tick(Event::NONE, two);
+        tare = control.tareRequest();
+        weigh(0, 0);
+        weigh(0, 100);
+        weigh(1, 50);
+        require(m.state.groupTwoIsExtracting && control.owns(2), "group two pours by weight");
+        weigh(20, 100, doseKeys[0]);
+        for (int i = 0; i < 6; ++i)
+            weigh(20, 1000);
+        m.pulses(1, 7);
+        weigh(20, 100);
+        require(!m.state.groupOneIsExtracting && m.state.groupTwoIsExtracting, "group one reaches its dose first");
+        const auto &log = m.history.entries();
+        return log.records[shots::newest(log) % shots::capacity];
+    };
+
+    control.configure(openProgram, false, m.preferences);
+    control.configure(armProgram(181), false, m.preferences);
+    auto shot = pourBoth(doseKeys[1]);
+    require(control.status()[5] == uint8_t(scale::Program::Running) && shot.seq == 1 && shot.group == 1 &&
+                shot.flags == 0 && shot.targetPulses == 7 && shot.outcome == uint8_t(shots::Outcome::Target),
+            "a program shot on group two leaves group one's dose an ordinary shot with its target");
+    m.tick(Event::NONE, Event::CONTINUOUS);
+
+    v.configureDoses({2, 1, 1, 2}, false);
+    require(v.doseStatus()[2] == 0, "arm the calibration of group two");
+    shot = pourBoth(Event::CONTINUOUS);
+    require(control.calibrating() && shot.group == 1 && shot.flags == 0 && shot.targetPulses == 7 && shot.seq == 3,
+            "a calibration shot on group two does not keep group one's dose out of the history");
 }

@@ -173,7 +173,11 @@ struct Connection
             return false;
         }
         if (link == Link::Wifi)
+        {
             appLog("WIFI", "Connected");
+            // Shot history records the wall clock once SNTP has set it.
+            configTime(0, 0, "pool.ntp.org", "time.google.com");
+        }
         if (!client)
             client = startBroker(settings);
         if (!connected)

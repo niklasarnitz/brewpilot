@@ -19,7 +19,7 @@ private:
     TeaStateHandler teaStateHandler;
 
 public:
-    StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper);
+    StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper, ShotHistory &history);
 
     void handleState();
     // Stops a weight dose whose scale stopped reporting since handleState(). Call before writing outputs.

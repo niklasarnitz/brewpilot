@@ -2,12 +2,13 @@
 
 #include "Log.h"
 
-StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper)
+StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper,
+                           ShotHistory &history)
     : state(state), scale(volumetricsHelper.scale), boilerStateHandler(state.isFillingBoiler),
       groupOneStateHandler(state.groupOneIsExtracting, state.groupOneActiveButton,
-                           buttonEvent.groupOne, volumetricsHelper, state.programmingTarget, 1),
+                           buttonEvent.groupOne, volumetricsHelper, history, state.programmingTarget, 1),
       groupTwoStateHandler(state.groupTwoIsExtracting, state.groupTwoActiveButton,
-                           buttonEvent.groupTwo, volumetricsHelper, state.programmingTarget, 2),
+                           buttonEvent.groupTwo, volumetricsHelper, history, state.programmingTarget, 2),
       teaStateHandler(buttonEvent.tea,
                       state.isExtractingTeaWater, volumetricsHelper, state.programmingTarget) {}
 
@@ -38,7 +39,7 @@ void StateHandler::abortUnsafeDose()
     const auto check = [&](bool extracting, GroupHeadStateHandler &group, int number) {
         if (extracting && !scale.permitsWater(number))
         {
-            group.stop();
+            group.abort();
             appLog("SCALE", "Group %d: weight dose stopped, scale lost", number);
         }
     };

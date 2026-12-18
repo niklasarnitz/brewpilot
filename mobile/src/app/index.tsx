@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { activitiesFor } from '@/lib/activities';
+import { pulseCount } from '@/lib/shot-format';
 
 type Group = Snapshot['groups'][number];
 
@@ -73,10 +74,7 @@ export default function Dashboard() {
                 </Text>
                 {meters && g.extracting && !g.cycle && (
                   <>
-                    <Text variant="detail">
-                      {g.pulses}
-                      {g.target ? ` / ${g.target}` : ''} pulses
-                    </Text>
+                    <Text variant="detail">{pulseCount(g.pulses, g.target)}</Text>
                     {!!g.target && (
                       <View className="h-1.5 overflow-hidden rounded-full bg-line">
                         <View
