@@ -3,7 +3,7 @@
 
 namespace
 {
-constexpr Event doses[] = {Event::LEFT_SINGLE_ESPRESSO, Event::LEFT_DOUBLE_ESPRESSO,
+constexpr Event doseKeys[] = {Event::LEFT_SINGLE_ESPRESSO, Event::LEFT_DOUBLE_ESPRESSO,
                            Event::RIGHT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO};
 
 // Reuse the real persistence and state fixture, but invoke only the public
@@ -118,15 +118,15 @@ void weightDoses()
     GroupFixture f;
     auto &control = f.volumes.scale;
     control.configure(brew, false, f.preferences);
-    f.volumes.writeFlowMeterSetting(doses[1], 1);
-    f.step(doses[1]);
+    f.volumes.writeFlowMeterSetting(doseKeys[1], 1);
+    f.step(doseKeys[1]);
     require(!f.extracting, "never fall back to pulses without the scale");
     f.step(Event::CONTINUOUS);
     require(!f.extracting, "continuous cannot bypass required scale");
     uint32_t id = 0;
     auto weight = [&](int value) { control.update({scale::Link::Ready, value, millis(), id}); };
     weight(0);
-    f.step(doses[1]);
+    f.step(doseKeys[1]);
     f.step(Event::CONTINUOUS);
     require(!control.tareRequest() && !f.extracting, "already zero cannot demonstrate an executed tare");
     weight(1250);
@@ -136,7 +136,7 @@ void weightDoses()
     f.step();
     require(!control.owns(1) && !f.extracting, "cup removal aborts even during continuous tare");
     weight(1250);
-    f.step(doses[1]);
+    f.step(doseKeys[1]);
     id = control.tareRequest();
     weight(0);
     f.step();
@@ -171,11 +171,11 @@ void weightDoses()
     }
     testMillis = UINT32_MAX - 300;
     weight(1250);
-    f.step(doses[1]);
+    f.step(doseKeys[1]);
     f.step(Event::AUTO_BACKFLUSH);
-    require(!f.extracting && control.owns(1) && f.state.groupOneActiveButton == doses[1],
+    require(!f.extracting && control.owns(1) && f.state.groupOneActiveButton == doseKeys[1],
             "backflush cannot replace a scale dose during tare");
-    require(!control.begin(2, doses[0]), "one cup cannot serve two groups");
+    require(!control.begin(2, doseKeys[0]), "one cup cannot serve two groups");
     control.configure(volumetric, false, f.preferences);
     require(control.status()[2] == 1, "cannot change modes during tare");
     weight(0);
@@ -209,7 +209,7 @@ void weightDoses()
     control.update({scale::Link::Ready, 381, millis(), id, 380, 381});
     testMillis += 500;
     weight(381);
-    f.step(doses[1]);
+    f.step(doseKeys[1]);
     id = f.tare();
     weight(350);
     f.step();
@@ -221,7 +221,7 @@ void weightDoses()
     for (int delay : {0, 5000})
     {
         weight(1200);
-        f.step(doses[1]);
+        f.step(doseKeys[1]);
         id = f.tare();
         weight(350);
         f.step();
@@ -240,16 +240,16 @@ void weightDoses()
     f.step();
     require(f.extracting, "continuous has no weight target");
     f.step(Event::CONTINUOUS);
-    f.step(doses[0]);
+    f.step(doseKeys[0]);
     f.step(Event::CONTINUOUS);
     require(!control.tareRequest() && !f.extracting, "stop cancels pending tare");
-    f.step(doses[0]);
+    f.step(doseKeys[0]);
     testMillis += 3000;
     weight(10);
     f.step();
     require(!control.owns(1) && !f.extracting, "missing zero times out closed");
     weight(1200);
-    f.step(doses[2]);
+    f.step(doseKeys[2]);
     id = f.tare();
     control.update({scale::Link::Ready, 250, millis(), id, 240, 400});
     f.step();
@@ -259,7 +259,7 @@ void weightDoses()
         testMillis += 500;
         weight(250);
     }
-    f.step(doses[2]);
+    f.step(doseKeys[2]);
     id = f.tare();
     weight(239);
     f.step();
@@ -268,7 +268,7 @@ void weightDoses()
     for (int failure = 0; failure < 5; ++failure)
     {
         weight(1200);
-        f.step(doses[2]);
+        f.step(doseKeys[2]);
         id = f.tare();
         if (failure == 0) testMillis += 1000;
         if (failure == 1) control.update({scale::Link::Scanning, 0, millis()});
@@ -291,12 +291,12 @@ void weightProgramming()
         control.configure(request, true, f.preferences);
         require(control.status()[2] == result, "program command result");
     };
-    f.volumes.writeFlowMeterSetting(doses[0], 4);
+    f.volumes.writeFlowMeterSetting(doseKeys[0], 4);
     command(armProgram(181), 3);
     require(!control.enabled(), "arming needs an open session");
     command(scale::Request{2, 53, 3}, 3);
     command(openProgram, 0);
-    require(control.enabled() && session() == Program::Open && !control.required(doses[0], 2),
+    require(control.enabled() && session() == Program::Open && !control.required(doseKeys[0], 2),
             "opening connects the scale, even on a busy machine, without claiming the dose keys");
     for (uint16_t invalid : {9, 1001})
     {
@@ -305,11 +305,11 @@ void weightProgramming()
     }
     command(armProgram(170), 0);
     command(armProgram(181), 0);
-    require(session() == Program::Armed && control.required(doses[0], 2) && !control.required(Event::CONTINUOUS, 2) &&
+    require(session() == Program::Armed && control.required(doseKeys[0], 2) && !control.required(Event::CONTINUOUS, 2) &&
                 !testStorage.count("SCALE"),
             "the latest armed target applies to dose keys only and is never saved");
     control.update({scale::Link::Ready, 50, millis()});
-    f.step(doses[0]);
+    f.step(doseKeys[0]);
     require(session() == Program::Running, "the dose key starts the program shot");
     command(openProgram, 1);
     f.volumes.queueLearnedTea(300);
@@ -330,7 +330,7 @@ void weightProgramming()
         command(openProgram, 0);
         command(armProgram(181), 0);
         control.update({scale::Link::Ready, 50, millis()});
-        f.step(doses[0]);
+        f.step(doseKeys[0]);
         f.flow(3);
         const auto id = f.tare();
         f.flow(pulses);
@@ -345,7 +345,7 @@ void weightProgramming()
         else
             control.update({scale::Link::Ready, 181, millis(), id});
         f.step(pulses == 6 ? Event::CONTINUOUS : Event::NONE);
-        require(!f.extracting && f.volumes.getFlowMeterSetting(doses[0]) == 4,
+        require(!f.extracting && f.volumes.getFlowMeterSetting(doseKeys[0]) == 4,
                 "stop before committing the new pulse count");
         if (pulses == 0)
         {
@@ -359,15 +359,15 @@ void weightProgramming()
             f.step();
         }
         f.save();
-        require(f.volumes.getFlowMeterSetting(doses[0]) == (pulses == 9 ? 9u : 4u) &&
+        require(f.volumes.getFlowMeterSetting(doseKeys[0]) == (pulses == 9 ? 9u : 4u) &&
                     session() == (pulses == 9 ? Program::Saved : Program::Failed),
                 "save only a nonzero shot that reached the target; STOP, spikes and cancel do not");
     }
     control.update({scale::Link::Scanning, 0, millis()});
-    f.step(doses[0]);
+    f.step(doseKeys[0]);
     f.flow(8);
     f.step();
-    require(f.extracting, "regular doses work without the scale after programming");
+    require(f.extracting, "regular doseKeys work without the scale after programming");
     f.flow(1);
     f.step();
     require(!f.extracting, "learned pulse count stops regular dose");
@@ -377,7 +377,7 @@ void weightProgramming()
         command(openProgram, 0);
         command(armProgram(360), 0);
         control.update({scale::Link::Ready, 500, millis()});
-        f.step(doses[0]);
+        f.step(doseKeys[0]);
         const auto id = f.tare();
         auto report = [&](int weight, unsigned pulses, unsigned ms) {
             testMillis += ms;
@@ -405,7 +405,7 @@ void weightProgramming()
         }
         // 36.2 - (38.4 - 36.0) = 33.8 g, 40% from 390 to 405 pulses.
         require(session() == (end == 384 ? Program::Saved : Program::Failed) &&
-                    f.volumes.getFlowMeterSetting(doses[0]) == 396,
+                    f.volumes.getFlowMeterSetting(doseKeys[0]) == 396,
                 "interpolate this shot only; reject cup removal, excessive drip and missing history");
     }
 
@@ -413,7 +413,7 @@ void weightProgramming()
         command(openProgram, 0);
         command(armProgram(360), 0);
         control.update({scale::Link::Ready, 500, millis()});
-        f.step(doses[0]);
+        f.step(doseKeys[0]);
         id = f.tare();
     };
     const auto report = [&](uint32_t id, int weight, unsigned pulses, unsigned ms = 100) {
@@ -435,7 +435,7 @@ void weightProgramming()
             control.update({scale::Link::Ready, 364, millis(), failure == 1 ? id + 1 : id});
         f.step();
         f.save();
-        require(session() == Program::Failed && f.volumes.getFlowMeterSetting(doses[0]) == 396,
+        require(session() == Program::Failed && f.volumes.getFlowMeterSetting(doseKeys[0]) == 396,
                 "a lost scale, a new tare or 5 s without a plateau discard the program shot");
     }
     for (bool failWrite : {true, false})
@@ -451,16 +451,16 @@ void weightProgramming()
         report(id, 350, 15);
         report(id, 359, 10);
         report(id, 362, 5);
-        f.volumes.queueLearnedDose(doses[1], 5);
+        f.volumes.queueLearnedDose(doseKeys[1], 5);
         f.save();
         require(session() == Program::Saving, "another dose's save cannot finish a settling program shot");
         report(id, 364, 0, 600);
         report(id, 364, 0, 900);
-        require(!f.extracting && session() == Program::Saving && !control.begin(1, doses[0]),
+        require(!f.extracting && session() == Program::Saving && !control.begin(1, doseKeys[0]),
                 "no weight shot starts before the learned count is written");
         f.step(Event::CONTINUOUS);
-        f.step(doses[1]);
-        require(!f.extracting && control.required(doses[1], 2) && !control.required(doses[1], 1),
+        f.step(doseKeys[1]);
+        require(!f.extracting && control.required(doseKeys[1], 2) && !control.required(doseKeys[1], 1),
                 "the session's group starts no water before its result is written; other groups may");
         command(openProgram, 1);
         require(session() == Program::Saving, "a released program shot keeps its result until it is written");
@@ -469,7 +469,7 @@ void weightProgramming()
         testFailWrite = false;
         // 36.2 - (36.4 - 36.0) = 35.8 g, 8/9 of the way from 465 to 475 pulses.
         require(session() == (failWrite ? Program::Failed : Program::Saved) &&
-                    f.volumes.getFlowMeterSetting(doses[0]) == (failWrite ? 396u : 474u),
+                    f.volumes.getFlowMeterSetting(doseKeys[0]) == (failWrite ? 396u : 474u),
                 "a failed write ends the session unsaved; a small drip interpolates near the stop");
     }
 
@@ -504,7 +504,7 @@ void weightProgramming()
     f.step(Event::CONTINUOUS);
     require(!f.extracting && session() == Program::Armed, "a continuous shot leaves the armed program to a dose key");
     control.update({scale::Link::Ready, 50, millis()});
-    f.step(doses[0]);
+    f.step(doseKeys[0]);
     const auto id = f.tare();
     f.flow(7);
     control.update({scale::Link::Ready, 181, millis(), id});
@@ -513,7 +513,7 @@ void weightProgramming()
     control.update({scale::Link::Ready, 181, millis(), id});
     f.step();
     f.save();
-    require(session() == Program::Saved && f.volumes.getFlowMeterSetting(doses[0]) == 7,
+    require(session() == Program::Saved && f.volumes.getFlowMeterSetting(doseKeys[0]) == 7,
             "the next dose key runs the armed program");
 }
 
@@ -524,15 +524,15 @@ void programResultBlocksItsGroup()
     StateMachineFixture m;
     auto &control = m.volumes.scale;
     const auto session = [&] { return Program(control.status()[5]); };
-    m.volumes.writeFlowMeterSetting(doses[0], 4);
-    m.volumes.writeFlowMeterSetting(doses[1], 3);
+    m.volumes.writeFlowMeterSetting(doseKeys[0], 4);
+    m.volumes.writeFlowMeterSetting(doseKeys[1], 3);
     control.configure(openProgram, false, m.preferences);
     control.configure(armProgram(181), false, m.preferences);
     m.tick(Event::NONE, Event::CONTINUOUS);
     require(m.state.groupTwoIsExtracting, "group two pours continuously");
 
     control.update({scale::Link::Ready, 50, millis()});
-    m.tick(doses[0]);
+    m.tick(doseKeys[0]);
     const auto tare = control.tareRequest();
     const auto weigh = [&](int tenths, unsigned ms, Event one = Event::NONE) {
         testMillis += ms;
@@ -547,10 +547,10 @@ void programResultBlocksItsGroup()
     weigh(181, 100);
     weigh(181, 1500);
     require(!m.state.groupOneIsExtracting && m.state.groupTwoIsExtracting && session() == Program::Saving &&
-                m.volumes.getFlowMeterSetting(doses[0]) == 4,
+                m.volumes.getFlowMeterSetting(doseKeys[0]) == 4,
             "the settled result waits for flash while group two pours");
 
-    for (Event key : {doses[0], doses[1], doses[2], doses[3], Event::CONTINUOUS})
+    for (Event key : {doseKeys[0], doseKeys[1], doseKeys[2], doseKeys[3], Event::CONTINUOUS})
     {
         weigh(181, 100, key);
         require(!m.state.groupOneIsExtracting && !control.owns(1) && m.state.groupOneActiveButton == Event::NONE &&
@@ -559,9 +559,9 @@ void programResultBlocksItsGroup()
     }
 
     m.tick(Event::NONE, Event::CONTINUOUS);
-    require(!m.state.groupTwoIsExtracting && session() == Program::Saved && m.volumes.getFlowMeterSetting(doses[0]) == 9,
+    require(!m.state.groupTwoIsExtracting && session() == Program::Saved && m.volumes.getFlowMeterSetting(doseKeys[0]) == 9,
             "closing group two writes the program result");
-    m.tick(doses[1]);
+    m.tick(doseKeys[1]);
     require(m.state.groupOneIsExtracting, "then group one's dose key works");
     m.pulses(1, 3);
     m.tick();
@@ -571,13 +571,13 @@ void programResultBlocksItsGroup()
 void doseContracts()
 {
     for (int number : {1, 2})
-        for (Event dose : doses)
+        for (Event dose : doseKeys)
         {
             GroupFixture f(number);
             f.step();
             f.step(Event::CONTINUOUS_HELD);
             f.step(dose);
-            require(!f.extracting, "unset doses and idle held events must not start water");
+            require(!f.extracting, "unset doseKeys and idle held events must not start water");
             require(f.volumes.writeFlowMeterSetting(dose, 7), "seed dose");
             f.flow(20);
             f.step(dose);
@@ -635,8 +635,8 @@ void continuousAndOwnership()
         f.group.stop();
         require(!f.extracting && f.state.programmingTarget == other,
                 "public stop preserves another owner's programming");
-        require(f.volumes.writeFlowMeterSetting(doses[0], 3), "seed other-owner dose");
-        f.step(doses[0]);
+        require(f.volumes.writeFlowMeterSetting(doseKeys[0], 3), "seed other-owner dose");
+        f.step(doseKeys[0]);
         f.flow(3);
         f.step();
         require(!f.extracting && f.state.programmingTarget == other,
@@ -653,7 +653,7 @@ void continuousAndOwnership()
 void programmingContracts()
 {
     for (int number : {1, 2})
-        for (Event dose : doses)
+        for (Event dose : doseKeys)
         {
             GroupFixture f(number);
             f.select();
@@ -675,7 +675,7 @@ void programmingContracts()
             VolumetricsHelper reboot{rebootPreferences};
             reboot.setup();
             require(reboot.getFlowMeterSetting(dose) == 11, "learned dose survives reload");
-            for (Event untouched : doses)
+            for (Event untouched : doseKeys)
                 if (untouched != dose)
                     require(reboot.getFlowMeterSetting(untouched) == 0, "save changes only selected dose");
 
@@ -764,7 +764,7 @@ void backflushContracts()
 void pulseBoundaryContracts()
 {
     for (int number : {1, 2})
-        for (Event dose : doses)
+        for (Event dose : doseKeys)
         {
             GroupFixture f(number);
             require(f.volumes.writeFlowMeterSetting(dose, 2), "seed two-pulse dose");
@@ -866,8 +866,8 @@ void prolongedExtractionContracts(int number)
     {
         GroupFixture f(number);
         testMillis = start;
-        require(f.volumes.writeFlowMeterSetting(doses[0], 7), "seed missing-pulse dose");
-        for (Event mode : {Event::CONTINUOUS, doses[0]})
+        require(f.volumes.writeFlowMeterSetting(doseKeys[0], 7), "seed missing-pulse dose");
+        for (Event mode : {Event::CONTINUOUS, doseKeys[0]})
         {
             f.step(mode);
             f.step(Event::NONE, 9999);
@@ -885,16 +885,16 @@ void prolongedExtractionContracts(int number)
             f.step(Event::NONE, 1);
             require(f.extracting, "stalled flow does not stop extraction after ten seconds");
             f.step(Event::CONTINUOUS);
-            require(!f.extracting && f.volumes.getFlowMeterSetting(doses[0]) == 7,
+            require(!f.extracting && f.volumes.getFlowMeterSetting(doseKeys[0]) == 7,
                     "manual stop still ends extraction without changing the dose");
         }
         for (bool learning : {false, true})
         {
-            require(f.volumes.writeFlowMeterSetting(doses[0], 7), "seed safety dose");
+            require(f.volumes.writeFlowMeterSetting(doseKeys[0], 7), "seed safety dose");
             if (learning)
             {
                 f.select();
-                f.step(doses[0]);
+                f.step(doseKeys[0]);
             }
             else
                 f.step(Event::CONTINUOUS);
@@ -914,11 +914,11 @@ void prolongedExtractionContracts(int number)
             f.save(); // The loop saves after the valve has closed.
             require(!f.extracting && f.state.programmingTarget == ProgrammingTarget::NONE,
                     "manual stop ends prolonged extraction");
-            require(f.volumes.getFlowMeterSetting(doses[0]) == (learning ? 120 : 7),
+            require(f.volumes.getFlowMeterSetting(doseKeys[0]) == (learning ? 120 : 7),
                     "only learning saves the pulse count after prolonged extraction");
         }
         f.select();
-        f.step(doses[0]);
+        f.step(doseKeys[0]);
         f.flow(2);
         f.step();
         f.step(Event::NONE, 10001);
@@ -927,7 +927,7 @@ void prolongedExtractionContracts(int number)
         f.step(Event::CONTINUOUS);
         f.save();
         require(!f.extracting && f.state.programmingTarget == ProgrammingTarget::NONE &&
-                    f.volumes.getFlowMeterSetting(doses[0]) == 2,
+                    f.volumes.getFlowMeterSetting(doseKeys[0]) == 2,
                 "manual stop saves the learned dose after stalled flow");
     }
 }
@@ -937,4 +937,123 @@ void prolongedGroupExtractions()
 {
     for (int number : {1, 2})
         prolongedExtractionContracts(number);
+}
+
+namespace
+{
+void calibrationOf(int number)
+{
+    using doses::Calibration;
+    GroupFixture f(number);
+    const int other = 3 - number;
+    const std::string perLitreKey = "FM_PPL_" + std::to_string(number);
+    auto &control = f.volumes.scale;
+    auto &v = f.volumes;
+    const auto state = [&] { return Calibration(v.doseStatus()[3]); };
+    const auto perLitre = [&] { return v.doseStatus()[13 + 2 * (number - 1)] | (v.doseStatus()[14 + 2 * (number - 1)] << 8); };
+    uint8_t id = 0;
+    const auto send = [&](uint8_t command) {
+        v.configureDoses({2, ++id, command, uint8_t(number)}, false);
+        return v.doseStatus()[2];
+    };
+    require(send(0) == 0 && state() == Calibration::Idle, "canceling without a session is harmless");
+    require(!control.enabled() && !control.required(Event::CONTINUOUS, number), "volumetric mode leaves the scale off");
+    require(send(1) == 0 && state() == Calibration::Armed && v.doseStatus()[4] == number && control.enabled() &&
+                control.required(Event::CONTINUOUS, number) && !control.required(doseKeys[0], number) &&
+                !control.required(Event::CONTINUOUS, other),
+            "arming connects the scale and claims only this group's Continuous key");
+    control.configure(openProgram, false, f.preferences);
+    require(control.status()[2] == 1, "a program-by-weight session waits for calibration");
+    control.configure(armProgram(181), false, f.preferences);
+    require(control.status()[2] == 3 && state() == Calibration::Armed && v.doseStatus()[4] == number,
+            "a program target cannot arm the calibration session");
+    testMillis += scale::sessionTimeoutMs - 1;
+    control.update({scale::Link::Scanning, 0, millis()});
+    require(state() == Calibration::Armed, "an armed calibration lasts two minutes");
+    testMillis += 1;
+    control.update({scale::Link::Scanning, 0, millis()});
+    require(state() == Calibration::Failed && !control.enabled(), "an unused calibration times out");
+    control.configure(openProgram, false, f.preferences);
+    require(send(1) == 1, "calibration waits for a program-by-weight session");
+    testMillis += scale::sessionTimeoutMs;
+    control.update({scale::Link::Scanning, 0, millis()});
+    require(send(1) == 0, "an ended program session no longer blocks calibration");
+    control.update({scale::Link::Ready, 50, millis()});
+    require(control.begin(other, Event::CONTINUOUS) && !control.calibrating(), "only the armed group calibrates");
+    control.release(other);
+    require(state() == Calibration::Armed, "another group's shot keeps the calibration armed");
+    // In brew-by-weight mode a dose key also needs the scale, but it is a dose, not the calibration shot.
+    control.configure(brew, false, f.preferences);
+    control.update({scale::Link::Ready, 50, millis()});
+    require(control.begin(number, doseKeys[0]) && !control.calibrating() && state() == Calibration::Armed,
+            "a dose key on the armed group does not start the calibration shot");
+    control.release(number);
+    control.configure(volumetric, false, f.preferences);
+    require(state() == Calibration::Armed, "the dose shot leaves the calibration armed");
+    require(send(0) == 0 && state() == Calibration::Idle, "cancel disarms");
+
+    uint32_t tare = 0;
+    const auto weigh = [&](int tenths, unsigned ms = 100, Event event = Event::NONE) {
+        testMillis += ms;
+        control.update({scale::Link::Ready, tenths, millis(), tare});
+        f.step(event);
+    };
+    const auto start = [&] {
+        send(1);
+        control.update({scale::Link::Ready, 50, millis()});
+        f.step(Event::CONTINUOUS);
+        require(state() == Calibration::Running && !f.extracting, "Continuous on the armed group starts taring");
+        tare = f.tare();
+    };
+    start();
+    require(send(1) == 1, "a running calibration cannot be armed again");
+    f.flow(399);
+    weigh(1999);
+    require(f.extracting, "keep filling the bowl below 200 g");
+    f.flow(1);
+    weigh(2003);
+    require(!f.extracting && state() == Calibration::Settling, "close at 200 g and wait for the drip");
+    require(send(0) == 1 && state() == Calibration::Settling, "cancel cannot discard a full bowl");
+    weigh(2010, 600);
+    weigh(2010, 899);
+    require(state() == Calibration::Settling && control.owns(number), "wait 1.5 s after closing");
+    weigh(2010, 1);
+    require(!control.owns(number) && state() == Calibration::Settling, "a stable weight ends the shot");
+    f.save();
+    // 400 pulses for 201.0 g: 1990.05 pulses per litre.
+    require(state() == Calibration::Saved && perLitre() == 1990 && testStorage.at(perLitreKey) == 1990,
+            "save pulses per litre, rounded");
+
+    for (int failure = 0; failure < 5; ++failure)
+    {
+        start();
+        if (failure == 0)
+            weigh(500, 100, Event::CONTINUOUS);
+        else if (failure == 1)
+        {
+            send(0);
+            weigh(500);
+        }
+        else
+        {
+            // 13200 pulses for 200 g would be 66000 pulses per litre.
+            f.flow(failure == 3 ? 13200 : 400);
+            weigh(2000);
+            weigh(failure == 2 ? 500 : 2000, 1500);
+            weigh(2000, 500);
+        }
+        testFailWrite = failure == 4;
+        f.save();
+        testFailWrite = false;
+        require(!f.extracting && !control.owns(number) && state() == Calibration::Failed &&
+                    testStorage.at(perLitreKey) == 1990 && perLitre() == 1990,
+                "STOP, cancel, a removed bowl, an impossible count and a failed write keep the old calibration");
+    }
+}
+} // namespace
+
+void calibration()
+{
+    for (int number : activeGroups)
+        calibrationOf(number);
 }

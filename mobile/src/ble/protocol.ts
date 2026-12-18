@@ -6,6 +6,7 @@ export const backflush = '6e400006-b5a3-f393-e0a9-e50e24dcca9e';
 export const scale = '6e400007-b5a3-f393-e0a9-e50e24dcca9e';
 export const network = '6e40000a-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkConfig = '6e40000b-b5a3-f393-e0a9-e50e24dcca9e';
+export const doses = '6e40000c-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkLinks = ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…', 'Online'];
 
 // Protocols 1 and 2 share every characteristic.
@@ -31,6 +32,7 @@ export function capabilities(characteristics: {
     network: writable(network),
     networkConfig: writable(network) && !!find(networkConfig)?.isReadable,
     backflush: writable(backflush),
+    doses: writable(doses) && !!find(doses)?.isNotifiable,
     ota: supported && writable(control) && !!find(data)?.isWritableWithoutResponse,
   };
 }
@@ -248,6 +250,57 @@ export function programPacket(id: number, command: keyof typeof programCommands,
   const packet = new Uint8Array(11);
   packet.set([2, id, programCommands[command], target & 255, target >> 8]);
   return packet;
+}
+
+// Byte 3 of the doses status: the flow meter calibration session.
+export const calibrationStates = ['idle', 'armed', 'running', 'settling', 'saved', 'failed'] as const;
+
+export function decodeDoses(bytes: Uint8Array) {
+  const [version, id, result, calibration, group] = bytes;
+  if (
+    bytes.length !== 17 ||
+    version !== 1 ||
+    result > 3 ||
+    calibration >= calibrationStates.length ||
+    group > 2
+  )
+    throw new Error('Invalid doses status');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const pulses = Array.from({ length: 4 }, (_, i) => view.getUint16(5 + i * 2, true));
+  return {
+    id,
+    result,
+    calibration: calibrationStates[calibration],
+    group,
+    pulses,
+    perLitre: [view.getUint16(13, true), view.getUint16(15, true)],
+  };
+}
+
+export function dosesPacket(id: number, pulses: number[]) {
+  if (
+    !Number.isInteger(id) ||
+    id < 1 ||
+    id > 255 ||
+    pulses.length !== 4 ||
+    pulses.some((p) => !Number.isInteger(p) || p < 1 || p > 9999)
+  )
+    throw new Error('Invalid doses');
+  return Uint8Array.of(1, id, ...pulses.flatMap((p) => [p & 255, p >> 8]));
+}
+
+// Cancel carries the group it ends (0 when none is known); arm needs group 1 or 2.
+export function calibrationPacket(id: number, command: 'cancel' | 'arm', group: number) {
+  if (
+    !Number.isInteger(id) ||
+    id < 1 ||
+    id > 255 ||
+    !Number.isInteger(group) ||
+    group < (command === 'arm' ? 1 : 0) ||
+    group > 2
+  )
+    throw new Error('Invalid calibration command');
+  return Uint8Array.of(2, id, command === 'arm' ? 1 : 0, group);
 }
 
 export const maxCycles = 10;

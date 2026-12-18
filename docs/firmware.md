@@ -78,8 +78,9 @@ Platinenrevisionen und zählen nicht.
 
 Protokoll 1 ist die erste Schnittstelle. Protokoll 2 umfasst den
 Programmiervorgang per App (Statusbyte 5 und Befehle mit Version 2 unter
-[Bezug mit Bluetooth-Waage](#bezug-mit-bluetooth-waage)). All das erscheint
-zusammen in einem Firmware-Release.
+[Bezug mit Bluetooth-Waage](#bezug-mit-bluetooth-waage)) und die Charakteristik
+für [Dosen und Flowmeter-Kalibrierung](#dosen-und-flowmeter-kalibrierung). All
+das erscheint zusammen in einem Firmware-Release.
 
 ### Anzahl der Rückspülzyklen einstellen
 
@@ -175,6 +176,50 @@ gelten auch bei laufendem Boiler oder Bezug, nur während eines Gewichtsbezugs
 antwortet die Firmware mit Ergebnis 1. Nichts davon wird gespeichert. Hat der
 Bezug das Ziel erreicht, lehnt die Firmware auch den Abbruch mit Ergebnis 1 ab
 und speichert die neue Dosis.
+
+### Dosen und Flowmeter-Kalibrierung
+
+`6E40000C-B5A3-F393-E0A9-E50E24DCCA9E` im selben Service (READ, NOTIFY etwa alle
+250 ms, WRITE verschlüsselt mit Antwort) enthält die vier Impulsdosen und die
+Flowmeter-Kalibrierung. Die Dosen sind für beide Gruppen gemeinsam. Alle Zahlen
+sind Little-Endian.
+
+READ und NOTIFY liefern 17 Bytes:
+
+| Offset | Typ | Inhalt |
+| --- | --- | --- |
+| 0 | u8 | Version 1 |
+| 1, 2 | je u8 | ID der letzten Anfrage (beim Start 0) und Ergebnis: 0 gespeichert, 1 belegt, 2 Speicherfehler, 3 ungültige Anfrage. Nur eine Anfrage der App ändert beide |
+| 3 | u8 | Kalibrierung: 0 aus, 1 bereit, 2 läuft, 3 wartet auf stabiles Gewicht, 4 gespeichert, 5 fehlgeschlagen |
+| 4 | u8 | Gruppe (1 oder 2), die kalibriert wird; 0 im Zustand „aus“ |
+| 5–12 | 4 × u16 | Dosen in Impulsen in der Reihenfolge der Tastencodes 0–3 (links einfach, links doppelt, rechts einfach, rechts doppelt). An der Maschine eingelernte Dosen können über 9999 liegen; Werte über 65535 meldet die Firmware als 65535 |
+| 13–16 | 2 × u16 | Impulse pro Liter von Gruppe 1 und Gruppe 2, 0 ohne Kalibrierung |
+
+WRITE mit Antwort, nur mit ID von 1 bis 255 (ID 0 und Pakete falscher Länge ignoriert die Firmware):
+
+* `[1, ID, 4 × u16]` (10 Bytes) setzt alle vier Dosen, je 1 bis 9999 Impulse.
+  Die Firmware speichert nur geänderte Werte. Ein Wert außerhalb des
+  Bereichs ergibt Ergebnis 3, ohne etwas zu speichern.
+* `[2, ID, Befehl, Gruppe]` (4 Bytes): Befehl 0 bricht die Kalibrierung ab, Befehl 1
+  bereitet sie für Gruppe 1 oder 2 vor. Ergebnis 3 bei anderen Befehlen, bei einer
+  Gruppe ohne Flowmeter und auf Maschinen ohne Flowmeter.
+
+Änderungen und Kalibrierstart lehnt die Firmware mit Ergebnis 1 ab, solange der Kessel
+füllt, Tee oder ein Gruppenbezug läuft, gerade rückgespült, programmiert oder
+aktualisiert wird. Der Kalibrierstart zusätzlich, solange ein Gewichtsbezug oder die
+Programmierung nach Gewicht die Waage belegt.
+
+Kalibrieren: Waage verbinden, Tasse aufstellen, Befehl 1 senden und an der
+bereiten Gruppe **Continuous** drücken (die Waage tariert wie bei jedem Gewichtsbezug).
+Bei 200 g schließt das Ventil. Nach stabilem Gewicht speichert die Firmware
+`Impulse × 10000 / Gewicht in 0,1 g` als Impulse pro Liter (1 g zählt als 1 ml); Zustand
+4 bestätigt das. Zustand 5 meldet den Fehler: kein Bezug innerhalb von 120 Sekunden,
+Verbindungsverlust der Waage, Befehl 0 während des Bezugs, ein Ergebnis über 65535
+Impulse pro Liter. Befehl 0 vor dem Bezug setzt auf Zustand 0 zurück, nach dem
+Schließen bei 200 g lehnt die Firmware ihn mit Ergebnis 1 ab. Dosen und
+Kalibrierung speichert die Firmware erst, wenn kein Gruppenventil offen ist. Bis
+die Kalibrierung gespeichert ist, ignoriert die kalibrierte Gruppe jede Taste wie
+nach der Programmierung nach Gewicht.
 
 ## WLAN und Home Assistant
 

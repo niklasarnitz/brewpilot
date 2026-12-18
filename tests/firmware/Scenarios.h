@@ -21,9 +21,11 @@ void extractionHasNoDeadline();
 void backflushRemainsBoundedWithoutFlow();
 
 // history.cpp
+void doseSettings();
 void flashWritesWaitForClosedValves();
 
 // group-state.cpp
+void calibration();
 void scaleSettings();
 void weightDoses();
 void weightProgramming();

@@ -27,7 +27,7 @@ enum class Mode : uint8_t { Off, Brew };
 constexpr uint16_t minTarget = 10, maxTarget = 1000;
 // A one-time program-by-weight session started from the app. It is never saved.
 enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed };
-// An open or armed program-by-weight session ends unused after two minutes.
+// An open or armed session of program by weight or calibration (ble/Doses.h) ends unused after two minutes.
 constexpr uint32_t sessionTimeoutMs = 120000;
 using Request = std::array<uint8_t, 11>;
 using Status = std::array<uint8_t, 18>;
