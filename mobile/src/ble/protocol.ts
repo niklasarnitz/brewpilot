@@ -89,6 +89,25 @@ function validBrokerHost(host: string) {
     : labels.every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
 }
 
+// The form's text and which saved passwords it still holds. A held password that was not
+// retyped becomes null, which networkPayload sends as the keep marker (a lone 0xFF byte).
+export function networkSettings(
+  draft: Omit<NetworkSettings, 'wifiPassword' | 'mqttPassword'> & {
+    wifiPassword: string;
+    mqttPassword: string;
+  },
+  kept: { wifiPassword: boolean; mqttPassword: boolean },
+): NetworkSettings {
+  const secret = (key: 'wifiPassword' | 'mqttPassword') =>
+    kept[key] && !draft[key] ? null : draft[key];
+  return {
+    ...draft,
+    wifiPassword: secret('wifiPassword'),
+    // Without a username the broker gets no credentials, so drop a kept password.
+    mqttPassword: draft.username ? secret('mqttPassword') : draft.mqttPassword,
+  };
+}
+
 export function networkPayload(settings: NetworkSettings | null) {
   if (!settings) return Uint8Array.of(0);
   const { ssid, wifiPassword, host, port, username, mqttPassword } = settings;
