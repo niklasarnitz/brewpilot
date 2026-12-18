@@ -40,6 +40,9 @@ Nordic UART TX (`6E400003-B5A3-F393-E0A9-E50E24DCCA9E`) einschalten.
 
 Geräte in Reichweite können ohne Kopplung ab dem Verbinden mitlesen. Änderungen
 an Rückspülzyklen, Waagenmodus und Zielgewichten erfordern eine verschlüsselte Verbindung.
+Die Firmware speichert die Kopplung (Bonding), das Handy fragt also nur beim
+ersten Mal. Fragt es nach einem Update weiter, das Gerät in den
+Bluetooth-Einstellungen des Handys entfernen und neu koppeln.
 Es gibt keinen Fernstart und keinen Logverlauf. Bei vollem Puffer verwirft die
 Firmware neue BLE-Zeilen. USB-Serial bleibt aktiv, auch für die Startmeldungen.
 
