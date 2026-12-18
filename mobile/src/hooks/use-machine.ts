@@ -78,7 +78,9 @@ export function useMachine() {
   const [matched, setMatched] = useState<string>();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [hasLogs, setHasLogs] = useState(false);
-  const [board, setBoard] = useState<Board & { install?: (release: Release) => Promise<void> }>();
+  const [board, setBoard] = useState<
+    Board & { name: string; install?: (release: Release) => Promise<void> }
+  >();
   const [updating, setUpdating] = useState<UpdateProgress>();
   const [mqtt, setMqtt] = useState<{
     link: number | null;
@@ -210,7 +212,11 @@ export function useMachine() {
       const name = connectedName ?? ('name' in current ? current.name : undefined);
       const attempt = !connectedName && 'attempt' in current ? (current.attempt ?? 0) : 0;
       if (retry && name && (connectedName || attempt > 0) && attempt < maxAttempts) {
+        // Drop what belongs to the dead session. Its writes can no longer finish.
         setReconnecting(true);
+        setWash((old) => old && { ...old, saving: false });
+        if (!installed) setUpdating(undefined);
+        setBalance((old) => old && { ...old, grams: null, monitorLost: true });
         changeRequest({ name, attempt: attempt + 1 });
         return;
       }
@@ -695,6 +701,7 @@ export function useMachine() {
                     return fail('Machine information does not match its status.');
                   setBoard({
                     ...board,
+                    name,
                     install: features.ota
                       ? (release) => install(device, board, release)
                       : undefined,
