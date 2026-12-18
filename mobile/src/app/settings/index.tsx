@@ -10,13 +10,19 @@ import { MachineContext } from '@/context/machine';
 import { useColors } from '@/theme/colors';
 
 export default function Settings() {
-  const { board, updating, firmware, snapshot, saved, balance, wash, mqtt, setRequest } =
+  const { board, updating, firmware, snapshot, saved, balance, wash, mqtt, dosing, setRequest } =
     use(MachineContext)!;
   const c = useColors();
   const locked = !!wash?.saving || !!updating;
   const rows: { title: string; value: string; href: Href; highlight?: boolean }[] = [];
   if (balance)
     rows.push({ title: 'Scale & doses', value: scaleModes[balance.mode], href: '/settings/scale' });
+  if (dosing)
+    rows.push({
+      title: 'Doses',
+      value: `${dosing.pulses.filter(Boolean).length} of 4 programmed`,
+      href: '/settings/doses',
+    });
   if (wash)
     rows.push({
       title: 'Auto backflush',
