@@ -276,13 +276,26 @@ behalten das gespeicherte Passwort.
 MQTT läuft **ohne TLS**. Nur in einem vertrauenswürdigen lokalen Netz verwenden.
 In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
 mit dem Standardpräfix `homeassistant` aktivieren. Unter dem Bluetooth-Gerätenamen
-erscheinen die Maschinen- und Gruppenzustände, Waage, Zielgewichte, Laufzeit und
-Rückspülzyklen. Nur die Anzahl der Rückspülzyklen ist einstellbar (1–10).
-Änderungen während des Betriebs verwirft die Maschine. Ein Fernstart ist nicht möglich.
+erscheinen die Maschinen- und Gruppenzustände, Waage, Zielgewichte, Dosen,
+Impulse pro Liter, der letzte Bezug (Gruppe, Taste, Dauer, Impulse, Gewicht), die Zahl
+der Bezüge, Laufzeit und Rückspülzyklen. Einstellbar sind die Rückspülzyklen,
+die vier Dosen, die vier Zielgewichte und der Waagenmodus. Die Maschine verwirft jede
+Änderung, solange der Kessel füllt, Tee oder ein Gruppenbezug läuft, gerade rückgespült
+oder aktualisiert wird. Dosen, Zielgewichte und Waagenmodus verwirft sie
+zusätzlich während des Programmierens. Ein Fernstart ist nicht möglich.
 
 Unter `brewpilot/<Gerätename>/` veröffentlicht die Maschine `state` als JSON jede
 Sekunde und `availability` als `online` oder `offline` (Retain und Last Will).
-`backflush/set` erwartet eine ganze Zahl ohne Retain. Der nächste Status zeigt den
+Befehle gehen an `brewpilot/<Gerätename>/<Schlüssel>/set`, ohne Retain:
+
+| Schlüssel | Inhalt |
+| --- | --- |
+| `backflush` | Rückspülzyklen, ganze Zahl 1–10 |
+| `dose_left_single`, `dose_left_double`, `dose_right_single`, `dose_right_double` | Dosis in Impulsen, ganze Zahl 1–9999 |
+| `scale_left_single`, `scale_left_double`, `scale_right_single`, `scale_right_double` | Zielgewicht in g, 1–100, ganze Zahl oder eine Nachkommastelle wie `36.5` |
+| `scale_mode` | Text `Volumetric` oder `Brew by weight` |
+
+Alles andere ignoriert die Maschine. Der nächste Status zeigt den
 tatsächlich gespeicherten Wert. Bei Verbindungsaufbau sendet die Maschine die
 Discovery-Konfigurationen erneut mit Retain.
 

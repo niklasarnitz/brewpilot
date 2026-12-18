@@ -89,8 +89,4 @@ int main()
     assert(public_.length == sizeof(expected) && !memcmp(public_.bytes, expected, sizeof(expected)));
     const auto empty = describe(Settings{});
     assert(empty.length == 7 && empty.bytes[0] == 1 && !empty.bytes[1]);
-
-    assert(command("1", 1) == 1 && command("9", 1) == 9 && command("10", 2) == 10);
-    for (auto bad : {"", "0", "11", "-1", "1.2", "3x", "01"})
-        assert(!command(bad, strlen(bad)));
 }

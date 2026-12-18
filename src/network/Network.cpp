@@ -15,7 +15,7 @@ namespace
 {
 enum class Link : uint8_t { Off, Wifi, Broker, Online };
 std::atomic<Link> link{Link::Off};
-std::atomic<uint8_t> cycles{0};
+QueueHandle_t commands;
 std::atomic<bool> paused{false};
 std::atomic<QueueHandle_t> requests{nullptr};
 QueueHandle_t configurations;
@@ -69,7 +69,7 @@ public:
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
 };
 
-std::string device, commandTopic, availability;
+std::string device, commandPrefix, availability;
 std::atomic<bool> connected{false}, announce{false};
 
 void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
@@ -86,11 +86,14 @@ void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
         connected = false;
         appLog("MQTT", "Broker disconnected");
     }
-    else if (type == MQTT_EVENT_DATA && !message->retain && message->data_len == message->total_data_len &&
-             size_t(message->topic_len) == commandTopic.size() && !memcmp(message->topic, commandTopic.data(), commandTopic.size()))
+    else if (type == MQTT_EVENT_DATA && !message->retain && message->data_len == message->total_data_len)
     {
-        if (const auto count = command(message->data, message->data_len))
-            cycles = count;
+        const auto key = homeAssistant::topicKey({message->topic, size_t(message->topic_len)}, commandPrefix);
+        if (key.empty())
+            return;
+        const auto setting = homeAssistant::command(key, message->data, size_t(message->data_len));
+        if (setting.kind != Command::Kind::None && !xQueueSend(commands, &setting, 0))
+            appLog("MQTT", "Setting %s dropped; machine busy", key.c_str());
     }
 }
 
@@ -126,7 +129,7 @@ struct Connection
     esp_mqtt_client_handle_t client = nullptr;
     Settings settings;
     uint32_t retry = 0, lastPublish = 0;
-    std::array<uint8_t, 8> previous{};
+    std::array<uint8_t, 10> previous{};
 
     bool publishRetained(const char *topic, const char *payload) const
     {
@@ -147,7 +150,7 @@ struct Connection
             esp_mqtt_client_destroy(client);
             client = nullptr;
             connected = false;
-            cycles = 0;
+            xQueueReset(commands);
         }
         WiFi.mode(WIFI_OFF);
         if (!settings.port || held)
@@ -161,7 +164,7 @@ struct Connection
         connectWifi();
     }
 
-    bool ready()
+    bool ready(const std::string &subscription)
     {
         if (!WiFi.isConnected())
         {
@@ -188,7 +191,7 @@ struct Connection
         if (announce.exchange(false))
         {
             const auto publish = [this](const char *topic, const char *payload) { return publishRetained(topic, payload); };
-            if (esp_mqtt_client_subscribe(client, commandTopic.c_str(), 0) < 0 ||
+            if (esp_mqtt_client_subscribe(client, subscription.c_str(), 0) < 0 ||
                 !homeAssistant::discovery(device.c_str(), publish) || !publishRetained(availability.c_str(), "online"))
             {
                 announce = true;
@@ -203,19 +206,22 @@ struct Connection
     void publishState(const char *topic)
     {
         Published latest;
-        if (!latestSnapshot(latest))
+        static shots::Log history; // Too large for this task's stack.
+        if (!latestSnapshot(latest) || !latestHistory(history))
             return;
         const auto &machine = latest.machine;
         const auto &scaleStatus = latest.scale;
         // Send transitions promptly, but sample changing weights and pulse counters at 1 Hz.
         const auto count = backflushMailbox.read().count;
-        const std::array<uint8_t, 8> current{machine.flags, machine.programming, machine.one.button,
-            machine.two.button, machine.updatingFirmware, scaleStatus[3], scaleStatus[4], count};
+        const std::array<uint8_t, 10> current{machine.flags, machine.programming, machine.one.button,
+            machine.two.button, machine.updatingFirmware, scaleStatus[3], scaleStatus[4], count,
+            latest.doses[1], uint8_t(shots::newest(history))};
         if (current == previous && millis() - lastPublish < 1000)
             return;
         previous = current;
         lastPublish = millis();
-        const auto payload = homeAssistant::state(machine, scaleStatus, esp_timer_get_time() / 1000000, count);
+        const auto payload = homeAssistant::state(machine, scaleStatus, latest.doses, history,
+                                                  esp_timer_get_time() / 1000000, count);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
     }
 };
@@ -225,7 +231,8 @@ struct Connection
     WiFi.persistent(false); // Only our single NVS record owns the credentials.
     const auto base = "brewpilot/" + device;
     availability = base + "/availability";
-    commandTopic = base + "/backflush/set";
+    commandPrefix = base + "/";
+    const auto subscription = base + "/+/set";
     const auto stateTopic = base + "/state";
     Connection connection;
     TickType_t wait = portMAX_DELAY;
@@ -245,7 +252,7 @@ struct Connection
             wait = connection.settings.port ? pdMS_TO_TICKS(250) : portMAX_DELAY;
             continue;
         }
-        if (!connection.ready())
+        if (!connection.ready(subscription))
         {
             wait = pdMS_TO_TICKS(1000);
             continue;
@@ -260,8 +267,9 @@ void start(NimBLEService *service, const char *name)
 {
     device = name;
     configurations = xQueueCreate(1, sizeof(Settings));
+    commands = xQueueCreate(4, sizeof(Command));
     auto queue = xQueueCreate(1, sizeof(Transfer));
-    if (!queue || !configurations || xTaskCreatePinnedToCore(run, "network", 6144, nullptr, 1, nullptr, 0) != pdPASS)
+    if (!queue || !configurations || !commands || xTaskCreatePinnedToCore(run, "network", 6144, nullptr, 1, nullptr, 0) != pdPASS)
         return;
     Settings settings;
     if (PreferenceHelper::readNetwork().decode(settings, {}) && settings.port)
@@ -273,7 +281,7 @@ void start(NimBLEService *service, const char *name)
 
 void disconnected() { transfer = {}; }
 void pause(bool value) { paused = value; }
-uint8_t takeCycles() { return cycles.exchange(0); }
+bool takeCommand(Command &command) { return commands && xQueueReceive(commands, &command, 0) == pdTRUE; }
 
 void processSettings(bool busy)
 {

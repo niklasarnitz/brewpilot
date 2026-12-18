@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <cassert>
 #include <string>
+#include "network/Command.h"
 #include "network/Settings.h"
 
 constexpr int WIFI_OFF = 0;
@@ -36,4 +37,7 @@ bool xQueueReceive(QueueHandle_t, network::Settings *, TickType_t);
 void xQueueOverwrite(QueueHandle_t, const network::Settings *);
 inline bool xQueueReceive(QueueHandle_t, network::Transfer *, TickType_t) { return false; }
 inline bool xQueueSend(QueueHandle_t, const network::Transfer *, TickType_t) { return false; }
+inline bool xQueueReceive(QueueHandle_t, network::Command *, TickType_t) { return false; }
+inline bool xQueueSend(QueueHandle_t, const network::Command *, TickType_t) { return false; }
+inline void xQueueReset(QueueHandle_t) {}
 inline void configTime(long, int, const char *, const char *) {}

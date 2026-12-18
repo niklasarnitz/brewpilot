@@ -7,7 +7,8 @@
 namespace backflush
 {
 constexpr uint8_t defaultCount = 5;
-constexpr bool valid(uint32_t count) { return count >= 1 && count <= 10; }
+constexpr uint8_t minCount = 1, maxCount = 10;
+constexpr bool valid(uint32_t count) { return count >= minCount && count <= maxCount; }
 
 enum class Result : uint8_t { Saved, Busy, StorageError, Invalid };
 

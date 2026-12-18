@@ -50,6 +50,8 @@ public:
     void saveLearnedSettings();
 
     void configureDoses(const doses::Request &request, bool busy);
+    // Saves the dose of button 0-3 alone, whatever the other three hold; returns the BLE result code.
+    uint8_t setDose(unsigned index, uint32_t pulses, bool busy);
     doses::Status doseStatus() const;
 
     bool writeTeaWaterSetting(uint32_t value);
