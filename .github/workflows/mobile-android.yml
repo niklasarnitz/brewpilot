@@ -43,11 +43,48 @@ jobs:
         env:
           CI: 1
 
-      # The release variant is signed with the debug keystore Expo generates, so the APK sideloads
-      # but cannot be published to the Play Store. Phones only need the ARM ABIs.
+      - name: Decode release keystore
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_B64" || { echo "::error::Secret ANDROID_KEYSTORE_B64 is not set"; exit 1; }
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/brewpilot-release.keystore"
+
+      # The Gradle project reads the signing values from these variables (see
+      # plugins/with-release-signing.js) and fails the release build when they are missing.
+      # Phones only need the ARM ABIs.
       - name: Build release APK
         working-directory: mobile/android
+        env:
+          BREWPILOT_RELEASE_STORE_FILE: ${{ runner.temp }}/brewpilot-release.keystore
+          BREWPILOT_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          BREWPILOT_RELEASE_KEY_ALIAS: brewpilot
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+
+      # A debug-signed or differently signed APK must never reach the artifact.
+      - name: Verify APK signing certificate
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+
+          expected="$(keytool -list -v -keystore "$RUNNER_TEMP/brewpilot-release.keystore" -alias brewpilot -storepass:env KEYSTORE_PASSWORD \
+            | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f')"
+          test "${#expected}" -eq 64 || { echo "::error::Could not read the keystore certificate fingerprint"; exit 1; }
+
+          "$apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/apksigner.txt"
+          signers="$(grep -c 'certificate SHA-256 digest:' "$RUNNER_TEMP/apksigner.txt")"
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apksigner.txt")"
+
+          if [ "$signers" -ne 1 ] || [ "$actual" != "$expected" ]; then
+            echo "::error::APK is not signed with the BrewPilot release key (expected SHA-256 $expected, got $actual)"
+            exit 1
+          fi
+          echo "APK is signed with the BrewPilot release key (SHA-256 $expected)"
 
       - name: Name the APK by version
         id: apk
@@ -63,3 +100,7 @@ jobs:
           name: brewpilot-android-apk
           path: ${{ steps.apk.outputs.path }}
           if-no-files-found: error
+
+      - name: Delete release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/brewpilot-release.keystore"
