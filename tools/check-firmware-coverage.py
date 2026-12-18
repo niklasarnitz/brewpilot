@@ -42,7 +42,7 @@ for path in sorted(sources & files.keys()):
         continue
     name = path.name
     source = (src / path).read_text().splitlines()
-    allowed = dict(lines=0, functions=0, regions=0, branches=0)
+    allowed = {'lines': 0, 'functions': 0, 'regions': 0, 'branches': 0}
     for fn in data['functions']:
         if Path(fn['filenames'][0]) != src / path:
             continue

@@ -170,6 +170,9 @@ void weightDoses()
     testMillis = UINT32_MAX - 300;
     weight(1250);
     f.step(doses[1]);
+    f.step(Event::AUTO_BACKFLUSH);
+    require(!f.extracting && control.owns(1) && f.state.groupOneActiveButton == doses[1],
+            "backflush cannot replace a scale dose during tare");
     require(!control.begin(2), "one cup cannot serve two groups");
     control.configure(volumetric, false, f.preferences);
     require(control.status()[2] == 1, "cannot change modes during tare");

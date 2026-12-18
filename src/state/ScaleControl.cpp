@@ -140,8 +140,10 @@ void ScaleControl::update(scale::Sample reading)
 
 ScaleControl::Plateau ScaleControl::plateau()
 {
-    const auto elapsed = uint32_t(millis() - closedAt);
-    if (link() != scale::Link::Ready || sample.tareId != tareId || elapsed >= 5000 ||
+    // Observe after the valve closes without keeping the group busy. Reject
+    // a removed cup, a changed connection or an implausible late addition.
+    if (const auto elapsed = uint32_t(millis() - closedAt);
+        link() != scale::Link::Ready || sample.tareId != tareId || elapsed >= 5000 ||
         sample.low < cutoff - 2 || sample.high > cutoff + 50)
         return Plateau::Invalid;
     if (sample.tenths != stableWeight || sample.low != sample.high)
@@ -239,8 +241,8 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
     {
         if (elapsed >= 3000)
             return Progress::Abort;
-        const bool zero = sample.tareId == tareId && sample.low >= -1 && sample.high <= 1;
-        if (!zero || !nearZero)
+        if (const bool zero = sample.tareId == tareId && sample.low >= -1 && sample.high <= 1;
+            !zero || !nearZero)
         {
             nearZero = zero;
             zeroAt = sample.at;

@@ -116,8 +116,7 @@ public:
         lastProgress = now;
         if (received < size)
             return received / progressStep != before / progressStep;
-        const Result finished = flash.finish();
-        if (finished != Result::Installed)
+        if (const Result finished = flash.finish(); finished != Result::Installed)
             return stop(finished);
         phase = Phase::Restarting;
         result = Result::Installed;

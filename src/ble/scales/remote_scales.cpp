@@ -4,7 +4,7 @@
 // ------------------------   Common RemoteScales methods    ------------------------------
 // ---------------------------------------------------------------------------------------
 
-RemoteScales::RemoteScales(const DiscoveredDevice& device) : device(device) {}
+RemoteScales::RemoteScales(const DiscoveredDevice& discovered) : device(discovered) {}
 
 void RemoteScales::setWeight(float newWeight) {
   float previousWeight = weight;

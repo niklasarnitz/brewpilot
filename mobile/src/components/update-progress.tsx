@@ -40,7 +40,7 @@ const titles = {
   installed: 'Firmware installed',
 };
 
-function Dial({ fraction }: { fraction?: number }) {
+function Dial({ fraction }: Readonly<{ fraction?: number }>) {
   const reduced = useReducedMotion();
   const end = useSharedValue(0);
   const rotation = useSharedValue(0);
@@ -84,14 +84,24 @@ function Dial({ fraction }: { fraction?: number }) {
   );
 }
 
-export function Installation({ progress, version }: { progress: UpdateProgress; version: string }) {
+function progressFraction(progress: UpdateProgress) {
+  if (progress.phase === 'transfer') return progress.fraction;
+  return progress.phase === 'installed' ? 1 : undefined;
+}
+
+function timeRemaining(progress: UpdateProgress) {
+  if (progress.phase === 'installed') return 'Waiting for restart…';
+  if (progress.phase !== 'transfer' || !progress.seconds) return 'Estimating time remaining…';
+  const { seconds } = progress;
+  const eta = seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
+  return `About ${eta} left`;
+}
+
+export function Installation({ progress, version }: Readonly<{ progress: UpdateProgress; version: string }>) {
   useKeepAwake();
   const done = progress.phase === 'installed';
-  const fraction = progress.phase === 'transfer' ? progress.fraction : done ? 1 : undefined;
+  const fraction = progressFraction(progress);
   const percent = fraction === undefined ? undefined : Math.floor(fraction * 100);
-  const seconds = progress.phase === 'transfer' ? progress.seconds : undefined;
-  const eta =
-    seconds && seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
   const title = titles[progress.phase];
   return (
     <ScrollView contentContainerClassName="grow items-center justify-center gap-8 px-4 py-8">
@@ -113,7 +123,7 @@ export function Installation({ progress, version }: { progress: UpdateProgress; 
       >
         <Dial fraction={fraction} />
         <View className="absolute inset-0 items-center justify-center gap-2 px-12">
-          {done ? (
+          {done && (
             <Canvas style={{ width: 80, height: 80 }}>
               <Path
                 path="M12 42 L32 62 L69 20"
@@ -124,11 +134,13 @@ export function Installation({ progress, version }: { progress: UpdateProgress; 
                 strokeCap="round"
               />
             </Canvas>
-          ) : percent === undefined ? (
+          )}
+          {percent === undefined && (
             <Text variant="headline">
               {progress.phase === 'download' ? 'Download' : 'Connecting'}
             </Text>
-          ) : (
+          )}
+          {!done && percent !== undefined && (
             <Text
               key="percent"
               maxFontSizeMultiplier={1.2}
@@ -142,11 +154,7 @@ export function Installation({ progress, version }: { progress: UpdateProgress; 
       </View>
       <View className="max-w-xs items-center gap-3">
         <Text variant="headline" className="text-center tabular-nums">
-          {done
-            ? 'Waiting for restart…'
-            : seconds
-              ? `About ${eta} left`
-              : 'Estimating time remaining…'}
+          {timeRemaining(progress)}
         </Text>
         <Text tone="muted" className="text-center">
           Keep the machine powered on and stay nearby with the app open until it restarts.

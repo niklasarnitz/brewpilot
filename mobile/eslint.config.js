@@ -27,7 +27,7 @@ module.exports = defineConfig([
         tailwindConfig: 'tailwind.config.js',
         rootFontSize: 16,
         // NativeWind also maps contentContainerClassName, columnWrapperClassName and the like.
-        selectors: { extends: [{ kind: 'attribute', name: '^\\w+ClassName$', match: [{ type: 'strings' }] }] },
+        selectors: { extends: [{ kind: 'attribute', name: String.raw`^\w+ClassName$`, match: [{ type: 'strings' }] }] },
       },
     },
     rules: {
@@ -38,7 +38,7 @@ module.exports = defineConfig([
         'error',
         {
           restrict: [
-            { pattern: '\\[([^\\[\\]]*?)\\](?!:)', message: 'Add a theme token to tailwind.config.js instead of an arbitrary value.' },
+            { pattern: String.raw`\[([^\[\]]*?)\](?!:)`, message: 'Add a theme token to tailwind.config.js instead of an arbitrary value.' },
             { pattern: '^!|!$', message: 'Do not use the important modifier.' },
           ],
         },

@@ -16,7 +16,7 @@ enum class AcaiaMessageType : uint8_t {
 class AcaiaScales : public RemoteScales {
 
 public:
-  AcaiaScales(const DiscoveredDevice& device);
+  explicit AcaiaScales(const DiscoveredDevice& device);
   void update() override;
   bool connect() override;
   void disconnect() override;

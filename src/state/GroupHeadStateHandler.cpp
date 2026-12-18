@@ -28,31 +28,9 @@ void GroupHeadStateHandler::handleState()
     }
 
     const uint32_t totalPulses = pulseCounter.load();
-    const uint32_t currentPulses = totalPulses - pulsesAtStart;
-
-    auto &scale = volumetricsHelper.scale;
-    if (scale.owns(groupNumber))
+    if (volumetricsHelper.scale.owns(groupNumber))
     {
-        const auto progress = event == GroupHeadButtonEvent::CONTINUOUS ? ScaleControl::Progress::Abort :
-                              scale.progress(activeButton, currentPulses);
-        if (progress == ScaleControl::Progress::Abort)
-        {
-            stop();
-            appLog("SCALE", "Group %d: weight dose canceled", groupNumber);
-        }
-        else if (progress == ScaleControl::Progress::Running && !isExtracting)
-        {
-            pulsesAtStart = totalPulses;
-            isExtracting = true;
-        }
-        else if (progress == ScaleControl::Progress::Settling)
-            isExtracting = false;
-        else if (progress == ScaleControl::Progress::Reached)
-        {
-            if (scale.learnedPulses())
-                volumetricsHelper.queueLearnedDose(activeButton, scale.learnedPulses());
-            stop();
-        }
+        handleScaleDose(totalPulses);
         return;
     }
 
@@ -65,47 +43,70 @@ void GroupHeadStateHandler::handleState()
 
     // Normal extraction handling
     if (isExtracting)
-    {
-        const bool isContinuous = activeButton == GroupHeadButtonEvent::CONTINUOUS;
-        if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programmingTarget == ProgrammingTarget::NONE)
-        {
-            stop();
-            appLog("BREW", "Group %d: entered programming mode", groupNumber);
-            programmingTarget = ownTarget;
-        }
-        else if (event == GroupHeadButtonEvent::CONTINUOUS)
-        {
-            isExtracting = false;
-
-            if (programmingTarget == ownTarget)
-            {
-                // Written to flash by the loop after the valve has closed.
-                volumetricsHelper.queueLearnedDose(activeButton, currentPulses);
-                appLog("BREW", "Group %d: left programming mode", groupNumber);
-            }
-            else
-            {
-                if (isContinuous)
-                    appLog("BREW", "Group %d: stopped continuous extraction at %" PRIu32 " pulses", groupNumber, currentPulses);
-                else
-                    appLog("BREW", "Group %d: canceled extraction at %" PRIu32 " of %" PRIu32 " pulses", groupNumber, currentPulses, targetPulses);
-            }
-
-            stop();
-        }
-        else if (programmingTarget != ownTarget && !isContinuous && currentPulses >= targetPulses)
-        {
-            isExtracting = false;
-
-            appLog("BREW", "Group %d: finished at %" PRIu32 " pulses; target: %" PRIu32 "; difference: %" PRIu32,
-                   groupNumber, currentPulses, targetPulses, currentPulses - targetPulses);
-
-            stop();
-        }
-    }
-    else if (event != GroupHeadButtonEvent::NONE && event != GroupHeadButtonEvent::CONTINUOUS_HELD && event != GroupHeadButtonEvent::AUTO_BACKFLUSH)
-    {
+        handleExtraction(totalPulses - pulsesAtStart);
+    else if (event != GroupHeadButtonEvent::NONE && event != GroupHeadButtonEvent::CONTINUOUS_HELD &&
+             event != GroupHeadButtonEvent::AUTO_BACKFLUSH)
         startExtraction(totalPulses);
+}
+
+void GroupHeadStateHandler::handleScaleDose(uint32_t totalPulses)
+{
+    using Progress = ScaleControl::Progress;
+    auto &scale = volumetricsHelper.scale;
+    if (const auto progress = event == GroupHeadButtonEvent::CONTINUOUS
+                                  ? Progress::Abort
+                                  : scale.progress(activeButton, totalPulses - pulsesAtStart);
+        progress == Progress::Abort)
+    {
+        stop();
+        appLog("SCALE", "Group %d: weight dose canceled", groupNumber);
+    }
+    else if (progress == Progress::Running && !isExtracting)
+    {
+        pulsesAtStart = totalPulses;
+        isExtracting = true;
+    }
+    else if (progress == Progress::Settling)
+        isExtracting = false;
+    else if (progress == Progress::Reached)
+    {
+        if (scale.learnedPulses())
+            volumetricsHelper.queueLearnedDose(activeButton, scale.learnedPulses());
+        stop();
+    }
+}
+
+void GroupHeadStateHandler::handleExtraction(uint32_t currentPulses)
+{
+    const bool isContinuous = activeButton == GroupHeadButtonEvent::CONTINUOUS;
+    if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programmingTarget == ProgrammingTarget::NONE)
+    {
+        stop();
+        appLog("BREW", "Group %d: entered programming mode", groupNumber);
+        programmingTarget = ownTarget;
+    }
+    else if (event == GroupHeadButtonEvent::CONTINUOUS)
+    {
+        isExtracting = false;
+        if (programmingTarget == ownTarget)
+        {
+            // Written to flash by the loop after the valve has closed.
+            volumetricsHelper.queueLearnedDose(activeButton, currentPulses);
+            appLog("BREW", "Group %d: left programming mode", groupNumber);
+        }
+        else if (isContinuous)
+            appLog("BREW", "Group %d: stopped continuous extraction at %" PRIu32 " pulses", groupNumber, currentPulses);
+        else
+            appLog("BREW", "Group %d: canceled extraction at %" PRIu32 " of %" PRIu32 " pulses", groupNumber, currentPulses, targetPulses);
+
+        stop();
+    }
+    else if (programmingTarget != ownTarget && !isContinuous && currentPulses >= targetPulses)
+    {
+        isExtracting = false;
+        appLog("BREW", "Group %d: finished at %" PRIu32 " pulses; target: %" PRIu32 "; difference: %" PRIu32,
+               groupNumber, currentPulses, targetPulses, currentPulses - targetPulses);
+        stop();
     }
 }
 
@@ -133,8 +134,7 @@ void GroupHeadStateHandler::stop()
 void GroupHeadStateHandler::startExtraction(uint32_t totalPulses)
 {
     const bool isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
-    auto &scale = volumetricsHelper.scale;
-    if (scale.required(event))
+    if (auto &scale = volumetricsHelper.scale; scale.required(event))
     {
         if (!scale.begin(groupNumber))
         {

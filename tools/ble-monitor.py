@@ -30,12 +30,14 @@ async def monitor():
             if device is None:
                 continue
             disconnected = asyncio.Event()
-            async with BleakClient(device, disconnected_callback=lambda _: disconnected.set()) as client:
+            async with BleakClient(device, disconnected_callback=lambda _, event=disconnected: event.set()) as client:
                 await client.start_notify(TX, show_log)
                 print(f"Connected to {device.name}. Listening for logs…", flush=True)
                 await disconnected.wait()
             print("\nDisconnected.", flush=True)
-        except (BleakError, OSError, asyncio.TimeoutError) as error:
+        except asyncio.TimeoutError:
+            print("Bluetooth connection timed out.", file=sys.stderr)
+        except (BleakError, OSError) as error:
             print(f"Bluetooth: {error}", file=sys.stderr)
         await asyncio.sleep(2)
 

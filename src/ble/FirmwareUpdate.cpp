@@ -65,7 +65,8 @@ class UpdateFlash final : public ota::Flash
     }
 
     void abort() override { Update.abort(); }
-} flash;
+};
+UpdateFlash flash;
 
 uint32_t updateCapacity()
 {
@@ -106,7 +107,7 @@ void publish()
     auto *characteristic = control.load();
     if (!characteristic)
         return;
-    auto &[lock, session] = shared();
+    const auto &[lock, session] = shared();
     xSemaphoreTake(publishing(), portMAX_DELAY);
     xSemaphoreTake(lock, portMAX_DELAY);
     const auto status = session.status();
@@ -131,7 +132,9 @@ class Control : public NimBLECharacteristic
 {
     void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &connection) override
     {
-        changeSession([&](ota::Session &session) { return session.control(data, size, connection.getConnHandle()); });
+        changeSession([data, size, &connection](ota::Session &session) {
+            return session.control(data, size, connection.getConnHandle());
+        });
     }
 
 public:
@@ -144,7 +147,7 @@ class Data : public NimBLECharacteristic
 {
     void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &connection) override
     {
-        changeSession([&](ota::Session &session) {
+        changeSession([data, size, &connection](ota::Session &session) {
             return session.data(data, size, connection.getConnHandle(), millis());
         });
     }
@@ -185,7 +188,7 @@ void start(NimBLEService *service)
 
 void disconnected(uint16_t connection)
 {
-    changeSession([&](ota::Session &session) { return session.disconnected(connection); });
+    changeSession([connection](ota::Session &session) { return session.disconnected(connection); });
 }
 
 void advertising()

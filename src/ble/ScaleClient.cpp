@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <string_view>
 
 namespace scale
 {
@@ -45,7 +46,7 @@ public:
         auto name = device->getName();
         for (char &c : name)
             c = std::toupper(static_cast<unsigned char>(c));
-        const auto prefix = name.substr(0, 5);
+        const auto prefix = std::string_view(name).substr(0, 5);
         if (prefix == "ACAIA" || prefix == "LUNAR" || prefix == "PEARL" ||
             prefix == "PYXIS" || prefix == "CINCO" || prefix == "PROCH")
             driver = std::make_unique<AcaiaScales>(DiscoveredDevice(device));
@@ -60,6 +61,43 @@ public:
     }
 };
 
+void reportWeight(float grams)
+{
+    const uint32_t tareId = sentTare.load();
+    if (!wanted) return;
+    if (!std::isfinite(grams))
+    {
+        loaded = false;
+        ++loadLosses;
+        publish({Link::Stale, 0, 0});
+        return;
+    }
+    const int32_t tenths = std::lround(grams * 10);
+    const uint32_t now = millis();
+    loaded = tenths > 1;
+    if (tenths <= 1) ++loadLosses;
+    lastReport = now;
+    publish({Link::Ready, tenths, now, tareId});
+}
+
+enum class TareResult { Proceed, Retry, Disconnect };
+
+TareResult handleTare(RemoteScales &driver, uint32_t age)
+{
+    const uint32_t request = requestedTare.load();
+    const auto before = loadLosses.load();
+    if (!request || request == sentTare || !loaded || age >= staleAfterMs)
+        return TareResult::Proceed;
+    if (requestedTare != request)
+        return TareResult::Retry;
+    // A zero during the write precedes confirmed dispatch, even
+    // if another positive notification has already followed it.
+    if (!driver.tare() || loadLosses.load() != before)
+        return TareResult::Disconnect;
+    sentTare = request;
+    return TareResult::Proceed;
+}
+
 void stream(RemoteScales &driver)
 {
     sentTare = 0;
@@ -67,23 +105,7 @@ void stream(RemoteScales &driver)
     publish({Link::Connecting, 0, 0});
     driver.setDisconnectCallback([] { publish({Link::Scanning, 0, 0}); });
     // Unchanged readings are also proof that the scale is still reporting.
-    driver.setWeightUpdatedCallback([](float grams) {
-        const uint32_t tareId = sentTare.load();
-        if (!wanted) return;
-        if (!std::isfinite(grams))
-        {
-            loaded = false;
-            ++loadLosses;
-            publish({Link::Stale, 0, 0});
-            return;
-        }
-        const int32_t tenths = std::lround(grams * 10);
-        const uint32_t now = millis();
-        loaded = tenths > 1;
-        if (tenths <= 1) ++loadLosses;
-        lastReport = now;
-        publish({Link::Ready, tenths, now, tareId});
-    }, false);
+    driver.setWeightUpdatedCallback(reportWeight, false);
     if (driver.connect())
     {
         lastReport = millis();
@@ -91,19 +113,11 @@ void stream(RemoteScales &driver)
         {
             const auto last = lastReport.load();
             const auto age = uint32_t(millis() - last);
-            if (age >= 5000)
+            const auto result = age >= 5000 ? TareResult::Disconnect : handleTare(driver, age);
+            if (result == TareResult::Disconnect)
                 break;
-            const uint32_t request = requestedTare.load();
-            const auto before = loadLosses.load();
-            if (request && request != sentTare && loaded && age < staleAfterMs)
-            {
-                // A zero during the write precedes confirmed dispatch, even
-                // if another positive notification has already followed it.
-                if (requestedTare != request) continue;
-                if (!driver.tare() || loadLosses.load() != before)
-                    break;
-                sentTare = request;
-            }
+            if (result == TareResult::Retry)
+                continue;
             driver.update();
             vTaskDelay(pdMS_TO_TICKS(50));
         }
@@ -112,46 +126,51 @@ void stream(RemoteScales &driver)
     publish({Link::Scanning, 0, 0});
 }
 
+using ClosingDrivers = std::vector<std::unique_ptr<RemoteScales>>;
+
+void cleanupDrivers(ClosingDrivers &closing)
+{
+    for (auto it = closing.begin(); it != closing.end();)
+    {
+        (*it)->disconnect();
+        if ((*it)->cleanupPending()) ++it;
+        else it = closing.erase(it);
+    }
+}
+
+void scanOnce(NimBLEScan &scan, Discovery &discovery, ClosingDrivers &closing)
+{
+    discovery.found = false;
+    if (!scan.start(5000)) return;
+    while (wanted && !discovery.found && scan.isScanning())
+        vTaskDelay(pdMS_TO_TICKS(20));
+    scan.stop();
+    if (!discovery.found) return;
+
+    auto driver = std::move(discovery.driver);
+    if (wanted)
+        stream(*driver);
+    if (driver->cleanupPending())
+        closing.push_back(std::move(driver));
+}
+
 void runClient(void *)
 {
     static Discovery discovery;
     // At most one retained driver per NimBLE client slot. A stuck peer must
     // neither block scanning nor leave notifications pointing at freed memory.
-    std::vector<std::unique_ptr<RemoteScales>> closing;
+    ClosingDrivers closing;
     auto *scan = NimBLEDevice::getScan();
     scan->setScanCallbacks(&discovery);
     scan->setActiveScan(true);
     scan->setMaxResults(0);
     for (;;)
     {
-        for (auto it = closing.begin(); it != closing.end();)
-        {
-            (*it)->disconnect();
-            if ((*it)->cleanupPending()) ++it;
-            else it = closing.erase(it);
-        }
-        if (!wanted)
-        {
-            vTaskDelay(pdMS_TO_TICKS(closing.empty() ? 100 : 500));
-            continue;
-        }
-
-        discovery.found = false;
-        if (scan->start(5000))
-        {
-            while (wanted && !discovery.found && scan->isScanning())
-                vTaskDelay(pdMS_TO_TICKS(20));
-            scan->stop();
-            if (discovery.found)
-            {
-                auto driver = std::move(discovery.driver);
-                if (wanted)
-                    stream(*driver);
-                if (driver->cleanupPending())
-                    closing.push_back(std::move(driver));
-            }
-        }
-        vTaskDelay(pdMS_TO_TICKS(500));
+        cleanupDrivers(closing);
+        const bool enabled = wanted.load();
+        if (enabled)
+            scanOnce(*scan, discovery, closing);
+        vTaskDelay(pdMS_TO_TICKS(!enabled && closing.empty() ? 100 : 500));
     }
 }
 } // namespace
