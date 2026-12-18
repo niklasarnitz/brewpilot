@@ -43,7 +43,7 @@ jobs:
           java-version: 21
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
