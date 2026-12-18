@@ -53,7 +53,7 @@ both backflush chord orders, and STOP/held-STOP precedence on both groups.
 
 Input/output tests close simulated physical panel contacts and run the real
 InputHandler, machine-specific matrix scanner, StateHandler and StateActor.
-GPIO reads model grounded contacts on the S27 and driven scan rows on the M29.
+Global constructors touch no pin; setup() claims every output before any input. GPIO reads model grounded contacts on the S27 and driven scan rows on the M29.
 Simulated loop intervals of 10–27 ms skip the probe, STOP hold and tea deadlines.
 The tests check the outputs on every scan, including across clock rollover.
 S27 tests check the five active-low LEDs at boot, during extraction, programming

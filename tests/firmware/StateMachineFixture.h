@@ -52,6 +52,9 @@ struct StateMachineFixture
         testFailOpen = testFailWrite = false;
         testMillis = 1;
         testProbe = 0;
+        // Like setup(): outputs first, then the other pins.
+        actor.setup();
+        handler.setup();
     }
 
     void tick(Event one = Event::NONE, Event two = Event::NONE, bool tea = false, uint32_t elapsed = 50, bool teaHeld = false)

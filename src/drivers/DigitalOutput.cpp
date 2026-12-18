@@ -3,7 +3,9 @@
 #include "Log.h"
 
 DigitalOutput::DigitalOutput(uint8_t pin, const char *name, bool isInverted, Labels labels, bool logChanges)
-    : pin(pin), name(name), isInverted(isInverted), labels(labels), logChanges(logChanges)
+    : pin(pin), name(name), isInverted(isInverted), labels(labels), logChanges(logChanges) {}
+
+void DigitalOutput::setup()
 {
     // Latch the inactive level before enabling the output driver, so inverted
     // loads never see their active level at boot. Arduino-ESP32 ignores

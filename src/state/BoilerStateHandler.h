@@ -27,6 +27,9 @@ private:
 public:
     explicit BoilerStateHandler(bool &isFillingBoiler);
 
+    // Claims the probe pins. Call once before handleState().
+    void setup();
+
     void handleState();
 
     // The latest probe reading said full and no fill or overfill runs.

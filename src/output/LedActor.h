@@ -19,5 +19,6 @@ class LedActor
     uint32_t sweepStartedAt = 0;
 
 public:
+    void setup();
     void loop(const State &state);
 };

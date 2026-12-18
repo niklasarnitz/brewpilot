@@ -34,6 +34,12 @@ void IRAM_ATTR groupTwoFlowMeterHandler()
 
 void setup()
 {
+    // Constructors of the globals above touch no hardware. Outputs come first so every relay is driven
+    // inactive before anything else runs.
+    stateActor.setup();
+    stateHandler.setup();
+    inputHandler.setup();
+
     Serial.begin(115200);
 
     // R9 / R8 provide external 10k pull-ups for the flow meters.

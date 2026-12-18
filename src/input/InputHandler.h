@@ -37,6 +37,9 @@ private:
 public:
     explicit InputHandler(ButtonEvent &buttonEvent);
 
+    // Configures the panel pins. Call once from setup().
+    void setup();
+
     // Reads the panel and debounces every key. readInputs() does this itself.
     void sampleKeys();
 

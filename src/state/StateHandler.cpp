@@ -12,6 +12,11 @@ StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, Volumet
       teaStateHandler(buttonEvent.tea,
                       state.isExtractingTeaWater, volumetricsHelper, state.programmingTarget) {}
 
+void StateHandler::setup()
+{
+    boilerStateHandler.setup();
+}
+
 void StateHandler::handleState()
 {
     boilerStateHandler.handleState();

@@ -14,7 +14,9 @@ InputHandler::InputHandler(ButtonEvent &buttonEvent)
       groupOneHandler(buttonMatrixState.groupOne, buttonEvent.groupOne, 1),
       groupTwoHandler(buttonMatrixState.groupTwo, buttonEvent.groupTwo, 2),
       teaButtonHandler(buttonMatrixState.tea),
-      buttonEvent(buttonEvent)
+      buttonEvent(buttonEvent) {}
+
+void InputHandler::setup()
 {
     buttonMatrix.initializePins();
 }
