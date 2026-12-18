@@ -198,10 +198,11 @@ struct Connection
 
     void publishState(const char *topic)
     {
-        telemetry::Snapshot machine;
-        scale::Status scaleStatus;
-        if (!latestSnapshot(machine, scaleStatus))
+        Published latest;
+        if (!latestSnapshot(latest))
             return;
+        const auto &machine = latest.machine;
+        const auto &scaleStatus = latest.scale;
         // Send transitions promptly, but sample changing weights and pulse counters at 1 Hz.
         const auto count = backflushMailbox.read().count;
         const std::array<uint8_t, 8> current{machine.flags, machine.programming, machine.one.button,

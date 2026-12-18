@@ -7,7 +7,7 @@
 
 backflush::Mailbox backflushMailbox;
 void appLog(const char *, const char *, ...) {}
-bool latestSnapshot(telemetry::Snapshot &, scale::Status &) { return false; }
+bool latestSnapshot(Published &) { return false; }
 network::Packet PreferenceHelper::readNetwork() { return network::encode({1883, "first", "", "old"}); }
 bool PreferenceHelper::writeNetwork(const network::Packet &) { return true; }
 

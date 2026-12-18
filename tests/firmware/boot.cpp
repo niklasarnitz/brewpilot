@@ -29,8 +29,19 @@ bool takeScaleRequest(scale::Request &request)
     request = std::exchange(scaleRequest, scale::Request{});
     return request[1] != 0;
 }
+static doses::Request doseRequest{};
+bool takeDoseRequest(doses::Request &request)
+{
+    request = std::exchange(doseRequest, doses::Request{});
+    return request[1] != 0;
+}
 static scale::Status publishedScale{};
-void publishSnapshot(const telemetry::Snapshot &, const scale::Status &status) { publishedScale = status; }
+static Published published{};
+void publishSnapshot(const Published &snapshot)
+{
+    published = snapshot;
+    publishedScale = snapshot.scale;
+}
 
 // Firmware entry points and globals from src/main.cpp.
 extern State state;
@@ -61,6 +72,9 @@ void testFirmwareBoot()
     testPinModes[16] = testPinModes[35] = -1;
 
     testStorage["FM_P_L_S"] = 3;
+    testStorage["FM_P_L_D"] = 4;
+    testStorage["FM_P_R_S"] = 5;
+    testStorage["FM_P_R_D"] = 6;
     testLoopWdtEnabled = false;
     setup();
     require(bleStarted, "setup must start BLE on every machine");
@@ -142,9 +156,12 @@ void testFirmwareBoot()
     const scale::Request settings{1, 7, 0, 100, 0, 110, 0, 120, 0, 130, 0};
     networkCycles = 8;
     scaleRequest = settings;
+    doseRequest = doses::Request{1, 20, 10, 0, 20, 0, 30, 0, 40, 0};
     loop();
     require(backflushMailbox.read().count != 8 && publishedScale[1] == 7 && publishedScale[2] == 1,
             "an active dose must reject network and BLE settings");
+    require(published.doses[1] == 20 && published.doses[2] == 1 && testStorage.at("FM_P_L_D") == 4,
+            "an active dose must reject a BLE dose change as busy");
     if constexpr (machineConfig.hasFlowMeters)
     {
         for (int i = 0; i < 3; ++i)
@@ -172,6 +189,10 @@ void testFirmwareBoot()
         scaleRequest = settings;
         loop();
         require(publishedScale[2] == 1 && !testStorage.count("SCALE"), "selection must block scale changes");
+        doseRequest = doses::Request{1, 21, 10, 0, 20, 0, 30, 0, 40, 0};
+        loop();
+        require(published.doses[1] == 21 && published.doses[2] == 1 && testStorage.at("FM_P_L_S") == 3,
+                "a BLE dose change must wait while programming is selected");
         state.programmingTarget = ProgrammingTarget::NONE;
         networkCycles = 8;
         scaleRequest = settings;
@@ -180,6 +201,12 @@ void testFirmwareBoot()
                 "network changes must reach BLE and flash when idle");
         require(publishedScale[2] == 0 && publishedScale[6] == 100 && testStorage.count("SCALE"),
                 "the idle loop must save and publish BLE scale changes");
+        doseRequest = doses::Request{1, 22, 10, 0, 20, 0, 30, 0, 40, 0};
+        loop();
+        require(published.doses[1] == 22 && published.doses[2] == 0 && testStorage.at("FM_P_L_S") == 10 &&
+                    testStorage.at("FM_P_L_D") == 20 && testStorage.at("FM_P_R_S") == 30 &&
+                    testStorage.at("FM_P_R_D") == 40 && (published.doses[5] | (published.doses[6] << 8)) == 10,
+                "the idle loop must save and publish BLE dose changes");
 
         auto byWeight = settings;
         byWeight[1] = 8;

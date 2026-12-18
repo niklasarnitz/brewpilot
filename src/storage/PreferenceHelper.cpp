@@ -56,6 +56,10 @@ const char *PreferenceHelper::toString(PreferenceKey key) const
         return "T_M";
     case PreferenceKey::BackflushCycles:
         return "BF_CYCLES";
+    case PreferenceKey::PulsesPerLitreGroupOne:
+        return "FM_PPL_1";
+    case PreferenceKey::PulsesPerLitreGroupTwo:
+        return "FM_PPL_2";
     case PreferenceKey::INVALID:
         break;
     }

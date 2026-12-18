@@ -281,7 +281,9 @@ int main()
         SCENARIO(normalDosesAndBoilerStillStop);
     SCENARIO(extractionHasNoDeadline);
     SCENARIO(backflushRemainsBoundedWithoutFlow);
+    SCENARIO(doseSettings);
     SCENARIO(flashWritesWaitForClosedValves);
+    SCENARIO(calibration);
     SCENARIO(scaleSettings);
     SCENARIO(weightDoses);
     SCENARIO(weightProgramming);

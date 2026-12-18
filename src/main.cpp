@@ -91,7 +91,10 @@ void loop()
     scale::Request request;
     if (takeScaleRequest(request))
         control.configure(request, busy || programming, preferenceHelper);
-    publishSnapshot(stateHandler.snapshot(), control.status());
+    doses::Request doseRequest;
+    if (takeDoseRequest(doseRequest))
+        volumetricsHelper.configureDoses(doseRequest, busy || programming);
+    publishSnapshot({stateHandler.snapshot(), control.status(), volumetricsHelper.doseStatus()});
 
     delay(10);
 }

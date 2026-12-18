@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ble/Backflush.h"
+#include "ble/Doses.h"
 #include <stdint.h>
 
 #include "input/ButtonEvents.h"
@@ -24,6 +25,10 @@ private:
     };
     LearnedDose learnedDoses[unsigned(GroupHeadButtonEvent::NONE) + 1]{};
     uint32_t pendingTeaMs = 0;
+    uint16_t pulsesPerLitre[2]{};
+    uint8_t doseRequestId = 0, doseResult = 0;
+
+    uint8_t saveDoses(const doses::Request &request, bool busy);
 
     void logVolumetricSettings() const;
 
@@ -40,9 +45,12 @@ public:
     bool writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value);
     void queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses);
     void queueLearnedTea(uint32_t elapsed);
-    // Writes learned doses and tea durations to flash. Call only while no group valve is open: until then
-    // they wait in RAM, because a flash write delays flow-meter pulses.
+    // Writes learned doses, tea durations and calibrations to flash. Call only while no group valve is open:
+    // until then they wait in RAM, because a flash write delays flow-meter pulses.
     void saveLearnedSettings();
+
+    void configureDoses(const doses::Request &request, bool busy);
+    doses::Status doseStatus() const;
 
     bool writeTeaWaterSetting(uint32_t value);
 
