@@ -2,6 +2,7 @@
 #include "StateMachineFixture.h"
 #include "ble/FirmwareUpdateSession.h"
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -79,7 +80,7 @@ struct Update
         return session.control(bytes.data(), bytes.size(), connection);
     }
 
-    bool send(uint32_t offset, const std::string &payload, uint32_t now = 0, uint16_t connection = phone)
+    bool send(uint32_t offset, std::string_view payload, uint32_t now = 0, uint16_t connection = phone)
     {
         std::vector<uint8_t> bytes{uint8_t(offset), uint8_t(offset >> 8), uint8_t(offset >> 16), uint8_t(offset >> 24)};
         bytes.insert(bytes.end(), payload.begin(), payload.end());
@@ -87,7 +88,7 @@ struct Update
     }
 
     // Sends the image in pieces of `chunk` bytes, so the target field spans several writes.
-    void sendAll(const std::string &bytes, size_t chunk = 7, uint32_t now = 0)
+    void sendAll(std::string_view bytes, size_t chunk = 7, uint32_t now = 0)
     {
         for (size_t offset = 0; offset < bytes.size() && session.active(); offset += chunk)
             send(uint32_t(offset), bytes.substr(offset, chunk), now);
@@ -159,7 +160,8 @@ void firmwareUpdateEntry()
 void firmwareUpdateTransfer()
 {
     Update update;
-    const std::string bytes = image();
+    const std::string firmware = image();
+    const std::string_view bytes = firmware;
     update.start();
 
     update.send(0, bytes.substr(0, 10));
@@ -192,7 +194,7 @@ void firmwareUpdateTransfer()
     progress.start(5000);
     const std::string large = image(target, 5000);
     for (uint32_t offset = 0; offset < 4500; offset += 500)
-        require(progress.send(offset, large.substr(offset, 500)) == (offset == 4000),
+        require(progress.send(offset, std::string_view(large).substr(offset, 500)) == (offset == 4000),
                 "progress is reported when a 4096-byte step is crossed, not per write");
 }
 

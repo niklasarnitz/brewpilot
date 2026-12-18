@@ -5,12 +5,12 @@ export function Action({
   run,
   primary = false,
   off = false,
-}: {
+}: Readonly<{
   label: string;
   run: () => void;
   primary?: boolean;
   off?: boolean;
-}) {
+}>) {
   return (
     <Host
       matchContents={primary ? { vertical: true } : true}

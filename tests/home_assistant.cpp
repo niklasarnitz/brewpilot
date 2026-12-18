@@ -2,6 +2,19 @@
 #include <cassert>
 #include <cstdio>
 #include <set>
+#include <string_view>
+
+static void checkCommand(std::string_view json, const std::string &base, std::string_view key, unsigned &numbers)
+{
+    if (key == "backflush_cycles")
+    {
+        ++numbers;
+        assert(json.find(base + "/backflush/set") != std::string_view::npos);
+        assert(json.find(R"("min":1,"max":10,"step":1)") != std::string_view::npos);
+    }
+    else
+        assert(json.find("command_topic") == std::string_view::npos);
+}
 
 int main()
 {
@@ -26,28 +39,23 @@ int main()
     assert(stale.find(R"("scale_weight":null)") != std::string::npos);
     puts(stale.c_str());
 
-    std::set<std::string> keys;
+    std::set<std::string, std::less<>> keys;
     unsigned numbers = 0;
-    auto publish = [&](const std::string &topic, const std::string &json) {
+    auto publish = [&device, &keys, &base, &state, &numbers](std::string_view topic, const char *payload) {
+        const std::string_view json(payload);
         const auto prefix = topic.find("/" + device + "/");
         assert(prefix != std::string::npos && topic.find("homeassistant/") == 0);
         const auto start = prefix + device.size() + 2;
-        const auto key = topic.substr(start, topic.find('/', start) - start);
+        const std::string key(topic.substr(start, topic.find('/', start) - start));
         assert(keys.insert(key).second && topic.substr(start) == key + "/config");
         assert(json.size() < 1400 && json.find(device + "_" + key) != std::string::npos);
         assert(json.find(base + "/availability") != std::string::npos);
         assert(json.find(base + "/state") != std::string::npos);
         assert(json.find("{{ value_json." + key + " }}") != std::string::npos);
         assert(state.find("\"" + key + "\":") != std::string::npos);
-        if (topic.find("homeassistant/number/") == 0)
-        {
-            ++numbers;
-            assert(key == "backflush_cycles" && json.find(base + "/backflush/set") != std::string::npos);
-            assert(json.find(R"("min":1,"max":10,"step":1)") != std::string::npos);
-        }
-        else
-            assert(json.find("command_topic") == std::string::npos);
-        puts(json.c_str());
+        assert((topic.find("homeassistant/number/") == 0) == (key == "backflush_cycles"));
+        checkCommand(json, base, key, numbers);
+        puts(payload);
         return true;
     };
     assert(homeAssistant::discovery(device.c_str(), publish));

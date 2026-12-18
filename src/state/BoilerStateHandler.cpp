@@ -20,7 +20,7 @@ BoilerStateHandler::BoilerStateHandler(bool &isFillingBoiler)
     digitalWrite(pins::OUT_BOILER_VOLTAGE, LOW);
 }
 
-// TODO: Maybe Implement smoothing
+// Use the settled reading directly. Averaging across 2 s samples would delay a dry-probe response.
 bool BoilerStateHandler::readBoilerProbe()
 {
     const uint16_t rawValue = analogRead(pins::BOILER_PROBE);

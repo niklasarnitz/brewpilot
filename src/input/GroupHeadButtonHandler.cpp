@@ -13,6 +13,67 @@ GroupHeadButtonHandler::GroupHeadButtonHandler(const GroupButtonMatrixState &gro
       rightDoubleDoseButtonHandler(groupState.rightDoubleDose),
       groupNumber(groupNumber) {}
 
+// Both keys are down. A late Stop chord must swallow both keys without starting a dose.
+bool GroupHeadButtonHandler::finishChord(bool dosePressed, bool secondPressed)
+{
+    using Event = GroupHeadButtonEvent;
+    if constexpr (machineConfig.backflushChord == BackflushChord::FirstDoseAndStop)
+    {
+        const bool matched = (dosePressed && secondPressed) ||
+                             (pending != Event::NONE && uint32_t(millis() - pendingAt) <= chordWindowMs);
+        pending = Event::NONE;
+        if (!matched)
+        {
+            event = Event::NONE;
+            return true;
+        }
+    }
+    else if (!dosePressed && !secondPressed)
+        return false;
+
+    event = Event::AUTO_BACKFLUSH;
+    appLog("HW", "Group %d: auto backflush combo detected", groupNumber);
+    return true;
+}
+
+bool GroupHeadButtonHandler::handleChord(ButtonState &dose, ButtonState &second, bool eligible)
+{
+    using Event = GroupHeadButtonEvent;
+    if (!eligible)
+    {
+        pending = Event::NONE;
+        return false;
+    }
+
+    const bool dosePressed = dose.event == ButtonEventType::BUTTON_PRESSED;
+    const bool secondPressed = second.event == ButtonEventType::BUTTON_PRESSED;
+    if (dose.currentState && second.currentState)
+        return finishChord(dosePressed, secondPressed);
+
+    if constexpr (machineConfig.backflushChord == BackflushChord::FirstDoseAndStop)
+    {
+        const uint32_t now = millis();
+        event = Event::NONE;
+        if (pending != Event::NONE)
+        {
+            // Replay a solitary press on release or timeout, preserving normal Stop priority.
+            auto &first = pending == Event::CONTINUOUS ? second : dose;
+            if (first.currentState && uint32_t(now - pendingAt) < chordWindowMs)
+                return true;
+            first.event = ButtonEventType::BUTTON_PRESSED;
+            pending = Event::NONE;
+            return false;
+        }
+        if (dosePressed || secondPressed)
+        {
+            pending = secondPressed ? Event::CONTINUOUS : Event::LEFT_SINGLE_ESPRESSO;
+            pendingAt = now;
+            return true;
+        }
+    }
+    return false;
+}
+
 void GroupHeadButtonHandler::handle([[maybe_unused]] bool idle)
 {
     ButtonState leftSingleDoseState = leftSingleDoseButtonHandler.getEvent();
@@ -21,59 +82,17 @@ void GroupHeadButtonHandler::handle([[maybe_unused]] bool idle)
     ButtonState rightSingleDoseState = rightSingleDoseButtonHandler.getEvent();
     ButtonState rightDoubleDoseState = rightDoubleDoseButtonHandler.getEvent();
 
-    using Event = GroupHeadButtonEvent;
-    const auto pressed = ButtonEventType::BUTTON_PRESSED;
-    bool backflush = false;
     if constexpr (machineConfig.backflushChord == BackflushChord::FirstDoseAndStop)
     {
-        constexpr uint32_t chordWindowMs = 150;
-        const bool dose = leftSingleDoseState.event == pressed;
-        const bool stop = continuousState.event == pressed;
-        const uint32_t now = millis();
-        if (!idle || leftDoubleDoseState.currentState || rightSingleDoseState.currentState || rightDoubleDoseState.currentState)
-            pending = Event::NONE;
-        else if (leftSingleDoseState.currentState && continuousState.currentState)
-        {
-            backflush = (dose && stop) || (pending != Event::NONE && uint32_t(now - pendingAt) <= chordWindowMs);
-            pending = Event::NONE;
-            if (!backflush)
-            {
-                event = Event::NONE;
-                return;
-            }
-        }
-        else if (pending != Event::NONE)
-        {
-            // A solitary key starts on release or timeout, never before a possible chord.
-            auto &first = pending == Event::CONTINUOUS ? continuousState : leftSingleDoseState;
-            if (first.currentState && uint32_t(now - pendingAt) < chordWindowMs)
-            {
-                event = Event::NONE;
-                return;
-            }
-            first.event = pressed;
-            pending = Event::NONE;
-        }
-        else if (dose || stop)
-        {
-            pending = stop ? Event::CONTINUOUS : Event::LEFT_SINGLE_ESPRESSO;
-            pendingAt = now;
-            event = Event::NONE;
+        const bool eligible = idle && !leftDoubleDoseState.currentState && !rightSingleDoseState.currentState &&
+                              !rightDoubleDoseState.currentState;
+        if (handleChord(leftSingleDoseState, continuousState, eligible))
             return;
-        }
     }
-    else
-    {
-        backflush = !continuousState.currentState &&
-                    ((leftSingleDoseState.event == pressed && rightDoubleDoseState.currentState) ||
-                     (rightDoubleDoseState.event == pressed && leftSingleDoseState.currentState));
-    }
-    if (backflush)
-    {
-        event = GroupHeadButtonEvent::AUTO_BACKFLUSH;
-        appLog("HW", "Group %d: auto backflush combo detected", groupNumber);
-    }
-    else if (continuousState.event == ButtonEventType::BUTTON_PRESSED)
+    else if (handleChord(leftSingleDoseState, rightDoubleDoseState, !continuousState.currentState))
+        return;
+
+    if (continuousState.event == ButtonEventType::BUTTON_PRESSED)
     {
         event = GroupHeadButtonEvent::CONTINUOUS;
         appLog("HW", "Group %d: continuous", groupNumber);

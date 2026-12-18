@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Packet.h"
-#include <initializer_list>
 #include <string.h>
 
 namespace network
@@ -23,29 +22,44 @@ inline bool Packet::decode(Settings &settings, const Settings &saved) const
         return false;
     settings.port = bytes[1] | (bytes[2] << 8);
     size_t offset = 3;
-    auto field = [&](auto &out, const char *previous = nullptr) {
+    auto field = [&](auto &out, const char (*previous)[sizeof(out)] = nullptr) {
         const auto *start = bytes + offset;
         const auto *end = static_cast<const uint8_t *>(memchr(start, 0, length - offset));
         if (!end || size_t(end - start) >= sizeof(out))
             return false;
         offset = end - bytes + 1;
         if (previous && end - start == 1 && *start == keep)
-            strcpy(out, previous);
+        {
+            const size_t size = strnlen(*previous, sizeof(out));
+            if (size == sizeof(out))
+                return false;
+            memcpy(out, *previous, size);
+        }
         else
             memcpy(out, start, end - start);
         return true;
     };
-    return settings.port && field(settings.ssid) && settings.ssid[0] && field(settings.wifiPassword, saved.wifiPassword) &&
-           (!settings.wifiPassword[0] || strlen(settings.wifiPassword) >= 8) && field(settings.host) &&
-           settings.host[0] && strspn(settings.host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_") == strlen(settings.host) &&
-           field(settings.username) && field(settings.password, saved.password) && (settings.username[0] || !settings.password[0]) &&
+    return settings.port && field(settings.ssid) && settings.ssid[0] && field(settings.wifiPassword, &saved.wifiPassword) &&
+           (!settings.wifiPassword[0] || strnlen(settings.wifiPassword, 8) == 8) && field(settings.host) &&
+           settings.host[0] && settings.host[strspn(settings.host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")] == 0 &&
+           field(settings.username) && field(settings.password, &saved.password) && (settings.username[0] || !settings.password[0]) &&
            offset == length;
+}
+
+template <size_t N> inline void appendField(Packet &packet, const char (&field)[N])
+{
+    const size_t size = strnlen(field, N - 1);
+    memcpy(packet.bytes + packet.length, field, size);
+    packet.length += size;
+    packet.bytes[packet.length++] = 0;
 }
 
 // The record saved to flash: the decoded settings with every kept password resolved.
 inline Packet encode(const Settings &settings)
 {
     Packet packet;
+    static_assert(3 + sizeof(settings.ssid) + sizeof(settings.wifiPassword) + sizeof(settings.host) +
+                  sizeof(settings.username) + sizeof(settings.password) <= sizeof(packet.bytes));
     if (!settings.port)
     {
         packet.length = 1;
@@ -55,12 +69,11 @@ inline Packet encode(const Settings &settings)
     packet.bytes[1] = settings.port & 0xff;
     packet.bytes[2] = settings.port >> 8;
     packet.length = 3;
-    for (const char *field : {settings.ssid, settings.wifiPassword, settings.host, settings.username, settings.password})
-    {
-        const size_t size = strlen(field) + 1;
-        memcpy(packet.bytes + packet.length, field, size);
-        packet.length += size;
-    }
+    appendField(packet, settings.ssid);
+    appendField(packet, settings.wifiPassword);
+    appendField(packet, settings.host);
+    appendField(packet, settings.username);
+    appendField(packet, settings.password);
     return packet;
 }
 
@@ -73,12 +86,9 @@ inline Packet describe(const Settings &settings)
     packet.bytes[2] = settings.port & 0xff;
     packet.bytes[3] = settings.port >> 8;
     packet.length = 4;
-    for (const char *field : {settings.ssid, settings.host, settings.username})
-    {
-        const size_t size = strlen(field) + 1;
-        memcpy(packet.bytes + packet.length, field, size);
-        packet.length += size;
-    }
+    appendField(packet, settings.ssid);
+    appendField(packet, settings.host);
+    appendField(packet, settings.username);
     return packet;
 }
 

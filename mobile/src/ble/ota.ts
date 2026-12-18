@@ -95,14 +95,44 @@ export async function uploadFirmware(
     return device.writeCharacteristicWithResponseForService(service, control, fromByteArray(bytes));
   }
 
+  async function sendWindow(offset: number) {
+    const end = Math.min(image.length, (Math.floor(offset / step) + 1) * step);
+    while (offset < end) {
+      checkCancelled();
+      const next = Math.min(offset + chunk, end);
+      const packet = new Uint8Array(4 + next - offset);
+      new DataView(packet.buffer).setUint32(0, offset, true);
+      packet.set(image.subarray(offset, next), 4);
+      await bounded(
+        device.writeCharacteristicWithoutResponseForService(service, data, fromByteArray(packet)),
+        signal,
+      );
+      offset = next;
+    }
+    return end;
+  }
+
+  let confirmed = 0;
+  let retries = 0;
+  let started: number | undefined;
+  function trackProgress(received: number, sent: number) {
+    const now = performance.now();
+    started ??= now;
+    if (received < confirmed) throw new Error('Firmware offset moved backwards');
+    if (received > confirmed) {
+      confirmed = received;
+      retries = 0;
+      progress(transferProgress(confirmed, image.length, now - started));
+    } else if (sent && ++retries > 5) {
+      throw new Error('Firmware update stalled');
+    }
+  }
+
   checkCancelled();
   try {
     await bounded(command(enter), signal);
-    let confirmed = 0;
     let sent = 0;
-    let retries = 0;
     let waits = 0;
-    let started: number | undefined;
     while (true) {
       checkCancelled();
       // Read after each window, including the last: waiting for a missing notification
@@ -121,31 +151,8 @@ export async function uploadFirmware(
         await new Promise((resolve) => setTimeout(resolve, 100));
         continue;
       }
-      const now = performance.now();
-      started ??= now;
-      if (received < confirmed) throw new Error('Firmware offset moved backwards');
-      if (received > confirmed) {
-        confirmed = received;
-        retries = 0;
-        progress(transferProgress(confirmed, image.length, now - started));
-      } else if (sent && ++retries > 5) {
-        throw new Error('Firmware update stalled');
-      }
-
-      sent = confirmed;
-      const end = Math.min(image.length, (Math.floor(sent / step) + 1) * step);
-      while (sent < end) {
-        checkCancelled();
-        const next = Math.min(sent + chunk, end);
-        const packet = new Uint8Array(4 + next - sent);
-        new DataView(packet.buffer).setUint32(0, sent, true);
-        packet.set(image.subarray(sent, next), 4);
-        await bounded(
-          device.writeCharacteristicWithoutResponseForService(service, data, fromByteArray(packet)),
-          signal,
-        );
-        sent = next;
-      }
+      trackProgress(received, sent);
+      sent = await sendWindow(received);
     }
   } catch (error) {
     try {

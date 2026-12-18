@@ -131,15 +131,13 @@ void settingsKeyMapping()
 
     for (unsigned i = 0; i < 4; ++i)
     {
-        const auto before = testStorage;
+        auto expected = testStorage;
         require(volumes.writeFlowMeterSetting(doses[i], values[i] + 10), "each dose must be writable");
-        auto expected = before;
         expected[keys[i]] = values[i] + 10;
         require(testStorage == expected, "dose write must modify only its own NVS key");
     }
-    const auto beforeTea = testStorage;
+    auto expectedTea = testStorage;
     require(volumes.writeTeaWaterSetting(6060), "tea duration must be writable");
-    auto expectedTea = beforeTea;
     expectedTea["T_M"] = 6060;
     require(testStorage == expectedTea, "tea write must modify only its own NVS key");
 

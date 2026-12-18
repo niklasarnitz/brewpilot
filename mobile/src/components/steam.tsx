@@ -72,7 +72,7 @@ half4 main(float2 xy) {
   return half4(half3(a),1.);
 }`)!;
 
-export function Steam({ active, found }: { active: boolean; found?: string }) {
+export function Steam({ active, found }: Readonly<{ active: boolean; found?: string }>) {
   const image = useImage(require('../../assets/steam.webp'));
   const clock = useClock();
   const size = useSharedValue({ width: 1, height: 1 });

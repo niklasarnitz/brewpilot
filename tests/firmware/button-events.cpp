@@ -147,6 +147,29 @@ void backflushCombinations(int group)
             buttons.sample(gap <= 150 ? Event::AUTO_BACKFLUSH : Event::NONE, true);
             buttons.sample(Event::NONE, true);
         }
+    for (bool release : {true, false})
+    {
+        ButtonFixture dose(group);
+        testMillis = UINT32_MAX - 5;
+        dose.keys.leftSingleDose = true;
+        dose.sample(Event::NONE, true);
+        testMillis += 149;
+        dose.sample(Event::NONE, true);
+        if (release)
+            dose.keys.leftSingleDose = false;
+        else
+            ++testMillis;
+        dose.sample(Event::LEFT_SINGLE_ESPRESSO, true);
+        dose.sample(Event::NONE, true);
+    }
+    ButtonFixture interrupted(group);
+    interrupted.keys.leftSingleDose = true;
+    interrupted.sample(Event::NONE, true);
+    interrupted.keys.rightSingleDose = true;
+    interrupted.sample(Event::RIGHT_SINGLE_ESPRESSO, true);
+    interrupted.keys = {};
+    interrupted.sample(Event::NONE, true); // No delayed dose after another key canceled the chord.
+
     ButtonFixture buttons(group);
     buttons.keys.continuous = true;
     buttons.sample(Event::NONE, true);

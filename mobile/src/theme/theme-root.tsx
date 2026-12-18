@@ -4,7 +4,7 @@ import { vars } from 'nativewind';
 import { useColors } from './colors';
 
 // Material You colors change with the wallpaper, so the theme reads them at runtime (tailwind.config.js).
-export function ThemeRoot({ children }: { children: ReactNode }) {
+export function ThemeRoot({ children }: Readonly<{ children: ReactNode }>) {
   const c = useColors();
   return (
     <View

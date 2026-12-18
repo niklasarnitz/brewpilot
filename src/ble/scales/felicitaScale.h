@@ -4,7 +4,7 @@
 
 class FelicitaScale : public RemoteScales {
 public:
-    FelicitaScale(const DiscoveredDevice& device);
+    explicit FelicitaScale(const DiscoveredDevice& device);
 
     bool tare() override;
     bool isConnected() override;

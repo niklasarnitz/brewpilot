@@ -12,8 +12,10 @@ import hashlib
 import re
 import struct
 import sys
+from pathlib import Path
 
 from bleak import BleakClient, BleakScanner
+from bleak.exc import BleakError
 
 SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 CONTROL = "6e400008-b5a3-f393-e0a9-e50e24dcca9e"
@@ -24,12 +26,25 @@ RESULTS = ["none", "machine not settled (boiler full, nothing running?)", "bad r
            "timeout", "disconnected", "aborted", "flash error", "image is for another machine or PCB revision",
            "checksum mismatch", "installed"]
 STEP = 4096
-STATUS_WAIT = 5  # well below the board's 30 s stall timeout
+IO_TIMEOUT = 10  # Below the board's 30 s stall timeout.
 
 
-def decode(data):
-    _, phase, result, _, received, _ = struct.unpack("<BBBBII", bytes(data))
-    return PHASES[phase], RESULTS[result], received
+def decode(data, size, sent):
+    if len(data) != 12:
+        raise ValueError("Invalid update status length")
+    version, phase, result, reserved, received, total = struct.unpack("<BBBBII", data)
+    if version != 1 or reserved or phase >= len(PHASES) or result >= len(RESULTS):
+        raise ValueError("Invalid update status")
+    if phase == 0:
+        raise ValueError(f"Update ended: {RESULTS[result]}")
+    if total != size or received > sent:
+        raise ValueError("Unexpected firmware size or offset")
+    if phase == 3:
+        if result != 10 or received != size:
+            raise ValueError("Installation not confirmed")
+    elif result or received == size or (phase == 1 and (sent or received)):
+        raise ValueError("Invalid update progress")
+    return PHASES[phase], received
 
 
 async def list_boards():
@@ -41,57 +56,83 @@ async def list_boards():
         print(f"{address}  {name}")
 
 
-async def upload(path, address):
-    image = open(path, "rb").read()
+async def send_window(client, image, offset, chunk):
+    end = min(len(image), (offset // STEP + 1) * STEP)
+    while offset < end:
+        payload = image[offset:min(end, offset + chunk)]
+        packet = struct.pack("<I", offset) + payload
+        await asyncio.wait_for(client.write_gatt_char(DATA, packet, response=False), IO_TIMEOUT)
+        offset += len(payload)
+    return end
+
+
+async def begin_update(client, image):
+    mtu = client.mtu_size
+    if not isinstance(mtu, int) or mtu < 23:
+        raise ValueError("Invalid Bluetooth MTU")
+    chunk = min(508, mtu - 3 - 4)
+    # ESP32's wire checksum is not a signature.
+    command = b'\x01' + struct.pack("<I", len(image)) + hashlib.md5(image, usedforsecurity=False).digest()
+    await asyncio.wait_for(client.write_gatt_char(CONTROL, command, response=True), IO_TIMEOUT)
+    for _ in range(50):
+        data = await asyncio.wait_for(client.read_gatt_char(CONTROL), IO_TIMEOUT)
+        phase, _ = decode(data, len(image), 0)
+        if phase == "receiving":
+            return chunk
+        await asyncio.sleep(0.1)
+    raise ValueError("Machine did not enter update mode")
+
+
+async def transfer(client, image):
+    chunk = await begin_update(client, image)
+    confirmed = retries = 0
+    while True:
+        sent = await send_window(client, image, confirmed, chunk)
+        # Read even after the final window: a missed notification can outlast the 1 s reboot delay.
+        data = await asyncio.wait_for(client.read_gatt_char(CONTROL), IO_TIMEOUT)
+        phase, received = decode(data, len(image), sent)
+        if phase == "restarting":
+            return
+        if received < confirmed:
+            raise ValueError("Firmware offset moved backwards")
+        if received > confirmed:
+            confirmed = received
+            retries = 0
+            print(f"\r{confirmed * 100 // len(image):3d}%", end="", flush=True)
+        else:
+            retries += 1
+            if retries > 5:
+                raise ValueError("Firmware update stalled")
+
+
+async def upload(image, address):
+    # The fixed 64-byte target at 0x120 must fit in the image (FirmwareUpdateSession.h).
+    if not 0x160 <= len(image) <= 0xffffffff:
+        raise ValueError("Invalid firmware image size")
     device = await BleakScanner.find_device_by_address(address, timeout=30)
     if device is None or not NAME.fullmatch(device.name or ""):
         sys.exit(f"No BrewPilot with address {address} found.")
-    statuses = asyncio.Queue()
     async with BleakClient(device) as client:
-        await client.start_notify(CONTROL, lambda _, data: statuses.put_nowait(decode(data)))
-
-        async def next_status():
-            # A missed notification is recovered by reading the status, which is also readable.
-            try:
-                status = await asyncio.wait_for(statuses.get(), STATUS_WAIT)
-            except asyncio.TimeoutError:
-                status = decode(await client.read_gatt_char(CONTROL))
-            phase, result, received = status
-            if phase == "idle":
-                sys.exit(f"\nUpdate ended: {result}")
-            return phase, result, received
-
         print(f"Connected to {device.name}; requesting update mode for {len(image)} bytes…")
-        await client.write_gatt_char(CONTROL, bytes([1]) + struct.pack("<I", len(image)) +
-                                     hashlib.md5(image).digest(), response=True)
-        phase = "waiting"
-        while phase == "waiting":
-            phase, result, _ = await next_status()
-        chunk = min(508, client.mtu_size - 3 - 4)
-        offset = 0
-        while phase == "receiving":
-            end = min(len(image), (offset // STEP + 1) * STEP)
-            while offset < end:
-                payload = image[offset:min(end, offset + chunk)]
-                await client.write_gatt_char(DATA, struct.pack("<I", offset) + payload, response=False)
-                offset += len(payload)
-            # The board reports every 4096 bytes and at the end; continue from its offset, which also
-            # resends anything it dropped.
-            phase, result, received = await next_status()
-            while phase == "receiving" and not statuses.empty():
-                phase, result, received = await next_status()
-            if phase == "receiving":
-                offset = received
-            print(f"\r{min(offset, len(image)) * 100 // len(image):3d}%", end="", flush=True)
-        if phase != "restarting" or result != "installed":
-            sys.exit(f"\nUpdate ended in phase {phase}: {result}")
-        print("\nInstalled; the machine restarts. The new firmware is kept after 30 s without a crash.")
+        await transfer(client, image)
+        print("\r100%\nInstalled; the machine restarts. The new firmware is kept after 30 s without a crash.")
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         asyncio.run(list_boards())
     elif len(sys.argv) == 3:
-        asyncio.run(upload(sys.argv[1], sys.argv[2]))
+        try:
+            image = Path(sys.argv[1]).read_bytes()
+        except OSError as error:
+            sys.exit(str(error))
+        try:
+            asyncio.run(upload(image, sys.argv[2]))
+        except ValueError as error:
+            sys.exit(f"\n{error}")
+        except (asyncio.TimeoutError, TimeoutError):  # Distinct before Python 3.11.
+            sys.exit("\nBluetooth timed out. Installation not confirmed. Reconnect and check the firmware version.")
+        except (BleakError, OSError) as error:
+            sys.exit(f"\nInstallation not confirmed. Reconnect and check the firmware version. Bluetooth: {error}")
     else:
         sys.exit(__doc__)

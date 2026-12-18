@@ -33,6 +33,11 @@ python3 -m unittest discover -s "$project_dir/tests"
     "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/tests/firmware_update_loop.cpp" \
     -o "$build_dir/firmware_update_loop"
 "$build_dir/firmware_update_loop"
+"$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -DBREWPILOT_MACHINE_RANCILIO_S27 '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
+    -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
+    "$project_dir/src/network/Network.cpp" "$project_dir/tests/network_loop.cpp" -o "$build_dir/network_loop"
+"$build_dir/network_loop"
 scales="$project_dir/src/ble/scales"
 "$compiler" -std=c++20 -pthread -fno-rtti -Wall -Wextra -Werror \
     -Wno-unused-parameter -Wno-unused-private-field \
