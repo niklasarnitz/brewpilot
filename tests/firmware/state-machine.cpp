@@ -279,7 +279,7 @@ int main()
     SCENARIO(stopWinsOverBackflush);
     if constexpr (GROUP_TWO_ACTIVE) // Interaction between two groups.
         SCENARIO(normalDosesAndBoilerStillStop);
-    SCENARIO(extractionHasNoDeadline);
+    SCENARIO(extractionNoPulseLimit);
     SCENARIO(backflushRemainsBoundedWithoutFlow);
     SCENARIO(doseSettings);
     SCENARIO(shotHistory);

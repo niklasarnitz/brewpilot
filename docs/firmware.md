@@ -520,18 +520,27 @@ Konfiguration mit eigenem Maschinen-Makro und PlatformIO-Environment anlegen.
     .hasFlowMeters = false,
 ```
 
-`false` deaktiviert die Flowmeter-Interrupts. Fehlende oder ausbleibende
-Flowmeter-Impulse lösen keinen eigenen Abbruch aus, unabhängig von dieser Einstellung.
+`false` deaktiviert die Flowmeter-Interrupts und die Impulsüberwachung (siehe unten).
 Sie ersetzt keine Volumetrik durch eine Zeitdosierung: Ohne Sensoren Continuous
 mit manuellem Stop verwenden. Gespeicherte Impulsdosen können ohne Impulse nicht
 automatisch erreicht und neue Impulsdosen nicht gelernt werden. Ein Bezug über
 eine bereits gespeicherte Dosistaste muss ohne Impulse manuell gestoppt werden.
 
-Gruppenbezüge haben keine maximale Laufzeit: Dosierungen enden beim Erreichen
+
+**Dosis und Lernbezug, 15 s ohne Impuls:** Bei einem Impulsbezug (Dosistaste) und beim
+Lernbezug einer Dosis stoppt die Firmware, wenn 15 Sekunden lang kein
+Flowmeter-Impuls kommt. Jeder Impuls setzt die Zeit neu. Ein Lernbezug speichert in
+diesem Fall nichts. Ursache ist meist ein ausgefallenes Flowmeter oder ein leerer
+Tank. Continuous-Bezüge, Rückspülen und Gewichtsbezüge (die haben ihre eigene
+Grenze von 90 s, siehe Waage) gehören nicht dazu, ebenso wenig Tee. Bei
+`hasFlowMeters = false` gibt es diese Überwachung nicht. Die Grenze steht als
+`noPulseLimitMs` in der Maschinenkonfiguration (`src/config/machines/`), bei S27
+und M29 gleich.
+
+Sonst haben Gruppenbezüge keine maximale Laufzeit: Dosierungen enden beim Erreichen
 der gespeicherten Impulszahl oder durch Continuous; Continuous- und Lernbezüge
-enden manuell. Das gilt auch über zwei Minuten hinaus und bei ausbleibenden
-Impulsen. Beim Rückspülen läuft die Pumpe je Zyklus 10 s. Zwischen zwei Zyklen
-liegen 5 s Pause. Voreingestellt sind fünf Zyklen, einstellbar sind 1 bis 10.
+enden manuell, auch über zwei Minuten hinaus. Beim Rückspülen läuft die Pumpe je
+Zyklus 10 s. Zwischen zwei Zyklen liegen 5 s Pause. Voreingestellt sind fünf Zyklen, einstellbar sind 1 bis 10.
 Normaler Tee behält seine gespeicherte Zeitdosierung.
 
 Die Boilerfüllung hat keine maximale Laufzeit und keine Fehlersperre oder
@@ -546,6 +555,7 @@ meldende oder ausgefallene Sonde wird nicht durch einen Füllzeit-Timeout abgefa
    reserviert und wartet auf die Auswahl einer ihrer vier Dosistasten.
 2. Continuous loslassen und die gewünschte Dosistaste **derselben Gruppe** drücken.
    Dieser Bezug lernt die Impulszahl und ignoriert die bisher gespeicherte Dosis.
+   Kommt 15 Sekunden lang kein Impuls, bricht er ab und speichert nichts.
 3. Mit Continuous **derselben Gruppe** stoppen und speichern. Die Programmierung
    endet damit. Vor der Dosisauswahl bricht diese Taste den Modus ohne Wasser ab.
 

@@ -25,6 +25,7 @@ constexpr MachineConfig config = {
     .groupTwoActive = true,
     .hasFlowMeters = true,
     .backflushChord = BackflushChord::OuterDoseKeys,
+    .noPulseLimitMs = 15000,
 };
 
 // Two group panels scanned row by row, plus the tea button.
