@@ -26,11 +26,43 @@ if [ "$coverage" = 1 ]; then
     mkdir -p "$coverage_dir"
 fi
 
-python3 -m unittest discover -s "$project_dir/tests"
+
+# The firmware verifies update signatures with mbedTLS (2.28 or 3.x); the host tests link the real code.
+mbedtls_prefix=${MBEDTLS_PREFIX:-}
+if [ -z "$mbedtls_prefix" ]; then
+    for candidate in "$(brew --prefix mbedtls@3 2>/dev/null || true)" /usr; do
+        if [ -n "$candidate" ] && [ -f "$candidate/include/mbedtls/ecdsa.h" ]; then
+            mbedtls_prefix=$candidate
+            break
+        fi
+    done
+fi
+if [ ! -f "$mbedtls_prefix/include/mbedtls/ecdsa.h" ]; then
+    echo "Error: mbedTLS 3.x (or 2.28) development files are required: brew install mbedtls@3," >&2
+    echo "apt install libmbedtls-dev, or set MBEDTLS_PREFIX to their install prefix." >&2
+    exit 127
+fi
+mbedtls_cflags=
+mbedtls_ldflags=
+if [ "$mbedtls_prefix" != /usr ]; then
+    mbedtls_cflags="-isystem $mbedtls_prefix/include"
+    mbedtls_ldflags="-L$mbedtls_prefix/lib"
+fi
+mbedtls_ldflags="$mbedtls_ldflags -lmbedcrypto"
+
+# The real signature check on files; test_tooling.py runs it on signatures made by tools/sign-firmware.py.
+# shellcheck disable=SC2086 # The flags are lists.
+"$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    $mbedtls_cflags -I "$project_dir/src" \
+    "$project_dir/src/ble/FirmwareSignature.cpp" "$project_dir/tests/ota_signature.cpp" \
+    $mbedtls_ldflags -o "$build_dir/ota_signature"
+OTA_SIGNATURE_CHECK="$build_dir/ota_signature" python3 -m unittest discover -s "$project_dir/tests"
+# shellcheck disable=SC2086
 "$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     -DBREWPILOT_MACHINE_RANCILIO_S27 '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
-    -I "$project_dir/tests/ota" -I "$project_dir/src" \
-    "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/tests/firmware_update_loop.cpp" \
+    $mbedtls_cflags -I "$project_dir/tests/ota" -I "$project_dir/src" \
+    "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/src/ble/FirmwareSignature.cpp" \
+    "$project_dir/tests/firmware_update_loop.cpp" $mbedtls_ldflags \
     -o "$build_dir/firmware_update_loop"
 "$build_dir/firmware_update_loop"
 "$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
@@ -49,7 +81,8 @@ scales="$project_dir/src/ble/scales"
 unity="$project_dir/tests/vendor/unity"
 # The host loop links test doubles for the ESP32 radio and flash adapters.
 sources=$(find "$project_dir/src" "$project_dir/tests/firmware" -name '*.cpp' \
-    ! -path '*/ble/Ble.cpp' ! -path '*/ble/FirmwareUpdate.cpp' ! -path '*/ble/ScaleClient.cpp' \
+    ! -path '*/ble/Ble.cpp' ! -path '*/ble/FirmwareUpdate.cpp' ! -path '*/ble/FirmwareSignature.cpp' \
+    ! -path '*/ble/ScaleClient.cpp' \
     ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' | LC_ALL=C sort)
 "${CC:-cc}" -std=c99 -DUNITY_EXCLUDE_SETJMP_H -c "$unity/unity.c" -o "$build_dir/unity.o"
 

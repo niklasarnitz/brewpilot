@@ -21,8 +21,11 @@ export default function ScaleSettings() {
   const session = use(MachineContext)!;
   const balance = session.balance!;
   const busy = isBusy(session);
-  const [mode, setMode] = useState(balance.mode);
-  const [values, setValues] = useState(balance.targets.map((t) => (t / 10).toFixed(1)));
+  // Keep untouched fields live when Home Assistant changes a setting on this screen.
+  const [draftMode, setMode] = useState<number>();
+  const [edits, setEdits] = useState<Record<number, string>>({});
+  const mode = draftMode ?? balance.mode;
+  const values = balance.targets.map((t, i) => edits[i] ?? (t / 10).toFixed(1));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const usesScale = mode === 1;
@@ -89,15 +92,14 @@ export default function ScaleSettings() {
                 <View className="min-h-12 justify-center rounded-xl bg-page">
                   <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
                     <TextInput
+                      key={balance.targets[i]}
                       textAlign="center"
                       accessibilityLabel={`${buttons[i]} in grams`}
                       keyboardType="decimal-pad"
                       editable={!saving}
                       selectTextOnFocus
                       defaultValue={v}
-                      onChangeText={(text) =>
-                        setValues((old) => old.map((item, j) => (j === i ? text : item)))
-                      }
+                      onChangeText={(text) => setEdits((old) => ({ ...old, [i]: text }))}
                     />
                   </Host>
                 </View>

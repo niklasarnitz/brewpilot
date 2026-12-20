@@ -9,7 +9,9 @@ class Relay
 public:
     Relay(uint8_t pin, const char *name, bool isInverted = false);
 
-    void setEnabled(bool newState);
+    void setup();
+
+    void setEnabled(bool newState, const DigitalOutput::Permit *permit = nullptr);
 
     bool isEnabled() const;
 

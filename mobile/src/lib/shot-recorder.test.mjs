@@ -72,11 +72,32 @@ test('recorder: two groups starting in the same frame are two shots', () => {
   // Group 1 stops first; group 2 keeps running under its own identity.
   const first = recorder.status(frame(idle, pour('Right double', 90, 130), { uptime: 110 }), t0 + 10_000, 0, 4);
   assert.deepEqual(first.live.map((shot) => shot.group), [2]);
+  recorder.sample(scale(23), t0 + 11_000);
   const second = recorder.status(frame(idle, idle, { uptime: 112 }), t0 + 12_000, 0, 4);
   const shots = [...first.finished, ...second.finished];
+  assert.ok(shots.every((shot) => shot.curve === undefined && shot.weight === null));
   assert.deepEqual(shots.map((shot) => [shot.group, shot.button, shot.duration]), [[1, 0, 100], [2, 3, 120]]);
   assert.notEqual(shots[0].key, shots[1].key);
   assert.equal(mergeShots([], shots).length, 2);
+});
+
+test('recorder: only the running scale owner receives the M29 weight curve', () => {
+  const recorder = shotRecorder(buttons);
+  const sample = (phase, grams) => ({ ...scale(grams), owner: 2, phase });
+  recorder.sample(sample('taring', 120), t0 - 500);
+  const both = frame(pour('Continuous'), pour('Left single'));
+  const { live } = recorder.status(both, t0, 0, 2);
+  assert.deepEqual(live.map((shot) => shot.grams), [null, null]);
+  recorder.sample(sample('taring', 100), t0 + 10);
+  const running = recorder.sample(sample('running', 18), t0 + 6000);
+  assert.deepEqual(running.map((shot) => shot.grams), [null, 18]);
+  const { finished } = recorder.status(frame(pour('Continuous')), t0 + 6100, 0, 2);
+  assert.deepEqual(finished[0].curve, [{ t: 6000, grams: 18, pulses: 0 }]);
+  recorder.sample(sample('settling', 19), t0 + 6200);
+  recorder.sample({ ...scale(20), owner: 0, phase: 'idle' }, t0 + 8000);
+  const [other] = recorder.status(frame(idle), t0 + 9000, 0, 2).finished;
+  assert.equal(other.weight, null);
+  assert.equal(other.curve, undefined);
 });
 
 test('recorder: calibration pours and backflush cycles are not shots', () => {
@@ -87,6 +108,7 @@ test('recorder: calibration pours and backflush cycles are not shots', () => {
   recorder.sample(scale(150), t0 + 20_000);
   const { finished } = recorder.status(frame(idle), t0 + 30_000, 1, 2);
   assert.deepEqual(finished.map((shot) => shot.group), [2]);
+  assert.equal(finished[0].curve, undefined);
 
   const washing = frame({ ...pour('Backflush'), cycle: 2 }, pour('Backflush'));
   assert.equal(recorder.status(washing, t0 + 40_000, 0, 2).live, undefined);

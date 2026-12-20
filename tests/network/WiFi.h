@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <cassert>
+#include <deque>
 #include <string>
 #include "network/Command.h"
 #include "network/Settings.h"
@@ -21,10 +22,15 @@ inline FakeWiFi WiFi;
 using QueueHandle_t = const size_t *;
 constexpr int pdPASS = 1;
 constexpr TickType_t pdMS_TO_TICKS(uint32_t ms) { return ms; }
-inline QueueHandle_t xQueueCreate(int, size_t size)
+inline size_t commandSize, capacity;
+inline QueueHandle_t xQueueCreate(int count, size_t size)
 {
     static constexpr size_t settings = sizeof(network::Settings), transfer = sizeof(network::Transfer);
-    return size == settings ? &settings : &transfer;
+    if (size == settings || size == transfer)
+        return size == settings ? &settings : &transfer;
+    commandSize = size;
+    capacity = count;
+    return &commandSize;
 }
 inline void (*networkTask)(void *);
 inline int xTaskCreatePinnedToCore(void (*task)(void *), const char *, int, void *, int, void *, int)
@@ -35,9 +41,40 @@ inline int xTaskCreatePinnedToCore(void (*task)(void *), const char *, int, void
 
 bool xQueueReceive(QueueHandle_t, network::Settings *, TickType_t);
 void xQueueOverwrite(QueueHandle_t, const network::Settings *);
-inline bool xQueueReceive(QueueHandle_t, network::Transfer *, TickType_t) { return false; }
-inline bool xQueueSend(QueueHandle_t, const network::Transfer *, TickType_t) { return false; }
-inline bool xQueueReceive(QueueHandle_t, network::Command *, TickType_t) { return false; }
-inline bool xQueueSend(QueueHandle_t, const network::Command *, TickType_t) { return false; }
-inline void xQueueReset(QueueHandle_t) {}
+inline network::Transfer request;
+inline bool xQueueReceive(QueueHandle_t, network::Transfer *out, TickType_t)
+{
+    *out = request;
+    request = {};
+    return out->id != 0;
+}
+inline bool xQueueSend(QueueHandle_t, const network::Transfer *in, TickType_t)
+{
+    if (request.id)
+        return false;
+    request = *in;
+    return true;
+}
+inline std::deque<std::string> pending;
+inline void (*beforeSend)();
+inline bool xQueueReceive(QueueHandle_t queue, void *out, TickType_t wait)
+{
+    assert(queue == &commandSize && !wait);
+    if (pending.empty())
+        return false;
+    memcpy(out, pending.front().data(), *queue);
+    pending.pop_front();
+    return true;
+}
+inline bool xQueueSend(QueueHandle_t queue, const void *in, TickType_t wait)
+{
+    assert(queue == &commandSize && !wait);
+    if (beforeSend)
+        beforeSend();
+    if (pending.size() == capacity)
+        return false;
+    pending.emplace_back(static_cast<const char *>(in), *queue);
+    return true;
+}
+inline void xQueueReset(QueueHandle_t) { pending.clear(); }
 inline void configTime(long, int, const char *, const char *) {}

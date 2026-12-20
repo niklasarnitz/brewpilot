@@ -16,6 +16,8 @@ const results = [
   'Flash error',
   'Firmware is for another machine or PCB revision',
   'Firmware checksum mismatch',
+  'Update failed',
+  'Firmware signature rejected. It was not made for BrewPilot.',
 ];
 
 function status(value: string | null, size: number, sent: number) {
@@ -72,21 +74,41 @@ export function transferProgress(received: number, size: number, elapsedMs: numb
   };
 }
 
+// Protocol 1 enters update mode with [1][u32 size][md5]; protocol 2 refuses that and wants
+// [3][u32 size][64-byte ECDSA signature of the image's SHA-256].
+export function updateRequest(
+  protocol: number,
+  size: number,
+  { md5, signature }: { md5?: Uint8Array; signature?: Uint8Array } = {},
+) {
+  if (!Number.isInteger(size) || size < 1 || size > 0xffffffff)
+    throw new Error('Invalid firmware image');
+  const signed = protocol >= 2;
+  if (signed) {
+    if (signature?.length !== 64)
+      throw new Error('Firmware signature is missing or invalid. Nothing was installed.');
+  } else if (md5?.length !== 16) {
+    throw new Error('Invalid firmware image or MD5');
+  }
+  const request = new Uint8Array(signed ? 69 : 21);
+  request[0] = signed ? 3 : 1;
+  new DataView(request.buffer).setUint32(1, size, true);
+  request.set(signed ? signature! : md5!, 5);
+  return request;
+}
+
 export async function uploadFirmware(
   device: Device,
   image: Uint8Array,
-  md5: Uint8Array,
   progress: (update: UpdateProgress) => void,
   signal: AbortSignal,
+  { protocol, md5, signature }: { protocol: number; md5?: Uint8Array; signature?: Uint8Array } = {
+    protocol: 1,
+  },
 ): Promise<void> {
   const chunk = Math.min(508, device.mtu - 3 - 4);
   if (!Number.isInteger(chunk) || chunk < 16) throw new Error('Invalid Bluetooth MTU');
-  if (!image.length || image.length > 0xffffffff || md5.length !== 16)
-    throw new Error('Invalid firmware image or MD5');
-  const enter = new Uint8Array(21);
-  enter[0] = 1;
-  new DataView(enter.buffer).setUint32(1, image.length, true);
-  enter.set(md5, 5);
+  const enter = updateRequest(protocol, image.length, { md5, signature });
 
   function checkCancelled() {
     if (signal.aborted) throw new Error('Update cancelled');

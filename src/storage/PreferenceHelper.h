@@ -6,14 +6,11 @@
 #include "ble/Scale.h"
 #include "ble/Shots.h"
 #include "network/Packet.h"
+#include "storage/VolumetricSettings.h"
 
 enum class PreferenceKey
 {
     INVALID,
-    FlowMeterPulsesLeftSingleEspresso,
-    FlowMeterPulsesRightSingleEspresso,
-    FlowMeterPulsesLeftDoubleEspresso,
-    FlowMeterPulsesRightDoubleEspresso,
     TeaWaterMilliseconds,
     BackflushCycles,
     PulsesPerLitreGroupOne,
@@ -24,7 +21,11 @@ enum class PreferenceKey
 class PreferenceHelper
 {
 private:
-    Preferences preferences;
+    // Preferences getters collapse read errors and missing keys into the same fallback.
+    struct CheckedPreferences : Preferences
+    {
+        using Preferences::_handle;
+    } preferences;
 
     const char *toString(PreferenceKey key) const;
 
@@ -32,6 +33,10 @@ public:
     static network::Packet readNetwork();
     static bool writeNetwork(const network::Packet &packet);
 
+    bool readDoses(DoseValues &values);
+    bool writeDoses(const DoseValues &values);
+
+    bool scaleMissing() const;
     bool readScale(scale::Request &settings);
     bool writeScale(const scale::Request &settings);
 
