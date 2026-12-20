@@ -11,6 +11,8 @@ void disconnected();
 void processSettings(bool busy);
 // While paused, WiFi and MQTT are off so that a firmware update has the radio to itself.
 void pause(bool paused);
+// Machine loop only: publish transitions before takeCommand. Programming alone permits cycles.
+void setCommandBusy(bool busy, bool programming);
 // A setting changed from Home Assistant since the last call.
 bool takeCommand(Command &command);
 }

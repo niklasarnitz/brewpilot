@@ -8,9 +8,9 @@ void Relay::setup()
     output.setup();
 }
 
-void Relay::setEnabled(bool newState)
+void Relay::setEnabled(bool newState, const DigitalOutput::Permit *permit)
 {
-    output.setActive(newState);
+    output.setActive(newState, permit);
 }
 
 bool Relay::isEnabled() const

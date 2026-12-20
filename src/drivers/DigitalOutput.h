@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <stdint.h>
 
 // A GPIO that drives one load, with configurable polarity and change logging.
@@ -19,7 +20,15 @@ public:
     // Latches the inactive level, then enables the output driver.
     void setup();
 
-    void setActive(bool newState);
+    // Inhibition and a guarded edge share one GPIO critical section. The owner
+    // clears its inhibition only after driving the affected outputs inactive.
+    static void inhibit(std::atomic<unsigned> &inhibitors);
+    struct Permit
+    {
+        const std::atomic<unsigned> &inhibitors;
+        uint32_t issuedAt, lifetimeMs;
+    };
+    void setActive(bool newState, const Permit *permit = nullptr);
 
     bool isActive() const;
 

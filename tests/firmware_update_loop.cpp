@@ -126,6 +126,7 @@ int main()
           "the signed image is installed");
     fake::now += 1000;
     check(firmwareUpdate::loop(true, true) && !fake::restarted, "a running safety fill delays the restart");
+    check(firmwareUpdate::loop(false, false) && !fake::restarted, "an inactive valve is not proof of a full boiler");
     check(firmwareUpdate::loop(true, false) && fake::restarted, "the board restarts once the fill has finished");
 
     std::puts("PASS: firmware update loop never waits on BLE, honours probation, verifies signatures and restarts after a fill");

@@ -36,6 +36,7 @@ public:
     virtual void readEvent(NimBLEConnInfo &) {}
     virtual void writeEvent(const uint8_t *, uint16_t, NimBLEConnInfo &) {}
 
+    const std::vector<uint8_t> &getValue() const { return value; }
     void setValue(const uint8_t *data, size_t size) { value.assign(data, data + size); }
     void notify() const
     {

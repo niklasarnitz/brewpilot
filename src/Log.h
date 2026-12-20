@@ -12,3 +12,4 @@ struct LogLine
 };
 
 void queueBleLog(LogLine &line);
+void startSerialLog();

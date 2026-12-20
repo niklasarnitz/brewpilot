@@ -39,11 +39,11 @@ struct StateMachineFixture
 
     PreferenceHelper preferences;
     VolumetricsHelper volumes{preferences};
-    State state{};
+    State state{volumes.programming};
     ButtonEvent events{};
     ShotHistory history;
     StateHandler handler{state, events, volumes, history};
-    StateActor actor{state};
+    StateActor actor;
 
     StateMachineFixture()
     {
@@ -62,40 +62,21 @@ struct StateMachineFixture
         testMillis += elapsed;
         events = {one, teaEvent(tea, teaHeld), two};
         handler.handleState();
-        handler.abortUnsafeDose();
-        actor.loop();
-        save(state.groupValveOpen());
+        handler.applyOutputs(actor);
+        save();
     }
 
-    // Like loop() after the outputs: learned settings and finished shots go to flash while no group valve is open.
-    void save(bool groupValveOpen = false)
+    void save()
     {
-        if (!groupValveOpen)
-            volumes.saveLearnedSettings();
-        if (volumes.scale.settled())
-            history.commit(volumes.scale.lastShotWeight());
-        if (!groupValveOpen)
-            history.save(preferences);
+        handler.persist(preferences);
     }
 
     void pulses(int group, unsigned count)
     {
-        while (count--)
-        {
-            if constexpr (GROUP_ONE_ACTIVE)
-                if (group == 1)
-                {
-                    handler.groupOneFlowMeterPulseInterrupt();
-                    continue;
-                }
-            if constexpr (GROUP_TWO_ACTIVE)
-                if (group == 2)
-                {
-                    handler.groupTwoFlowMeterPulseInterrupt();
-                    continue;
-                }
+        if (group < firstGroup || group >= firstGroup + int(groupCount))
             throw std::logic_error("this machine has no flow meter for that group");
-        }
+        while (count--)
+            handler.flowMeter(group).pulse();
     }
 
     void selectProgramming(int group = 1)
@@ -104,7 +85,7 @@ struct StateMachineFixture
              group == 2 ? Event::CONTINUOUS : Event::NONE);
         tick(group == 1 ? Event::CONTINUOUS_HELD : Event::NONE,
              group == 2 ? Event::CONTINUOUS_HELD : Event::NONE, false, 2000);
-        require(state.programmingTarget == (group == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO),
+        require(state.programming.keypad() == (group == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO),
                 "holding continuous must reserve that group's programming session");
     }
 };

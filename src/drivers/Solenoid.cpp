@@ -8,9 +8,9 @@ void Solenoid::setup()
     output.setup();
 }
 
-void Solenoid::setOpen(bool newState)
+void Solenoid::setOpen(bool newState, const DigitalOutput::Permit *permit)
 {
-    output.setActive(newState);
+    output.setActive(newState, permit);
 }
 
 bool Solenoid::isOpen() const
