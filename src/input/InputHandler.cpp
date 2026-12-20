@@ -21,7 +21,7 @@ void InputHandler::setup()
     buttonMatrix.initializePins();
 }
 
-void InputHandler::readInputs(const State &state, int armedCalibrationGroup, uint32_t doseIntent)
+void InputHandler::readInputs(const State &state, CalibrationArm arm, uint32_t doseIntent)
 {
     // A first contact on this scan belongs to the new intent if the panel was already clear.
     const bool wasReleased[] = {groupReleased[0], groupReleased[1]};
@@ -62,7 +62,7 @@ void InputHandler::readInputs(const State &state, int armedCalibrationGroup, uin
         const bool idle = head.acceptsStart();
         // A press meant for a calibration that just disarmed must not start an ordinary pour.
         // Leave an active group's Stop key alone.
-        if (previousCalibrationGroup == group && armedCalibrationGroup != group && idle)
+        if ((previousCalibrationGroup == group || arm.beforePoll == group) && arm.afterPoll != group && idle)
             handler.requireContinuousRelease();
 
         // Discard the whole gesture, including an S27 press pending replay on the release scan.
@@ -86,7 +86,7 @@ void InputHandler::readInputs(const State &state, int armedCalibrationGroup, uin
         handleGroup(1, groupOneHandler, state.groupOne, buttonEvent.groupOne);
     if constexpr (GROUP_TWO_ACTIVE)
         handleGroup(2, groupTwoHandler, state.groupTwo, buttonEvent.groupTwo);
-    previousCalibrationGroup = armedCalibrationGroup;
+    previousCalibrationGroup = arm.afterPoll;
     previousDoseIntent = doseIntent;
     if (locked)
         buttonEvent = ButtonEvent{};

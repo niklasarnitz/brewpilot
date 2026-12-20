@@ -109,10 +109,13 @@ void loop()
     const bool wasBusy = state.backflushSettingBusy();
     const bool wasProgramming = state.programming.busy();
     auto &control = volumetricsHelper.scale;
+    const auto armedGroup = [&] {
+        return control.calibrationState() == doses::Calibration::Armed ? control.calibrationTarget() : 0;
+    };
+    const int beforePoll = armedGroup();
     // The radio belongs to the firmware update while one runs.
     control.update(scale::pollClient(control.enabled() && !state.updatingFirmware, control.tareRequest()));
-    const int armedCalibrationGroup = control.calibrationState() == doses::Calibration::Armed ? control.calibrationTarget() : 0;
-    inputHandler.readInputs(state, armedCalibrationGroup, control.doseIntent());
+    inputHandler.readInputs(state, {beforePoll, armedGroup()}, control.doseIntent());
     stateHandler.handleState();
     stateHandler.applyOutputs(stateActor);
     // Apply stops before writing learned settings or finished shots to flash, and write nothing while a group

@@ -157,7 +157,7 @@ struct GpioMachine : StateMachineFixture
 
     void scanPanel(uint32_t doseIntent = 0)
     {
-        decoder.input.readInputs(state, 0, doseIntent);
+        decoder.input.readInputs(state, {}, doseIntent);
         events = decoder.events;
         handler.handleState();
         handler.applyOutputs(actor);
@@ -390,7 +390,16 @@ void contactsAcrossSave()
                     panelKeys[number - 1][i] = mask & (1u << i);
             weigh(target, 10);
             m.expectWater(false, false, false);
+            if (t == -10 || t == 0)
+            {
+                const bool saved = t == 0;
+                require(calibration ? s.calibrationState() == (saved ? doses::Calibration::Saved : doses::Calibration::Settling)
+                                    : scale::Program(s.status()[5]) == (saved ? scale::Program::Saved : scale::Program::Saving),
+                        "the session must transition from settling to saved on the deadline");
+            }
         }
+        require(calibration ? testStorage.at("FM_PPL_" + std::to_string(number)) == 45 : testStoredDose(0) == 9,
+                "nine pulses must persist as 45 pulses per litre at 200 g or as the learned dose");
         require(!m.state.programming.busy(), "save must complete despite blocked contacts");
         releasePanel();
         scan(10);

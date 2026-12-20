@@ -28,29 +28,34 @@ network::Settings saved;
 void testFailedRead(NimBLECharacteristic &setting)
 {
     NimBLEConnInfo connection(1);
-    auto submit = [&](bool wifi, bool mqtt) {
+    constexpr uint8_t success = 0, storageError = 2;
+    uint8_t id = 0;
+    auto submit = [&](bool wifi, bool mqtt, uint8_t expected) {
         network::Settings next{1883, "new", "", "ha", "u", ""};
         if (wifi)
             next.wifiPassword[0] = '\xff';
         if (mqtt)
             next.password[0] = '\xff';
         const auto packet = network::encode(next);
-        uint8_t chunk[20]{1, 7, 0x80};
+        uint8_t chunk[20]{1, ++id, 0x80};
         assert(packet.length <= sizeof(chunk) - 3);
         memcpy(chunk + 3, packet.bytes, packet.length);
         setting.writeEvent(chunk, 3 + packet.length, connection);
         network::processSettings(false);
+        setting.readEvent(connection);
+        const auto &status = setting.getValue();
+        assert(status.size() == 4 && status[0] == 1 && status[1] == id && status[2] == expected);
     };
     failRead = true;
-    submit(true, true);
-    submit(true, false);
-    submit(false, true);
+    submit(true, true, storageError);
+    submit(true, false, storageError);
+    submit(false, true, storageError);
     assert(!writes && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
     failRead = false;
-    submit(true, true);
+    submit(true, true, success);
     assert(writes == 1 && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
     failRead = true;
-    submit(false, false);
+    submit(false, false, success);
     assert(writes == 2 && !saved.wifiPassword[0] && !saved.password[0]);
     failRead = false;
 }

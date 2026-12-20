@@ -88,6 +88,120 @@ void sendCommands(std::initializer_list<network::Command> commands)
     }
 }
 
+// At scan zero the keypad first sees the disarm. BLE writes run after a scan,
+// scale notifications before it. Exercise both orders through the real loop.
+void calibrationTransitions()
+{
+    enum class End { Silence, Disconnect, Reconnect, Interrupted, Cancel, Expire };
+    using Calibration = doses::Calibration;
+    auto &control = volumetricsHelper.scale;
+    for (int group : activeGroups)
+    for (auto end : {End::Silence, End::Disconnect, End::Reconnect, End::Interrupted, End::Cancel, End::Expire})
+    for (int prior = end == End::Cancel ? 1 : 0; prior <= 2; ++prior)
+    for (int contact = -2; contact <= 0; ++contact)
+    for (unsigned bounce = 0; bounce < 8; ++bounce)
+    {
+        auto &key = panelKeys[group - 1][stopKey];
+        const auto ready = [] { scaleSample = {scale::Link::Ready, 1250, millis()}; };
+        uint32_t armedAt = 0;
+        for (int scan = -3; scan < 0; ++scan)
+        {
+            if (scan == -prior - 1)
+            {
+                armedAt = testMillis;
+                doseRequest = {2, 23, 1, uint8_t(group)};
+            }
+            const bool cancel = scan == -1 && end == End::Cancel;
+            if (cancel)
+                doseRequest = {2, 24, 0, uint8_t(group)};
+            key = scan >= contact;
+            ready();
+            loop();
+            if (scan >= -prior - 1)
+                require(published.doses[2] == 0 && published.doses[3] == uint8_t(cancel ? Calibration::Idle : Calibration::Armed),
+                        "BLE must acknowledge the expected calibration transition");
+        }
+        key = true;
+        switch (end)
+        {
+        case End::Silence: testMillis = scaleSample.at + scale::staleAfterMs; break;
+        case End::Disconnect: scaleSample = {scale::Link::Scanning, 0, millis()}; break;
+        case End::Reconnect: ++scale::Sample::generation; ready(); break;
+        case End::Interrupted: ready(); scaleSample.interrupted = true; break;
+        case End::Cancel: ready(); break;
+        case End::Expire: testMillis = armedAt + scale::sessionTimeoutMs; ready(); break;
+        }
+        loop();
+        require(published.doses[3] == uint8_t(end == End::Cancel ? Calibration::Idle : Calibration::Failed) &&
+                    !control.tareRequest() && !state.groupValveOpen(), "disarm must precede an ordinary start");
+
+        // Only three consecutive up samples span the 20 ms release debounce.
+        for (int scan = 0; scan < 24; ++scan)
+        {
+            key = scan >= 3 || (bounce & (1u << scan));
+            ready();
+            loop();
+            require(!state.groupValveOpen() && testPins[5] == outputOff, "no water without a confirmed tare");
+            if (bounce || scan < 3)
+                require(!control.tareRequest(), "a disarmed contact must never replay as Continuous");
+        }
+        require(control.activeGroup() == (bounce ? 0 : group), "only a fresh press may start a tare");
+        releasePanel();
+        scaleSample = {scale::Link::Scanning, 0, millis()};
+        for (int i = 0; i < 3; ++i)
+            loop();
+        require(!control.activeGroup(), "disconnect must abort the control tare");
+    }
+}
+
+// The eleventh 10 ms zero sample qualifies the tare. Cross every ordering of
+// STOP, BLE cancel and scale loss one scan either side of that boundary.
+void tareTransitions()
+{
+    enum class Zero { Clean, OldToken, Peak };
+    constexpr int absent = 100;
+    for (int group : activeGroups)
+    for (auto zero : {Zero::Clean, Zero::OldToken, Zero::Peak})
+    for (int stop : {9, 10, 11, absent})
+    for (int cancel : {8, 9, 10, absent})
+    for (int loss : {9, 10, 11, 22}) // Allow a new 100 ms zero interval in the control case.
+    {
+        auto &key = panelKeys[group - 1][stopKey];
+        auto &control = volumetricsHelper.scale;
+        doseRequest = {2, 25, 1, uint8_t(group)};
+        scaleSample = {scale::Link::Ready, 1250, millis()};
+        loop();
+        key = true;
+        for (int i = 0; i < 20; ++i)
+            loop();
+        const auto tare = control.tareRequest();
+        require(tare && control.calibrating() && !state.groupValveOpen(), "armed contact must enter calibration tare");
+        TareOracle model;
+        for (int scan = 0; scan < 32; ++scan)
+        {
+            key = scan >= stop - 2;
+            if (scan == cancel)
+                doseRequest = {2, 26, 0, uint8_t(group)};
+            scaleSample = {scan == loss ? scale::Link::Scanning : scale::Link::Ready,
+                           scan > loss ? 1250 : 0, millis(), tare};
+            if (scan == 9 && zero == Zero::OldToken)
+                scaleSample.tareId = tare - 1;
+            if (scan == 9 && zero == Zero::Peak)
+                scaleSample.high = 2; // A nonzero notification before zero in the same poll.
+            model.advance(key, scan == cancel, scaleSample, tare);
+            loop();
+            const bool water = model.water;
+            require(testPins[4] == (water && group == 1 ? outputOn : outputOff) &&
+                        testPins[2] == (water && group == 2 ? outputOn : outputOff) &&
+                        testPins[5] == (water ? outputOn : outputOff), "water must follow the earliest stop boundary");
+            require(control.activeGroup() == (model.active ? group : 0), "a pending STOP must not restart a tare");
+        }
+        releasePanel();
+        for (int i = 0; i < 3; ++i)
+            loop();
+    }
+}
+
 struct RestoreReadHook
 {
     int (*previous)(int) = testDigitalReadHook;
@@ -404,6 +518,8 @@ void testFirmwareBoot()
                     weighed.weight == 101,
                 "the settled weight completes the shot record");
 
+        calibrationTransitions();
+        tareTransitions();
         scaleRequest = volumetric;
         weigh(1250);
         for (uint32_t beforeExpiry : {10u, 0u, 50u})

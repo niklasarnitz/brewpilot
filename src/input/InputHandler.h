@@ -52,6 +52,8 @@ public:
     // Reads the panel and debounces every key. readInputs() does this itself.
     uint32_t sampleKeys();
 
+    // BLE can arm after the last scan and the scale can disarm before this one.
+    struct CalibrationArm { int beforePoll, afterPoll; };
     // Change doseIntent whenever the mode or weight program changes the meaning of a dose key.
-    void readInputs(const State &state, int armedCalibrationGroup = 0, uint32_t doseIntent = 0);
+    void readInputs(const State &state, CalibrationArm arm = {}, uint32_t doseIntent = 0);
 };
