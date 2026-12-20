@@ -19,6 +19,7 @@ function groupStatus(group: Group, cycles?: number) {
     return `Wash ${group.cycle}${total}`;
   }
   if (group.extracting) return 'Extracting';
+  if (group.settling) return 'Settling';
   return group.taring ? 'Taring' : 'Idle';
 }
 

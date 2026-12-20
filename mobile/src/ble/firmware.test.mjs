@@ -51,6 +51,7 @@ test('show only controls available on the connected board and protocol', () => {
   assert.deepEqual(capabilities(services, 1), {
     backflush: true,
     scale: false,
+    scaleFeed: scale,
     program: false,
     network: false,
     networkConfig: false,
