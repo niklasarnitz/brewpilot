@@ -79,10 +79,15 @@ int main()
     assert(merge("\xff", "", "") && !config.wifiPassword[0]);
     assert(merge("\xff", "u", "\xff"));
 
-    // The stored record round-trips and contains no keep markers.
+    // Only persisted fields round-trip. The broker generation belongs to the running machine.
+    config.generation = 42;
     Settings restored;
     const auto stored = encode(config);
-    assert(stored.decode(restored, {}) && !memcmp(&restored, &config, sizeof(config)));
+    assert(stored.decode(restored, {}));
+    assert(restored.generation == 0 && restored.port == config.port);
+    assert(!strcmp(restored.ssid, config.ssid) && !strcmp(restored.wifiPassword, config.wifiPassword));
+    assert(!strcmp(restored.host, config.host) && !strcmp(restored.username, config.username) &&
+           !strcmp(restored.password, config.password));
     assert(!memchr(stored.bytes, 0xff, stored.length));
     const auto disabled = encode(Settings{});
     assert(disabled.length == 1 && !disabled.bytes[0]);
