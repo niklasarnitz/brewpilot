@@ -37,6 +37,7 @@ import {
   service,
   Snapshot,
   telemetry,
+  withScalePhase,
 } from '@/ble/protocol';
 import { loadShots, saveShots } from '@/lib/shot-store';
 import { shotRecorder, type LiveShot } from '@/lib/shot-recorder';
@@ -309,10 +310,10 @@ export function useMachine() {
       void loadConfig().then(poll);
     }
 
-    async function watchScale(device: Device, programmable: boolean) {
+    async function watchScale(device: Device, programmable: boolean, feed: string) {
       async function read() {
         if (!active) throw new Error('Disconnected');
-        const data = await device.readCharacteristicForService(service, scale);
+        const data = await device.readCharacteristicForService(service, feed);
         return decodeScale(toByteArray(data.value ?? ''));
       }
       const save = (mode: number, targets: number[]) =>
@@ -375,20 +376,21 @@ export function useMachine() {
         read,
       );
       subscriptions.push(monitor);
-      function updateScale(status?: ReturnType<typeof decodeScale>) {
-        monitor.update(status).catch(() => {
+      async function updateScale(status?: ReturnType<typeof decodeScale>) {
+        try {
+          const accepted = await monitor.update(status);
+          if (active && accepted) sample(accepted);
+        } catch {
           if (active) setNotice('Scale status unavailable. Reconnect to retry.');
-        });
+        }
       }
       try {
         subscriptions.push(
-          device.monitorCharacteristicForService(service, scale, (error, data) => {
+          device.monitorCharacteristicForService(service, feed, (error, data) => {
             if (!active) return;
             if (error || !data?.value) return updateScale();
             try {
-              const status = decodeScale(toByteArray(data.value));
-              sample(status);
-              updateScale(status);
+              void updateScale(decodeScale(toByteArray(data.value)));
             } catch {
               updateScale();
             }
@@ -745,7 +747,7 @@ export function useMachine() {
           );
         if (features.network) watchNetwork(device, features.networkConfig);
         if (features.scale)
-          void watchScale(device, features.program).catch(() => {
+          void watchScale(device, features.program, features.scaleFeed).catch(() => {
             if (active) setNotice('Scale status unavailable. Reconnect to retry.');
           });
         if (features.backflush)
@@ -837,7 +839,7 @@ export function useMachine() {
     saved,
     nearby,
     matched,
-    snapshot,
+    snapshot: snapshot && withScalePhase(snapshot, balance?.monitorLost ? undefined : balance, dosing),
     board,
     hasLogs,
     updating,

@@ -8,6 +8,7 @@ export const network = '6e40000a-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkConfig = '6e40000b-b5a3-f393-e0a9-e50e24dcca9e';
 export const doses = '6e40000c-b5a3-f393-e0a9-e50e24dcca9e';
 export const history = '6e40000d-b5a3-f393-e0a9-e50e24dcca9e';
+export const scaleActivity = '6e40000e-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkLinks = ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…', 'Online'];
 
 // Protocols 1 and 2 share every characteristic; 2 signs updates.
@@ -35,6 +36,7 @@ export function capabilities(characteristics: {
   return {
     logs: !!find(logs)?.isNotifiable,
     scale: writable(scale) && !!find(scale)?.isNotifiable,
+    scaleFeed: find(scaleActivity)?.isReadable && find(scaleActivity)?.isNotifiable ? scaleActivity : scale,
     // The program-by-weight session came with protocol 2.
     program: supported && protocol >= 2 && writable(scale) && !!find(scale)?.isNotifiable,
     network: writable(network),
@@ -159,11 +161,16 @@ export const scaleModes = ['Volumetric', 'Brew by weight'];
 // Byte 5: the one-time program-by-weight session.
 export const programStates = ['idle', 'open', 'armed', 'running', 'saving', 'saved', 'failed'] as const;
 export const scaleLinks = ['Off', 'Searching…', 'Connecting…', 'Connected', 'Signal lost'];
+const phases = ['idle', 'taring', 'running', 'settling'] as const;
 
 export function decodeScale(bytes: Uint8Array) {
   const [version, id, result, mode, link, program] = bytes;
+  const extended = bytes.length === 20;
+  const owner = extended ? bytes[18] : undefined;
+  const phase = extended ? phases[bytes[19]] : undefined;
   if (
-    bytes.length !== 18 ||
+    (bytes.length !== 18 && !extended) ||
+    (extended && (bytes[18] > 2 || !phase || (owner === 0) !== (phase === 'idle'))) ||
     version !== 1 ||
     result > 3 ||
     link > 4 ||
@@ -182,12 +189,18 @@ export function decodeScale(bytes: Uint8Array) {
     mode: mode === 2 ? 0 : mode,
     link,
     programState: programStates[program],
+    owner,
+    phase,
     targets,
     grams: link === 3 ? view.getInt32(14, true) / 10 : null,
   };
 }
 
 type ScaleStatus = ReturnType<typeof decodeScale>;
+
+function sameSettings(a: ScaleStatus, b: ScaleStatus) {
+  return a.id === b.id && a.mode === b.mode && a.targets.every((t, i) => t === b.targets[i]);
+}
 
 export function scaleMonitor(
   initial: ScaleStatus,
@@ -213,16 +226,15 @@ export function scaleMonitor(
   return {
     async update(status?: ScaleStatus) {
       if (removed) return;
-      if (status?.id === current.id &&
-          (status.mode !== current.mode || status.targets.some((t, i) => t !== current.targets[i]))) return;
-      // IDs are opaque. A different ID may be a new write or a delayed notification.
-      if (status && status.id !== current.id) {
-        if (!status.id || checking !== undefined) return;
+      // Home Assistant keeps the last BLE ID (even 0). Confirm settings as well as the
+      // opaque ID so a delayed packet cannot undo a save or renew the freshness timer.
+      if (status && !sameSettings(status, current)) {
+        if ((!status.id && current.id) || checking !== undefined) return;
         const check = setTimeout(cancelCheck, 1500);
         checking = check;
         try {
           const confirmed = await read();
-          if (checking !== check || confirmed.id !== status.id) return;
+          if (checking !== check || !sameSettings(confirmed, status)) return;
           status = confirmed;
         } catch {
           return; // An unconfirmed packet must not extend the freshness deadline.
@@ -231,6 +243,7 @@ export function scaleMonitor(
         }
       }
       update(status);
+      return status;
     },
     saved({ id, result, mode, targets }: ScaleStatus) {
       cancelCheck();
@@ -481,6 +494,7 @@ export function decode(bytes: Uint8Array) {
       enabled: !!(flags & (32 << i)),
       extracting: !!(flags & (8 << i)),
       taring: !!(flags & (32 << i)) && !(flags & (8 << i)) && !bytes[5 + i] && button <= 4,
+      settling: false,
       button: buttons[button],
       cycle: bytes[5 + i],
       pulses: view.getUint16(8 + i * 4, true),
@@ -490,6 +504,23 @@ export function decode(bytes: Uint8Array) {
 }
 
 export type Snapshot = ReturnType<typeof decode>;
+
+export function withScalePhase(state: Snapshot, balance?: ScaleStatus, doses?: ReturnType<typeof decodeDoses>): Snapshot {
+  return {
+    ...state,
+    groups: state.groups.map((g, i) => {
+      if (balance?.owner !== undefined) {
+        const phase = balance.owner === i + 1 ? balance.phase : 'idle';
+        return { ...g, taring: phase === 'taring', settling: phase === 'settling' };
+      }
+      // Older machines reserve the same button during tare and after valve closure.
+      if (g.taring && (balance?.programState === 'saving' ||
+          (doses?.calibration === 'settling' && doses.group === i + 1)))
+        return { ...g, taring: false, settling: true };
+      return g;
+    }),
+  };
+}
 
 // A notification may end inside a UTF-8 code point or contain several lines.
 export function logReader() {
