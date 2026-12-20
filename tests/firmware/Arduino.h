@@ -43,7 +43,7 @@ inline int testPins[64]{};
 inline int testPinModes[64]{};
 // Like Arduino-ESP32 3.x, digitalWrite() is ignored until pinMode() claims the pin.
 inline bool testPinIsGpio[64]{};
-struct TestInterrupt { gpio_isr_t callback = nullptr; int mode = 0; unsigned registrations = 0; };
+struct TestInterrupt { gpio_isr_t callback = nullptr; void *context = nullptr; int mode = 0; unsigned registrations = 0; };
 inline TestInterrupt testInterrupts[64]{};
 // Pins in the order pinMode() first claimed them.
 inline std::vector<int> testClaimOrder;
@@ -116,10 +116,11 @@ inline int gpio_set_intr_type(int pin, int mode)
     testInterrupts[pin].mode = mode;
     return interruptFailure == InterruptFailure::Edge ? -1 : ESP_OK;
 }
-inline int gpio_isr_handler_add(int pin, gpio_isr_t callback, void *)
+inline int gpio_isr_handler_add(int pin, gpio_isr_t callback, void *context)
 {
     if (interruptFailure == InterruptFailure::Handler) return -1;
     testInterrupts[pin].callback = callback;
+    testInterrupts[pin].context = context;
     ++testInterrupts[pin].registrations;
     return ESP_OK;
 }

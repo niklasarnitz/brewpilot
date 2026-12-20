@@ -23,8 +23,7 @@ private:
     Relay pumpRelay;
 
     Solenoid boilerFillSolenoid;
-    Solenoid groupOneSolenoid;
-    Solenoid groupTwoSolenoid;
+    Solenoid groupValves[groupCount];
     Solenoid teaWaterSolenoid;
 
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
@@ -34,7 +33,7 @@ private:
 public:
     StateActor();
 
-    // Drives every relay and LED inactive. Call first in setup(), before anything else can run.
+    // Drives installed relays and LEDs inactive. Call first in setup().
     void setup();
     // Radio tasks can only withdraw permission, never start water or mutate machine state.
     void scaleLost();

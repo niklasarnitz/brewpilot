@@ -235,7 +235,11 @@ void testFirmwareBoot()
     loop();
     require(!bleStarted && !updatePolled && testPins[17] == LOW && Serial.lastLine.find("watchdog") != std::string::npos,
             "a failed loop watchdog registration must report the fault and disable operation and OTA");
-    for (int pin : {2, 4, 5, 15, 18})
+    std::vector<int> relays{4, 5, 15, 18};
+#if defined(BREWPILOT_MACHINE_LA_CIMBALI_M29_SELECT)
+    relays.push_back(2);
+#endif
+    for (int pin : relays)
         require(testPinModes[pin] == OUTPUT && testPins[pin] == outputOff,
                 "watchdog registration failure must leave all relays inactive");
     testFailLoopWdt = false;
@@ -258,8 +262,9 @@ void testFirmwareBoot()
             "long messages must retain the current task and a final newline in one BLE queue entry");
     require(testLoopWdtEnabled, "setup must enable the loop watchdog so a hung loop reboots");
     // Outputs come first: every relay (and on the S27 every LED) is driven inactive before any other pin is claimed.
-    std::vector<int> outputs{2, 4, 5, 15, 18};
+    auto outputs = relays;
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    require(!testPinIsGpio[2] && !testPinIsGpio[35], "S27 must never claim the absent valve or meter pins");
     outputs.insert(outputs.end(), {33, 32, 19, 13, 14});
 #endif
     require(testClaimOrder.size() > outputs.size(), "setup claims the outputs and then the inputs");
@@ -279,9 +284,9 @@ void testFirmwareBoot()
     for (int pin : {27, 26, 25, 36, 23})
         require(testPinModes[pin] == INPUT, "S27 dose and tea contacts use external pull-ups");
 #endif
-    for (int pin : {2, 4, 5, 15, 18})
+    for (int pin : relays)
         require(testPinModes[pin] == OUTPUT && testPins[pin] == outputOff,
-                "all valves and the pump must be inactive on boot, including an absent group's");
+                "all installed valves and the pump must be inactive on boot");
     require(volumetricsHelper.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 3,
             "boot must restore the stored dose before the first loop");
     require(testPinModes[16] == INPUT && (testPinModes[35] == INPUT) == machineConfig.groupTwoActive,
@@ -385,7 +390,7 @@ void testFirmwareBoot()
         const time_t clockBefore = time(nullptr);
         testMillis += 5000; // Long enough to count as a shot.
         for (int i = 0; i < 3; ++i)
-            testInterrupts[16].callback(nullptr);
+            testInterrupts[16].callback(testInterrupts[16].context);
         loop();
         require(!state.groupOne.open(), "GPIO16 callbacks must finish group one's dose");
         if (machineConfig.groupTwoActive)
@@ -394,7 +399,7 @@ void testFirmwareBoot()
             require(shots::newest(publishedHistory) == 1 && !testStorage.count("SHOT01"),
                     "the finished shot is in the log, but not in flash while group two's valve is open");
             for (int i = 0; i < 3; ++i)
-                testInterrupts[35].callback(nullptr);
+                testInterrupts[35].callback(testInterrupts[35].context);
             loop();
             require(!state.groupTwo.open(), "GPIO35 callbacks must finish group two's dose");
         }

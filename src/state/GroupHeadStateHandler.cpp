@@ -212,11 +212,6 @@ telemetry::Group GroupHeadStateHandler::snapshot() const
     return {uint8_t(group.active), 0, current, programming.keypad() == ownTarget ? 0 : targetPulses};
 }
 
-void IRAM_ATTR GroupHeadStateHandler::flowMeterPulseInterrupt()
-{
-    meter.pulse();
-}
-
 void GroupHeadStateHandler::abort()
 {
     outcome = shots::Outcome::Aborted;

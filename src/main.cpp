@@ -34,14 +34,9 @@ void scale::invalidateScale()
     stateActor.scaleLost();
 }
 
-void IRAM_ATTR groupOneFlowMeterHandler(void *)
+static void IRAM_ATTR flowMeterHandler(void *context)
 {
-    stateHandler.groupOneFlowMeterPulseInterrupt();
-}
-
-void IRAM_ATTR groupTwoFlowMeterHandler(void *)
-{
-    stateHandler.groupTwoFlowMeterPulseInterrupt();
+    static_cast<FlowMeter *>(context)->pulse();
 }
 
 static bool setupFlowMeters()
@@ -50,23 +45,23 @@ static bool setupFlowMeters()
     // directly so bonding or another flash operation cannot mask flow pulses.
     if (gpio_install_isr_service(ESP_INTR_FLAG_IRAM) != ESP_OK)
         return false;
-    const auto attach = [](uint8_t pin, gpio_isr_t handler) {
+    const auto attach = [](uint8_t pin, FlowMeter &meter) {
         pinMode(pin, INPUT); // R9 / R8 provide external 10k pull-ups.
         return gpio_set_intr_type(gpio_num_t(pin), GPIO_INTR_NEGEDGE) == ESP_OK &&
-               gpio_isr_handler_add(gpio_num_t(pin), handler, nullptr) == ESP_OK;
+               gpio_isr_handler_add(gpio_num_t(pin), flowMeterHandler, &meter) == ESP_OK;
     };
     if constexpr (GROUP_ONE_ACTIVE)
-        if (!attach(pins::GROUP_ONE_FLOW_METER, groupOneFlowMeterHandler))
+        if (!attach(pins::GROUP_ONE_FLOW_METER, stateHandler.flowMeter(1)))
             return false;
     if constexpr (GROUP_TWO_ACTIVE)
-        return attach(pins::GROUP_TWO_FLOW_METER, groupTwoFlowMeterHandler);
+        return attach(pins::GROUP_TWO_FLOW_METER, stateHandler.flowMeter(2));
     else
         return true;
 }
 
 void setup()
 {
-    // Constructors of the globals above touch no hardware. Outputs come first so every relay is driven
+    // Constructors of the globals above touch no hardware. Outputs come first so every installed relay is driven
     // inactive before anything else runs.
     stateActor.setup();
     stateHandler.setup();

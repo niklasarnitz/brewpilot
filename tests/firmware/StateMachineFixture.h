@@ -73,22 +73,10 @@ struct StateMachineFixture
 
     void pulses(int group, unsigned count)
     {
-        while (count--)
-        {
-            if constexpr (GROUP_ONE_ACTIVE)
-                if (group == 1)
-                {
-                    handler.groupOneFlowMeterPulseInterrupt();
-                    continue;
-                }
-            if constexpr (GROUP_TWO_ACTIVE)
-                if (group == 2)
-                {
-                    handler.groupTwoFlowMeterPulseInterrupt();
-                    continue;
-                }
+        if (group < firstGroup || group >= firstGroup + int(groupCount))
             throw std::logic_error("this machine has no flow meter for that group");
-        }
+        while (count--)
+            handler.flowMeter(group).pulse();
     }
 
     void selectProgramming(int group = 1)

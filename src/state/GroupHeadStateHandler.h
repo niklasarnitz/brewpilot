@@ -21,7 +21,6 @@ class GroupHeadStateHandler
     const ProgrammingTarget ownTarget;
 
     uint32_t targetPulses = 0;
-    FlowMeter meter;
     FlowMeter::Sample baseline{};
 
     int groupNumber;
@@ -47,8 +46,7 @@ public:
     void saveCompleted();
     telemetry::Group snapshot() const;
 
-    // Runs in interrupt context and is placed in IRAM.
-    void flowMeterPulseInterrupt();
+    FlowMeter meter;
 
     void stop();
     // Stops on a safety interlock; the shot record says it was aborted.

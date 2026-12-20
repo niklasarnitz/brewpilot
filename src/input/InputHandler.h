@@ -20,12 +20,11 @@ private:
         bool level = false;
         uint32_t since = 0;
     };
-    Debounce debounce[11]{};
+    Debounce debounce[5 * groupCount + 1]{};
 
     ButtonMatrix buttonMatrix;
 
-    GroupHeadButtonHandler groupOneHandler;
-    GroupHeadButtonHandler groupTwoHandler;
+    GroupHeadButtonHandler handlers[groupCount];
 
     ButtonHandler teaButtonHandler;
 

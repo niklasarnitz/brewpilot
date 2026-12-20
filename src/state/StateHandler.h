@@ -17,8 +17,7 @@ private:
     VolumetricsHelper &volumes;
     ShotHistory &history;
     BoilerStateHandler boilerStateHandler;
-    GroupHeadStateHandler groupOneStateHandler;
-    GroupHeadStateHandler groupTwoStateHandler;
+    GroupHeadStateHandler groups[groupCount];
     TeaStateHandler teaStateHandler;
 
 public:
@@ -36,7 +35,6 @@ public:
     // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.
     bool readyForFirmwareUpdate() const;
 
-    // Run in interrupt context and are placed in IRAM.
-    void groupOneFlowMeterPulseInterrupt();
-    void groupTwoFlowMeterPulseInterrupt();
+    // Resolve the installed meter at setup, not in the ISR.
+    FlowMeter &flowMeter(int group);
 };

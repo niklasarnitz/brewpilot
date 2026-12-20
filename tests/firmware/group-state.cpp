@@ -32,7 +32,7 @@ struct GroupFixture : StateMachineFixture
     void flow(unsigned count)
     {
         while (count--)
-            group.flowMeterPulseInterrupt();
+            group.meter.pulse();
     }
 
     uint32_t tare()
@@ -309,7 +309,8 @@ void weightDoses()
 void weightProgramming()
 {
     using scale::Program;
-    GroupFixture f(2);
+    constexpr int number = activeGroups.back();
+    GroupFixture f(number);
     auto &control = f.volumes.scale;
     const auto session = [&] { return Program(control.status()[5]); };
     const auto command = [&](const scale::Request &request, uint8_t result) {
@@ -331,7 +332,7 @@ void weightProgramming()
     command(openProgram, 0);
     control.configure(armProgram(181), true, f.preferences, true);
     require(control.status()[2] == 1, "a keypad programming owner prevents arming by weight");
-    require(control.enabled() && session() == Program::Open && !control.required(doseKeys[0], 2),
+    require(control.enabled() && session() == Program::Open && !control.required(doseKeys[0], number),
             "opening connects the scale, even on a busy machine, without claiming the dose keys");
     for (uint16_t invalid : {9, 1001})
     {
@@ -340,7 +341,7 @@ void weightProgramming()
     }
     command(armProgram(170), 0);
     command(armProgram(181), 0);
-    require(session() == Program::Armed && control.required(doseKeys[0], 2) && !control.required(Event::CONTINUOUS, 2) &&
+    require(session() == Program::Armed && control.required(doseKeys[0], number) && !control.required(Event::CONTINUOUS, number) &&
                 !testStorage.count("SCALE"),
             "the latest armed target applies to dose keys only and is never saved");
     control.update({scale::Link::Ready, 50, millis()});
@@ -351,11 +352,11 @@ void weightProgramming()
     f.volumes.queueLearnedTea(300);
     f.save();
     f.handler.applyOutputs(f.actor);
-    require(!testStorage.count("T_M") && !control.permitsWater(2), "group two tare defers tea writes and water");
+    require(!testStorage.count("T_M") && !control.permitsWater(number), "tare defers tea writes and water");
     const auto tare = f.tare();
-    require(control.permitsWater(2), "fresh tare permits group two to start");
+    require(control.permitsWater(number), "fresh tare permits the group to start");
     control.update({scale::Link::Ready, 0, millis(), tare - 1});
-    require(!control.permitsWater(2), "a sample from the previous tare must revoke permission");
+    require(!control.permitsWater(number), "a sample from the previous tare must revoke permission");
     f.step();
     require(!f.observed.open() && session() == Program::Failed && !control.enabled(),
             "an aborted program shot ends the session unsaved and releases the scale");
@@ -402,7 +403,7 @@ void weightProgramming()
         if (pulses == 0)
         {
             f.step(Event::AUTO_BACKFLUSH);
-            require(f.observed.open() && f.state.groupTwo.button() == Event::AUTO_BACKFLUSH,
+            require(f.observed.open() && f.observed.button() == Event::AUTO_BACKFLUSH,
                     "a failed shot with no result to save does not block backflush");
             f.step(Event::CONTINUOUS);
         }
@@ -438,7 +439,7 @@ void weightProgramming()
         report(359, 10, 100);
         require(f.observed.open(), "a previous shot never advances the program cutoff");
         report(362, 5, 100);
-        require(!f.observed.open() && !control.permitsWater(2) && session() == Program::Saving,
+        require(!f.observed.open() && !control.permitsWater(number) && session() == Program::Saving,
                 "shut off immediately and keep weighing without saving the raw count");
         report(end, 7, 600);
         if (session() == Program::Saving)
@@ -505,7 +506,7 @@ void weightProgramming()
         f.step(Event::CONTINUOUS);
         f.step(doseKeys[1]);
         f.step(Event::AUTO_BACKFLUSH);
-        require(!f.observed.open() && control.required(doseKeys[1], 2) && !control.required(doseKeys[1], 1),
+        require(!f.observed.open() && control.required(doseKeys[1], number) && !control.required(doseKeys[1], 3 - number),
                 "the session's group starts no water before its result is written; other groups may");
         command(openProgram, 1);
         require(session() == Program::Saving, "a released program shot keeps its result until it is written");
@@ -521,7 +522,7 @@ void weightProgramming()
     command(openProgram, 0);
     command(armProgram(181), 0);
     f.step(Event::CONTINUOUS);
-    require(f.observed.open() && !control.owns(2), "continuous ignores the armed target");
+    require(f.observed.open() && !control.owns(number), "continuous ignores the armed target");
     f.step(Event::CONTINUOUS_HELD);
     require(!f.observed.open() && f.state.programming.keypad() == ProgrammingTarget::NONE && session() == Program::Armed,
             "holding continuous cannot take an armed scale session");
@@ -1261,9 +1262,10 @@ void noPulseContracts(int number)
 void prolongedGroupExtractions()
 {
     for (int number : activeGroups)
+    {
         appliedFlowWindow(number);
-    for (int number : {1, 2})
         noPulseContracts(number);
+    }
 }
 
 namespace

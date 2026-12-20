@@ -8,16 +8,22 @@
 StateActor::StateActor()
     : pumpRelay(pins::RELAY_PUMP, "Pump", machineConfig.relayConfig.pumpInverted),
       boilerFillSolenoid(pins::RELAY_BOILER_FILL, "Boiler Fill", machineConfig.relayConfig.boilerFillInverted),
-      groupOneSolenoid(pins::RELAY_GROUP_ONE, "Group One", machineConfig.relayConfig.groupOneInverted),
-      groupTwoSolenoid(pins::RELAY_GROUP_TWO, "Group Two", machineConfig.relayConfig.groupTwoInverted),
+      groupValves{
+#if GROUP_ONE_ACTIVE
+          {pins::RELAY_GROUP_ONE, "Group One", machineConfig.relayConfig.groupOneInverted},
+#endif
+#if GROUP_TWO_ACTIVE
+          {pins::RELAY_GROUP_TWO, "Group Two", machineConfig.relayConfig.groupTwoInverted},
+#endif
+      },
       teaWaterSolenoid(pins::RELAY_TEA, "Tea Water Cold Water", machineConfig.relayConfig.teaInverted) {}
 
 void StateActor::setup()
 {
     pumpRelay.setup();
     boilerFillSolenoid.setup();
-    groupOneSolenoid.setup();
-    groupTwoSolenoid.setup();
+    for (auto &valve : groupValves)
+        valve.setup();
     teaWaterSolenoid.setup();
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
     ledActor.setup();
@@ -26,15 +32,13 @@ void StateActor::setup()
 
 void StateActor::updatePump(const DigitalOutput::Permit *permit)
 {
-    const auto independentDemand = [&](const Solenoid &valve) {
-        return valve.isOpen() && weighedValve != &valve;
-    };
-    const Outputs independent{boilerFillSolenoid.isOpen(), independentDemand(groupOneSolenoid),
-                              independentDemand(groupTwoSolenoid), false};
-    if (weighedValve && !independent.pump())
+    bool independent = boilerFillSolenoid.isOpen();
+    for (const auto &valve : groupValves)
+        independent |= valve.isOpen() && weighedValve != &valve;
+    if (weighedValve && !independent)
         pumpRelay.setEnabled(permit != nullptr, permit);
     else
-        pumpRelay.setEnabled(independent.pump());
+        pumpRelay.setEnabled(independent);
 }
 
 void StateActor::closeWeighedValve()
@@ -76,9 +80,9 @@ int StateActor::applyWater(const State &state, const ScaleControl &scale)
         valve.setOpen(open, weighedValve == &valve ? &permit : nullptr);
     };
     if constexpr (GROUP_ONE_ACTIVE)
-        apply(groupOneSolenoid, 1, frame.one);
+        apply(groupValves[0], 1, frame.one);
     if constexpr (GROUP_TWO_ACTIVE)
-        apply(groupTwoSolenoid, 2, frame.two);
+        apply(groupValves[groupCount - 1], 2, frame.two);
 
     // A loss during the valve write must not start the pump. Check again
     // after the last GPIO write so the loop records a late abort this pass.

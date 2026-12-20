@@ -6,8 +6,14 @@
 StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper,
                            ShotHistory &history)
     : state(state), volumes(volumetricsHelper), history(history), boilerStateHandler(state),
-      groupOneStateHandler(state.groupOne, buttonEvent.groupOne, volumetricsHelper, history, 1),
-      groupTwoStateHandler(state.groupTwo, buttonEvent.groupTwo, volumetricsHelper, history, 2),
+      groups{
+#if GROUP_ONE_ACTIVE
+          {state.groupOne, buttonEvent.groupOne, volumetricsHelper, history, 1},
+#endif
+#if GROUP_TWO_ACTIVE
+          {state.groupTwo, buttonEvent.groupTwo, volumetricsHelper, history, 2},
+#endif
+      },
       teaStateHandler(buttonEvent.tea, state, volumetricsHelper) {}
 
 void StateHandler::setup()
@@ -17,28 +23,25 @@ void StateHandler::setup()
 
 void StateHandler::handleState()
 {
-    // Capture both meters before taking the clock. Group one wins simultaneous claims, then two, then tea.
-    const auto one = groupOneStateHandler.sample();
-    [[maybe_unused]] const auto two = groupTwoStateHandler.sample();
+    // Sample every installed meter before the clock or any group's claim.
+    GroupHeadStateHandler::Input inputs[groupCount];
+    for (size_t i = 0; i < groupCount; ++i)
+        inputs[i] = groups[i].sample();
     const uint32_t now = millis();
     boilerStateHandler.handleState(now);
     // During a firmware update the boiler only refills if its probe reads dry, so the heater never runs
     // dry. The update starts only when nothing else runs; this keeps everything else off.
     if (state.updatingFirmware)
     {
-        if constexpr (GROUP_ONE_ACTIVE)
-            groupOneStateHandler.stop();
-        if constexpr (GROUP_TWO_ACTIVE)
-            groupTwoStateHandler.stop();
+        for (auto &group : groups)
+            group.stop();
         teaStateHandler.stop();
         if (volumes.scale.reservesProgramming())
             volumes.scale.finishSession(false);
         return;
     }
-    if constexpr (GROUP_ONE_ACTIVE)
-        groupOneStateHandler.handleState(one, now);
-    if constexpr (GROUP_TWO_ACTIVE)
-        groupTwoStateHandler.handleState(two, now);
+    for (size_t i = 0; i < groupCount; ++i)
+        groups[i].handleState(inputs[i], now);
     teaStateHandler.handleState(now);
 }
 
@@ -46,14 +49,11 @@ void StateHandler::applyOutputs(StateActor &actor)
 {
     if (const int denied = actor.applyWater(state, volumes.scale))
     {
-        GroupHeadStateHandler *groups[]{&groupOneStateHandler, &groupTwoStateHandler};
-        groups[denied - 1]->abort();
+        groups[denied - firstGroup].abort();
         appLog("SCALE", "Group %d: weight dose stopped, scale lost", denied);
     }
-    if constexpr (GROUP_ONE_ACTIVE)
-        groupOneStateHandler.outputsApplied();
-    if constexpr (GROUP_TWO_ACTIVE)
-        groupTwoStateHandler.outputsApplied();
+    for (auto &group : groups)
+        group.outputsApplied();
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
     actor.ledActor.loop(state);
 #endif
@@ -67,8 +67,8 @@ bool StateHandler::persist(PreferenceHelper &preferences)
     if (idle)
     {
         volumes.saveLearnedSettings();
-        groupOneStateHandler.saveCompleted();
-        groupTwoStateHandler.saveCompleted();
+        for (auto &group : groups)
+            group.saveCompleted();
     }
     const bool committed = volumes.scale.settled() && history.commit(volumes.scale.lastShotWeight());
     const bool restored = idle && history.save(preferences);
@@ -88,16 +88,16 @@ telemetry::Snapshot StateHandler::snapshot() const
                           (frame.tea << 2) | (frame.one << 3) |
                           (frame.two << 4) | (GROUP_ONE_ACTIVE << 5) |
                           (GROUP_TWO_ACTIVE << 6) | (FLOWMETERS_ACTIVE << 7);
-    return {flags, uint8_t(state.programming.keypad()), groupOneStateHandler.snapshot(), groupTwoStateHandler.snapshot(),
+    // The BLE packet always has two slots, even on a single-group machine.
+    constexpr telemetry::Group idle{uint8_t(GroupHeadButtonEvent::NONE), 0, 0, 0};
+    telemetry::Group slots[2]{idle, idle};
+    for (size_t i = 0; i < groupCount; ++i)
+        slots[firstGroup - 1 + i] = groups[i].snapshot();
+    return {flags, uint8_t(state.programming.keypad()), slots[0], slots[1],
             state.updatingFirmware, volumes.scale.activeGroup(), volumes.scale.phase()};
 }
 
-void IRAM_ATTR StateHandler::groupOneFlowMeterPulseInterrupt()
+FlowMeter &StateHandler::flowMeter(int group)
 {
-    groupOneStateHandler.flowMeterPulseInterrupt();
-}
-
-void IRAM_ATTR StateHandler::groupTwoFlowMeterPulseInterrupt()
-{
-    groupTwoStateHandler.flowMeterPulseInterrupt();
+    return groups[group - firstGroup].meter;
 }
