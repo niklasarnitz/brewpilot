@@ -14,7 +14,9 @@ parser.add_argument('machine', choices=['RANCILIO_S27', 'LA_CIMBALI_M29_SELECT']
 args = parser.parse_args()
 os.chdir(Path(__file__).resolve().parents[1])
 
-profile = [f'-DBREWPILOT_MACHINE_{args.machine}', '-DBREWPILOT_PCB_REV="9.8"',
+machine_flag = ('-DBREWPILOT_MACHINE_RANCILIO_S27' if args.machine == 'RANCILIO_S27'
+                else '-DBREWPILOT_MACHINE_LA_CIMBALI_M29_SELECT')
+profile = [machine_flag, '-DBREWPILOT_PCB_REV="9.8"',
            '-DBREWPILOT_FIRMWARE_VERSION="v7.6.5-test"']
 core = sorted(path for folder in ('drivers', 'input', 'output', 'state', 'storage', 'utils')
               for path in Path('src', folder).rglob('*.cpp'))
