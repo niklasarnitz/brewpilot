@@ -71,7 +71,7 @@ void outputStateMatrix()
         machine.volumes.writeTeaWaterSetting(3000);
         machine.tick();
         machine.tick(mask & 2 ? Event::CONTINUOUS : Event::NONE, mask & 4 ? Event::CONTINUOUS : Event::NONE, mask & 8);
-        machine.actor.loop();
+        machine.handler.applyOutputs(machine.actor);
         require(testPins[pins::RELAY_BOILER_FILL] == ((bool(mask & 1) != machineConfig.relayConfig.boilerFillInverted) ? HIGH : LOW),
                 "boiler valve must follow only boiler fill state");
         require(testPins[pins::RELAY_GROUP_ONE] == ((bool(mask & 2) != machineConfig.relayConfig.groupOneInverted) ? HIGH : LOW),
@@ -87,11 +87,11 @@ void outputStateMatrix()
         const unsigned pumpMask = 1u | (machineConfig.groupOneActive ? 2u : 0u) | (machineConfig.groupTwoActive ? 4u : 0u);
         require(testPins[pins::RELAY_PUMP] == ((bool(mask & pumpMask) != machineConfig.relayConfig.pumpInverted) ? HIGH : LOW),
                 "pump must serve either group or boiler, but not tea alone");
-        machine.actor.loop(); // Stable output must also remain correct without a transition.
+        machine.handler.applyOutputs(machine.actor); // Stable output must also remain correct without a transition.
         require(testPins[pins::RELAY_PUMP] == ((bool(mask & pumpMask) != machineConfig.relayConfig.pumpInverted) ? HIGH : LOW),
                 "repeated actor loop must preserve pump command");
         machine.state.updatingFirmware = true;
-        machine.actor.loop();
+        machine.handler.applyOutputs(machine.actor);
         const auto &relay = machineConfig.relayConfig;
         require(testPins[pins::RELAY_GROUP_ONE] == relay.groupOneInverted &&
                 testPins[pins::RELAY_GROUP_TWO] == relay.groupTwoInverted && testPins[pins::RELAY_TEA] == relay.teaInverted &&
@@ -328,6 +328,7 @@ int main()
     SCENARIO(runButtonEventTests);
     SCENARIO(runInputOutputTests);
     SCENARIO(outputStateMatrix);
+    SCENARIO(boundedTransitionMatrix);
     if constexpr (GROUP_TWO_ACTIVE) // Interaction between two groups.
         SCENARIO(simultaneousProgrammingHasOneOwner);
     SCENARIO(teaAndGroupProgrammingAreExclusive);

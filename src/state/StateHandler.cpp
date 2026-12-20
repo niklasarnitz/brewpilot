@@ -1,10 +1,11 @@
 #include "state/StateHandler.h"
 
 #include "Log.h"
+#include "output/StateActor.h"
 
 StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper,
                            ShotHistory &history)
-    : state(state), scale(volumetricsHelper.scale), boilerStateHandler(state),
+    : state(state), volumes(volumetricsHelper), boilerStateHandler(state),
       groupOneStateHandler(state.groupOne, buttonEvent.groupOne, volumetricsHelper, history, 1),
       groupTwoStateHandler(state.groupTwo, buttonEvent.groupTwo, volumetricsHelper, history, 2),
       teaStateHandler(buttonEvent.tea, state, volumetricsHelper) {}
@@ -30,8 +31,8 @@ void StateHandler::handleState()
         if constexpr (GROUP_TWO_ACTIVE)
             groupTwoStateHandler.stop();
         teaStateHandler.stop();
-        if (scale.reservesProgramming())
-            scale.finishSession(false);
+        if (volumes.scale.reservesProgramming())
+            volumes.scale.finishSession(false);
         return;
     }
     if constexpr (GROUP_ONE_ACTIVE)
@@ -41,10 +42,10 @@ void StateHandler::handleState()
     teaStateHandler.handleState(now);
 }
 
-const State &StateHandler::authorizedState()
+void StateHandler::applyOutputs(StateActor &actor)
 {
     const auto check = [&](bool extracting, GroupHeadStateHandler &group, int number) {
-        if (extracting && !scale.permitsWater(number))
+        if (extracting && !volumes.scale.permitsWater(number))
         {
             group.abort();
             appLog("SCALE", "Group %d: weight dose stopped, scale lost", number);
@@ -52,12 +53,21 @@ const State &StateHandler::authorizedState()
     };
     check(state.groupOne.open(), groupOneStateHandler, 1);
     check(state.groupTwo.open(), groupTwoStateHandler, 2);
-    return state;
+    actor.apply(state);
+}
+
+void StateHandler::saveLearnedSettings()
+{
+    // Finish the blocked phase before the next scan, never midway through handling a key.
+    volumes.saveLearnedSettings();
+    groupOneStateHandler.saveCompleted();
+    groupTwoStateHandler.saveCompleted();
 }
 
 bool StateHandler::readyForFirmwareUpdate() const
 {
-    return boilerStateHandler.confirmedFull() && !state.backflushSettingBusy() && !state.programming.busy();
+    // The same physical conditions must hold for admission and for reboot during OTA.
+    return boilerStateHandler.confirmedFull() && !state.operationBusy() && !state.programming.busy();
 }
 
 telemetry::Snapshot StateHandler::snapshot() const
@@ -68,7 +78,7 @@ telemetry::Snapshot StateHandler::snapshot() const
                           (frame.two << 4) | (GROUP_ONE_ACTIVE << 5) |
                           (GROUP_TWO_ACTIVE << 6) | (FLOWMETERS_ACTIVE << 7);
     return {flags, uint8_t(state.programming.keypad()), groupOneStateHandler.snapshot(), groupTwoStateHandler.snapshot(),
-            state.updatingFirmware, scale.activeGroup(), scale.phase()};
+            state.updatingFirmware, volumes.scale.activeGroup(), volumes.scale.phase()};
 }
 
 void IRAM_ATTR StateHandler::groupOneFlowMeterPulseInterrupt()

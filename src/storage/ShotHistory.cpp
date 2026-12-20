@@ -26,14 +26,22 @@ void ShotHistory::submit(shots::Record record, time_t now)
     record.boot = log.boot;
     record.uptime = uint32_t(esp_timer_get_time() / 1000000);
     record.unixTime = now > 1700000000 ? uint32_t(now) : 0;
-    pending[record.group - 1] = record;
+    lastClosed = record.group - 1;
+    pending[lastClosed] = record;
+}
+
+void ShotHistory::abortSettlement(unsigned group)
+{
+    pending[group - 1].outcome = uint8_t(shots::Outcome::Aborted);
 }
 
 bool ShotHistory::commit(int16_t weight)
 {
     bool changed = false;
-    for (auto &waiting : pending)
+    // If both valves closed while a weight was settling, commit in cutoff order.
+    for (unsigned index : {1u - lastClosed, lastClosed})
     {
+        auto &waiting = pending[index];
         if (!waiting.group)
             continue;
         auto record = std::exchange(waiting, {});

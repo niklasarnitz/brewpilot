@@ -62,5 +62,6 @@ public:
     Outputs outputs() const;
     // A group valve of this machine is open. Flash writes wait while one is.
     bool groupValveOpen() const;
+    bool operationBusy() const;
     bool backflushSettingBusy() const;
 };

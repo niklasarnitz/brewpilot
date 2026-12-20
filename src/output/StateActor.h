@@ -6,12 +6,13 @@
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
 #include "output/LedActor.h"
 #endif
-class StateHandler;
+struct State;
 
 class StateActor
 {
 private:
-    StateHandler &handler;
+    friend class StateHandler;
+    void apply(const State &state);
 
     Relay pumpRelay;
 
@@ -25,10 +26,8 @@ private:
 #endif
 
 public:
-    explicit StateActor(StateHandler &handler);
+    StateActor();
 
     // Drives every relay and LED inactive. Call first in setup(), before anything else can run.
     void setup();
-
-    void loop();
 };

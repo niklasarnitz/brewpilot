@@ -118,8 +118,61 @@ void doseSettings()
             "doses and calibrations survive a reboot; an impossible calibration loads as none");
 }
 
+void closureOrder()
+{
+    enum class Ending { Stable, LostDuringSettle, LostBeforeRelay };
+    for (int number : activeGroups)
+    for (auto ending : {Ending::Stable, Ending::LostDuringSettle, Ending::LostBeforeRelay})
+    {
+        StateMachineFixture m;
+        auto &s = m.volumes.scale;
+        s.configure({2, 1, 1}, false, m.preferences);
+        s.configure({2, 2, 2, 181}, false, m.preferences);
+        s.update({scale::Link::Ready, 50, millis()});
+        const auto tick = [&](Event own, Event other) {
+            m.tick(number == 1 ? own : other, number == 2 ? own : other, false, 0);
+        };
+        tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
+        const auto id = s.tareRequest();
+        const auto weigh = [&](int value, unsigned dt, Event other = Event::NONE) {
+            testMillis += dt;
+            s.update({scale::Link::Ready, value, millis(), id});
+            tick(Event::NONE, other);
+        };
+        weigh(0, 0);
+        weigh(0, 100);
+        for (int i = 0; i < 10; ++i) weigh(100, 500);
+        m.pulses(number, 8);
+        if (ending == Ending::LostBeforeRelay)
+        {
+            testMillis += 500;
+            s.update({scale::Link::Ready, 110, millis(), id});
+            m.handler.handleState();
+            ++scale::Sample::generation;
+            m.handler.applyOutputs(m.actor);
+            m.save(m.state.groupValveOpen());
+            require(shots::newest(m.history.entries()) == 1, "a veto records the abort on the closure pass");
+        }
+        else
+            weigh(181, 500); // Close at 5.601 s.
+        m.pulses(number, 3);
+        weigh(181, 500, Event::CONTINUOUS); // Other group closes at 6.101 s.
+        weigh(ending == Ending::LostDuringSettle ? -100 : 181, 500);
+        weigh(181, 500);
+        const auto &log = m.history.entries();
+        const auto &shot = log.records[1];
+        require(shot.group == number && shot.uptime == 5 && shot.pulses == 8 && shot.durationTenths == 55 &&
+                    shot.outcome == uint8_t(ending == Ending::Stable ? shots::Outcome::Target : shots::Outcome::Aborted),
+                "preserve cutoff order, pulses and time while waiting for the final outcome");
+        if constexpr (GROUP_TWO_ACTIVE)
+            require(log.records[2].group == 3 - number && log.records[2].uptime == 6,
+                    "the later volumetric shot follows the earlier weighed shot regardless of panel order");
+    }
+}
+
 void shotHistory()
 {
+    closureOrder();
     StateMachineFixture m;
     auto &history = m.history;
     m.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 7);

@@ -43,7 +43,7 @@ struct StateMachineFixture
     ButtonEvent events{};
     ShotHistory history;
     StateHandler handler{state, events, volumes, history};
-    StateActor actor{handler};
+    StateActor actor;
 
     StateMachineFixture()
     {
@@ -62,7 +62,7 @@ struct StateMachineFixture
         testMillis += elapsed;
         events = {one, teaEvent(tea, teaHeld), two};
         handler.handleState();
-        actor.loop();
+        handler.applyOutputs(actor);
         save(state.groupValveOpen());
     }
 
@@ -70,7 +70,7 @@ struct StateMachineFixture
     void save(bool groupValveOpen = false)
     {
         if (!groupValveOpen)
-            volumes.saveLearnedSettings();
+            handler.saveLearnedSettings();
         if (volumes.scale.settled())
             history.commit(volumes.scale.lastShotWeight());
         if (!groupValveOpen)

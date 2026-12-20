@@ -64,6 +64,10 @@ int main()
     };
     assert(merge("\xff", "u", "\xff"));
     assert(!strcmp(config.ssid, "New") && !strcmp(config.wifiPassword, "oldsecret") && !strcmp(config.password, "mqttsecret"));
+    saved.port = 0;
+    assert(!merge("\xff", "u", ""));
+    assert(!merge("", "u", "\xff"));
+    saved.port = 1883;
     assert(merge("", "u", "") && !config.wifiPassword[0] && !config.password[0]);
     assert(merge(std::string(8, '\xff'), "u", "") && config.wifiPassword == std::string(8, '\xff'));
     assert(!merge("\xff", "", "\xff"));

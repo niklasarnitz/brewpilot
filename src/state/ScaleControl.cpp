@@ -138,8 +138,7 @@ uint8_t ScaleControl::command(const scale::Request &request)
     using scale::Program;
     const uint16_t weight = target(request, 0);
     const bool arm = request[2] == 2;
-    if (request[2] > 2 || (arm && (weight < scale::minTarget || weight > scale::maxTarget || calibration ||
-                                   (session != Program::Open && session != Program::Armed))))
+    if (request[2] > 2 || (arm && (weight < scale::minTarget || weight > scale::maxTarget)))
         return 3;
     return change(false, request[2] == 0 ? Program::Idle : arm ? Program::Armed : Program::Open, weight);
 }
@@ -167,12 +166,19 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
     if (owner || (session >= Program::Open && session <= Program::Saving &&
                   (calibration != calibrating || session >= Program::Running)))
         return 1;
-    if (!reservesProgramming() && !reservation.claim(ProgrammingTarget::SCALE))
-        return 1;
+    if (!reservesProgramming())
+    {
+        // Only calibration can arm without first opening a session.
+        if (!calibrating && state == Program::Armed)
+            return reservation.busy() ? 1 : 3;
+        if (!reservation.claim(ProgrammingTarget::SCALE))
+            return 1;
+    }
     calibration = calibrating;
     session = state;
     sessionTarget = weightOrGroup;
     sessionAt = millis();
+    calibrationReady = calibration && link(sessionAt) == scale::Link::Ready;
     return 0;
 }
 
@@ -272,10 +278,19 @@ int16_t ScaleControl::lastShotCorrection() const { return int16_t(shotCorrection
 void ScaleControl::update(scale::Sample reading)
 {
     const uint32_t now = millis();
+    const auto previousGeneration = sample.receivedGeneration;
+    sample = reading;
     if ((session == scale::Program::Open || session == scale::Program::Armed) &&
         uint32_t(now - sessionAt) >= scale::sessionTimeoutMs)
         finishSession(false);
-    sample = reading;
+    else if (calibration && session == scale::Program::Armed)
+    {
+        // Allow initial discovery, but never carry an arm across a disconnect between polls.
+        const bool ready = link(now) == scale::Link::Ready;
+        if (calibrationReady && (!ready || previousGeneration != sample.receivedGeneration))
+            finishSession(false);
+        calibrationReady = ready;
+    }
     if (!learning)
         return;
     const auto state = plateau(now);

@@ -25,7 +25,7 @@ ShotHistory shotHistory;
 ButtonEvent buttonEvent{};
 State state{volumetricsHelper.programming};
 StateHandler stateHandler(state, buttonEvent, volumetricsHelper, shotHistory);
-StateActor stateActor(stateHandler);
+StateActor stateActor;
 InputHandler inputHandler(buttonEvent);
 static bool machineReady = false;
 
@@ -114,12 +114,12 @@ void loop()
     const int armedCalibrationGroup = control.calibrationState() == doses::Calibration::Armed ? control.calibrationTarget() : 0;
     inputHandler.readInputs(state, armedCalibrationGroup, control.doseIntent());
     stateHandler.handleState();
-    stateActor.loop();
+    stateHandler.applyOutputs(stateActor);
     // Apply stops before writing learned settings or finished shots to flash, and write nothing while a group
     // valve is open: a flash write can stall the loop and delay valve closure.
     const bool mayWrite = !state.groupValveOpen();
     if (mayWrite)
-        volumetricsHelper.saveLearnedSettings();
+        stateHandler.saveLearnedSettings();
     if (control.settled() && shotHistory.commit(control.lastShotWeight()))
         publishHistory(shotHistory.entries());
     if (mayWrite)
@@ -127,7 +127,9 @@ void loop()
     const bool busy = wasBusy || state.backflushSettingBusy();
     network::pause(state.updatingFirmware);
     network::processSettings(busy);
-    const bool programming = wasProgramming || state.programming.busy();
+    // Protect the stop pass and re-evaluate ownership between independent request queues.
+    const auto programming = [&] { return wasProgramming || state.programming.busy(); };
+    network::setCommandBusy(busy, programming());
     network::Command command;
     if (network::takeCommand(command))
     {
@@ -143,20 +145,21 @@ void loop()
             }
         }
         else if (command.kind == Kind::Mode)
-            control.setMode(scale::Mode(command.value), busy || programming, preferenceHelper);
+            control.setMode(scale::Mode(command.value), busy || programming(), preferenceHelper);
         else if (command.kind == Kind::Target)
-            control.setTarget(command.index, command.value, busy || programming, preferenceHelper);
+            control.setTarget(command.index, command.value, busy || programming(), preferenceHelper);
         else
-            volumetricsHelper.setDose(command.index, command.value, busy || programming);
+            volumetricsHelper.setDose(command.index, command.value, busy || programming());
     }
     volumetricsHelper.processBackflushSetting(backflushMailbox, busy);
     scale::Request request;
     if (takeScaleRequest(request))
-        control.configure(request, busy || programming, preferenceHelper,
-                          state.updatingFirmware || (programming && !control.reservesProgramming()));
+        control.configure(request, busy || programming(), preferenceHelper,
+                          state.updatingFirmware || (programming() && !control.reservesProgramming()));
     doses::Request doseRequest;
     if (takeDoseRequest(doseRequest))
-        volumetricsHelper.configureDoses(doseRequest, busy || programming);
+        volumetricsHelper.configureDoses(doseRequest, busy || programming());
+    network::setCommandBusy(state.backflushSettingBusy(), state.programming.busy());
     publishSnapshot({stateHandler.snapshot(), control.status(), volumetricsHelper.doseStatus()});
 
     delay(10);

@@ -21,7 +21,7 @@ void GroupHeadStateHandler::handleState(Input input, uint32_t now)
 {
     update(input, now);
     auto &scale = volumetricsHelper.scale;
-    if (group.open() && !wasExtracting && !shot.group)
+    if (group.open() && !shot.group)
     {
         // The first time water flows in this operation: start a shot record.
         openedAt = now;
@@ -37,39 +37,40 @@ void GroupHeadStateHandler::handleState(Input input, uint32_t now)
         shot.flags = (ownsScale ? shots::ByWeight : 0) | (learning ? shots::Programming : 0);
         shot.targetPulses = learning ? 0 : uint16_t(std::min<uint32_t>(targetPulses, UINT16_MAX));
     }
-    if (!group.open() && wasExtracting)
+    if (!group.open() && shot.group)
+        closeShot(input.flow, now);
+}
+
+void GroupHeadStateHandler::closeShot(FlowMeter::Sample flow, uint32_t now)
+{
+    const auto elapsed = now - openedAt;
+    if (recording && elapsed >= shots::minimumMs)
     {
-        shot.durationTenths = uint16_t(std::min<uint32_t>((now - openedAt) / 100, UINT16_MAX));
-        shot.pulses = uint16_t(std::min<uint32_t>(input.flow.count - baseline.count, UINT16_MAX));
-    }
-    if (group.active == GroupHeadButtonEvent::NONE && shot.group)
-    {
-        if (recording && shot.durationTenths * 100u >= shots::minimumMs)
+        shot.durationTenths = uint16_t(std::min<uint32_t>(elapsed / 100, UINT16_MAX));
+        shot.pulses = uint16_t(std::min<uint32_t>(flow.count - baseline.count, UINT16_MAX));
+        shot.outcome = uint8_t(outcome);
+        if (shot.flags & shots::ByWeight)
         {
-            shot.outcome = uint8_t(outcome);
-            if (shot.flags & shots::ByWeight)
-            {
-                shot.targetTenths = scale.lastShotTarget();
-                shot.correction = scale.lastShotCorrection();
-            }
-            history.submit(shot);
+            shot.targetTenths = volumetricsHelper.scale.lastShotTarget();
+            shot.correction = volumetricsHelper.scale.lastShotCorrection();
         }
-        shot = {};
-        outcome = shots::Outcome::Stopped;
+        history.submit(shot);
     }
-    // A stop between passes, such as abort(), still closes this shot on the next pass.
-    wasExtracting = group.open();
+    shot = {};
+    recording = false;
+}
+
+void GroupHeadStateHandler::saveCompleted()
+{
+    if (group.phase == Phase::AwaitingSave)
+        group.phase = Phase::Idle;
 }
 
 void GroupHeadStateHandler::update(Input input, uint32_t now)
 {
     auto &scale = volumetricsHelper.scale;
     if (group.phase == Phase::AwaitingSave)
-    {
-        if (scale.savingForGroup(groupNumber))
-            return;
-        group.phase = Phase::Idle;
-    }
+        return;
     if (event == GroupHeadButtonEvent::CONTINUOUS && group.phase == Phase::Selecting)
     {
         stop();
@@ -112,6 +113,8 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     {
         if (!cancel)
             outcome = shots::Outcome::Aborted;
+        if (group.phase == Phase::Settling)
+            history.abortSettlement(groupNumber);
         stop();
         appLog("SCALE", "Group %d: weight dose canceled", groupNumber);
     }
@@ -121,7 +124,10 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
         group.phase = Phase::Pouring;
     }
     else if (progress == Progress::Settling)
+    {
+        outcome = shots::Outcome::Target;
         group.phase = Phase::Settling;
+    }
     else if (progress == Progress::Reached)
     {
         outcome = shots::Outcome::Target;
@@ -141,7 +147,8 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
     {
         if (!isContinuous && FlowMeter::stalled(baseline, flow))
         {
-            abort();
+            outcome = shots::Outcome::Aborted;
+            stop();
             appLog("BREW", "Group %d: flow-meter timeout at %" PRIu32 " pulses", groupNumber, currentPulses);
             return;
         }
@@ -196,6 +203,7 @@ void GroupHeadStateHandler::abort()
 {
     outcome = shots::Outcome::Aborted;
     stop();
+    closeShot(meter.sample(), millis());
 }
 
 void GroupHeadStateHandler::stop()

@@ -13,7 +13,7 @@ struct BoilerTest : StateMachineFixture
     {
         testMillis += elapsed;
         boiler.handleState(millis());
-        actor.loop();
+        handler.applyOutputs(actor);
         require(testPins[pins::RELAY_BOILER_FILL] ==
                     ((state.outputs().fill != machineConfig.relayConfig.boilerFillInverted) ? HIGH : LOW),
                 "fill valve must reflect filling state with configured polarity");
@@ -205,6 +205,27 @@ void firmwareUpdateNeedsSettledMachine()
 
 void firmwareUpdateKeepsBoilerFilled()
 {
+    for (bool error : {false, true})
+    {
+        StateMachineFixture m;
+        m.state.updatingFirmware = true;
+        const auto read = [&](int value) {
+            testProbe = value;
+            m.tick(Event::NONE, Event::NONE, false, 2001);
+            require(!m.handler.readyForFirmwareUpdate(), "a pending probe blocks the restart");
+            m.tick();
+        };
+        read(2000);
+        read(0);
+        require(m.state.outputs().fill, "safety fill is in overfill");
+        if (error) testAdcFailure = AdcFailure::Read;
+        read(2000);
+        testAdcFailure = AdcFailure::None;
+        require(!m.state.outputs().fill && !m.handler.readyForFirmwareUpdate(),
+                "a dry or failed overfill reading cannot authorize restart");
+        read(0);
+        require(m.handler.readyForFirmwareUpdate(), "wet retry authorizes restart while OTA stays active");
+    }
     StateMachineFixture machine;
     const auto &relays = machineConfig.relayConfig;
     machine.volumes.writeTeaWaterSetting(60000);
@@ -269,7 +290,7 @@ struct TeaTest : StateMachineFixture
         const auto previous = testStorage;
         tea.handleState(millis());
         require(testStorage == previous, "tea learning must wait for physical outputs");
-        actor.loop();
+        handler.applyOutputs(actor);
         save(state.groupValveOpen());
         require(testPins[pins::RELAY_TEA] ==
                     ((state.outputs().tea != machineConfig.relayConfig.teaInverted) ? HIGH : LOW),

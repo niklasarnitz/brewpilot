@@ -2,10 +2,10 @@
 
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
-#include "state/StateHandler.h"
+#include "state/State.h"
 
-StateActor::StateActor(StateHandler &handler)
-    : handler(handler), pumpRelay(pins::RELAY_PUMP, "Pump", machineConfig.relayConfig.pumpInverted),
+StateActor::StateActor()
+    : pumpRelay(pins::RELAY_PUMP, "Pump", machineConfig.relayConfig.pumpInverted),
       boilerFillSolenoid(pins::RELAY_BOILER_FILL, "Boiler Fill", machineConfig.relayConfig.boilerFillInverted),
       groupOneSolenoid(pins::RELAY_GROUP_ONE, "Group One", machineConfig.relayConfig.groupOneInverted),
       groupTwoSolenoid(pins::RELAY_GROUP_TWO, "Group Two", machineConfig.relayConfig.groupTwoInverted),
@@ -23,9 +23,8 @@ void StateActor::setup()
 #endif
 }
 
-void StateActor::loop()
+void StateActor::apply(const State &state)
 {
-    const auto &state = handler.authorizedState();
     const auto frame = state.outputs();
     boilerFillSolenoid.setOpen(frame.fill);
     teaWaterSolenoid.setOpen(frame.tea);

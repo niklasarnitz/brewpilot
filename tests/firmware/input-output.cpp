@@ -160,7 +160,7 @@ struct GpioMachine : StateMachineFixture
         decoder.input.readInputs(state, 0, doseIntent);
         events = decoder.events;
         handler.handleState();
-        actor.loop();
+        handler.applyOutputs(actor);
         save(state.groupValveOpen());
     }
 
@@ -340,6 +340,68 @@ void physicalDoseButtons()
             require(machine.volumes.getFlowMeterSetting(panelEvents[key]) == targets[key],
                     "physical normal extraction must not overwrite its setting");
         }
+}
+
+// Every nonempty key combination on every installed group, at each scan straddling a save.
+void contactsAcrossSave()
+{
+    for (int number : activeGroups)
+    for (bool calibration : {false, true})
+    for (int offset : {-30, -20, -10, 0})
+    for (unsigned mask = 1; mask < 32; ++mask)
+    {
+        PanelDecoder decoder;
+        GpioMachine m(decoder);
+        auto &s = m.volumes.scale;
+        if (calibration)
+            s.calibrate(1, number);
+        else
+        {
+            s.configure({2, 1, 1}, false, m.preferences);
+            s.configure({2, 2, 2, 181}, false, m.preferences);
+        }
+        const auto scan = [&](unsigned ms) {
+            testMillis += ms;
+            m.scanPanel(s.doseIntent());
+        };
+        scan(0);
+        scan(20);
+        s.update({scale::Link::Ready, 50, millis()});
+        const auto key = calibration ? Event::CONTINUOUS : panelEvents[0];
+        m.tick(number == 1 ? key : Event::NONE, number == 2 ? key : Event::NONE);
+        const auto tare = s.tareRequest();
+        const auto weigh = [&](int value, unsigned ms) {
+            testMillis += ms;
+            s.update({scale::Link::Ready, value, millis(), tare});
+            scan(0);
+        };
+        weigh(0, 0);
+        weigh(0, 100);
+        m.expectWater(number == 1, number == 2, false);
+        m.pulses(number, 9);
+        const int target = calibration ? 2000 : 181;
+        weigh(target, 100);
+        weigh(target, 750);
+        weigh(target, 710);
+        for (int t = -30; t <= 200; t += 10)
+        {
+            if (t == offset)
+                for (int i = 0; i < 5; ++i)
+                    panelKeys[number - 1][i] = mask & (1u << i);
+            weigh(target, 10);
+            m.expectWater(false, false, false);
+        }
+        require(!m.state.programming.busy(), "save must complete despite blocked contacts");
+        releasePanel();
+        scan(10);
+        scan(20);
+        m.expectWater(false, false, false);
+        panelKeys[number - 1][stopKey] = true;
+        scan(10);
+        scan(20);
+        scan(160);
+        m.expectWater(number == 1, number == 2, false);
+    }
 }
 
 void physicalDoseIntentChanges()
@@ -861,6 +923,7 @@ void runInputOutputTests()
 #endif
     keyDebounce();
     physicalDoseButtons();
+    contactsAcrossSave();
     physicalDoseIntentChanges();
     physicalTeaAndStopPriority();
     physicalLoopJitter();

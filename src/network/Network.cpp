@@ -15,6 +15,14 @@ namespace
 {
 enum class Link : uint8_t { Off, Wifi, Broker, Online };
 std::atomic<Link> link{Link::Off};
+constexpr int commandDepth = 4;
+struct QueuedCommand
+{
+    Command command;
+    uint32_t epoch;
+};
+// Odd epochs block admission. A transition also invalidates sends still in flight on the MQTT task.
+std::atomic<uint32_t> cycleEpoch{1}, settingEpoch{1};
 QueueHandle_t commands;
 std::atomic<bool> paused{false};
 std::atomic<QueueHandle_t> requests{nullptr};
@@ -88,11 +96,13 @@ void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
     }
     else if (type == MQTT_EVENT_DATA && !message->retain && message->data_len == message->total_data_len)
     {
+        const auto cycles = cycleEpoch.load(), settings = settingEpoch.load();
         const auto key = homeAssistant::topicKey({message->topic, size_t(message->topic_len)}, commandPrefix);
         if (key.empty())
             return;
         const auto setting = homeAssistant::command(key, message->data, size_t(message->data_len));
-        if (setting.kind != Command::Kind::None && !xQueueSend(commands, &setting, 0))
+        const QueuedCommand queued{setting, setting.kind == Command::Kind::Cycles ? cycles : settings};
+        if (setting.kind != Command::Kind::None && !(queued.epoch & 1) && !xQueueSend(commands, &queued, 0))
             appLog("MQTT", "Setting %s dropped; machine busy", key.c_str());
     }
 }
@@ -267,7 +277,7 @@ void start(NimBLEService *service, const char *name)
 {
     device = name;
     configurations = xQueueCreate(1, sizeof(Settings));
-    commands = xQueueCreate(4, sizeof(Command));
+    commands = xQueueCreate(commandDepth, sizeof(QueuedCommand));
     auto queue = xQueueCreate(1, sizeof(Transfer));
     if (!queue || !configurations || !commands || xTaskCreatePinnedToCore(run, "network", 6144, nullptr, 1, nullptr, 0) != pdPASS)
         return;
@@ -281,10 +291,30 @@ void start(NimBLEService *service, const char *name)
 
 void disconnected() { transfer = {}; }
 void pause(bool value) { paused = value; }
+void setCommandBusy(bool busy, bool programming)
+{
+    if ((cycleEpoch.load() & 1) != busy)
+        ++cycleEpoch;
+    if ((settingEpoch.load() & 1) != (busy || programming))
+        ++settingEpoch;
+}
+
 bool takeCommand(Command &command)
 {
     // start() publishes requests only after initializing both queues.
-    return requests.load() && xQueueReceive(commands, &command, 0) == pdTRUE;
+    if (!requests.load())
+        return false;
+    QueuedCommand queued;
+    for (int i = 0; i < commandDepth && xQueueReceive(commands, &queued, 0) == pdTRUE; ++i)
+    {
+        const auto &epoch = queued.command.kind == Command::Kind::Cycles ? cycleEpoch : settingEpoch;
+        if (queued.epoch == epoch.load())
+        {
+            command = queued.command;
+            return true;
+        }
+    }
+    return false;
 }
 
 void processSettings(bool busy)
@@ -295,9 +325,11 @@ void processSettings(bool busy)
     if (!queue || !xQueueReceive(queue, &request, 0))
         return;
     Settings saved, settings;
-    PreferenceHelper::readNetwork().decode(saved, {});
-    if (!request.packet.decode(settings, saved))
-        reply.store({request.id, Result::Invalid});
+    if (!PreferenceHelper::readNetwork().decode(saved, {}))
+        saved = {}; // Never merge passwords from a partially decoded record.
+    bool missingSaved;
+    if (!request.packet.decode(settings, saved, &missingSaved))
+        reply.store({request.id, missingSaved ? Result::StorageError : Result::Invalid});
     else if (busy)
         reply.store({request.id, Result::Busy});
     else if (!PreferenceHelper::writeNetwork(encode(settings)))

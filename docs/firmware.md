@@ -366,6 +366,8 @@ UTF-8-Feldern: SSID, WLAN-Passwort, Broker, Benutzername und MQTT-Passwort
 
 Ein Passwortfeld, das nur aus dem Byte 0xFF besteht, behält das gespeicherte
 Passwort; die Firmware prüft und speichert die zusammengeführte Konfiguration.
+Kann sie die bisherige Konfiguration dafür nicht lesen, meldet sie Speicherfehler
+und schreibt nichts. Eine vollständige Eingabe ohne 0xFF bleibt möglich.
 BLE `6E40000B-B5A3-F393-E0A9-E50E24DCCA9E` (READ, verschlüsselt) liefert
 `[1, Flags, Port low, Port high]` gefolgt von SSID, Broker und Benutzername,
 jeweils nullterminiert. Flags: Bit 0 WLAN-Passwort gesetzt, Bit 1 MQTT-Passwort gesetzt.
@@ -433,8 +435,9 @@ Signatur gültig ist und sein 64-Byte-Zielfeld bei Offset `0x120`
 exakt dem der laufenden Firmware entspricht (`BrewPilot image: machine=<Maschine>
 pcb=<Revision>`, mit Nullen aufgefüllt). Ein falsches Zielfeld bricht ab, sobald es
 vollständig empfangen ist. Die Signatur prüft die Firmware nach dem letzten Byte. Erst nach allen Prüfungen wählt die Firmware das Image für den
-nächsten Start aus. Läuft gerade eine Sicherheitsfüllung, wartet der Neustart,
-bis sie fertig ist. Beim Neustart sind die Ausgänge etwa 1–2 Sekunden aus. Ein Abbruch
+nächsten Start aus. Der Neustart wartet auf einen bestätigt vollen Kessel. Eine
+laufende Messung, eine trockene Sonde oder ein Lesefehler blockiert ihn auch
+bei geschlossenem Füllventil. Beim Neustart sind die Ausgänge etwa 1–2 Sekunden aus. Ein Abbruch
 durch die App, ein Verbindungsabbruch oder 30 Sekunden ohne Daten beenden den
 Update-Modus mit der alten Firmware. Die neue Firmware gilt als gut, sobald sie
 mindestens 30 Sekunden läuft, per Bluetooth sichtbar ist und die Maschine mit

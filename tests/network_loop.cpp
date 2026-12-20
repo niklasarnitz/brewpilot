@@ -9,13 +9,93 @@ backflush::Mailbox backflushMailbox;
 void appLog(const char *, const char *, ...) {}
 bool latestSnapshot(Published &) { return false; }
 bool latestHistory(shots::Log &) { return false; }
-network::Packet PreferenceHelper::readNetwork() { return network::encode({1883, "first", "", "old"}); }
-bool PreferenceHelper::writeNetwork(const network::Packet &) { return true; }
+static auto stored = network::encode({1883, "first", "password", "old", "u", "secret"});
+static bool failRead;
+static unsigned writes;
+network::Packet PreferenceHelper::readNetwork() { return failRead ? network::Packet{} : stored; }
+bool PreferenceHelper::writeNetwork(const network::Packet &packet)
+{
+    ++writes;
+    stored = packet;
+    return true;
+}
 
 namespace
 {
 struct Finished {};
 network::Settings saved;
+
+void testFailedRead(NimBLECharacteristic &setting)
+{
+    NimBLEConnInfo connection(1);
+    auto submit = [&](bool wifi, bool mqtt) {
+        network::Settings next{1883, "new", "", "ha", "u", ""};
+        if (wifi)
+            next.wifiPassword[0] = '\xff';
+        if (mqtt)
+            next.password[0] = '\xff';
+        const auto packet = network::encode(next);
+        uint8_t chunk[20]{1, 7, 0x80};
+        assert(packet.length <= sizeof(chunk) - 3);
+        memcpy(chunk + 3, packet.bytes, packet.length);
+        setting.writeEvent(chunk, 3 + packet.length, connection);
+        network::processSettings(false);
+    };
+    failRead = true;
+    submit(true, true);
+    submit(true, false);
+    submit(false, true);
+    assert(!writes && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
+    failRead = false;
+    submit(true, true);
+    assert(writes == 1 && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
+    failRead = true;
+    submit(false, false);
+    assert(writes == 2 && !saved.wifiPassword[0] && !saved.password[0]);
+    failRead = false;
+}
+
+void sendSetting(const char *key, const char *value)
+{
+    const auto topic = std::string("brewpilot/test/") + key + "/set";
+    const int length = int(strlen(value));
+    FakeEvent event{false, length, length, int(topic.size()), topic.c_str(), value};
+    broker.event(nullptr, nullptr, MQTT_EVENT_DATA, &event);
+}
+
+void testCommandBurst()
+{
+    using namespace network;
+    Command command;
+    setCommandBusy(false, false);
+    sendSetting("backflush", "8");
+    assert(takeCommand(command) && command.value == 8);
+    sendSetting("scale_mode", "Volumetric");
+    sendSetting("backflush", "7");
+    setCommandBusy(true, false);
+    for (int i = 0; i < 8; ++i)
+        sendSetting("backflush", "6");
+    assert(!takeCommand(command));
+    sendSetting("scale_mode", "Volumetric");
+    setCommandBusy(false, false);
+    assert(!takeCommand(command));
+
+    // The MQTT task resumes an interrupted enqueue after STOP.
+    beforeSend = [] { setCommandBusy(true, false); setCommandBusy(false, false); };
+    sendSetting("backflush", "7");
+    beforeSend = nullptr;
+    assert(!takeCommand(command));
+
+    sendSetting("scale_mode", "Volumetric");
+    setCommandBusy(false, true);
+    sendSetting("backflush", "8");
+    assert(takeCommand(command) && command.kind == Command::Kind::Cycles && command.value == 8);
+    sendSetting("scale_mode", "Volumetric");
+    setCommandBusy(false, false);
+    assert(!takeCommand(command));
+    sendSetting("scale_mode", "Volumetric");
+    assert(takeCommand(command) && command.kind == Command::Kind::Mode);
+}
 }
 
 void xQueueOverwrite(QueueHandle_t queue, const network::Settings *settings)
@@ -36,6 +116,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         return true;
     case 1:
         assert(WiFi.ssid == "first" && broker.host == "old");
+        testCommandBurst();
         network::pause(true);
         break;
     case 2:
@@ -70,6 +151,10 @@ int main()
     network::start(&service, "test");
     assert(networkTask);
     try { networkTask(nullptr); }
-    catch (const Finished &) { return 0; }
+    catch (const Finished &)
+    {
+        testFailedRead(*service.characteristics.front());
+        return 0;
+    }
     return 1;
 }

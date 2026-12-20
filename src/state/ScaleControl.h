@@ -39,6 +39,7 @@ private:
     // pours a continuous shot into a bowl that stops at 200 g. Saving waits for the weight to settle and
     // the result to reach flash; a calibration has no Open state.
     bool calibration = false;
+    bool calibrationReady = false;
     scale::Program session = scale::Program::Idle;
     uint32_t sessionAt = 0;
     // The program's weight in tenths of a gram, or the calibrated group.

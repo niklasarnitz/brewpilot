@@ -24,6 +24,7 @@ bool firmwareUpdate::loop(bool settled, bool)
     return updating;
 }
 void network::processSettings(bool) {}
+void network::setCommandBusy(bool, bool) {}
 void network::pause(bool paused) { networkPaused = paused; }
 bool network::takeCommand(network::Command &command)
 {
@@ -348,7 +349,10 @@ void testFirmwareBoot()
         loop();
         require(scaleWanted && !networkPaused, "both resume when the update ends");
         scaleRequest = {2, 42, 1};
+        doseRequest = {1, 53, 51, 0, 52, 0, 53, 0, 54, 0};
         loop();
+        require(publishedScale[2] == 0 && published.doses[2] == 1 && storedDoses(10, 20, 30, 77),
+                "an Open in the same pass immediately blocks the four-dose write");
         scaleRequest = {2, 43, 2, 180};
         loop();
         require(publishedScale[5] == uint8_t(scale::Program::Armed), "an open session may arm after OTA");

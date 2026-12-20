@@ -60,8 +60,10 @@ bool State::groupValveOpen() const
     return outputs().groupOpen();
 }
 
-bool State::backflushSettingBusy() const
+bool State::operationBusy() const
 {
-    return updatingFirmware || isFillingBoiler || isExtractingTeaWater ||
+    return isFillingBoiler || isExtractingTeaWater ||
            groupOne.button() != GroupHeadButtonEvent::NONE || groupTwo.button() != GroupHeadButtonEvent::NONE;
 }
+
+bool State::backflushSettingBusy() const { return updatingFirmware || operationBusy(); }

@@ -39,6 +39,14 @@ The focused state-machine suites additionally exercise every dose button on both
 groups, programming ownership and save failures, boiler probe sampling and
 overfill transitions, tea start/stop/learning,
 simultaneous programming selection, and all 16 valve/pump state combinations.
+
+transition-matrix.cpp compares each tick to a separate model. It enumerates
+every pair of decoded panel frames, then every four-step sequence over 14
+representative events, mirrored on the second M29 group. The failure message
+includes the input sequence. These bounds cover 152,688 sequences across both
+profiles, not arbitrary timings, radio traffic or hardware faults. The raw panel
+tests separately sweep all 31 nonempty key masks in the four scans through
+weight-program and calibration saves on each installed group.
 Continuous hold reserves only its own group before dose selection; the other
 group cannot learn, cancel or save that session. Tea's own hold arms Tea
 programming, followed by one press to start learning and one to stop/save.

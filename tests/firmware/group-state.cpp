@@ -175,7 +175,7 @@ void weightDoses()
         require(!testStorage.count("T_M"), "do not write tea duration during a weight shot");
         if (failure == 0) ++scale::Sample::generation;
         if (failure == 1) testMillis += 1000;
-        f.actor.loop();
+        f.handler.applyOutputs(f.actor);
         const auto report = f.handler.snapshot();
         require(!(report.flags & 0x0a) && report.one.button == uint8_t(Event::NONE) && !control.owns(1),
                 "interlock abort releases the group and reports idle before the next tick");
@@ -311,6 +311,9 @@ void weightProgramming()
     f.volumes.writeFlowMeterSetting(doseKeys[0], 4);
     command(armProgram(181), 3);
     require(!control.enabled(), "arming needs an open session");
+    f.select();
+    command(armProgram(181), 1);
+    f.step(Event::CONTINUOUS);
     command(scale::Request{2, 53, 3}, 3);
     command(openProgram, 0);
     control.configure(armProgram(181), true, f.preferences, true);
@@ -331,9 +334,10 @@ void weightProgramming()
     f.step(doseKeys[0]);
     require(session() == Program::Running, "the dose key starts the program shot");
     command(openProgram, 1);
+    command(armProgram(360), 1);
     f.volumes.queueLearnedTea(300);
     f.save();
-    f.actor.loop();
+    f.handler.applyOutputs(f.actor);
     require(!testStorage.count("T_M") && !control.permitsWater(2), "group two tare defers tea writes and water");
     const auto tare = f.tare();
     require(control.permitsWater(2), "fresh tare permits group two to start");
@@ -368,6 +372,7 @@ void weightProgramming()
                 "stop before committing the new pulse count");
         if (pulses == 0)
         {
+            command(armProgram(360), 1);
             command(cancelProgram, 1);
             require(session() == Program::Saving, "canceling cannot discard a reached target");
         }
@@ -1170,9 +1175,11 @@ void calibrationOf(int number)
             "arming connects the scale and claims only this group's Continuous key");
     control.configure(openProgram, false, f.preferences);
     require(control.status()[2] == 1, "a program-by-weight session waits for calibration");
+    control.configure(armProgram(9), false, f.preferences);
+    require(control.status()[2] == 3, "an invalid weight remains invalid during calibration");
     control.configure(armProgram(181), false, f.preferences);
-    require(control.status()[2] == 3 && state() == Calibration::Armed && v.doseStatus()[4] == number,
-            "a program target cannot arm the calibration session");
+    require(control.status()[2] == 1 && state() == Calibration::Armed && v.doseStatus()[4] == number,
+            "a valid program target reports busy without changing calibration");
     testMillis += scale::sessionTimeoutMs - 1;
     control.update({scale::Link::Scanning, 0, millis()});
     require(state() == Calibration::Armed, "an armed calibration lasts two minutes");
@@ -1197,6 +1204,30 @@ void calibrationOf(int number)
     control.configure(volumetric, false, f.preferences);
     require(state() == Calibration::Armed, "the dose shot leaves the calibration armed");
     require(send(0) == 0 && state() == Calibration::Idle, "cancel disarms");
+
+    for (auto loss : {scale::Link::Scanning, scale::Link::Stale, scale::Link::Ready})
+    {
+        control.update({scale::Link::Off, 0, millis()});
+        require(send(1) == 0, "a new calibration can wait for discovery");
+        control.update({scale::Link::Scanning, 0, millis()});
+        control.update({scale::Link::Connecting, 0, millis()});
+        control.update({scale::Link::Ready, 50, millis()});
+        require(state() == Calibration::Armed, "initial connection keeps calibration armed");
+        const auto at = millis();
+        if (loss == scale::Link::Ready) testMillis += scale::staleAfterMs;
+        control.update({loss, 50, at});
+        require(state() == Calibration::Failed && !f.state.programming.busy(),
+                "losing a ready scale disarms calibration and releases programming");
+        control.update({scale::Link::Ready, 50, millis()});
+        require(state() == Calibration::Failed && !control.required(Event::CONTINUOUS, number),
+                "reconnecting cannot reclaim Continuous without a new arm");
+    }
+    control.configure(brew, false, f.preferences);
+    require(send(1) == 0, "calibration can arm with an already connected scale");
+    ++scale::Sample::generation;
+    control.update({scale::Link::Ready, 50, millis()});
+    require(state() == Calibration::Failed, "a fast reconnect between polls cannot resume calibration");
+    control.configure(volumetric, false, f.preferences);
 
     uint32_t tare = 0;
     const auto weigh = [&](int tenths, unsigned ms = 100, Event event = Event::NONE) {

@@ -2,6 +2,9 @@
 
 // Scenarios defined in the suite files and run by state-machine.cpp.
 
+// transition-matrix.cpp
+void boundedTransitionMatrix();
+
 // boot.cpp
 void testFirmwareBoot();
 

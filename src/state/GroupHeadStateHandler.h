@@ -35,7 +35,7 @@ class GroupHeadStateHandler
     shots::Record shot{};
     shots::Outcome outcome = shots::Outcome::Stopped;
     uint32_t openedAt = 0;
-    bool recording = false, wasExtracting = false;
+    bool recording = false;
 
 public:
     GroupHeadStateHandler(GroupState &group, const GroupHeadButtonEvent &event, VolumetricsHelper &volumetricsHelper,
@@ -44,6 +44,7 @@ public:
     struct Input { FlowMeter::Sample flow; bool requiresScale; };
     Input sample() const;
     void handleState(Input input, uint32_t now);
+    void saveCompleted();
     telemetry::Group snapshot() const;
 
     // Runs in interrupt context and is placed in IRAM.
@@ -55,6 +56,7 @@ public:
 
 private:
     void update(Input input, uint32_t now);
+    void closeShot(FlowMeter::Sample flow, uint32_t now);
 
     void startExtraction(Input input, uint32_t now);
     void handleScaleDose(FlowMeter::Sample flow, uint32_t now);

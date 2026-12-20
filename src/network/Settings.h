@@ -13,9 +13,11 @@ struct Settings
 
 constexpr uint8_t keep = 0xff;
 
-inline bool Packet::decode(Settings &settings, const Settings &saved) const
+inline bool Packet::decode(Settings &settings, const Settings &saved, bool *missingSaved) const
 {
     settings = {};
+    if (missingSaved)
+        *missingSaved = false;
     if (length == 1 && bytes[0] == 0)
         return true;
     if (length < 3 || length > sizeof(bytes) || bytes[0] != 1)
@@ -30,6 +32,12 @@ inline bool Packet::decode(Settings &settings, const Settings &saved) const
         offset = end - bytes + 1;
         if (previous && end - start == 1 && *start == keep)
         {
+            if (!saved.port)
+            {
+                if (missingSaved)
+                    *missingSaved = true;
+                return false;
+            }
             const size_t size = strnlen(*previous, sizeof(out));
             if (size == sizeof(out))
                 return false;
