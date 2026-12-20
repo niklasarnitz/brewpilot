@@ -10,8 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BOILER = ROOT / "src/state/BoilerStateHandler.cpp"
-MAIN = ROOT / "src/main.cpp"
-HANDLER_LINE = MAIN.read_text().splitlines().index("void IRAM_ATTR groupTwoFlowMeterHandler()") + 1
+HANDLER = ROOT / "src/state/StateHandler.cpp"
+HANDLER_LINE = HANDLER.read_text().splitlines().index("void IRAM_ATTR StateHandler::groupTwoFlowMeterPulseInterrupt()") + 1
 SWITCH_LINE = BOILER.read_text().splitlines().index("        switch (internalState)") + 1
 OTHER_BRANCH_LINE = BOILER.read_text().splitlines().index("            if (boilerIsFilled)") + 1
 
@@ -56,20 +56,30 @@ class CoverageGateTests(unittest.TestCase):
             report = self.report([0, 162])
             for file in report["data"][0]["files"]:
                 file["filename"] = str(link / Path(file["filename"]).relative_to(ROOT))
-            # The absent group's handler is allowed only when its record, also under the link, matches main.cpp.
-            main = report["data"][0]["files"][-1]
+            # Both the file and the absent group's function must resolve through the checkout link.
+            filename = str(link / HANDLER.relative_to(ROOT))
+            handler = next(file for file in report["data"][0]["files"] if file["filename"] == filename)
             for metric in ("lines", "functions", "regions"):
-                main["summary"][metric] = {"count": 2, "covered": 1}
+                handler["summary"][metric] = {"count": 2, "covered": 1}
             report["data"][0]["functions"] = [{
-                "name": "_Z24groupTwoFlowMeterHandlerv",
+                "name": "_ZN12StateHandler31groupTwoFlowMeterPulseInterruptEv",
                 "count": 0,
-                "filenames": [str(link / "src/main.cpp")],
+                "filenames": [filename],
                 "regions": [[HANDLER_LINE, 1, HANDLER_LINE, 40, 0, 0, 0, 0]],
             }]
             result = self.check(report)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("UNREACHABLE (not covered)", result.stdout)
-        self.assertIn(f"UNREACHABLE (not covered): main.cpp:{HANDLER_LINE}", result.stdout)
+        self.assertIn(f"UNREACHABLE (not covered): state/StateHandler.cpp:{HANDLER_LINE}", result.stdout)
+
+    def test_rejects_paths_outside_the_source_inventory(self):
+        for name in ('README.md', 'missing.cpp'):
+            with self.subTest(name=name):
+                report = self.report([0, 162])
+                report['data'][0]['files'][0]['filename'] = str(ROOT / 'src' / '..' / name)
+                result = self.check(report)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stderr.strip(), 'Unexpected source in coverage report')
 
     def test_rejects_another_uncovered_branch(self):
         for counters in ([0, 162], [162, 0]):
