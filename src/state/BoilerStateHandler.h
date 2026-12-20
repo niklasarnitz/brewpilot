@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+struct State;
+
 class BoilerStateHandler
 {
 private:
@@ -26,12 +28,12 @@ private:
     bool readBoilerProbe();
 
 public:
-    explicit BoilerStateHandler(bool &isFillingBoiler);
+    explicit BoilerStateHandler(State &state);
 
     // Claims the probe pins. Call once before handleState().
     void setup();
 
-    void handleState();
+    void handleState(uint32_t now);
 
     // The latest probe reading said full and no fill or overfill runs.
     bool confirmedFull() const;

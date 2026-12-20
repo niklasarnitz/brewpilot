@@ -36,6 +36,12 @@ private:
     Debounce releaseDebounce{};
     bool continuousReleased[2]{};
     int previousCalibrationGroup = 0;
+    uint32_t previousDoseIntent = 0;
+    bool groupReleased[2]{};
+    bool blockedContact[2]{};
+    bool teaReleased = false;
+    bool pendingTeaStop = false;
+    bool waitForGroupRelease[2]{};
 
 public:
     explicit InputHandler(ButtonEvent &buttonEvent);
@@ -44,7 +50,8 @@ public:
     void setup();
 
     // Reads the panel and debounces every key. readInputs() does this itself.
-    void sampleKeys();
+    uint32_t sampleKeys();
 
-    void readInputs(const State &state, int armedCalibrationGroup = 0);
+    // Change doseIntent whenever the mode or weight program changes the meaning of a dose key.
+    void readInputs(const State &state, int armedCalibrationGroup = 0, uint32_t doseIntent = 0);
 };

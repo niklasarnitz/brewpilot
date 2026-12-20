@@ -3,6 +3,7 @@
 #include "ble/Doses.h"
 #include "ble/Scale.h"
 #include "input/ButtonEvents.h"
+#include "state/State.h"
 #include "storage/PreferenceHelper.h"
 
 class ScaleControl
@@ -13,6 +14,7 @@ public:
     struct Learned { GroupHeadButtonEvent dose; int group; uint32_t pulses; };
 
 private:
+    Programming &reservation;
     scale::Mode mode = scale::Mode::Off;
     bool settingsFault = false;
     uint16_t targets[4] = {180, 360, 240, 480};
@@ -48,9 +50,9 @@ private:
     int shotWeight = 0, shotCorrection = 0;
     uint16_t shotTarget = 0;
     enum class Plateau { Waiting, Stable, Invalid };
-    Plateau plateau();
+    Plateau plateau(uint32_t now);
 
-    scale::Link link() const;
+    scale::Link link(uint32_t now) const;
     uint8_t command(const scale::Request &request);
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
     uint8_t change(bool calibrating, scale::Program state, uint16_t weightOrGroup);
@@ -59,13 +61,15 @@ private:
     uint8_t save(const scale::Request &settings, bool busy, PreferenceHelper &preferences);
 
 public:
+    explicit ScaleControl(Programming &reservation);
+    uint32_t doseIntent() const;
     void load(PreferenceHelper &preferences);
     void storageError();
     bool dosingAllowed() const;
     bool reservesProgramming() const;
     uint8_t activeGroup() const;
     scale::Phase phase() const;
-    void configure(const scale::Request &request, bool busy, PreferenceHelper &preferences, bool keypadProgramming = false);
+    void configure(const scale::Request &request, bool busy, PreferenceHelper &preferences, bool blockSession = false);
     // Home Assistant changes one setting; these return the BLE result code and leave the app's request ID alone.
     uint8_t setMode(scale::Mode value, bool busy, PreferenceHelper &preferences);
     uint8_t setTarget(unsigned index, uint16_t tenths, bool busy, PreferenceHelper &preferences);
@@ -90,10 +94,10 @@ public:
     int16_t lastShotWeight() const;
     uint16_t lastShotTarget() const;
     int16_t lastShotCorrection() const;
-    bool begin(int group, GroupHeadButtonEvent dose);
+    bool begin(int group, GroupHeadButtonEvent dose, uint32_t now);
     void release(int group);
     bool owns(int group) const;
     bool permitsWater(int group) const;
     enum class Progress { Taring, Running, Settling, Reached, Abort };
-    Progress progress(GroupHeadButtonEvent dose, uint32_t pulses);
+    Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now);
 };

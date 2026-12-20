@@ -155,21 +155,20 @@ struct GpioMachine : StateMachineFixture
         scanPanel();
     }
 
-    void scanPanel()
+    void scanPanel(uint32_t doseIntent = 0)
     {
-        decoder.input.readInputs(state);
+        decoder.input.readInputs(state, 0, doseIntent);
         events = decoder.events;
         handler.handleState();
-        handler.abortUnsafeDose();
         actor.loop();
         save(state.groupValveOpen());
     }
 
-    void expectWater(bool one, bool two, bool tea, bool fill = false)
+    void expectWater(bool one, bool two, bool tea, bool fill = false, int line = __builtin_LINE())
     {
-        require(state.groupOneIsExtracting == one && state.groupTwoIsExtracting == two &&
-                    state.isExtractingTeaWater == tea && state.isFillingBoiler == fill,
-                "GPIO input scenario must produce the expected independent water states");
+        if (state.groupOne.open() != one || state.groupTwo.open() != two ||
+            state.outputs().tea != tea || state.outputs().fill != fill)
+            throw std::runtime_error("unexpected water state at input-output.cpp:" + std::to_string(line));
         // Use connector pin numbers, not the aliases whose mapping we're testing.
         require(testPins[4] == (one ? outputOn : outputOff) &&
                     testPins[2] == (two ? outputOn : outputOff) &&
@@ -193,10 +192,10 @@ struct GpioMachine : StateMachineFixture
         expectWater(false, false, false);
         const auto owner = group == 0 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO;
         require((group == 0 ? events.groupOne : events.groupTwo) == Event::CONTINUOUS_HELD &&
-                    state.programmingTarget == owner,
+                    state.programming.keypad() == owner,
                 "a two-second hold must enter programming without water");
         tickPanel();
-        require((group == 0 ? events.groupOne : events.groupTwo) == Event::NONE && state.programmingTarget == owner,
+        require((group == 0 ? events.groupOne : events.groupTwo) == Event::NONE && state.programming.keypad() == owner,
                 "held panel key must not repeatedly enter programming");
         panelKeys[group][stopKey] = false;
         tickPanel();
@@ -208,10 +207,10 @@ struct GpioMachine : StateMachineFixture
         for (int sample = 1; sample <= 41; ++sample)
             tickPanel();
         expectWater(false, false, false);
-        require(events.tea == ButtonEventType::BUTTON_HELD && state.programmingTarget == ProgrammingTarget::TEA,
+        require(events.tea == ButtonEventType::BUTTON_HELD && state.programming.keypad() == ProgrammingTarget::TEA,
                 "holding Tea for two seconds reserves its own programming session");
         tickPanel();
-        require(events.tea == ButtonEventType::BUTTON_NONE && state.programmingTarget == ProgrammingTarget::TEA,
+        require(events.tea == ButtonEventType::BUTTON_NONE && state.programming.keypad() == ProgrammingTarget::TEA,
                 "the next Tea sample must not repeat or cancel programming");
         panelTea = false;
         tickPanel();
@@ -343,6 +342,121 @@ void physicalDoseButtons()
         }
 }
 
+void physicalDoseIntentChanges()
+{
+    for (bool tea : {false, true})
+    {
+        PanelDecoder decoder;
+        GpioMachine machine(decoder);
+        const auto scan = [&](int passes, uint32_t intent = 0) {
+            while (passes--)
+            {
+                machine.scanPanel(intent);
+                testMillis += 10;
+            }
+        };
+        scan(3);
+        panelTea = tea;
+        panelKeys[0][1] = !tea;
+        scan(3);
+        machine.expectWater(!tea, false, tea);
+        releasePanel();
+        scan(3);
+        if (tea)
+        {
+            testMillis += 2960;
+            panelTea = true;
+        }
+        else
+        {
+            machine.pulses(1, 8);
+            panelKeys[0][stopKey] = true;
+        }
+        scan(1); // Automatic close on the first raw Stop sample.
+        machine.expectWater(false, false, false);
+        scan(210);
+        machine.expectWater(false, false, false);
+        require(!machine.state.programming.busy(), "a late Stop cannot restart water or arm programming");
+        releasePanel();
+        scan(3);
+        panelKeys[0][stopKey] = true;
+        scan(20);
+        machine.expectWater(true, false, false);
+        scan(190, 1);
+        machine.expectWater(false, false, false);
+        require(!machine.state.programming.busy(), "a stale Continuous hold only stops the pour");
+    }
+
+    enum class Change { Expire, Cancel, Mode };
+    for (Change change : {Change::Expire, Change::Cancel, Change::Mode})
+    {
+        PanelDecoder decoder;
+        GpioMachine machine(decoder);
+        auto &control = machine.volumes.scale;
+        testMillis = 0;
+        if (change == Change::Mode)
+            require(control.setMode(scale::Mode::Brew, false, machine.preferences) == 0, "enable weight mode");
+        else
+        {
+            control.configure({2, 1, 1}, false, machine.preferences);
+            control.configure({2, 2, 2, 181}, false, machine.preferences);
+            require(scale::Program(control.status()[5]) == scale::Program::Armed, "arm weight program");
+        }
+        const auto scan = [&] {
+            control.update({scale::Link::Scanning, 0, millis()});
+            machine.scanPanel(control.doseIntent());
+            testMillis += 10;
+        };
+        const auto dry = [&](int passes) {
+            while (passes--)
+            {
+                scan();
+                machine.expectWater(false, false, false);
+                require(machine.events.groupOne == Event::NONE, "stale dose or chord must not replay");
+            }
+        };
+        dry(3);
+        testMillis = change == Change::Expire ? 119990 : 100;
+        panelKeys[0][0] = true;
+        if (change == Change::Expire)
+            dry(1); // The program expires at 120000, halfway through debounce.
+        else
+        {
+            for (int i = 0; i < 3; ++i)
+                scan(); // Already held on M29; pending in the S27 chord decoder.
+            machine.expectWater(false, false, false);
+            if (change == Change::Cancel)
+                control.configure({2, 3, 0}, false, machine.preferences);
+            else
+                require(control.setMode(scale::Mode::Off, false, machine.preferences) == 0, "disable weight mode");
+        }
+        dry(20);
+        require(!control.enabled(), "weight intent ended");
+        panelKeys[0][backflushKey] = true;
+        dry(3);
+        releasePanel();
+        dry(1);
+        panelKeys[0][1] = true;
+        dry(3); // A brief all-up bounce does not clear the chord.
+        releasePanel();
+        dry(3);
+        panelKeys[0][0] = true;
+        for (unsigned i = 0; i < 3 + chordWindow / 10; ++i)
+            scan();
+        machine.expectWater(true, false, false);
+
+        // A change while the group is running must not mask its physical STOP.
+        panelKeys[0][stopKey] = true;
+        control.configure({2, 4, 1}, true, machine.preferences);
+        scan();
+        control.configure({2, 5, 2, 180}, true, machine.preferences);
+        for (int i = 0; i < 2; ++i)
+            scan();
+        require(machine.events.groupOne == Event::CONTINUOUS, "active STOP must bypass stale dose lockout");
+        machine.expectWater(false, false, false);
+    }
+}
+
 void physicalTeaAndStopPriority()
 {
     GpioMachine machine;
@@ -360,7 +474,7 @@ void physicalTeaAndStopPriority()
         machine.expectWater(false, false, true);
     }
     machine.tickPanel();
-    require(machine.state.programmingTarget == ProgrammingTarget::TEA,
+    require(machine.state.programming.keypad() == ProgrammingTarget::TEA,
             "holding Tea for two seconds must arm Tea programming without any group hold");
     machine.expectWater(false, false, false);
     machine.tickPanel();
@@ -377,7 +491,7 @@ void physicalTeaAndStopPriority()
     machine.tickPanel(0);
     machine.expectWater(false, false, false);
     require(machine.volumes.getTeaWaterSetting() == 4100 &&
-                machine.state.programmingTarget == ProgrammingTarget::NONE,
+                machine.state.programming.keypad() == ProgrammingTarget::NONE,
             "physical tea presses start learning and save only its duration");
     releasePanel();
     machine.tickPanel();
@@ -494,7 +608,7 @@ void physicalGroupProgramming()
             panelTea = true;
             for (int sample = 1; sample <= 41; ++sample)
                 machine.tickPanel();
-            require(machine.events.tea == ButtonEventType::BUTTON_HELD && machine.state.programmingTarget == owner,
+            require(machine.events.tea == ButtonEventType::BUTTON_HELD && machine.state.programming.keypad() == owner,
                     "physical Tea hold cannot steal an armed group session");
             releasePanel();
             machine.tickPanel(1050);
@@ -505,7 +619,7 @@ void physicalGroupProgramming()
                 panelKeys[other][stopKey] = true;
                 for (int sample = 1; sample <= 41; ++sample)
                     machine.tickPanel();
-                require(machine.state.programmingTarget == owner,
+                require(machine.state.programming.keypad() == owner,
                         "physical Continuous hold on the other panel cannot steal programming");
                 machine.expectWater(other == 0, other == 1, false);
                 releasePanel();
@@ -521,20 +635,24 @@ void physicalGroupProgramming()
             machine.expectWater(group == 0, group == 1, false);
             releasePanel();
             machine.tickPanel();
-            if constexpr (machineConfig.hasFlowMeters)
-                machine.pulses(group + 1, oldTargets[key] + 3);
-            machine.tickPanel(240000);
+            // Four minutes with flow, never a 15 s gap. A single burst followed by silence must abort.
+            for (int interval = 0; interval < 24; ++interval)
+            {
+                if constexpr (machineConfig.hasFlowMeters)
+                    machine.pulses(group + 1, 1);
+                machine.tickPanel(10000);
+            }
             machine.expectWater(group == 0, group == 1, false);
             panelKeys[group][stopKey] = true;
             machine.tickPanel();
             machine.expectWater(false, false, false);
-            require(machine.state.programmingTarget == ProgrammingTarget::NONE,
+            require(machine.state.programming.keypad() == ProgrammingTarget::NONE,
                     "only the selected panel's Continuous ends its programming session");
             for (unsigned dose = 0; dose < 4; ++dose)
             {
                 unsigned expected = oldTargets[dose];
                 if (machineConfig.hasFlowMeters && dose == key)
-                    expected += 3;
+                    expected = 24;
                 require(machine.volumes.getFlowMeterSetting(panelEvents[dose]) == expected,
                         "physical programming updates only the selected shared dose; no pulses preserve the old value");
             }
@@ -555,7 +673,7 @@ void physicalTeaProgrammingWithMissingOrShortDuration()
         panelTea = true;
         machine.tickPanel(0);
         machine.expectWater(false, false, false);
-        require(machine.volumes.getTeaWaterSetting() == 2300 && machine.state.programmingTarget == ProgrammingTarget::NONE,
+        require(machine.volumes.getTeaWaterSetting() == 2300 && machine.state.programming.keypad() == ProgrammingTarget::NONE,
                 "physical Tea hold can program an unset duration or one shorter than the hold threshold");
     }
 }
@@ -610,7 +728,7 @@ void mixedPanelSessions()
             panelTea = true;
             machine.tickPanel();
             machine.expectWater(false, false, true);
-            require(machine.state.programmingTarget == ProgrammingTarget::TEA, "physical tea must own learning");
+            require(machine.state.programming.keypad() == ProgrammingTarget::TEA, "physical tea must own learning");
             panelTea = false;
             const uint32_t learned = 4100 + session * 7;
             machine.tickPanel(learned - 50);
@@ -619,13 +737,13 @@ void mixedPanelSessions()
             machine.tickPanel();
             machine.expectWater(false, false, false);
             require(machine.volumes.getTeaWaterSetting() == learned &&
-                        machine.state.programmingTarget == ProgrammingTarget::NONE,
+                        machine.state.programming.keypad() == ProgrammingTarget::NONE,
                     "physical tea learning must save only this session's elapsed time and release ownership");
         }
         releasePanel();
         machine.tickPanel();
         machine.expectWater(false, false, false);
-        require(machine.state.programmingTarget == ProgrammingTarget::NONE, "mixed session must finish without stale programming");
+        require(machine.state.programming.keypad() == ProgrammingTarget::NONE, "mixed session must finish without stale programming");
         require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 5 &&
                     machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 14,
                 "mixed drinks and tea learning must preserve group settings");
@@ -690,7 +808,7 @@ void physicalKeysWaitForReleaseAfterUpdate()
     for (int sample = 0; sample < 5; ++sample)
         machine.tickPanel();
     machine.expectWater(false, false, false);
-    require(machine.state.programmingTarget == ProgrammingTarget::NONE,
+    require(machine.state.programming.keypad() == ProgrammingTarget::NONE,
             "keys pressed during an update act neither during nor after it");
 
     panelKeys[0][0] = true;
@@ -743,6 +861,7 @@ void runInputOutputTests()
 #endif
     keyDebounce();
     physicalDoseButtons();
+    physicalDoseIntentChanges();
     physicalTeaAndStopPriority();
     physicalLoopJitter();
     physicalProlongedBoilerFilling();

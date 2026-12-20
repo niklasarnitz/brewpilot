@@ -1,4 +1,5 @@
 #include "state/BoilerStateHandler.h"
+#include "state/State.h"
 
 #include "Log.h"
 
@@ -41,8 +42,8 @@ esp_err_t readProbe(int &raw)
 }
 } // namespace
 
-BoilerStateHandler::BoilerStateHandler(bool &isFillingBoiler)
-    : isFillingBoiler(isFillingBoiler) {}
+BoilerStateHandler::BoilerStateHandler(State &state)
+    : isFillingBoiler(state.isFillingBoiler) {}
 
 void BoilerStateHandler::setup()
 {
@@ -78,9 +79,8 @@ bool BoilerStateHandler::confirmedFull() const
     return lastReadingFull && internalState == BoilerState::IDLE && !hasTurnedOnBoilerProbeVoltage;
 }
 
-void BoilerStateHandler::handleState()
+void BoilerStateHandler::handleState(uint32_t now)
 {
-    const uint32_t now = millis();
     if (uint32_t(now - lastCheckTime) > BOILER_FILL_WAIT_TIME_MS || lastCheckTime == 0)
     {
         if (!hasTurnedOnBoilerProbeVoltage)

@@ -186,7 +186,7 @@ void testFirmwareBoot()
         group[0] = true;
     loop();
     loop();
-    require(!state.groupOneIsExtracting && !state.groupTwoIsExtracting && testPins[5] == outputOff,
+    require(!state.groupOne.open() && !state.groupTwo.open() && testPins[5] == outputOff,
             "a key held across boot starts nothing until it is released");
     for (auto failure : {AdcFailure::Unit, AdcFailure::Config, AdcFailure::None})
     {
@@ -198,7 +198,7 @@ void testFirmwareBoot()
         }
         testMillis += 50;
         loop();
-        require(testPins[17] == LOW && !state.isFillingBoiler, "every conversion attempt must remove probe power");
+        require(testPins[17] == LOW && !state.outputs().fill, "every conversion attempt must remove probe power");
         if (failure != AdcFailure::None)
             require(Serial.lastLine.find("ADC error") != std::string::npos, "ADC setup failures must be reported");
         loop();
@@ -217,23 +217,23 @@ void testFirmwareBoot()
     loop();
     loop();
     loop();
-    require(!state.groupOneIsExtracting && !state.groupTwoIsExtracting, "a key read once is not a press");
+    require(!state.groupOne.open() && !state.groupTwo.open(), "a key read once is not a press");
     for (auto &group : panelKeys)
         group[0] = true;
     loop();
     loop();
-    require(!state.groupOneIsExtracting && !state.groupTwoIsExtracting, "a press counts only after 20 ms");
+    require(!state.groupOne.open() && !state.groupTwo.open(), "a press counts only after 20 ms");
     loop();
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
-    require(!state.groupOneIsExtracting, "wait for a possible backflush before opening the valve");
+    require(!state.groupOne.open(), "wait for a possible backflush before opening the valve");
     releasePanel();
     loop();
     loop();
     loop();
 #endif
-    require(state.groupOneIsExtracting && testPins[4] == outputOn && testPins[5] == outputOn,
+    require(state.groupOne.open() && testPins[4] == outputOn && testPins[5] == outputOn,
             "accepted dose must drive the group one valve and pump");
-    require(state.groupTwoIsExtracting == machineConfig.groupTwoActive,
+    require(state.groupTwo.open() == machineConfig.groupTwoActive,
             "a physical group two dose must start through the firmware loop exactly when group two exists");
     releasePanel();
     const scale::Request settings{1, 7, 0, 100, 0, 110, 0, 120, 0, 130, 0};
@@ -255,7 +255,7 @@ void testFirmwareBoot()
     loop();
     scaleRequest = {2, 9, 2, 180};
     loop();
-    require(publishedScale[2] == 1 && volumetricsHelper.hasPendingDose(),
+    require(publishedScale[2] == 1 && state.programming.busy(),
             "a queued keypad result prevents arming while a valve delays persistence");
     scaleRequest = {2, 10, 0};
     loop();
@@ -266,16 +266,16 @@ void testFirmwareBoot()
         for (int i = 0; i < 3; ++i)
             testInterrupts[16].callback(nullptr);
         loop();
-        require(!state.groupOneIsExtracting, "GPIO16 callbacks must finish group one's dose");
+        require(!state.groupOne.open(), "GPIO16 callbacks must finish group one's dose");
         if (machineConfig.groupTwoActive)
         {
-            require(state.groupTwoIsExtracting, "GPIO16 callbacks must not advance group two");
+            require(state.groupTwo.open(), "GPIO16 callbacks must not advance group two");
             require(shots::newest(publishedHistory) == 1 && !testStorage.count("SHOT01"),
                     "the finished shot is in the log, but not in flash while group two's valve is open");
             for (int i = 0; i < 3; ++i)
                 testInterrupts[35].callback(nullptr);
             loop();
-            require(!state.groupTwoIsExtracting, "GPIO35 callbacks must finish group two's dose");
+            require(!state.groupTwo.open(), "GPIO35 callbacks must finish group two's dose");
         }
         const time_t clockAfter = time(nullptr);
         const unsigned shotCount = 1 + machineConfig.groupTwoActive;
@@ -295,7 +295,7 @@ void testFirmwareBoot()
         testMillis += 2000;
         scaleRequest = settings;
         loop();
-        require(state.programmingTarget == ProgrammingTarget::TEA && publishedScale[2] == 1,
+        require(state.programming.keypad() == ProgrammingTarget::TEA && publishedScale[2] == 1,
                 "entering programming must block a simultaneous scale change");
         releasePanel();
         scaleRequest = settings;
@@ -309,7 +309,7 @@ void testFirmwareBoot()
         loop();
         require(published.doses[1] == 21 && published.doses[2] == 1 && storedDoses(3, 4, 5, 6),
                 "a BLE dose change must wait while programming is selected");
-        state.programmingTarget = ProgrammingTarget::NONE;
+        volumetricsHelper.programming.release(ProgrammingTarget::TEA);
         networkCommand = {network::Command::Kind::Cycles, 0, 8};
         scaleRequest = settings;
         loop();
@@ -340,11 +340,20 @@ void testFirmwareBoot()
         loop();
         require(scaleWanted && !networkPaused, "brew by weight keeps the scale client and the network running");
         updating = true;
+        scaleRequest = {2, 41, 1};
         loop();
+        require(publishedScale[2] == 1 && !state.programming.busy(), "OTA rejects a new program");
         require(!scaleWanted && networkPaused, "a firmware update takes the radio from the scale and the network");
         updating = false;
         loop();
         require(scaleWanted && !networkPaused, "both resume when the update ends");
+        scaleRequest = {2, 42, 1};
+        loop();
+        scaleRequest = {2, 43, 2, 180};
+        loop();
+        require(publishedScale[5] == uint8_t(scale::Program::Armed), "an open session may arm after OTA");
+        scaleRequest = {2, 44, 0};
+        loop();
         auto volumetric = settings;
         volumetric[1] = 9;
         scaleRequest = volumetric;
@@ -367,14 +376,14 @@ void testFirmwareBoot()
         for (int i = 0; i < 3; ++i)
             weigh(1250);
         const auto tare = volumetricsHelper.scale.tareRequest();
-        require(tare && !state.groupOneIsExtracting, "a weight dose tares the scale before water flows");
+        require(tare && !state.groupOne.open(), "a weight dose tares the scale before water flows");
         for (int i = 0; i < 12; ++i)
             weigh(0, tare);
-        require(state.groupOneIsExtracting, "a stable zero opens the valve");
+        require(state.groupOne.open(), "a stable zero opens the valve");
         const auto shotsBefore = shots::newest(publishedHistory);
         testMillis += shots::minimumMs;
         weigh(100, tare);
-        require(!state.groupOneIsExtracting && shots::newest(publishedHistory) == shotsBefore,
+        require(!state.groupOne.open() && shots::newest(publishedHistory) == shotsBefore,
                 "the valve closes at the target, but the shot waits for the drip");
         weigh(101, tare);
         testMillis += 1500;
@@ -427,7 +436,7 @@ void testFirmwareBoot()
             panelKeys[0][stopKey] = true;
             for (int i = 0; i < 3; ++i)
                 weigh(1250);
-            require(!state.groupOneIsExtracting, "Continuous remains available to stop the fresh pour");
+            require(!state.groupOne.open(), "Continuous remains available to stop the fresh pour");
             releasePanel();
             for (int i = 0; i < 3; ++i)
                 weigh(1250);
@@ -452,6 +461,6 @@ void testFirmwareBoot()
     else
     {
         loop();
-        require(state.groupOneIsExtracting, "disabled flowmeters must not stop the physical dose automatically");
+        require(state.groupOne.open(), "disabled flowmeters must not stop the physical dose automatically");
     }
 }

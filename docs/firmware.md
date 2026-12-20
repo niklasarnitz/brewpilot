@@ -50,8 +50,9 @@ Firmware-Updates erfordern eine verschlüsselte Verbindung.
 Fragt das Handy nach einem Update bei jeder Änderung erneut nach der Kopplung,
 das Gerät in den Bluetooth-Einstellungen des Handys entfernen und neu koppeln
 ([Kopplung](#kopplung)).
-Es gibt keinen Fernstart und keinen Logverlauf. Bei vollem Puffer verwirft die
-Firmware neue BLE-Zeilen. USB-Serial bleibt aktiv, auch für die Startmeldungen.
+Es gibt keinen Fernstart und keinen Logverlauf. Nach den Startmeldungen gibt
+ein eigener Task die USB-Zeilen aus. Ist der jeweilige Puffer voll, verwirft die
+Firmware neue BLE- oder USB-Zeilen, damit ein Stopp nicht auf die Ausgabe wartet.
 
 ### Kopplung
 
@@ -221,8 +222,9 @@ Ein gespeicherter Modus 2 aus Firmware 0.1.0 lädt als volumetrisch.
 Den Programmiervorgang steuert dasselbe WRITE mit Version 2:
 `[2, neue ID, Befehl, Ziel low, Ziel high, 6 × 0]`. Befehl 0 bricht ab, 1
 verbindet die Waage, 2 setzt das Ziel in 0,1 g (10–1000, nur nach 1). Befehle
-gelten auch bei laufendem Boiler oder Bezug, nur während eines Gewichtsbezugs
-antwortet die Firmware mit Ergebnis 1. Nichts davon wird gespeichert. Hat der
+gelten auch bei laufender Kesselfüllung oder einem normalen Impulsbezug.
+Während eines Gewichtsbezugs, einer anderen Programmierung oder eines Updates
+lehnt die Firmware das Öffnen und Setzen mit Ergebnis 1 ab. Hat der
 Bezug das Ziel erreicht, lehnt die Firmware auch den Abbruch mit Ergebnis 1 ab
 und speichert die neue Dosis.
 
@@ -403,7 +405,9 @@ Bezug, kein Tee, kein Rückspülen, kein Programmieren, und die laufende Firmwar
 ist mindestens 30 Sekunden alt. Sonst antwortet die Firmware mit „nicht
 bereit“. **Während des Updates den Dampfhahn nicht öffnen.**
 
-Im Update-Modus bleiben alle Ausgänge aus und die Tasten ohne Wirkung. WLAN,
+Schon eine in der App geöffnete Programmierung oder eine bereitstehende
+Kalibrierung blockiert das Update. Im Update-Modus bleiben die Gruppen- und
+Teeventile geschlossen und die Tasten ohne Wirkung. WLAN,
 MQTT und die Suche nach der Waage pausieren, damit das Update den Funk für sich hat;
 nach einem abgebrochenen Update verbinden sie sich wieder. Nur wenn
 die Sonde „trocken“ meldet, füllt der Kessel wie gewohnt nach, damit das
@@ -414,6 +418,12 @@ gehaltene Taste startet also nichts.
 Jede Taste ist entprellt: Drücken und Loslassen zählen erst, wenn die Taste
 20 ms lang durchgehend denselben Zustand hatte. Kontaktprellen und kurze
 Störimpulse auf dem Tastaturkabel lösen so nichts aus.
+
+Wechselt der Dosiermodus oder endet die Gewichtsprogrammierung, gilt eine
+bereits gedrückte Taste nicht als neuer Bezug. Alle Tasten der betroffenen
+Gruppe 20 ms loslassen und erneut drücken. STOP für laufende Bezüge bleibt
+wirksam. Drücken beide Gruppen im selben Durchlauf eine Dosistaste für ein
+gemeinsames Gewichtsziel, tariert Gruppe 1. Gruppe 2 startet keinen Ersatzbezug.
 
 Beim Anfordern löscht die Firmware den Update-Bereich noch nicht. Sie löscht
 ihn erst beim Schreiben, meist in 64-KiB-Blöcken (am Rand in 4-KiB-Sektoren).
@@ -560,7 +570,9 @@ eine bereits gespeicherte Dosistaste muss ohne Impulse manuell gestoppt werden.
 
 **Dosis und Lernbezug, 15 s ohne Impuls:** Bei einem Impulsbezug (Dosistaste) und beim
 Lernbezug einer Dosis stoppt die Firmware, wenn 15 Sekunden lang kein
-Flowmeter-Impuls kommt. Jeder Impuls setzt die Zeit neu. Ein Lernbezug speichert in
+Flowmeter-Impuls kommt. Die Firmware misst den Abstand am Interrupt. Ein Impuls
+nach genau 15 s oder später kann den Bezug nicht retten, auch wenn im selben
+Durchlauf STOP oder die Zielmenge erreicht wird. Ein Lernbezug speichert in
 diesem Fall nichts. Ursache ist meist ein ausgefallenes Flowmeter oder ein leerer
 Tank. Continuous-Bezüge, Rückspülen und Gewichtsbezüge (die haben ihre eigene
 Grenze von 90 s, siehe Waage) gehören nicht dazu, ebenso wenig Tee. Bei
@@ -606,10 +618,11 @@ bleiben gemeinsam: Eine gespeicherte Dosis gilt anschließend für beide Gruppen
 Das funktioniert auch ohne gespeicherte Teezeit oder wenn diese kürzer als die
 Haltezeit ist. Ein Continuous-Hold an einer Gruppe aktiviert keine Teeprogrammierung.
 
-Es kann nur eine Programmiersitzung gleichzeitig geben, auch während der
-Dosisauswahl: Ein Hold an einer anderen Gruppe oder an Tee übernimmt keine
-bereits reservierte Sitzung. Andere normale Bezüge können weiterhin gestartet
-und unabhängig gestoppt werden.
+Es kann nur eine Programmiersitzung gleichzeitig geben, von der Auswahl bis
+zum Speicherversuch. Das gilt auch für die Waage und die Kalibrierung.
+Bei gleichzeitiger Auswahl prüft die Firmware zuerst Gruppe 1, dann Gruppe 2,
+dann Tee. Andere normale Bezüge können weiterhin gestartet und unabhängig
+gestoppt werden.
 
 Nullwerte und fehlgeschlagene NVS-Schreibvorgänge ersetzen keine aktive
 Einstellung; der Lernbezug endet trotzdem, die Fehlermeldung erscheint auf Serial.

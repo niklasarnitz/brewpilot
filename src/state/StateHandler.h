@@ -12,7 +12,7 @@ class StateHandler
 {
 private:
     State &state;
-    const ScaleControl &scale;
+    ScaleControl &scale;
     BoilerStateHandler boilerStateHandler;
     GroupHeadStateHandler groupOneStateHandler;
     GroupHeadStateHandler groupTwoStateHandler;
@@ -24,8 +24,8 @@ public:
     // Claims the boiler probe pins. Call once from setup().
     void setup();
     void handleState();
-    // Stops a weight dose whose scale stopped reporting since handleState(). Call before writing outputs.
-    void abortUnsafeDose();
+    // The actor always rechecks live scale permission when it obtains a command.
+    const State &authorizedState();
     telemetry::Snapshot snapshot() const;
 
     // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.

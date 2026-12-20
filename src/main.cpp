@@ -23,9 +23,9 @@ PreferenceHelper preferenceHelper;
 VolumetricsHelper volumetricsHelper(preferenceHelper);
 ShotHistory shotHistory;
 ButtonEvent buttonEvent{};
-State state{};
+State state{volumetricsHelper.programming};
 StateHandler stateHandler(state, buttonEvent, volumetricsHelper, shotHistory);
-StateActor stateActor(state);
+StateActor stateActor(stateHandler);
 InputHandler inputHandler(buttonEvent);
 static bool machineReady = false;
 
@@ -92,6 +92,7 @@ void setup()
     volumetricsHelper.setup();
     shotHistory.load(preferenceHelper);
     backflushMailbox.publish({1, 0, volumetricsHelper.backflushCycles(), backflush::Result::Saved});
+    startSerialLog();
     startBle();
     publishHistory(shotHistory.entries());
     machineReady = true;
@@ -104,16 +105,15 @@ void loop()
         delay(1000);
         return;
     }
-    state.updatingFirmware = firmwareUpdate::loop(stateHandler.readyForFirmwareUpdate(), state.isFillingBoiler);
+    state.updatingFirmware = firmwareUpdate::loop(stateHandler.readyForFirmwareUpdate(), state.outputs().fill);
     const bool wasBusy = state.backflushSettingBusy();
-    const bool wasProgramming = state.programmingTarget != ProgrammingTarget::NONE;
+    const bool wasProgramming = state.programming.busy();
     auto &control = volumetricsHelper.scale;
     // The radio belongs to the firmware update while one runs.
     control.update(scale::pollClient(control.enabled() && !state.updatingFirmware, control.tareRequest()));
     const int armedCalibrationGroup = control.calibrationState() == doses::Calibration::Armed ? control.calibrationTarget() : 0;
-    inputHandler.readInputs(state, armedCalibrationGroup);
+    inputHandler.readInputs(state, armedCalibrationGroup, control.doseIntent());
     stateHandler.handleState();
-    stateHandler.abortUnsafeDose();
     stateActor.loop();
     // Apply stops before writing learned settings or finished shots to flash, and write nothing while a group
     // valve is open: a flash write can stall the loop and delay valve closure.
@@ -127,7 +127,7 @@ void loop()
     const bool busy = wasBusy || state.backflushSettingBusy();
     network::pause(state.updatingFirmware);
     network::processSettings(busy);
-    const bool programming = wasProgramming || state.programmingTarget != ProgrammingTarget::NONE || volumetricsHelper.hasPendingDose();
+    const bool programming = wasProgramming || state.programming.busy();
     network::Command command;
     if (network::takeCommand(command))
     {
@@ -152,7 +152,8 @@ void loop()
     volumetricsHelper.processBackflushSetting(backflushMailbox, busy);
     scale::Request request;
     if (takeScaleRequest(request))
-        control.configure(request, busy || programming, preferenceHelper, programming);
+        control.configure(request, busy || programming, preferenceHelper,
+                          state.updatingFirmware || (programming && !control.reservesProgramming()));
     doses::Request doseRequest;
     if (takeDoseRequest(doseRequest))
         volumetricsHelper.configureDoses(doseRequest, busy || programming);

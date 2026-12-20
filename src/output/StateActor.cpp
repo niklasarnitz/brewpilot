@@ -2,9 +2,10 @@
 
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
+#include "state/StateHandler.h"
 
-StateActor::StateActor(const State &state)
-    : state(state), pumpRelay(pins::RELAY_PUMP, "Pump", machineConfig.relayConfig.pumpInverted),
+StateActor::StateActor(StateHandler &handler)
+    : handler(handler), pumpRelay(pins::RELAY_PUMP, "Pump", machineConfig.relayConfig.pumpInverted),
       boilerFillSolenoid(pins::RELAY_BOILER_FILL, "Boiler Fill", machineConfig.relayConfig.boilerFillInverted),
       groupOneSolenoid(pins::RELAY_GROUP_ONE, "Group One", machineConfig.relayConfig.groupOneInverted),
       groupTwoSolenoid(pins::RELAY_GROUP_TWO, "Group Two", machineConfig.relayConfig.groupTwoInverted),
@@ -24,14 +25,16 @@ void StateActor::setup()
 
 void StateActor::loop()
 {
-    boilerFillSolenoid.setOpen(state.isFillingBoiler);
-    teaWaterSolenoid.setOpen(state.isExtractingTeaWater);
+    const auto &state = handler.authorizedState();
+    const auto frame = state.outputs();
+    boilerFillSolenoid.setOpen(frame.fill);
+    teaWaterSolenoid.setOpen(frame.tea);
 
     if constexpr (GROUP_ONE_ACTIVE)
-        groupOneSolenoid.setOpen(state.groupOneIsExtracting);
+        groupOneSolenoid.setOpen(frame.one);
     if constexpr (GROUP_TWO_ACTIVE)
-        groupTwoSolenoid.setOpen(state.groupTwoIsExtracting);
-    pumpRelay.setEnabled(state.pumpRequested());
+        groupTwoSolenoid.setOpen(frame.two);
+    pumpRelay.setEnabled(frame.pump());
 
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
     ledActor.loop(state);

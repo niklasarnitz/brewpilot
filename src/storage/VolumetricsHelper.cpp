@@ -97,20 +97,14 @@ backflush::Result VolumetricsHelper::saveBackflushCycles(uint8_t count, bool bus
 
 void VolumetricsHelper::queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses)
 {
-    learnedDoses[unsigned(event)] = {true, pulses};
-}
-
-bool VolumetricsHelper::hasPendingDose() const
-{
-    for (const auto &dose : learnedDoses)
-        if (dose.queued)
-            return true;
-    return false;
+    if (programming.claim(ProgrammingTarget::PENDING))
+        pendingDose = {event, pulses};
 }
 
 void VolumetricsHelper::queueLearnedTea(uint32_t elapsed)
 {
-    if (elapsed) pendingTeaMs = elapsed;
+    if (elapsed && programming.claim(ProgrammingTarget::PENDING))
+        pendingTeaMs = elapsed;
 }
 
 void VolumetricsHelper::saveLearnedSettings()
@@ -130,20 +124,20 @@ void VolumetricsHelper::saveLearnedSettings()
         appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
         scale.finishSession(saved);
     }
-    if (pendingTeaMs && !scale.owns(1) && !scale.owns(2))
+    if (pendingTeaMs && !scale.activeGroup())
     {
         const bool saved = writeTeaWaterSetting(pendingTeaMs);
         appLog("TEA", "Tea duration %ssaved; left programming", saved ? "" : "NOT ");
         pendingTeaMs = 0;
     }
-    for (unsigned slot = 0; slot < unsigned(GroupHeadButtonEvent::NONE); ++slot)
+    if (pendingDose.button != GroupHeadButtonEvent::NONE)
     {
-        const auto learned = std::exchange(learnedDoses[slot], {});
-        if (!learned.queued)
-            continue;
-        const bool saved = writeFlowMeterSetting(GroupHeadButtonEvent(slot), learned.pulses);
+        const auto learned = std::exchange(pendingDose, {});
+        const bool saved = writeFlowMeterSetting(learned.button, learned.pulses);
         appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
     }
+    if (!pendingTeaMs)
+        programming.release(ProgrammingTarget::PENDING);
 }
 
 bool VolumetricsHelper::writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value)

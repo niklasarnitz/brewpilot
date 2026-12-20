@@ -14,13 +14,13 @@ GroupHeadButtonHandler::GroupHeadButtonHandler(const GroupButtonMatrixState &gro
       groupNumber(groupNumber) {}
 
 // Both keys are down. A late Stop chord must swallow both keys without starting a dose.
-bool GroupHeadButtonHandler::finishChord(bool dosePressed, bool secondPressed)
+bool GroupHeadButtonHandler::finishChord(uint32_t now, bool dosePressed, bool secondPressed)
 {
     using Event = GroupHeadButtonEvent;
     if constexpr (machineConfig.backflushChord == BackflushChord::FirstDoseAndStop)
     {
         const bool matched = (dosePressed && secondPressed) ||
-                             (pending != Event::NONE && uint32_t(millis() - pendingAt) <= chordWindowMs);
+                             (pending != Event::NONE && uint32_t(now - pendingAt) <= chordWindowMs);
         pending = Event::NONE;
         if (!matched)
         {
@@ -36,7 +36,7 @@ bool GroupHeadButtonHandler::finishChord(bool dosePressed, bool secondPressed)
     return true;
 }
 
-bool GroupHeadButtonHandler::handleChord(ButtonState &dose, ButtonState &second, bool eligible)
+bool GroupHeadButtonHandler::handleChord(uint32_t now, ButtonState &dose, ButtonState &second, bool eligible)
 {
     using Event = GroupHeadButtonEvent;
     if (!eligible)
@@ -48,11 +48,10 @@ bool GroupHeadButtonHandler::handleChord(ButtonState &dose, ButtonState &second,
     const bool dosePressed = dose.event == ButtonEventType::BUTTON_PRESSED;
     const bool secondPressed = second.event == ButtonEventType::BUTTON_PRESSED;
     if (dose.currentState && second.currentState)
-        return finishChord(dosePressed, secondPressed);
+        return finishChord(now, dosePressed, secondPressed);
 
     if constexpr (machineConfig.backflushChord == BackflushChord::FirstDoseAndStop)
     {
-        const uint32_t now = millis();
         event = Event::NONE;
         if (pending != Event::NONE)
         {
@@ -85,13 +84,13 @@ void GroupHeadButtonHandler::requireContinuousRelease()
     }
 }
 
-void GroupHeadButtonHandler::handle([[maybe_unused]] bool idle, bool continuousReleased)
+void GroupHeadButtonHandler::handle(uint32_t now, [[maybe_unused]] bool idle, bool continuousReleased)
 {
-    ButtonState leftSingleDoseState = leftSingleDoseButtonHandler.getEvent();
-    ButtonState leftDoubleDoseState = leftDoubleDoseButtonHandler.getEvent();
-    ButtonState continuousState = continuousButtonHandler.getEvent();
-    ButtonState rightSingleDoseState = rightSingleDoseButtonHandler.getEvent();
-    ButtonState rightDoubleDoseState = rightDoubleDoseButtonHandler.getEvent();
+    ButtonState leftSingleDoseState = leftSingleDoseButtonHandler.getEvent(now);
+    ButtonState leftDoubleDoseState = leftDoubleDoseButtonHandler.getEvent(now);
+    ButtonState continuousState = continuousButtonHandler.getEvent(now);
+    ButtonState rightSingleDoseState = rightSingleDoseButtonHandler.getEvent(now);
+    ButtonState rightDoubleDoseState = rightDoubleDoseButtonHandler.getEvent(now);
 
     if (waitForContinuousRelease)
     {
@@ -107,10 +106,10 @@ void GroupHeadButtonHandler::handle([[maybe_unused]] bool idle, bool continuousR
     {
         const bool eligible = idle && !leftDoubleDoseState.currentState && !rightSingleDoseState.currentState &&
                               !rightDoubleDoseState.currentState;
-        if (handleChord(leftSingleDoseState, continuousState, eligible))
+        if (handleChord(now, leftSingleDoseState, continuousState, eligible))
             return;
     }
-    else if (handleChord(leftSingleDoseState, rightDoubleDoseState, !continuousState.currentState))
+    else if (handleChord(now, leftSingleDoseState, rightDoubleDoseState, !continuousState.currentState))
         return;
 
     if (continuousState.event == ButtonEventType::BUTTON_PRESSED)

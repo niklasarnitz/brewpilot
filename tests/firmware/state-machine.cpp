@@ -24,15 +24,21 @@ void bleTelemetry()
     machine.pulses(1, 0x102);
     if constexpr (GROUP_TWO_ACTIVE)
         machine.pulses(2, 0x345);
-    machine.state.isExtractingTeaWater = true;
-    machine.state.isFillingBoiler = true;
+    testProbe = 1001;
+    machine.volumes.writeTeaWaterSetting(3000);
+    machine.tick(Event::NONE, Event::NONE, true);
     using Frame = std::array<uint8_t, 20>;
     const Frame expected = machineConfig.groupTwoActive
         ? Frame{1, 0xff, 0, 3, 0, 0, 0, 2, 2, 1, 0x34, 0x12, 0x45, 3, 255, 255, 0x78, 0x56, 0x34, 0x12}
         : Frame{1, 0xaf, 0, 7, 0, 0, 0, 1, 2, 1, 0x34, 0x12, 0, 0, 0, 0, 0x78, 0x56, 0x34, 0x12};
     require(frame() == expected, "BLE v1 frame layout changed");
-    machine.state.isExtractingTeaWater = machine.state.isFillingBoiler = false;
-    machine.tick(Event::CONTINUOUS, Event::CONTINUOUS);
+    testProbe = 0;
+    machine.tick(Event::CONTINUOUS, Event::CONTINUOUS, true);
+    for (int sample = 0; sample < 2; ++sample) // Full reading, then end of overfill.
+    {
+        machine.tick(Event::NONE, Event::NONE, false, 2001);
+        machine.tick();
+    }
     require(frame()[2] == 7 && frame()[8] == 0 && frame()[10] == 0, "idle groups clear progress");
     machine.selectProgramming();
     machine.tick(Event::LEFT_SINGLE_ESPRESSO);
@@ -58,13 +64,13 @@ void bleTelemetry()
 
 void outputStateMatrix()
 {
-    StateMachineFixture machine;
     for (unsigned mask = 0; mask < 16; ++mask)
     {
-        machine.state.isFillingBoiler = mask & 1;
-        machine.state.groupOneIsExtracting = mask & 2;
-        machine.state.groupTwoIsExtracting = mask & 4;
-        machine.state.isExtractingTeaWater = mask & 8;
+        StateMachineFixture machine;
+        testProbe = mask & 1 ? 1001 : 0;
+        machine.volumes.writeTeaWaterSetting(3000);
+        machine.tick();
+        machine.tick(mask & 2 ? Event::CONTINUOUS : Event::NONE, mask & 4 ? Event::CONTINUOUS : Event::NONE, mask & 8);
         machine.actor.loop();
         require(testPins[pins::RELAY_BOILER_FILL] == ((bool(mask & 1) != machineConfig.relayConfig.boilerFillInverted) ? HIGH : LOW),
                 "boiler valve must follow only boiler fill state");
@@ -84,6 +90,13 @@ void outputStateMatrix()
         machine.actor.loop(); // Stable output must also remain correct without a transition.
         require(testPins[pins::RELAY_PUMP] == ((bool(mask & pumpMask) != machineConfig.relayConfig.pumpInverted) ? HIGH : LOW),
                 "repeated actor loop must preserve pump command");
+        machine.state.updatingFirmware = true;
+        machine.actor.loop();
+        const auto &relay = machineConfig.relayConfig;
+        require(testPins[pins::RELAY_GROUP_ONE] == relay.groupOneInverted &&
+                testPins[pins::RELAY_GROUP_TWO] == relay.groupTwoInverted && testPins[pins::RELAY_TEA] == relay.teaInverted &&
+                testPins[pins::RELAY_PUMP] == (bool(mask & 1) != relay.pumpInverted),
+                "OTA masks stale drink commands even before the next handler pass");
     }
 }
 
@@ -93,13 +106,13 @@ void simultaneousProgrammingHasOneOwner()
         StateMachineFixture competing;
         competing.tick(Event::CONTINUOUS, Event::CONTINUOUS);
         competing.tick(Event::CONTINUOUS_HELD, Event::CONTINUOUS_HELD);
-        const auto owner = competing.state.programmingTarget;
-        require((owner == ProgrammingTarget::GROUP_ONE && !competing.state.groupOneIsExtracting && competing.state.groupTwoIsExtracting) ||
-                    (owner == ProgrammingTarget::GROUP_TWO && competing.state.groupOneIsExtracting && !competing.state.groupTwoIsExtracting),
+        const auto owner = competing.state.programming.keypad();
+        require((owner == ProgrammingTarget::GROUP_ONE && !competing.state.groupOne.open() && competing.state.groupTwo.open()) ||
+                    (owner == ProgrammingTarget::GROUP_TWO && competing.state.groupOne.open() && !competing.state.groupTwo.open()),
                 "simultaneous holds arm exactly one group while the other remains in normal Continuous");
         competing.tick(Event::CONTINUOUS, Event::CONTINUOUS);
-        require(competing.state.programmingTarget == ProgrammingTarget::NONE &&
-                    !competing.state.groupOneIsExtracting && !competing.state.groupTwoIsExtracting,
+        require(competing.state.programming.keypad() == ProgrammingTarget::NONE &&
+                    !competing.state.groupOne.open() && !competing.state.groupTwo.open(),
                 "both stops cancel the winner's selection and stop the non-owner normally");
     }
     StateMachineFixture machine;
@@ -108,15 +121,15 @@ void simultaneousProgrammingHasOneOwner()
     machine.volumes.writeTeaWaterSetting(3000);
     machine.selectProgramming();
     machine.tick(Event::LEFT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO, true);
-    require(machine.state.programmingTarget == ProgrammingTarget::GROUP_ONE,
+    require(machine.state.programming.keypad() == ProgrammingTarget::GROUP_ONE,
             "simultaneous selection must have exactly one owner in handler order");
     machine.pulses(1, 11);
     machine.pulses(2, 15);
     machine.tick();
-    require(machine.state.groupOneIsExtracting && !machine.state.groupTwoIsExtracting,
+    require(machine.state.groupOne.open() && !machine.state.groupTwo.open(),
             "only the programming owner may bypass its normal dose");
     machine.tick(Event::CONTINUOUS, Event::NONE, false, 3000);
-    require(machine.state.programmingTarget == ProgrammingTarget::NONE && !machine.state.isExtractingTeaWater,
+    require(machine.state.programming.keypad() == ProgrammingTarget::NONE && !machine.state.outputs().tea,
             "owner stop must leave programming and unrelated tea must keep its timer");
     require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 11 &&
                 machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 15 &&
@@ -133,35 +146,35 @@ void programmingIsGroupScoped()
         machine.volumes.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 15);
         const auto owner = group == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO;
         machine.selectProgramming(group);
-        require(machine.state.programmingTarget == owner,
+        require(machine.state.programming.keypad() == owner,
                 "holding Continuous reserves only that group before selecting any dose");
         machine.tick(group == 2 ? Event::LEFT_DOUBLE_ESPRESSO : Event::NONE,
                      group == 1 ? Event::LEFT_DOUBLE_ESPRESSO : Event::NONE);
-        require(!machine.state.groupOneIsExtracting && !machine.state.groupTwoIsExtracting &&
-                    machine.state.programmingTarget == owner,
+        require(!machine.state.groupOne.open() && !machine.state.groupTwo.open() &&
+                    machine.state.programming.keypad() == owner,
                 "an unset dose on the other group cannot select or start learning");
         machine.tick(group == 2 ? Event::CONTINUOUS : Event::NONE,
                      group == 1 ? Event::CONTINUOUS : Event::NONE);
         machine.tick(group == 2 ? Event::CONTINUOUS_HELD : Event::NONE,
                      group == 1 ? Event::CONTINUOUS_HELD : Event::NONE);
-        require(machine.state.programmingTarget == owner &&
-                    (group == 1 ? machine.state.groupTwoIsExtracting : machine.state.groupOneIsExtracting),
+        require(machine.state.programming.keypad() == owner &&
+                    (group == 1 ? machine.state.groupTwo.open() : machine.state.groupOne.open()),
                 "other group's Continuous remains normal and its hold cannot take ownership");
         machine.tick(group == 2 ? Event::CONTINUOUS : Event::NONE,
                      group == 1 ? Event::CONTINUOUS : Event::NONE);
-        require(machine.state.programmingTarget == owner,
+        require(machine.state.programming.keypad() == owner,
                 "stopping the other group must not cancel the waiting programming owner");
         machine.tick(group == 1 ? Event::RIGHT_DOUBLE_ESPRESSO : Event::LEFT_SINGLE_ESPRESSO,
                      group == 2 ? Event::RIGHT_DOUBLE_ESPRESSO : Event::LEFT_SINGLE_ESPRESSO);
         machine.pulses(group, 17);
         machine.pulses(3 - group, 9);
         machine.tick();
-        require((group == 1 ? machine.state.groupOneIsExtracting : machine.state.groupTwoIsExtracting) &&
-                    !(group == 1 ? machine.state.groupTwoIsExtracting : machine.state.groupOneIsExtracting),
+        require((group == 1 ? machine.state.groupOne.open() : machine.state.groupTwo.open()) &&
+                    !(group == 1 ? machine.state.groupTwo.open() : machine.state.groupOne.open()),
                 "only the armed group learns beyond its old dose; other group keeps normal dose stop");
         machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE,
                      group == 2 ? Event::CONTINUOUS : Event::NONE);
-        require(machine.state.programmingTarget == ProgrammingTarget::NONE &&
+        require(machine.state.programming.keypad() == ProgrammingTarget::NONE &&
                     machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 17 &&
                     machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 9,
                 "only the owner's Continuous saves its selected shared dose");
@@ -169,11 +182,11 @@ void programmingIsGroupScoped()
                      group == 1 ? Event::RIGHT_DOUBLE_ESPRESSO : Event::NONE);
         machine.pulses(3 - group, 16);
         machine.tick();
-        require(group == 1 ? machine.state.groupTwoIsExtracting : machine.state.groupOneIsExtracting,
+        require(group == 1 ? machine.state.groupTwo.open() : machine.state.groupOne.open(),
                 "other group uses the newly programmed shared pulse value");
         machine.pulses(3 - group, 1);
         machine.tick();
-        require(!machine.state.groupOneIsExtracting && !machine.state.groupTwoIsExtracting,
+        require(!machine.state.groupOne.open() && !machine.state.groupTwo.open(),
                 "shared dose stops at seventeen pulses on the other group");
     }
 }
@@ -196,15 +209,15 @@ void teaAndGroupProgrammingAreExclusive()
             }
             machine.tick(Event::NONE, Event::NONE, true);
             machine.tick(Event::NONE, Event::NONE, false, 2000, true);
-            require(machine.state.programmingTarget == owner && machine.state.isExtractingTeaWater,
+            require(machine.state.programming.keypad() == owner && machine.state.outputs().tea,
                     "Tea hold cannot steal a waiting or learning group's programming session");
             machine.tick(Event::NONE, Event::NONE, false, 1000);
-            require(!machine.state.isExtractingTeaWater && machine.volumes.getTeaWaterSetting() == 3000 &&
-                        machine.state.programmingTarget == owner,
+            require(!machine.state.outputs().tea && machine.volumes.getTeaWaterSetting() == 3000 &&
+                        machine.state.programming.keypad() == owner,
                     "Tea remains normally timed while a group owns programming");
             machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE,
                          group == 2 ? Event::CONTINUOUS : Event::NONE);
-            require(machine.state.programmingTarget == ProgrammingTarget::NONE &&
+            require(machine.state.programming.keypad() == ProgrammingTarget::NONE &&
                         machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == (learning ? 2 : 5),
                     "only the group's stop cancels selection or saves its learning dose");
         }
@@ -219,27 +232,27 @@ void teaAndGroupProgrammingAreExclusive()
             machine.tick(Event::NONE, Event::NONE, true);
         machine.tick(Event::CONTINUOUS, Event::CONTINUOUS);
         machine.tick(Event::CONTINUOUS_HELD, Event::CONTINUOUS_HELD);
-        require(machine.state.programmingTarget == ProgrammingTarget::TEA &&
-                    machine.state.groupOneIsExtracting &&
-                    machine.state.groupTwoIsExtracting == machineConfig.groupTwoActive &&
-                    machine.state.isExtractingTeaWater == learning,
+        require(machine.state.programming.keypad() == ProgrammingTarget::TEA &&
+                    machine.state.groupOne.open() &&
+                    machine.state.groupTwo.open() == machineConfig.groupTwoActive &&
+                    machine.state.outputs().tea == learning,
                 "neither group hold can steal waiting or learning Tea programming");
         machine.tick(Event::CONTINUOUS, Event::CONTINUOUS);
-        require(machine.state.programmingTarget == ProgrammingTarget::TEA &&
+        require(machine.state.programming.keypad() == ProgrammingTarget::TEA &&
                     machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 5,
                 "normal group stops cannot cancel Tea programming or save a dose");
         if (!learning)
             machine.tick(Event::NONE, Event::NONE, true);
         machine.tick(Event::NONE, Event::NONE, true, 4100);
-        require(machine.state.programmingTarget == ProgrammingTarget::NONE &&
-                    !machine.state.isExtractingTeaWater &&
+        require(machine.state.programming.keypad() == ProgrammingTarget::NONE &&
+                    !machine.state.outputs().tea &&
                     machine.volumes.getTeaWaterSetting() == (learning ? 4250 : 4100),
                 "Tea can save and release ownership after competing group holds");
         const int lastGroup = activeGroups[std::size(activeGroups) - 1];
         machine.selectProgramming(lastGroup);
         machine.tick(lastGroup == 1 ? Event::CONTINUOUS : Event::NONE,
                      lastGroup == 2 ? Event::CONTINUOUS : Event::NONE);
-        require(machine.state.programmingTarget == ProgrammingTarget::NONE,
+        require(machine.state.programming.keypad() == ProgrammingTarget::NONE,
                 "a completed Tea session does not block later group programming");
     }
 }

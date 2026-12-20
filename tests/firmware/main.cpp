@@ -54,7 +54,7 @@ void programmingDoesNotCaptureOtherDrinks()
         machine.tick(Event::RIGHT_DOUBLE_ESPRESSO);
         machine.pulses(1, 17);
         machine.tick();
-        require(machine.state.groupOneIsExtracting, "stopping an existing drink must not cancel programming selection");
+        require(machine.state.groupOne.open(), "stopping an existing drink must not cancel programming selection");
         machine.tick(Event::CONTINUOUS);
         require(machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 17,
                 "selection must survive an unrelated stop");
@@ -64,8 +64,8 @@ void programmingDoesNotCaptureOtherDrinks()
     machine.selectProgramming();
     machine.pulses(2, 7);
     machine.tick(Event::NONE, Event::NONE, false, 1000);
-    require(!machine.state.groupTwoIsExtracting, "other group must stop at its dose while selecting programming");
-    require(!machine.state.isExtractingTeaWater, "existing tea must retain its time limit while selecting programming");
+    require(!machine.state.groupTwo.open(), "other group must stop at its dose while selecting programming");
+    require(!machine.state.outputs().tea, "existing tea must retain its time limit while selecting programming");
 
     machine.tick(Event::RIGHT_DOUBLE_ESPRESSO, Event::LEFT_SINGLE_ESPRESSO, true);
     machine.pulses(1, 17);
@@ -74,8 +74,8 @@ void programmingDoesNotCaptureOtherDrinks()
     require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 7,
             "stopping another group must not overwrite its dose");
     machine.tick(Event::NONE, Event::NONE, false, 3000);
-    require(machine.state.groupOneIsExtracting, "learning group must stay active beyond its old pulse target");
-    require(!machine.state.isExtractingTeaWater, "tea must retain its limit during group learning");
+    require(machine.state.groupOne.open(), "learning group must stay active beyond its old pulse target");
+    require(!machine.state.outputs().tea, "tea must retain its limit during group learning");
     machine.tick(Event::CONTINUOUS);
     require(machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 17,
             "only the selected dose must be learned");
@@ -84,7 +84,7 @@ void programmingDoesNotCaptureOtherDrinks()
     machine.tick(Event::NONE, Event::LEFT_SINGLE_ESPRESSO);
     machine.pulses(2, 11);
     machine.tick();
-    require(machine.state.groupTwoIsExtracting, "group two can own a learning extraction");
+    require(machine.state.groupTwo.open(), "group two can own a learning extraction");
     machine.tick(Event::NONE, Event::CONTINUOUS);
     require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 11,
             "group two must save its own learned dose");
@@ -94,8 +94,8 @@ void programmingDoesNotCaptureOtherDrinks()
     machine.tick(Event::RIGHT_DOUBLE_ESPRESSO);
     machine.pulses(1, 17);
     machine.tick(Event::NONE, Event::NONE, false, 4000);
-    require(!machine.state.groupOneIsExtracting, "group dose must finish while tea is learning");
-    require(machine.state.isExtractingTeaWater, "learning tea must outlast its old duration");
+    require(!machine.state.groupOne.open(), "group dose must finish while tea is learning");
+    require(machine.state.outputs().tea, "learning tea must outlast its old duration");
     machine.tick(Event::NONE, Event::NONE, true, 50);
     require(machine.volumes.getTeaWaterSetting() == 4100, "tea must save only its own duration");
 }
@@ -108,7 +108,7 @@ void programmingCancelPreservesLastDose()
     machine.tick();
     machine.selectProgramming();
     machine.tick(Event::CONTINUOUS);
-    require(!machine.state.groupOneIsExtracting, "cancel before dose selection must not start water");
+    require(!machine.state.groupOne.open(), "cancel before dose selection must not start water");
     machine.tick(Event::CONTINUOUS);
     machine.pulses(1, 3);
     machine.tick(Event::CONTINUOUS);
@@ -124,18 +124,18 @@ void stopWinsOverBackflush()
     GroupHeadButtonHandler buttons(keys, event, 1);
     machine.tick(Event::AUTO_BACKFLUSH);
     keys.leftSingleDose = keys.rightDoubleDose = keys.continuous = true;
-    buttons.handle(false);
+    buttons.handle(millis(), false);
     machine.tick(event);
-    require(!machine.state.groupOneIsExtracting, "simultaneous STOP must cancel backflush");
-    buttons.handle(true);
+    require(!machine.state.groupOne.open(), "simultaneous STOP must cancel backflush");
+    buttons.handle(millis(), true);
     machine.tick(event);
-    require(!machine.state.groupOneIsExtracting, "held keys must not restart canceled backflush");
+    require(!machine.state.groupOne.open(), "held keys must not restart canceled backflush");
     keys.leftSingleDose = keys.rightDoubleDose = false;
-    buttons.handle(true);
+    buttons.handle(millis(), true);
     keys.leftSingleDose = keys.rightDoubleDose = true;
-    buttons.handle(true);
+    buttons.handle(millis(), true);
     machine.tick(event);
-    require(!machine.state.groupOneIsExtracting, "combo must not restart water while STOP remains held");
+    require(!machine.state.groupOne.open(), "combo must not restart water while STOP remains held");
 }
 
 void normalDosesAndBoilerStillStop()
@@ -146,29 +146,29 @@ void normalDosesAndBoilerStillStop()
     machine.pulses(1, 6);
     machine.pulses(2, 12);
     machine.tick();
-    require(machine.state.groupOneIsExtracting && machine.state.groupTwoIsExtracting,
+    require(machine.state.groupOne.open() && machine.state.groupTwo.open(),
             "both doses must remain active one pulse below their targets");
     machine.pulses(1, 1);
     machine.tick();
-    require(!machine.state.groupOneIsExtracting && machine.state.groupTwoIsExtracting,
+    require(!machine.state.groupOne.open() && machine.state.groupTwo.open(),
             "groups must stop independently at their exact pulse targets");
     require((testPins[pins::RELAY_PUMP] == HIGH) != machineConfig.relayConfig.pumpInverted,
             "one finished group must not stop the other group's pump");
     machine.pulses(2, 1);
     machine.tick(Event::NONE, Event::NONE, false, 2899);
-    require(!machine.state.groupTwoIsExtracting && machine.state.isExtractingTeaWater,
+    require(!machine.state.groupTwo.open() && machine.state.outputs().tea,
             "tea must still run at 2999 milliseconds");
     machine.tick(Event::NONE, Event::NONE, false, 1);
-    require(!machine.state.isExtractingTeaWater, "normal tea must stop at its exact duration");
+    require(!machine.state.outputs().tea, "normal tea must stop at its exact duration");
 
     testProbe = 3000;
     for (int i = 0; i < 50; ++i)
         machine.tick();
-    require(machine.state.isFillingBoiler, "dry boiler must fill normally");
+    require(machine.state.outputs().fill, "dry boiler must fill normally");
     testProbe = 0;
     for (int i = 0; i < 100; ++i)
         machine.tick();
-    require(!machine.state.isFillingBoiler, "full boiler must stop normally");
+    require(!machine.state.outputs().fill, "full boiler must stop normally");
 }
 
 void extractionNoPulseLimit()
@@ -194,21 +194,21 @@ void extractionNoPulseLimit()
             {
                 testMillis = uint32_t(began + elapsed);
                 machine.tick(Event::NONE, Event::NONE, false, 0);
-                require(machine.state.groupOneIsExtracting && valvesOpen(), "extraction runs until 14999 ms without a pulse");
+                require(machine.state.groupOne.open() && valvesOpen(), "extraction runs until 14999 ms without a pulse");
             }
             machine.tick(Event::NONE, Event::NONE, false, 1);
-            require(machine.state.groupOneIsExtracting == !limited && valvesOpen() == !limited,
+            require(machine.state.groupOne.open() == !limited && valvesOpen() == !limited,
                     "a dose or learning shot stops at 15000 ms without a pulse and closes valve and pump; continuous goes on");
             for (uint32_t elapsed : {15001u, 119999u, 120000u, 240000u})
             {
                 testMillis = uint32_t(began + elapsed);
                 machine.tick(Event::NONE, Event::NONE, false, 0);
-                require(machine.state.groupOneIsExtracting == !limited && valvesOpen() == !limited,
+                require(machine.state.groupOne.open() == !limited && valvesOpen() == !limited,
                         "the stop holds, and a continuous shot has no elapsed-time cutoff");
             }
             if (!limited)
                 machine.tick(Event::CONTINUOUS, Event::NONE, false, 0);
-            require(!machine.state.groupOneIsExtracting && machine.state.programmingTarget == ProgrammingTarget::NONE &&
+            require(!machine.state.groupOne.open() && machine.state.programming.keypad() == ProgrammingTarget::NONE &&
                         machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 7 &&
                         testStoredDose(0) == 7,
                     "no stop path changes the saved dose, and a stopped learning shot leaves programming");
@@ -224,7 +224,7 @@ void extractionNoPulseLimit()
         if (elapsed == 14999)
             machine.pulses(1, 1); // A fresh pulse arrives on the STOP pass before the deadline.
         machine.tick(Event::CONTINUOUS, Event::NONE, false, elapsed);
-        require(!machine.state.groupOneIsExtracting && machine.state.programmingTarget == ProgrammingTarget::NONE &&
+        require(!machine.state.groupOne.open() && machine.state.programming.keypad() == ProgrammingTarget::NONE &&
                     (testPins[pins::RELAY_GROUP_ONE] == HIGH) == machineConfig.relayConfig.groupOneInverted &&
                     (testPins[pins::RELAY_PUMP] == HIGH) == machineConfig.relayConfig.pumpInverted,
                 "learning STOP immediately closes the valve and pump and releases programming");
@@ -241,14 +241,14 @@ void backflushRemainsBoundedWithoutFlow()
     machine.tick(Event::AUTO_BACKFLUSH);
     for (int cycle = 0; cycle < 5; ++cycle)
     {
-        require(machine.state.groupOneIsExtracting, "each backflush extraction must start, though no pulse ever arrives and the no-pulse limit is 15 s");
+        require(machine.state.groupOne.open(), "each backflush extraction must start, though no pulse ever arrives and the no-pulse limit is 15 s");
         machine.tick(Event::NONE, Event::NONE, false, 9999);
-        require(machine.state.groupOneIsExtracting, "backflush must last ten seconds without flow");
+        require(machine.state.groupOne.open(), "backflush must last ten seconds without flow");
         machine.tick(Event::NONE, Event::NONE, false, 1);
-        require(!machine.state.groupOneIsExtracting, "backflush must stop after ten seconds");
+        require(!machine.state.groupOne.open(), "backflush must stop after ten seconds");
         if (cycle < 4)
             machine.tick(Event::NONE, Event::NONE, false, 5000);
     }
     machine.tick(Event::NONE, Event::NONE, false, 5000);
-    require(!machine.state.groupOneIsExtracting, "backflush must finish after five cycles");
+    require(!machine.state.groupOne.open(), "backflush must finish after five cycles");
 }

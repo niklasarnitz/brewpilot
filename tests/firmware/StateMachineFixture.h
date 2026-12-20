@@ -39,11 +39,11 @@ struct StateMachineFixture
 
     PreferenceHelper preferences;
     VolumetricsHelper volumes{preferences};
-    State state{};
+    State state{volumes.programming};
     ButtonEvent events{};
     ShotHistory history;
     StateHandler handler{state, events, volumes, history};
-    StateActor actor{state};
+    StateActor actor{handler};
 
     StateMachineFixture()
     {
@@ -62,7 +62,6 @@ struct StateMachineFixture
         testMillis += elapsed;
         events = {one, teaEvent(tea, teaHeld), two};
         handler.handleState();
-        handler.abortUnsafeDose();
         actor.loop();
         save(state.groupValveOpen());
     }
@@ -104,7 +103,7 @@ struct StateMachineFixture
              group == 2 ? Event::CONTINUOUS : Event::NONE);
         tick(group == 1 ? Event::CONTINUOUS_HELD : Event::NONE,
              group == 2 ? Event::CONTINUOUS_HELD : Event::NONE, false, 2000);
-        require(state.programmingTarget == (group == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO),
+        require(state.programming.keypad() == (group == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO),
                 "holding continuous must reserve that group's programming session");
     }
 };

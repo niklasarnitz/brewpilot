@@ -31,6 +31,14 @@ uint32_t perLitre(uint32_t pulses, int32_t tenths)
 }
 } // namespace
 
+ScaleControl::ScaleControl(Programming &reservation) : reservation(reservation) {}
+
+uint32_t ScaleControl::doseIntent() const
+{
+    const uint32_t armed = !calibration && session == scale::Program::Armed ? sessionTarget : 0;
+    return (uint32_t(mode) << 16) | (uint32_t(settingsFault) << 17) | armed;
+}
+
 void ScaleControl::storageError()
 {
     settingsFault = true;
@@ -62,13 +70,13 @@ void ScaleControl::load(PreferenceHelper &preferences)
         storageError();
 }
 
-void ScaleControl::configure(const scale::Request &request, bool busy, PreferenceHelper &preferences, bool keypadProgramming)
+void ScaleControl::configure(const scale::Request &request, bool busy, PreferenceHelper &preferences, bool blockSession)
 {
     if (!request[1]) return;
     requestId = request[1];
     if (request[0] != 2)
         result = save(request, busy, preferences);
-    else if (request[2] == 2 && (keypadProgramming || settingsFault))
+    else if ((request[2] && blockSession) || (request[2] == 2 && settingsFault))
         result = settingsFault ? 2 : 1;
     else
         result = command(request);
@@ -151,12 +159,15 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
             return 0;
         if (session == Program::Saving)
             return 1;
+        reservation.release(ProgrammingTarget::SCALE);
         session = session == Program::Running ? Program::Failed : Program::Idle;
         return 0;
     }
     // The other kind's open session, and any session shot until its result is saved, come first.
     if (owner || (session >= Program::Open && session <= Program::Saving &&
                   (calibration != calibrating || session >= Program::Running)))
+        return 1;
+    if (!reservesProgramming() && !reservation.claim(ProgrammingTarget::SCALE))
         return 1;
     calibration = calibrating;
     session = state;
@@ -208,6 +219,7 @@ ScaleControl::Learned ScaleControl::learned() const { return sessionResult; }
 
 void ScaleControl::finishSession(bool saved)
 {
+    reservation.release(ProgrammingTarget::SCALE);
     session = saved ? scale::Program::Saved : scale::Program::Failed;
     sessionResult = {};
 }
@@ -242,7 +254,7 @@ scale::Phase ScaleControl::phase() const
 
 bool ScaleControl::reservesProgramming() const
 {
-    return session >= scale::Program::Armed && session <= scale::Program::Saving;
+    return session >= scale::Program::Open && session <= scale::Program::Saving;
 }
 
 // A calibration weighs no shot.
@@ -259,13 +271,14 @@ int16_t ScaleControl::lastShotCorrection() const { return int16_t(shotCorrection
 
 void ScaleControl::update(scale::Sample reading)
 {
+    const uint32_t now = millis();
     if ((session == scale::Program::Open || session == scale::Program::Armed) &&
-        uint32_t(millis() - sessionAt) >= scale::sessionTimeoutMs)
-        session = scale::Program::Failed;
+        uint32_t(now - sessionAt) >= scale::sessionTimeoutMs)
+        finishSession(false);
     sample = reading;
     if (!learning)
         return;
-    const auto state = plateau();
+    const auto state = plateau(now);
     if (state == Plateau::Stable)
     {
         shotWeight = sample.tenths;
@@ -275,12 +288,12 @@ void ScaleControl::update(scale::Sample reading)
         learning = nullptr;
 }
 
-ScaleControl::Plateau ScaleControl::plateau()
+ScaleControl::Plateau ScaleControl::plateau(uint32_t now)
 {
     // Observe after the valve closes without keeping the group busy. Reject
     // a removed cup, a changed connection or an implausible late addition.
-    if (const auto elapsed = uint32_t(millis() - closedAt);
-        link() != scale::Link::Ready || sample.tareId != tareId || elapsed >= 5000 ||
+    if (const auto elapsed = uint32_t(now - closedAt);
+        link(now) != scale::Link::Ready || sample.tareId != tareId || elapsed >= 5000 ||
         sample.low < cutoff - 2 || sample.high > cutoff + (calibrating() ? 300 : 50))
         return Plateau::Invalid;
     if (sample.tenths != stableWeight || sample.low != sample.high)
@@ -294,18 +307,18 @@ ScaleControl::Plateau ScaleControl::plateau()
     return Plateau::Waiting;
 }
 
-scale::Link ScaleControl::link() const
+scale::Link ScaleControl::link(uint32_t now) const
 {
     if (!enabled())
         return scale::Link::Off;
-    if (sample.link == scale::Link::Ready && (!sample.current() || uint32_t(millis() - sample.at) >= scale::staleAfterMs))
+    if (sample.link == scale::Link::Ready && (!sample.current() || uint32_t(now - sample.at) >= scale::staleAfterMs))
         return scale::Link::Stale;
     return sample.link;
 }
 
 scale::Status ScaleControl::status() const
 {
-    const auto state = link();
+    const auto state = link(millis());
     scale::Status bytes{1, requestId, result, uint8_t(mode), uint8_t(state), uint8_t(calibration ? scale::Program::Idle : session)};
     for (unsigned i = 0; i < 4; ++i)
     {
@@ -321,10 +334,10 @@ scale::Status ScaleControl::status() const
     return bytes;
 }
 
-bool ScaleControl::begin(int group, GroupHeadButtonEvent dose)
+bool ScaleControl::begin(int group, GroupHeadButtonEvent dose, uint32_t now)
 {
     // A write without response cannot prove tare when the scale already reads zero.
-    if (owner || session == scale::Program::Saving || link() != scale::Link::Ready || sample.low <= 1)
+    if (owner || session == scale::Program::Saving || link(now) != scale::Link::Ready || sample.low <= 1)
         return false;
     owner = group;
     points = 0;
@@ -340,7 +353,7 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent dose)
     ++tareId;
     taring = true;
     nearZero = false;
-    started = millis();
+    started = now;
     return true;
 }
 
@@ -348,7 +361,7 @@ bool ScaleControl::owns(int group) const { return owner == group; }
 
 bool ScaleControl::permitsWater(int group) const
 {
-    return !owns(group) || (!taring && session != scale::Program::Saving && sample.tareId == tareId && link() == scale::Link::Ready);
+    return !owns(group) || (!taring && session != scale::Program::Saving && sample.tareId == tareId && link(millis()) == scale::Link::Ready);
 }
 
 void ScaleControl::release(int group)
@@ -358,20 +371,20 @@ void ScaleControl::release(int group)
         if (taring) scale::cancelTare();
         // A weight that settles after the valve closed replaces this one.
         if (settled())
-            shotWeight = link() == scale::Link::Ready ? sample.tenths : shots::unknownWeight;
+            shotWeight = link(millis()) == scale::Link::Ready ? sample.tenths : shots::unknownWeight;
         if (sessionShot && !sessionResult.pulses)
-            session = scale::Program::Failed;
+            finishSession(false);
         sessionShot = false;
         owner = 0;
         taring = false;
     }
 }
 
-ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_t pulses)
+ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now)
 {
     if (session == scale::Program::Saving)
     {
-        const auto state = plateau();
+        const auto state = plateau(now);
         if (state == Plateau::Waiting)
             return Progress::Settling;
         if (state == Plateau::Stable)
@@ -381,8 +394,8 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         }
         return sessionResult.pulses ? Progress::Reached : Progress::Abort;
     }
-    const auto elapsed = uint32_t(millis() - started);
-    if (link() != scale::Link::Ready || sample.low < -20 || (sessionShot && session == scale::Program::Failed))
+    const auto elapsed = uint32_t(now - started);
+    if (link(now) != scale::Link::Ready || sample.low < -20 || (sessionShot && session == scale::Program::Failed))
         return Progress::Abort;
     if (taring)
     {
@@ -398,7 +411,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         if (uint32_t(sample.at - zeroAt) < 100)
             return Progress::Taring;
         taring = false;
-        started = millis();
+        started = now;
         return Progress::Running;
     }
     if (sample.tareId != tareId || elapsed >= 90000)
@@ -408,7 +421,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         if (sample.high < doses::calibrationTenths)
             return Progress::Running;
         cutoff = doses::calibrationTenths;
-        closedAt = stableAt = millis();
+        closedAt = stableAt = now;
         stableWeight = sample.tenths;
         session = scale::Program::Saving;
         return Progress::Settling;
@@ -433,7 +446,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
     // Reject both the flow-meter dose and the correction on an implausible peak.
     if (sample.high > cutoff + 50 || sample.tenths < cutoff - 2)
         return Progress::Abort;
-    closedAt = stableAt = millis();
+    closedAt = stableAt = now;
     stableWeight = sample.tenths;
     shotWeight = sample.tenths;
     shotCorrection = shotTarget - cutoff;

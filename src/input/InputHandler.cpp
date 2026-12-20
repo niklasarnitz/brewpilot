@@ -21,9 +21,11 @@ void InputHandler::setup()
     buttonMatrix.initializePins();
 }
 
-void InputHandler::readInputs(const State &state, int armedCalibrationGroup)
+void InputHandler::readInputs(const State &state, int armedCalibrationGroup, uint32_t doseIntent)
 {
-    sampleKeys();
+    // A first contact on this scan belongs to the new intent if the panel was already clear.
+    const bool wasReleased[] = {groupReleased[0], groupReleased[1]};
+    const uint32_t now = sampleKeys();
 
     // Require a full debounce interval with every raw key up. A bouncing contact, or an
     // update still in progress, interrupts that interval even if debounced keys are all up.
@@ -37,7 +39,6 @@ void InputHandler::readInputs(const State &state, int armedCalibrationGroup)
     if (waitForRelease)
     {
         const bool allReleased = !state.updatingFirmware && !anyKey;
-        const uint32_t now = millis();
         if (allReleased != releaseDebounce.level)
             releaseDebounce = {allReleased, now};
         else if (allReleased && uint32_t(now - releaseDebounce.since) >= DEBOUNCE_TIME_MS)
@@ -46,25 +47,52 @@ void InputHandler::readInputs(const State &state, int armedCalibrationGroup)
     const bool locked = waitForRelease;
 
     // Write Events. The handlers still run while locked so their edge and hold tracking stays current.
-    buttonEvent.tea = teaButtonHandler.getEvent().event;
-    const auto handleGroup = [&](int group, GroupHeadButtonHandler &handler, GroupHeadButtonEvent active) {
-        const bool idle = active == GroupHeadButtonEvent::NONE;
+    buttonEvent.tea = teaButtonHandler.getEvent(now).event;
+    // A Stop still debouncing when the timer expires must not start another cup.
+    if (state.outputs().tea)
+        pendingTeaStop = !teaReleased && !buttonMatrixState.tea;
+    else if (pendingTeaStop)
+    {
+        buttonEvent.tea = ButtonEventType::BUTTON_NONE;
+        pendingTeaStop = !teaReleased;
+    }
+    const auto handleGroup = [&](int group, GroupHeadButtonHandler &handler, const GroupState &head,
+                                 GroupHeadButtonEvent &event) {
+        using Event = GroupHeadButtonEvent;
+        const bool idle = head.acceptsStart();
         // A press meant for a calibration that just disarmed must not start an ordinary pour.
         // Leave an active group's Stop key alone.
         if (previousCalibrationGroup == group && armedCalibrationGroup != group && idle)
             handler.requireContinuousRelease();
-        handler.handle(!locked && idle && state.programmingTarget == ProgrammingTarget::NONE, continuousReleased[group - 1]);
+
+        // Discard the whole gesture, including an S27 press pending replay on the release scan.
+        // Keep tracking edges so an active group's Stop still works during the lockout.
+        const int index = group - 1;
+        const bool discard = (doseIntent != previousDoseIntent && !wasReleased[index]) ||
+                             (idle && blockedContact[index]) || waitForGroupRelease[index];
+        blockedContact[index] = !idle && !groupReleased[index];
+        waitForGroupRelease[index] = discard && !groupReleased[index];
+        handler.handle(now, !locked && !discard && idle && state.programming.keypad() == ProgrammingTarget::NONE,
+                       continuousReleased[index]);
+        if (discard)
+        {
+            if (event == Event::CONTINUOUS_HELD && head.button() == Event::CONTINUOUS)
+                event = Event::CONTINUOUS;
+            else if (idle || event != Event::CONTINUOUS)
+                event = Event::NONE;
+        }
     };
     if constexpr (GROUP_ONE_ACTIVE)
-        handleGroup(1, groupOneHandler, state.groupOneActiveButton);
+        handleGroup(1, groupOneHandler, state.groupOne, buttonEvent.groupOne);
     if constexpr (GROUP_TWO_ACTIVE)
-        handleGroup(2, groupTwoHandler, state.groupTwoActiveButton);
+        handleGroup(2, groupTwoHandler, state.groupTwo, buttonEvent.groupTwo);
     previousCalibrationGroup = armedCalibrationGroup;
+    previousDoseIntent = doseIntent;
     if (locked)
         buttonEvent = ButtonEvent{};
 }
 
-void InputHandler::sampleKeys()
+uint32_t InputHandler::sampleKeys()
 {
     buttonMatrix.handle();
     const uint32_t now = millis();
@@ -79,15 +107,16 @@ void InputHandler::sampleKeys()
         ++key;
         return confirmed && !raw;
     };
-    const auto settleGroup = [&](const GroupButtonMatrixState &raw, GroupButtonMatrixState &stable) {
-        settle(raw.leftSingleDose, stable.leftSingleDose);
-        settle(raw.leftDoubleDose, stable.leftDoubleDose);
-        const bool released = settle(raw.continuous, stable.continuous);
-        settle(raw.rightSingleDose, stable.rightSingleDose);
-        settle(raw.rightDoubleDose, stable.rightDoubleDose);
-        return released;
+    const auto settleGroup = [&](int index, const GroupButtonMatrixState &raw, GroupButtonMatrixState &stable) {
+        bool released = settle(raw.leftSingleDose, stable.leftSingleDose);
+        released &= settle(raw.leftDoubleDose, stable.leftDoubleDose);
+        continuousReleased[index] = settle(raw.continuous, stable.continuous);
+        released &= settle(raw.rightSingleDose, stable.rightSingleDose);
+        released &= settle(raw.rightDoubleDose, stable.rightDoubleDose);
+        groupReleased[index] = released && continuousReleased[index];
     };
-    continuousReleased[0] = settleGroup(rawKeys.groupOne, buttonMatrixState.groupOne);
-    continuousReleased[1] = settleGroup(rawKeys.groupTwo, buttonMatrixState.groupTwo);
-    settle(rawKeys.tea, buttonMatrixState.tea);
+    settleGroup(0, rawKeys.groupOne, buttonMatrixState.groupOne);
+    settleGroup(1, rawKeys.groupTwo, buttonMatrixState.groupTwo);
+    teaReleased = settle(rawKeys.tea, buttonMatrixState.tea);
+    return now;
 }

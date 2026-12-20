@@ -145,7 +145,7 @@ void shotHistory()
     m.tick(Event::AUTO_BACKFLUSH);
     for (int i = 0; i < 20; ++i)
         m.tick(Event::NONE, Event::NONE, false, 5000);
-    require(!m.state.groupOneIsExtracting && shots::newest(history.entries()) == 1, "flushes and backflush are not shots");
+    require(!m.state.groupOne.open() && shots::newest(history.entries()) == 1, "flushes and backflush are not shots");
     m.tick(Event::CONTINUOUS);
     m.pulses(1, 300);
     m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
@@ -256,7 +256,7 @@ void flashWritesWaitForClosedValves()
 {
     StateMachineFixture m;
     auto &v = m.volumes;
-    // A learned dose, a learned tea duration and a finished shot, while a group valve is open.
+    // A learned dose reserves the write. No competing result may displace it.
     v.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 33);
     v.queueLearnedTea(4200);
     shots::Record shot;
@@ -269,10 +269,10 @@ void flashWritesWaitForClosedValves()
         m.save(true);
         require(testStorage.empty() && testBlobs.empty(), "nothing is written to flash while a group valve is open");
     }
-    require(shots::newest(m.history.entries()) == 1 && v.getTeaWaterSetting() == 4200,
-            "the shot is in the log and the tea duration applies while the writes wait");
+    require(shots::newest(m.history.entries()) == 1 && v.getTeaWaterSetting() == 0,
+            "the shot is in the log and the competing tea result is rejected");
     m.save();
-    require(testStoredDose(1) == 33 && testStorage.at("T_M") == 4200 && testBlobs.count("SHOT01") &&
+    require(testStoredDose(1) == 33 && !testStorage.count("T_M") && testBlobs.count("SHOT01") &&
                 v.doseStatus()[1] == 0 && v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
             "all of it is written as soon as no valve is open");
     const auto written = testBlobWrites;
@@ -290,10 +290,10 @@ void flashWritesWaitForClosedValves()
     StateMachineFixture n;
     n.tick(Event::CONTINUOUS);
     n.tick(Event::NONE, Event::NONE, false, 2000, true);
-    require(n.state.programmingTarget == ProgrammingTarget::TEA, "tea programming is selected during the drink");
+    require(n.state.programming.keypad() == ProgrammingTarget::TEA, "tea programming is selected during the drink");
     n.tick(Event::NONE, Event::NONE, true);
     n.tick(Event::NONE, Event::NONE, true, 4100);
-    require(n.state.programmingTarget == ProgrammingTarget::NONE && n.state.groupValveOpen() &&
+    require(n.state.programming.keypad() == ProgrammingTarget::NONE && n.state.groupValveOpen() &&
                 !testStorage.count("T_M") && n.volumes.getTeaWaterSetting() == 4100,
             "the learned tea duration waits for the group valve");
     n.tick(Event::CONTINUOUS);

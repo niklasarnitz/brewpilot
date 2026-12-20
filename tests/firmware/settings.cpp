@@ -47,21 +47,33 @@ void backflushSetting()
     process();
     check(5, 5, Result::Invalid);
     uint8_t id = 6;
-    for (auto output : {&State::isFillingBoiler, &State::isExtractingTeaWater,
-                        &State::groupOneIsExtracting, &State::groupTwoIsExtracting})
+    testProbe = 1001;
+    machine.tick();
+    machine.tick();
+    send({1, id, 1});
+    testProbe = 0;
+    for (int sample = 0; sample < 2; ++sample)
     {
-        machine.state.*output = true;
-        send({1, id, 1});
-        machine.state.*output = false;
-        send({1, id, 1}); // Replaying a busy request after stop must not save it.
-        check(id++, 5, Result::Busy);
+        machine.tick(Event::NONE, Event::NONE, false, 2001);
+        machine.tick();
     }
-    for (auto button : {&State::groupOneActiveButton, &State::groupTwoActiveButton})
+    send({1, id, 1}); // Replaying a busy request after stop must not save it.
+    check(id++, 5, Result::Busy);
+    machine.volumes.writeTeaWaterSetting(3000);
+    machine.tick(Event::NONE, Event::NONE, true);
+    send({1, id, 1});
+    machine.tick(Event::NONE, Event::NONE, true);
+    check(id++, 5, Result::Busy);
+    testStorage.erase("T_M");
+    for (int group : activeGroups)
     {
-        machine.state.*button = Event::AUTO_BACKFLUSH;
+        machine.tick(group == 1 ? Event::AUTO_BACKFLUSH : Event::NONE, group == 2 ? Event::AUTO_BACKFLUSH : Event::NONE);
         send({1, id, 1});
         check(id++, 5, Result::Busy);
-        machine.state.*button = Event::NONE;
+        machine.tick(Event::NONE, Event::NONE, false, 10000);
+        send({1, id, 1});
+        check(id++, 5, Result::Busy);
+        machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE, group == 2 ? Event::CONTINUOUS : Event::NONE);
     }
     require(testStorage.empty(), "invalid, disconnected and busy writes must not touch storage");
     send({1, 255, 1});
@@ -94,15 +106,15 @@ void backflushSetting()
             for (int cycle = 1; cycle <= count; ++cycle)
             {
                 machine.tick(Event::NONE, Event::NONE, false, 9999);
-                require(machine.state.pumpRequested(), "each configured cycle runs for ten seconds");
+                require(machine.state.outputs().pump(), "each configured cycle runs for ten seconds");
                 machine.tick(Event::NONE, Event::NONE, false, 1);
-                require(!machine.state.pumpRequested(), "pump stops at ten seconds");
+                require(!machine.state.outputs().pump(), "pump stops at ten seconds");
                 if (cycle < count)
                 {
                     send({1, id, 1});
                     check(id++, count, Result::Busy);
                     machine.tick(Event::NONE, Event::NONE, false, 5000);
-                    require(machine.state.pumpRequested(), "pause ends after five seconds");
+                    require(machine.state.outputs().pump(), "pause ends after five seconds");
                 }
             }
             require(!machine.state.backflushSettingBusy(), "no pause after the configured last cycle");
