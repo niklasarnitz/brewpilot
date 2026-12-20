@@ -1,5 +1,14 @@
-import { use, useRef, useState } from 'react';
-import { Alert, FlatList, Pressable, ScrollView, Share, View } from 'react-native';
+import { use, useCallback, useRef, useState } from 'react';
+import {
+  Alert,
+  FlatList,
+  Pressable,
+  ScrollView,
+  Share,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Action } from '@/components/ui/action';
 import { Text } from '@/components/ui/text';
@@ -7,6 +16,8 @@ import { MachineContext } from '@/context/machine';
 import type { LogLine } from '@/hooks/use-machine';
 
 const filters = ['All', 'Boiler', 'Network', 'Hardware'] as const;
+// How close to the bottom a scroll has to stop to count as being at the latest line.
+const followSlack = 32;
 
 export default function Console() {
   const { lines, clear } = use(MachineContext)!;
@@ -18,6 +29,13 @@ export default function Console() {
     if (source === 'WIFI' || source === 'MQTT' || source === 'BLE') return filter === 'Network';
     return filter === 'Hardware';
   });
+
+  // Scrolling back down to the newest line resumes following, as if Jump to latest was tapped.
+  const resumeAtEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    if (contentOffset.y + layoutMeasurement.height >= contentSize.height - followSlack)
+      setFollow(true);
+  }, []);
 
   function jump() {
     setFollow(true);
@@ -76,6 +94,8 @@ export default function Console() {
           data={shown}
           keyExtractor={(_, i) => String(i)}
           onScrollBeginDrag={() => setFollow(false)}
+          onScrollEndDrag={resumeAtEnd}
+          onMomentumScrollEnd={resumeAtEnd}
           onContentSizeChange={() => {
             if (follow) list.current?.scrollToEnd({ animated: false });
           }}
