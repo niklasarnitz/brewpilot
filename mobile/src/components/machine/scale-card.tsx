@@ -12,6 +12,7 @@ export function ScaleCard({ balance }: Readonly<{ balance: NonNullable<Session['
         <View className="flex-1 gap-1">
           <Text variant="detail" tone={lost ? 'error' : 'muted'}>
             Scale · {balance.monitorLost ? 'Updates unavailable' : scaleLinks[balance.link]}
+            {!balance.monitorLost && !!balance.owner && ` · Group ${balance.owner}`}
           </Text>
           <Text>{scaleModes[balance.mode]}</Text>
         </View>

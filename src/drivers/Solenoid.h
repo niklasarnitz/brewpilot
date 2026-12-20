@@ -9,7 +9,9 @@ class Solenoid
 public:
     Solenoid(uint8_t pin, const char *name, bool isInverted = false);
 
-    void setOpen(bool newState);
+    void setup();
+
+    void setOpen(bool newState, const DigitalOutput::Permit *permit = nullptr);
 
     bool isOpen() const;
 

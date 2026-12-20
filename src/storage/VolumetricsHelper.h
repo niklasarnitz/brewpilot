@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ble/Backflush.h"
+#include "ble/Doses.h"
 #include <stdint.h>
 
 #include "input/ButtonEvents.h"
@@ -16,19 +17,25 @@ private:
     uint8_t cycles = backflush::defaultCount;
     bool cyclesStored = false;
     PreferenceHelper &preferenceHelper;
-    // Doses learned on the keypad, by button, until the next flash write.
+    // A single keypad result owns programming through its flash write.
     struct LearnedDose
     {
-        bool queued = false;
+        GroupHeadButtonEvent button = GroupHeadButtonEvent::NONE;
         uint32_t pulses = 0;
-    };
-    LearnedDose learnedDoses[unsigned(GroupHeadButtonEvent::NONE) + 1]{};
+    } pendingDose;
     uint32_t pendingTeaMs = 0;
+    uint16_t pulsesPerLitre[2]{};
+    uint8_t doseRequestId = 0, doseResult = 0;
+    uint32_t doseRevision = 0;
+
+    bool commitDoses(const DoseValues &values);
+    uint8_t saveDoses(const doses::Request &request, bool busy);
 
     void logVolumetricSettings() const;
 
 public:
-    ScaleControl scale;
+    Programming programming;
+    ScaleControl scale{programming};
     explicit VolumetricsHelper(PreferenceHelper &preferenceHelper);
 
     void setup();
@@ -40,9 +47,14 @@ public:
     bool writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value);
     void queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses);
     void queueLearnedTea(uint32_t elapsed);
-    // Writes learned doses and tea durations to flash. Call only while no group valve is open: until then
-    // they wait in RAM, because a flash write delays flow-meter pulses.
+    // Learned settings wait in RAM until all water outputs are off.
     void saveLearnedSettings();
+
+    void configureDoses(const doses::Request &request, bool busy);
+    // Saves the dose of button 0-3 alone, whatever the other three hold; returns the BLE result code.
+    uint8_t setDose(unsigned index, uint32_t pulses, bool busy);
+    doses::Status doseStatus() const;
+    uint32_t pulseDoseRevision() const;
 
     bool writeTeaWaterSetting(uint32_t value);
 

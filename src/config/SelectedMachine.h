@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/MachineConfig.h"
+#include <cstddef>
 
 // The machine config sets these; they are not build options.
 #if defined(GROUP_ONE_ACTIVE) || defined(GROUP_TWO_ACTIVE) || defined(FLOWMETERS_ACTIVE)
@@ -19,7 +20,8 @@ constexpr MachineConfig machineConfig = la_cimbali_m29_select::config;
 
 static_assert(machineConfig.groupOneActive || machineConfig.groupTwoActive, "A machine needs at least one group");
 
-// Shorthands for if constexpr; the values live only in machineConfig.
-#define GROUP_ONE_ACTIVE (machineConfig.groupOneActive)
-#define GROUP_TWO_ACTIVE (machineConfig.groupTwoActive)
 #define FLOWMETERS_ACTIVE (machineConfig.hasFlowMeters)
+
+// Physical group numbers, in keypad priority order. Expand only installed hardware in constructors.
+constexpr int firstGroup = GROUP_ONE_ACTIVE ? 1 : 2;
+constexpr std::size_t groupCount = GROUP_ONE_ACTIVE + GROUP_TWO_ACTIVE;

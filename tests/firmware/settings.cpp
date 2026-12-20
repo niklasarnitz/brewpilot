@@ -47,21 +47,33 @@ void backflushSetting()
     process();
     check(5, 5, Result::Invalid);
     uint8_t id = 6;
-    for (auto output : {&State::isFillingBoiler, &State::isExtractingTeaWater,
-                        &State::groupOneIsExtracting, &State::groupTwoIsExtracting})
+    testProbe = 1001;
+    machine.tick();
+    machine.tick();
+    send({1, id, 1});
+    testProbe = 0;
+    for (int sample = 0; sample < 2; ++sample)
     {
-        machine.state.*output = true;
-        send({1, id, 1});
-        machine.state.*output = false;
-        send({1, id, 1}); // Replaying a busy request after stop must not save it.
-        check(id++, 5, Result::Busy);
+        machine.tick(Event::NONE, Event::NONE, false, 2001);
+        machine.tick();
     }
-    for (auto button : {&State::groupOneActiveButton, &State::groupTwoActiveButton})
+    send({1, id, 1}); // Replaying a busy request after stop must not save it.
+    check(id++, 5, Result::Busy);
+    machine.volumes.writeTeaWaterSetting(3000);
+    machine.tick(Event::NONE, Event::NONE, true);
+    send({1, id, 1});
+    machine.tick(Event::NONE, Event::NONE, true);
+    check(id++, 5, Result::Busy);
+    testStorage.erase("T_M");
+    for (int group : activeGroups)
     {
-        machine.state.*button = Event::AUTO_BACKFLUSH;
+        machine.tick(group == 1 ? Event::AUTO_BACKFLUSH : Event::NONE, group == 2 ? Event::AUTO_BACKFLUSH : Event::NONE);
         send({1, id, 1});
         check(id++, 5, Result::Busy);
-        machine.state.*button = Event::NONE;
+        machine.tick(Event::NONE, Event::NONE, false, 10000);
+        send({1, id, 1});
+        check(id++, 5, Result::Busy);
+        machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE, group == 2 ? Event::CONTINUOUS : Event::NONE);
     }
     require(testStorage.empty(), "invalid, disconnected and busy writes must not touch storage");
     send({1, 255, 1});
@@ -94,15 +106,15 @@ void backflushSetting()
             for (int cycle = 1; cycle <= count; ++cycle)
             {
                 machine.tick(Event::NONE, Event::NONE, false, 9999);
-                require(machine.state.pumpRequested(), "each configured cycle runs for ten seconds");
+                require(machine.state.outputs().pump(), "each configured cycle runs for ten seconds");
                 machine.tick(Event::NONE, Event::NONE, false, 1);
-                require(!machine.state.pumpRequested(), "pump stops at ten seconds");
+                require(!machine.state.outputs().pump(), "pump stops at ten seconds");
                 if (cycle < count)
                 {
                     send({1, id, 1});
                     check(id++, count, Result::Busy);
                     machine.tick(Event::NONE, Event::NONE, false, 5000);
-                    require(machine.state.pumpRequested(), "pause ends after five seconds");
+                    require(machine.state.outputs().pump(), "pause ends after five seconds");
                 }
             }
             require(!machine.state.backflushSettingBusy(), "no pause after the configured last cycle");
@@ -113,6 +125,7 @@ void backflushSetting()
 void settingsKeyMapping()
 {
     testStorage.clear();
+    testBlobs.clear();
     testFailOpen = testFailWrite = false;
     const Event doses[] = {Event::LEFT_SINGLE_ESPRESSO, Event::LEFT_DOUBLE_ESPRESSO,
                            Event::RIGHT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO};
@@ -124,18 +137,46 @@ void settingsKeyMapping()
 
     PreferenceHelper preferences;
     VolumetricsHelper volumes{preferences};
+    testFailReadKey = keys[2];
     volumes.setup();
+    testFailReadKey.clear();
+    require(!testStorage.count("DOSES") && !volumes.getFlowMeterSetting(doses[0]), "never migrate a partial read");
+    testFailWrite = true;
+    volumes.setup();
+    testFailWrite = false;
+    require(!testStorage.count("DOSES"), "failed migration leaves only legacy keys");
     for (unsigned i = 0; i < 4; ++i)
         require(volumes.getFlowMeterSetting(doses[i]) == values[i], "each stored dose key must load independently");
     require(volumes.getTeaWaterSetting() == 5050, "stored tea key must load independently");
 
+    volumes.setup();
+    require(testBlobs.at("DOSES").size() == 17 && testBlobs.at("DOSES")[0] == 1, "retry migration to version one");
+    const auto migrated = testStorage;
     for (unsigned i = 0; i < 4; ++i)
     {
-        auto expected = testStorage;
         require(volumes.writeFlowMeterSetting(doses[i], values[i] + 10), "each dose must be writable");
-        expected[keys[i]] = values[i] + 10;
-        require(testStorage == expected, "dose write must modify only its own NVS key");
+        require(testStorage == migrated, "dose writes leave the migration source alone");
+        for (unsigned j = 0; j < 4; ++j)
+            require(testStoredDose(j) == values[j] + (j <= i ? 10 : 0), "only the requested target changes");
     }
+    VolumetricsHelper reboot{preferences};
+    reboot.setup();
+    for (unsigned i = 0; i < 4; ++i)
+        require(reboot.getFlowMeterSetting(doses[i]) == values[i] + 10, "the record outranks stale legacy keys");
+
+    testFailReadKey = "DOSES";
+    reboot.setup();
+    testFailReadKey.clear();
+    require(reboot.setDose(0, 888, false) == 2, "never overwrite unreadable siblings");
+    testBlobs.at("DOSES")[0] = 2;
+    VolumetricsHelper unknown{preferences};
+    unknown.setup();
+    require(!unknown.getFlowMeterSetting(doses[0]), "an unknown version must not revive legacy settings");
+    testBlobs.at("DOSES").resize(8);
+    reboot.setup();
+    require(reboot.getFlowMeterSetting(doses[0]) == 111, "a truncated record preserves active doses");
+    reboot.configureDoses({1, 1, 111, 0, 212, 0, 57, 1, 158, 1}, false);
+    require(testStoredDose(3) == 414 && testBlobs.at("DOSES")[0] == 1, "a complete request repairs the record");
     auto expectedTea = testStorage;
     require(volumes.writeTeaWaterSetting(6060), "tea duration must be writable");
     expectedTea["T_M"] = 6060;
@@ -162,8 +203,19 @@ void settingsInvalidAndLoadFailure()
     testStorage.clear();
     testFailOpen = testFailWrite = false;
     PreferenceHelper preferences;
+    require(!preferences.scaleMissing(), "a closed handle cannot establish absence");
+    require(preferences.open() && preferences.scaleMissing(), "a missing scale key is confirmed by NVS");
+    testFailReadKey = "SCALE";
+    require(!preferences.scaleMissing(), "an NVS lookup error does not establish absence");
+    testFailReadKey.clear();
+    testStorage["SCALE"] = 0;
+    require(!preferences.scaleMissing(), "even a malformed key is present");
+    testStorage.erase("SCALE");
+    preferences.close();
     VolumetricsHelper volumes{preferences};
     volumes.setup();
+    ShotHistory history;
+    history.load(preferences);
     require(volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 0 &&
                 volumes.getTeaWaterSetting() == 0, "missing keys must load default zero values");
     require(preferences.getULong(PreferenceKey::INVALID, 77) == 77, "invalid key must return the supplied default");
@@ -173,16 +225,20 @@ void settingsInvalidAndLoadFailure()
         require(volumes.getFlowMeterSetting(event) == 0, "non-dose events must have no dose setting");
         require(!volumes.writeFlowMeterSetting(event, 123), "non-dose events must not save a dose");
     }
-    require(testStorage.empty(), "invalid settings must not create NVS keys");
+    require(testStorage == decltype(testStorage){{"BOOTS", 1}}, "invalid settings must not create NVS keys; boot counts power-ons");
 
     require(volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 71), "seed active dose");
     require(volumes.writeTeaWaterSetting(8000), "seed active tea");
-    testStorage["FM_P_L_S"] = 99;
+    require(preferences.writeDoses({99, 0, 0, 0}), "change stored dose independently");
     testStorage["T_M"] = 9000;
     testFailOpen = true;
     volumes.setup();
     require(volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 71 &&
                 volumes.getTeaWaterSetting() == 8000, "failed NVS load must preserve active settings");
+    ShotHistory unreadable;
+    unreadable.load(preferences);
+    require(unreadable.entries().boot == 0 && testStorage.at("BOOTS") == 1,
+            "a shot history that cannot be read counts no boot");
     PreferenceHelper freshPreferences;
     VolumetricsHelper fresh{freshPreferences};
     fresh.setup();
@@ -197,7 +253,13 @@ void settingsInvalidAndLoadFailure()
 void standaloneDeviceDrivers()
 {
     const auto before = Serial.writes;
+    testPinIsGpio[54] = false;
+    testPinModes[54] = -1;
     DigitalOutput quiet(54, "test LED", true, {"LED", "On", "Off"}, false);
+    require(!testPinIsGpio[54] && testPinModes[54] == -1, "a constructor must not touch the pin");
+    quiet.setup();
+    require(testPinModes[54] == OUTPUT && testPins[54] == HIGH && !quiet.isActive(),
+            "an inverted output is inactive (HIGH) once set up");
     quiet.setActive(true);
     require(quiet.isActive() && testPins[54] == LOW, "silent output must still drive the pin");
     quiet.setActive(false);
@@ -230,8 +292,19 @@ void standaloneDeviceDrivers()
         };
         Relay relay(relayPin, "test relay", inverted);
         Solenoid solenoid(solenoidPin, "test solenoid", inverted);
+        require(!testPinIsGpio[relayPin] && !testPinIsGpio[solenoidPin] && testPinModes[relayPin] == INPUT &&
+                    testPinModes[solenoidPin] == INPUT && testPins[relayPin] == LOW && testPins[solenoidPin] == LOW,
+                "constructing a driver must not touch its pin");
+        relay.setup();
+        solenoid.setup();
         testGpioChangeHook = nullptr;
         const auto initialLogs = Serial.writes;
+        std::atomic<unsigned> veto{1};
+        const DigitalOutput::Permit permit{veto, millis(), 1000};
+        relay.setEnabled(true, &permit);
+        solenoid.setOpen(false, &permit);
+        require(!relay.isEnabled() && testPins[relayPin] == off && testPins[solenoidPin] == off,
+                "inhibition respects both polarities and never blocks closure");
         require(!glitched, "drivers must never drive their active level while starting up");
         require(testPinModes[relayPin] == OUTPUT && testPinModes[solenoidPin] == OUTPUT &&
                     !relay.isEnabled() && !solenoid.isOpen() &&

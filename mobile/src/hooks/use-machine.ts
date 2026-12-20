@@ -7,10 +7,17 @@ import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
 import { UpdateProgress, uploadFirmware } from '@/ble/ota';
 import {
   backflush,
+  buttons,
+  calibrationPacket,
   capabilities,
   infoId,
   decode,
   decodeBackflush,
+  decodeDoses,
+  doses,
+  dosesPacket,
+  history,
+  readHistory,
   decodeNetwork,
   decodeNetworkConfig,
   decodeScale,
@@ -30,7 +37,11 @@ import {
   service,
   Snapshot,
   telemetry,
+  withScalePhase,
 } from '@/ble/protocol';
+import { loadShots, saveShots } from '@/lib/shot-store';
+import { shotRecorder, type LiveShot } from '@/lib/shot-recorder';
+import { fromRecord, mergeShots, type Shot } from '@/lib/shots';
 
 type Machine = { name: string; device: Device };
 // attempt counts automatic reconnects after a connected machine was lost.
@@ -68,12 +79,18 @@ export function useMachine() {
   const [matched, setMatched] = useState<string>();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [hasLogs, setHasLogs] = useState(false);
-  const [board, setBoard] = useState<Board & { install?: (release: Release) => Promise<void> }>();
+  const [board, setBoard] = useState<
+    Board & { name: string; install?: (release: Release) => Promise<void> }
+  >();
   const [updating, setUpdating] = useState<UpdateProgress>();
   const [mqtt, setMqtt] = useState<{
     link: number | null;
-    // Undefined on firmware that cannot report its saved settings.
+    // Undefined on firmware that cannot report its saved settings, or when reading them failed.
     config?: ReturnType<typeof decodeNetworkConfig>;
+    // The characteristic exists but its read failed; saved passwords must be kept.
+    configFailed: boolean;
+    // Reads the saved settings again after a failed read.
+    reload: () => Promise<void>;
     save: (payload: Uint8Array) => Promise<string>;
   }>();
   const [balance, setBalance] = useState<
@@ -92,6 +109,16 @@ export function useMachine() {
     saving: boolean;
     error: string;
   }>();
+  const [dosing, setDosing] = useState<
+    ReturnType<typeof decodeDoses> & {
+      save: (pulses: number[]) => Promise<void>;
+      calibrate: (command: 'cancel' | 'arm', group: number) => Promise<void>;
+      // Cancels the calibration of this group if the machine still has it armed.
+      end: (group: number) => Promise<void>;
+    }
+  >();
+  const [shots, setShots] = useState<Shot[]>([]);
+  const [live, setLive] = useState<LiveShot[]>([]);
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
@@ -107,6 +134,9 @@ export function useMachine() {
     setWash(undefined);
     setMqtt(undefined);
     setBalance(undefined);
+    setDosing(undefined);
+    setShots([]);
+    setLive([]);
     setSnapshot(undefined);
     setReconnecting(false);
     changeRequest(next);
@@ -139,6 +169,20 @@ export function useMachine() {
     let installed = false;
     let refreshWash: (() => Promise<void>) | undefined;
     let connectedName: string | undefined;
+    const recorder = shotRecorder(buttons);
+    // Latest values the shot recorder and history need between notifications.
+    let uptime = 0;
+    let boot: number | null = null;
+    let calibrating = 0;
+    let list: Shot[] = [];
+    let machine: string | undefined;
+    // Saving rewrites the machine's rows, so it waits for the load and stops if the load failed.
+    let stored: Promise<unknown> = Promise.resolve();
+    let persist = false;
+    let ready = () => {};
+    const started = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
 
     function enqueue<T>(job: () => Promise<T>): Promise<T> {
       if (!active || installed) return Promise.reject(new Error('Disconnected'));
@@ -164,10 +208,16 @@ export function useMachine() {
     function fail(message: string, retry = false) {
       if (!active) return;
       active = false;
+      // A shot in progress cannot be followed across a reconnect.
+      setLive([]);
       const name = connectedName ?? ('name' in current ? current.name : undefined);
       const attempt = !connectedName && 'attempt' in current ? (current.attempt ?? 0) : 0;
       if (retry && name && (connectedName || attempt > 0) && attempt < maxAttempts) {
+        // Drop what belongs to the dead session. Its writes can no longer finish.
         setReconnecting(true);
+        setWash((old) => old && { ...old, saving: false });
+        if (!installed) setUpdating(undefined);
+        setBalance((old) => old && { ...old, grams: null, monitorLost: true });
         changeRequest({ name, attempt: attempt + 1 });
         return;
       }
@@ -185,10 +235,23 @@ export function useMachine() {
 
     function watchNetwork(device: Device, configurable: boolean) {
       let config: ReturnType<typeof decodeNetworkConfig> | undefined;
-      async function loadConfig() {
+      // The characteristic exists but could not be read: saved passwords must be kept.
+      let configFailed = false;
+      async function loadConfig(attempts = 3) {
         if (!configurable) return;
-        const data = await device.readCharacteristicForService(service, networkConfig);
-        config = decodeNetworkConfig(toByteArray(data.value ?? ''));
+        for (let i = 0; i < attempts && active; i++) {
+          try {
+            const data = await device.readCharacteristicForService(service, networkConfig);
+            config = decodeNetworkConfig(toByteArray(data.value ?? ''));
+            configFailed = false;
+            return;
+          } catch {
+            if (i < attempts - 1) await new Promise((resolve) => setTimeout(resolve, 500));
+          }
+        }
+        if (!active) return;
+        config = undefined;
+        configFailed = true;
       }
       async function read() {
         if (!active) throw new Error('Disconnected');
@@ -205,11 +268,20 @@ export function useMachine() {
           if (!active) return;
           if (!writing())
             setMqtt((previous) =>
-              link === null && !previous ? undefined : { link, config, save },
+              link === null && !previous
+                ? undefined
+                : { link, config, configFailed, reload, save },
             );
           if (!writing() && link === 3) await refreshWash?.();
         }
         if (active) networkTimer = setTimeout(poll, 3000);
+      }
+      // Reading is queued like a write, so it never overlaps a save.
+      function reload() {
+        return enqueue(async () => {
+          await loadConfig(1);
+          if (active) setMqtt((previous) => previous && { ...previous, config, configFailed });
+        });
       }
       async function save(payload: Uint8Array) {
         try {
@@ -222,8 +294,8 @@ export function useMachine() {
                 fromByteArray(packet),
               );
             });
-            if (reply.result === 0) await loadConfig().catch(() => {});
-            if (active) setMqtt({ link: reply.link, config, save });
+            if (reply.result === 0) await loadConfig();
+            if (active) setMqtt({ link: reply.link, config, configFailed, reload, save });
             return [
               '',
               'Wait until the machine is idle.',
@@ -235,15 +307,13 @@ export function useMachine() {
           return 'Save not confirmed. Check Bluetooth pairing and reconnect.';
         }
       }
-      void loadConfig()
-        .catch(() => {})
-        .then(poll);
+      void loadConfig().then(poll);
     }
 
-    async function watchScale(device: Device, programmable: boolean) {
+    async function watchScale(device: Device, programmable: boolean, feed: string) {
       async function read() {
         if (!active) throw new Error('Disconnected');
-        const data = await device.readCharacteristicForService(service, scale);
+        const data = await device.readCharacteristicForService(service, feed);
         return decodeScale(toByteArray(data.value ?? ''));
       }
       const save = (mode: number, targets: number[]) =>
@@ -299,24 +369,28 @@ export function useMachine() {
         });
       const initial = await read();
       if (!active) return;
+      sample(initial);
       const monitor = scaleMonitor(
         initial,
         (status) => setBalance({ ...status, save, program, end }),
         read,
       );
       subscriptions.push(monitor);
-      function updateScale(status?: ReturnType<typeof decodeScale>) {
-        monitor.update(status).catch(() => {
+      async function updateScale(status?: ReturnType<typeof decodeScale>) {
+        try {
+          const accepted = await monitor.update(status);
+          if (active && accepted) sample(accepted);
+        } catch {
           if (active) setNotice('Scale status unavailable. Reconnect to retry.');
-        });
+        }
       }
       try {
         subscriptions.push(
-          device.monitorCharacteristicForService(service, scale, (error, data) => {
+          device.monitorCharacteristicForService(service, feed, (error, data) => {
             if (!active) return;
             if (error || !data?.value) return updateScale();
             try {
-              updateScale(decodeScale(toByteArray(data.value)));
+              void updateScale(decodeScale(toByteArray(data.value)));
             } catch {
               updateScale();
             }
@@ -378,7 +452,160 @@ export function useMachine() {
       };
     }
 
+    function store(incoming: Shot[]) {
+      list = mergeShots(list, incoming);
+      setShots(list);
+      const name = machine;
+      if (name)
+        stored = stored.then(() => (persist ? saveShots(name, list) : undefined)).catch(() => {
+          if (active) setNotice('Could not save the shot history on this phone.');
+        });
+    }
+
+    function sample(status: ReturnType<typeof decodeScale>) {
+      const shots = recorder.sample(status, Date.now());
+      if (shots) setLive(shots);
+    }
+
+    function track(state: Snapshot) {
+      uptime = state.uptime;
+      ready();
+      const { live, finished } = recorder.status(state, Date.now(), calibrating, boot);
+      if (finished.length) store(finished);
+      if (live) setLive(live);
+    }
+
+    async function watchDoses(device: Device) {
+      async function read() {
+        if (!active) throw new Error('Disconnected');
+        const data = await device.readCharacteristicForService(service, doses);
+        return decodeDoses(toByteArray(data.value ?? ''));
+      }
+      function publish(status: ReturnType<typeof decodeDoses>) {
+        calibrating =
+          status.calibration === 'running' || status.calibration === 'settling' ? status.group : 0;
+        setDosing({ ...status, save, calibrate, end });
+      }
+      async function run(
+        packet: (id: number) => Uint8Array,
+        matches: (reply: ReturnType<typeof decodeDoses>) => boolean,
+        messages: string[],
+      ) {
+        const id = ((await read()).id % 255) + 1;
+        if (!active) throw new Error('Disconnected');
+        await device.writeCharacteristicWithResponseForService(
+          service,
+          doses,
+          fromByteArray(packet(id)),
+        );
+        const reply = await waitForCommit(read, id, matches);
+        if (reply.result) throw new Error(messages[reply.result]);
+        if (active) publish(reply);
+      }
+      const send = (...args: Parameters<typeof run>) => enqueue(() => run(...args));
+      const save = (pulses: number[]) =>
+        send(
+          (id) => dosesPacket(id, pulses),
+          (r) => pulses.every((p, i) => r.pulses[i] === p),
+          [
+            '',
+            'Wait until the machine is idle and no dose is being programmed.',
+            'Machine could not save.',
+            'Enter 1 to 9999 pulses for every dose.',
+          ],
+        );
+      const calibration = (command: 'cancel' | 'arm') => [
+        '',
+        command === 'arm'
+          ? 'Wait until the machine is idle and no weight shot or program by weight runs.'
+          : 'The bowl is full. The machine is saving the calibration.',
+        'Machine could not save.',
+        command === 'arm'
+          ? 'This group has no flow meter or is not active.'
+          : 'The machine rejected the request.',
+      ];
+      const calibrate = (command: 'cancel' | 'arm', group: number) =>
+        send((id) => calibrationPacket(id, command, group), () => true, calibration(command));
+      // Runs after every write queued before it and asks the machine, not the screen's
+      // last state, whether this group is still armed.
+      const end = (group: number) =>
+        enqueue(async () => {
+          const current = await read();
+          if (current.calibration !== 'armed' || current.group !== group) return;
+          await run((id) => calibrationPacket(id, 'cancel', group), () => true, calibration('cancel'));
+        });
+      const initial = await read();
+      if (!active) return;
+      publish(initial);
+      subscriptions.push(
+        device.monitorCharacteristicForService(service, doses, (error, data) => {
+          if (!active || error || !data?.value) return;
+          try {
+            publish(decodeDoses(toByteArray(data.value)));
+          } catch {
+            // Keep the last valid status.
+          }
+        }),
+      );
+    }
+
+    // Fetches all records on connect (the cursor starts at 0) and the new ones on each notify.
+    async function watchHistory(device: Device) {
+      let cursor = 0;
+      let fetching = false;
+      let again = false;
+      async function read() {
+        if (!active) throw new Error('Disconnected');
+        const data = await device.readCharacteristicForService(service, history);
+        return toByteArray(data.value ?? '');
+      }
+      async function write(packet: Uint8Array) {
+        if (!active) throw new Error('Disconnected');
+        await device.writeCharacteristicWithResponseForService(
+          service,
+          history,
+          fromByteArray(packet),
+        );
+      }
+      async function pull() {
+        if (fetching) {
+          again = true;
+          return;
+        }
+        fetching = true;
+        try {
+          do {
+            again = false;
+            const page = await readHistory(read, write, cursor);
+            if (!active) return;
+            boot = page.boot;
+            const now = { ms: Date.now(), boot: page.boot, uptime };
+            if (page.records.length) {
+              cursor = page.records.at(-1)!.seq;
+              store(page.records.map((record) => fromRecord(record, now)));
+            }
+          } while (again && active);
+        } finally {
+          fetching = false;
+        }
+      }
+      await started;
+      if (!active) return;
+      // Subscribe before the first read, so a shot that ends during it still triggers a pull.
+      subscriptions.push(
+        device.monitorCharacteristicForService(service, history, (error, data) => {
+          if (!active || error || !data?.value) return;
+          void pull().catch(() => {
+            if (active) setNotice('Could not read the latest shot. Reconnect to retry.');
+          });
+        }),
+      );
+      await pull();
+    }
+
     function install(device: Device, info: Board, release: Release) {
+      if (info.protocol >= 2 && !release.signatureUrl)
+        return Promise.reject(new Error('This release is not signed, so the machine would refuse it.'));
       return enqueue(() => transfer(device, info, release));
     }
 
@@ -389,10 +616,14 @@ export function useMachine() {
       session.signal.addEventListener('abort', stop);
       const timeout = setTimeout(stop, 60000);
       try {
-        const response = await fetch(release.url, { signal: download.signal });
-        if (!response.ok) throw new Error('Download failed. Check your connection and try again.');
-        const image = new Uint8Array(await response.arrayBuffer());
-        const checksum = verifyImage(info, release, image);
+        const get = async (url: string) => {
+          const response = await fetch(url, { signal: download.signal });
+          if (!response.ok) throw new Error('Download failed. Check your connection and try again.');
+          return new Uint8Array(await response.arrayBuffer());
+        };
+        const image = await get(release.url);
+        const md5 = verifyImage(info, release, image);
+        const signature = release.signatureUrl ? await get(release.signatureUrl) : undefined;
         if (!active) return;
         const connection = Platform.OS === 'android' ? await device.requestMTU(517) : device;
         if (!active) return;
@@ -402,11 +633,11 @@ export function useMachine() {
         await uploadFirmware(
           connection,
           image,
-          checksum,
           (progress) => {
             if (active) setUpdating(progress);
           },
           session.signal,
+          { protocol: info.protocol, md5, signature },
         );
         installed = true;
         if (active) {
@@ -472,6 +703,7 @@ export function useMachine() {
                     return fail('Machine information does not match its status.');
                   setBoard({
                     ...board,
+                    name,
                     install: features.ota
                       ? (release) => install(device, board, release)
                       : undefined,
@@ -487,6 +719,7 @@ export function useMachine() {
                 });
               }
               setSnapshot(state);
+              track(state);
               if (!transferring) deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
             } catch {
               fail('Unsupported machine data. Check the firmware version.');
@@ -514,12 +747,32 @@ export function useMachine() {
           );
         if (features.network) watchNetwork(device, features.networkConfig);
         if (features.scale)
-          void watchScale(device, features.program).catch(() => {
+          void watchScale(device, features.program, features.scaleFeed).catch(() => {
             if (active) setNotice('Scale status unavailable. Reconnect to retry.');
           });
         if (features.backflush)
           void loadWash(device).catch(() => {
             if (active) setNotice('Backflush settings unavailable. Check the firmware version.');
+          });
+        if (features.doses)
+          void watchDoses(device).catch(() => {
+            if (active) setNotice('Dose settings unavailable. Reconnect to retry.');
+          });
+        machine = name;
+        stored = loadShots(name).then(
+          (saved) => {
+            if (!active) return;
+            persist = true;
+            list = mergeShots(saved, list);
+            setShots(list);
+          },
+          () => {
+            if (active) setNotice('Could not load the shot history on this phone.');
+          },
+        );
+        if (features.history)
+          void watchHistory(device).catch(() => {
+            if (active) setNotice('Shot history unavailable. Reconnect to retry.');
           });
       } catch {
         fail('Could not connect. Check that no other device is connected.', true);
@@ -586,13 +839,16 @@ export function useMachine() {
     saved,
     nearby,
     matched,
-    snapshot,
+    snapshot: snapshot && withScalePhase(snapshot, balance?.monitorLost ? undefined : balance, dosing),
     board,
     hasLogs,
     updating,
     mqtt,
     balance,
     wash,
+    dosing,
+    shots,
+    live,
     notice,
     reconnecting,
     dismiss: () => setNotice(''),

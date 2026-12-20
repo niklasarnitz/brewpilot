@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { transferProgress, uploadFirmware } from './ota.ts';
+import { transferProgress, updateRequest, uploadFirmware } from './ota.ts';
 
 const service = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 const control = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
@@ -41,7 +41,8 @@ function machine(...statuses) {
       packets.push([offset, length]);
     },
   };
-  const run = () => uploadFirmware(device, image, md5, (p) => progress.push(p), controller.signal);
+  const run = () =>
+    uploadFirmware(device, image, (p) => progress.push(p), controller.signal, { protocol: 1, md5 });
   return { device, commands, packets, progress, controller, run };
 }
 
@@ -138,4 +139,27 @@ test('times out even if a native control write never returns', async (t) => {
   t.mock.timers.tick(10000);
   await assert.rejects(upload, /timed out/);
   assert.deepEqual(m.commands, [[2]]);
+});
+
+test('protocol 2 requests are [3][size][signature]; protocol 1 keeps the old request', async () => {
+  const signature = Uint8Array.from({ length: 64 }, (_, i) => 100 + i);
+  assert.deepEqual([...updateRequest(1, 4512, { md5 })], [1, 0xa0, 0x11, 0, 0, ...md5]);
+  assert.deepEqual([...updateRequest(2, 4512, { signature })], [3, 0xa0, 0x11, 0, 0, ...signature]);
+  assert.throws(() => updateRequest(2, 4512), /signature/);
+  assert.throws(() => updateRequest(2, 4512, { signature: signature.slice(1) }));
+  assert.throws(() => updateRequest(1, 4512), /MD5/);
+  const m = machine(status(1), status(2), status(2, 0, 4096), status(3, 10, 4512));
+  await uploadFirmware(m.device, image, () => {}, m.controller.signal, { protocol: 2, signature });
+  assert.deepEqual(m.commands[0], [3, 0xa0, 0x11, 0, 0, ...signature]);
+});
+
+test('result code 11 reports a rejected signature', async () => {
+  const m = machine(status(0, 11));
+  await assert.rejects(
+    uploadFirmware(m.device, image, () => {}, m.controller.signal, {
+      protocol: 2,
+      signature: new Uint8Array(64),
+    }),
+    /signature/i,
+  );
 });

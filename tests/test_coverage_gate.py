@@ -10,14 +10,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BOILER = ROOT / "src/state/BoilerStateHandler.cpp"
 SWITCH_LINE = BOILER.read_text().splitlines().index("        switch (internalState)") + 1
-OTHER_BRANCH_LINE = BOILER.read_text().splitlines().index("            if (boilerIsFilled)") + 1
+OTHER_BRANCH_LINE = BOILER.read_text().splitlines().index("            if (lastReadingFull)") + 1
 
 
 class CoverageGateTests(unittest.TestCase):
     def report(self, counters):
         group = BOILER.with_name("GroupHeadStateHandler.cpp")
         main = ROOT / "src/main.cpp"
-        protocol = [ROOT / "src/ble" / name for name in ("Backflush.h", "FirmwareUpdateSession.h", "Scale.h", "Telemetry.h")]
+        protocol = [ROOT / "src/ble" / name for name in ("Backflush.h", "FirmwareUpdateSession.h", "Scale.h", "Shots.h", "Telemetry.h")]
         headers = [BOILER, group, *sorted(set((ROOT / "src").rglob("*.cpp")) - {BOILER, group, main}), *protocol, main]
         files = [{
             "filename": str(header),
