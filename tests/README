@@ -27,9 +27,9 @@ API are replaced. The fake clock wraps at 32 bits like millis() on ESP32.
 Coverage includes programming isolation/cancellation, stop precedence, NVS open
 and write failure, successful reload, sampling/timing boundaries, clock rollover,
 backflush without flow, and prolonged probe-controlled boiler filling.
-Missing or stalled flowmeter pulses do not abort extraction or learning;
-regressions check both groups across the former ten-second and two-minute cutoffs,
-with manual stopping and learning-save after prolonged extraction.
+A dose or learning shot with no flow-meter pulse for 15 s warns without stopping.
+Tests check the 15 s boundary, clearing the warning on a new pulse or STOP, and
+that the boiler fill warns at 120 s without interrupting its normal operation.
 Learned doses, tea durations, calibrations and shot records reach flash only while no
 group valve is open; the tests check that they wait in RAM and are written in the pass
 that closes the last valve.
@@ -38,6 +38,14 @@ The focused state-machine suites additionally exercise every dose button on both
 groups, programming ownership and save failures, boiler probe sampling and
 overfill transitions, tea start/stop/learning,
 simultaneous programming selection, and all 16 valve/pump state combinations.
+
+transition-matrix.cpp compares each tick to a separate model. It enumerates
+every pair of decoded panel frames, then every four-step sequence over 14
+representative events, mirrored on the second M29 group. The failure message
+includes the input sequence. These bounds cover 152,688 sequences across both
+profiles, not arbitrary timings, radio traffic or hardware faults. The raw panel
+tests separately sweep all 31 nonempty key masks in the four scans through
+weight-program and calibration saves on each installed group.
 Continuous hold reserves only its own group before dose selection; the other
 group cannot learn, cancel or save that session. Tea's own hold arms Tea
 programming, followed by one press to start learning and one to stop/save.
@@ -53,7 +61,7 @@ both backflush chord orders, and STOP/held-STOP precedence on both groups.
 
 Input/output tests close simulated physical panel contacts and run the real
 InputHandler, machine-specific matrix scanner, StateHandler and StateActor.
-GPIO reads model grounded contacts on the S27 and driven scan rows on the M29.
+Global constructors touch no pin; setup() claims every output before any input. GPIO reads model grounded contacts on the S27 and driven scan rows on the M29.
 Simulated loop intervals of 10–27 ms skip the probe, STOP hold and tea deadlines.
 The tests check the outputs on every scan, including across clock rollover.
 S27 tests check the five active-low LEDs at boot, during extraction, programming

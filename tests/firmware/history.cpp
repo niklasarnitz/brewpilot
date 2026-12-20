@@ -28,25 +28,29 @@ void doseSettings()
 
     // Home Assistant sets one dose while the other three are still unset, and leaves the app's acknowledgement alone.
     v.setDose(2, 250, false);
-    require(le16(status(), 9) == 250 && testStorage.at("FM_P_R_S") == 250 && !testStorage.count("FM_P_L_S") &&
+    require(le16(status(), 9) == 250 && testStoredDose(2) == 250 && !testStoredDose(0) &&
                 status()[1] == 0 && status()[2] == 0,
             "a Home Assistant dose is stored without the other doses and without a BLE request ID");
 
     // Left single 10, left double 300, right single 9999, right double 0x1234.
     const doses::Request set{1, 7, 10, 0, 44, 1, 15, 39, 0x34, 0x12};
+    const auto previous = testBlobs.at("DOSES");
+    const auto before = testBlobWrites;
     v.configureDoses(set, true);
-    require(status()[1] == 7 && status()[2] == 1 && !testStorage.count("FM_P_L_S"), "a busy machine keeps its doses");
+    require(status()[1] == 7 && status()[2] == 1 && testBlobWrites == before, "a busy machine keeps its doses");
     testFailWrite = true;
     v.configureDoses(set, false);
     testFailWrite = false;
-    require(status()[2] == 2, "a failed write reports a storage error");
+    require(status()[2] == 2 && !le16(status(), 5) && !le16(status(), 7) && le16(status(), 9) == 250 &&
+                !le16(status(), 11) && testBlobs.at("DOSES") == previous && testBlobWrites == before + 1,
+            "a failed write preserves all four doses in RAM and flash");
     v.configureDoses(set, false);
     require(status()[1] == 7 && status()[2] == 0 && le16(status(), 5) == 10 && le16(status(), 7) == 300 &&
                 le16(status(), 9) == 9999 && le16(status(), 11) == 0x1234,
             "doses are reported little endian in button order");
-    require(testStorage.at("FM_P_L_S") == 10 && testStorage.at("FM_P_L_D") == 300 && testStorage.at("FM_P_R_S") == 9999 &&
-                testStorage.at("FM_P_R_D") == 0x1234,
-            "each dose lands in the key the keypad programming uses");
+    require(testBlobWrites == before + 2 && testStoredDose(0) == 10 && testStoredDose(1) == 300 &&
+                testStoredDose(2) == 9999 && testStoredDose(3) == 0x1234,
+            "all four buttons commit in one write");
     for (auto [low, high] : {std::pair<uint8_t, uint8_t>{0, 0}, {0x10, 0x27}})
     {
         auto invalid = set;
@@ -77,16 +81,16 @@ void doseSettings()
 
     // Home Assistant changes one value; the request ID and result stay the app's.
     v.setDose(2, 250, false);
-    require(status()[1] == 16 && le16(status(), 9) == 250 && le16(status(), 5) == 10 && testStorage.at("FM_P_R_S") == 250,
+    require(status()[1] == 16 && le16(status(), 9) == 250 && le16(status(), 5) == 10 && testStoredDose(2) == 250,
             "a Home Assistant dose changes only its button");
     v.setDose(0, 20, true);
     v.setDose(0, 10000, false);
-    require(status()[1] == 16 && le16(status(), 5) == 10 && testStorage.at("FM_P_L_S") == 10,
+    require(status()[1] == 16 && le16(status(), 5) == 10 && testStoredDose(0) == 10,
             "Home Assistant cannot change doses on a busy machine or beyond 9999 pulses");
     testFailWrite = true;
     require(v.setDose(4, 20, false) == 3 && v.setDose(0, 0, false) == 3 && v.setDose(2, 250, false) == 0,
             "an unknown button or zero pulses are invalid; an unchanged dose needs no flash write");
-    require(v.setDose(2, 260, false) == 2 && le16(status(), 9) == 250 && testStorage.at("FM_P_R_S") == 250,
+    require(v.setDose(2, 260, false) == 2 && le16(status(), 9) == 250 && testStoredDose(2) == 250,
             "a failed flash write keeps the previous dose");
     testFailWrite = false;
     v.saveBackflushCycles(7, false);
@@ -109,12 +113,182 @@ void doseSettings()
     testStorage["FM_PPL_1"] = 70000;
     testStorage["FM_PPL_2"] = 1990;
     reboot.setup();
+    require(reboot.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 70000, "flash preserves 32-bit learned doses");
     require(le16(reboot.doseStatus(), 9) == 250 && le16(reboot.doseStatus(), 13) == 0 && le16(reboot.doseStatus(), 15) == 1990,
             "doses and calibrations survive a reboot; an impossible calibration loads as none");
 }
 
+void closureOrder()
+{
+    enum class Ending { Stable, LostDuringSettle, LostBeforeRelay };
+    for (int number : activeGroups)
+    for (auto ending : {Ending::Stable, Ending::LostDuringSettle, Ending::LostBeforeRelay})
+    {
+        StateMachineFixture m;
+        auto &s = m.volumes.scale;
+        s.configure({2, 1, 1}, false, m.preferences);
+        s.configure({2, 2, 2, 181}, false, m.preferences);
+        s.update({scale::Link::Ready, 50, millis()});
+        const auto tick = [&](Event own, Event other) {
+            m.tick(number == 1 ? own : other, number == 2 ? own : other, false, 0);
+        };
+        tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
+        const auto id = s.tareRequest();
+        const auto weigh = [&](int value, unsigned dt, Event other = Event::NONE) {
+            testMillis += dt;
+            s.update({scale::Link::Ready, value, millis(), id});
+            tick(Event::NONE, other);
+        };
+        weigh(0, 0);
+        weigh(0, 100);
+        for (int i = 0; i < 10; ++i) weigh(100, 500);
+        m.pulses(number, 8);
+        if (ending == Ending::LostBeforeRelay)
+        {
+            testMillis += 500;
+            s.update({scale::Link::Ready, 110, millis(), id});
+            m.handler.handleState();
+            ++scale::Sample::generation;
+            m.handler.applyOutputs(m.actor);
+            m.save();
+            require(shots::newest(m.history.entries()) == 1, "a veto records the abort on the closure pass");
+        }
+        else
+            weigh(181, 500); // Close at 5.601 s.
+        m.pulses(number, 3);
+        weigh(181, 500, Event::CONTINUOUS); // Other group closes at 6.101 s.
+        weigh(ending == Ending::LostDuringSettle ? -100 : 181, 500);
+        weigh(181, 500);
+        const auto &log = m.history.entries();
+        const auto &shot = log.records[1];
+        require(shot.group == number && shot.uptime == 5 && shot.pulses == 8 && shot.durationTenths == 55 &&
+                    shot.outcome == uint8_t(ending == Ending::Stable ? shots::Outcome::Target : shots::Outcome::Aborted),
+                "preserve cutoff order, pulses and time while waiting for the final outcome");
+        if constexpr (GROUP_TWO_ACTIVE)
+            require(log.records[2].group == 3 - number && log.records[2].uptime == 6,
+                    "the later volumetric shot follows the earlier weighed shot regardless of panel order");
+    }
+}
+
+namespace
+{
+void startupHistoryRecovery()
+{
+    StateMachineFixture m;
+    shots::Record shot;
+    shot.group = 1;
+    shot.flags = shots::ByWeight;
+    shot.seq = 21;
+    require(m.preferences.writeShot(1, shots::encode(shot)), "seed a previous boot's newest slot");
+    testStorage["BOOTS"] = 3;
+    testFailOpen = true;
+    m.history.load(m.preferences);
+    testFailOpen = false;
+    testMillis += 5000;
+    require(m.handler.persist(m.preferences) && !m.handler.persist(m.preferences) && shots::newest(m.history.entries()) == 21,
+            "recovery alone refreshes BLE history exactly once");
+
+    ShotHistory history;
+    testFailOpen = true;
+    history.load(m.preferences);
+    history.submit(shot, 1800000000);
+    require(!history.commit(181) && !shots::newest(history.entries()), "no provisional IDs before loading the log");
+    testMillis += 5000;
+    require(!history.save(m.preferences), "an unavailable log stays queued across a failed retry");
+    history.submit(shot);
+    history.commit(362);
+    testFailOpen = false;
+    testMillis += 4999;
+    require(!history.save(m.preferences) && stored(21).seq == 21 && testStorage.at("BOOTS") == 4,
+            "startup retries respect the flash backoff");
+    history.submit(shot); // Still settling when the startup read succeeds.
+    history.abortSettlement(2);
+    ++testMillis;
+    require(history.save(m.preferences) && shots::newest(history.entries()) == 23 && stored(21).seq == 21 &&
+                stored(22).seq == 22 && stored(22).boot == 5 && stored(22).unixTime == 1800000000 &&
+                stored(22).weight == 181 && history.entries().records[3].weight == 362,
+            "recover the original log before assigning IDs, retaining each settled weight and cutoff time");
+    require(history.commit(250) && !history.save(m.preferences) && stored(23).weight == 362 &&
+                !history.save(m.preferences) && stored(24).weight == 250 && stored(24).outcome == uint8_t(shots::Outcome::Target) &&
+                testStorage.at("BOOTS") == 5,
+            "recovery publishes once and leaves the unsettled shot for the next commit");
+
+    ShotHistory outage;
+    testFailOpen = true;
+    outage.load(m.preferences);
+    for (unsigned i = 0; i < shots::capacity + 2; ++i)
+    {
+        shot.pulses = i;
+        shot.flags = i >= shots::capacity ? shots::ByWeight : 0;
+        outage.submit(shot);
+        if (i >= shots::capacity)
+            outage.commit(200 + i);
+    }
+    testFailOpen = false;
+    testMillis += 5000;
+    const auto before = testBlobWrites;
+    require(outage.save(m.preferences) && shots::newest(outage.entries()) == 44 && stored(25).pulses == 2 &&
+                testBlobWrites == before + 1, "recovery retains twenty shots but writes only the oldest on this pass");
+    testFailWrite = true;
+    outage.save(m.preferences);
+    testFailWrite = false;
+    require(testBlobWrites == before + 2, "a failed attempt uses up the idle pass");
+    for (unsigned seq = 27; seq <= 44; ++seq)
+    {
+        outage.save(m.preferences);
+        require(testBlobWrites == before + seq - 24 && stored(seq).seq == seq,
+                "each idle pass drains one eligible shot in order across ring wrap");
+    }
+    testMillis += 5000;
+    outage.save(m.preferences);
+    outage.save(m.preferences);
+    require(testBlobWrites == before + 21 && stored(26).seq == 26 && stored(43).weight == 220 && stored(44).weight == 221,
+            "only the failed shot is retried and the final weight survives the backlog");
+}
+
+void repeatedClosuresDuringProgramming()
+{
+    if constexpr (!GROUP_TWO_ACTIVE)
+        return;
+    StateMachineFixture m;
+    auto &control = m.volumes.scale;
+    control.configure({2, 50, 1}, false, m.preferences);
+    control.configure({2, 52, 2, 181}, false, m.preferences);
+    control.update({scale::Link::Ready, 50, millis()});
+    m.tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
+    const auto tare = control.tareRequest();
+    const auto weigh = [&](int value, unsigned elapsed, Event other = Event::NONE) {
+        testMillis += elapsed;
+        control.update({scale::Link::Ready, value, millis(), tare});
+        m.tick(Event::NONE, other, false, 0);
+    };
+    weigh(0, 0);
+    weigh(0, 100);
+    for (int i = 0; i < 5; ++i)
+        weigh(100, 1000);
+    m.pulses(1, 9);
+    m.pulses(2, 12);
+    weigh(181, 100);
+    weigh(181, 100, Event::CONTINUOUS); // Close during settlement.
+    weigh(181, 100, Event::CONTINUOUS); // Reopen before the program can save.
+    weigh(181, 1500);
+    require(!control.settled() && m.state.groupTwo.open(), "the program waits for the second G2 drink");
+    m.pulses(2, 24);
+    weigh(181, 3500, Event::CONTINUOUS);
+    m.tick();
+    m.tick();
+    require(shots::newest(m.history.entries()) == 3 && stored(1).group == 1 && stored(1).weight == 181 &&
+                stored(2).group == 2 && stored(2).pulses == 12 && stored(2).weight == shots::unknownWeight &&
+                stored(3).group == 2 && stored(3).pulses == 24 && stored(3).weight == shots::unknownWeight,
+            "both G2 shots follow the program in cutoff order without borrowing its weight");
+}
+} // namespace
+
 void shotHistory()
 {
+    closureOrder();
+    startupHistoryRecovery();
+    repeatedClosuresDuringProgramming();
     StateMachineFixture m;
     auto &history = m.history;
     m.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 7);
@@ -140,7 +314,7 @@ void shotHistory()
     m.tick(Event::AUTO_BACKFLUSH);
     for (int i = 0; i < 20; ++i)
         m.tick(Event::NONE, Event::NONE, false, 5000);
-    require(!m.state.groupOneIsExtracting && shots::newest(history.entries()) == 1, "flushes and backflush are not shots");
+    require(!m.state.groupOne.open() && shots::newest(history.entries()) == 1, "flushes and backflush are not shots");
     m.tick(Event::CONTINUOUS);
     m.pulses(1, 300);
     m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
@@ -208,6 +382,16 @@ void shotHistory()
     m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
     testFailWrite = false;
     require(shots::newest(history.entries()) == 26 && stored(6).seq == 6, "a failed write keeps the old flash slot");
+    const auto attempts = testBlobWrites;
+    testMillis += 4999;
+    m.save();
+    require(testBlobWrites == attempts, "an idle pass before the retry deadline does not hammer flash");
+    ++testMillis;
+    m.volumes.writeTeaWaterSetting(3000);
+    m.tick(Event::NONE, Event::NONE, true);
+    require(m.state.outputs().tea && testBlobWrites == attempts, "even an overdue retry waits for tea to stop");
+    m.tick(Event::NONE, Event::NONE, true);
+    require(stored(26).seq == 26 && testBlobWrites == attempts + 1, "an idle pass retries without a new shot");
 
     // So does a flash that cannot be opened at all.
     const auto slot7 = testBlobs.at("SHOT07");
@@ -218,6 +402,9 @@ void shotHistory()
     require(shots::newest(history.entries()) == 27 && history.entries().records[7].seq == 27 &&
                 testBlobs.at("SHOT07") == slot7,
             "when flash cannot be opened the shot stays in the log in RAM only");
+    testMillis += 5000;
+    m.save();
+    require(stored(27).seq == 27 && testBlobWrites == attempts + 2, "opening is retried without rewriting saved slots");
 
     // A wall clock before 2023-11-14 is not a date: shots then carry no time. The limit itself is not a date.
     const auto stamp = [&](time_t clock) {
@@ -239,7 +426,7 @@ void flashWritesWaitForClosedValves()
 {
     StateMachineFixture m;
     auto &v = m.volumes;
-    // A learned dose, a learned tea duration and a finished shot, while a group valve is open.
+    // A learned dose reserves the write. No competing result may displace it.
     v.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 33);
     v.queueLearnedTea(4200);
     shots::Record shot;
@@ -247,36 +434,37 @@ void flashWritesWaitForClosedValves()
     shot.durationTenths = 100;
     shot.pulses = 5;
     m.history.submit(shot);
+    m.tick(Event::CONTINUOUS);
     for (int pass = 0; pass < 2; ++pass)
     {
-        m.save(true);
+        m.save();
         require(testStorage.empty() && testBlobs.empty(), "nothing is written to flash while a group valve is open");
     }
-    require(shots::newest(m.history.entries()) == 1 && v.getTeaWaterSetting() == 4200,
-            "the shot is in the log and the tea duration applies while the writes wait");
-    m.save();
-    require(testStorage.at("FM_P_L_D") == 33 && testStorage.at("T_M") == 4200 && testBlobs.count("SHOT01") &&
+    require(shots::newest(m.history.entries()) == 1 && v.getTeaWaterSetting() == 0,
+            "the shot is in the log and the competing tea result is rejected");
+    m.tick(Event::CONTINUOUS);
+    require(testStoredDose(1) == 33 && !testStorage.count("T_M") && testBlobs.count("SHOT01") &&
                 v.doseStatus()[1] == 0 && v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
             "all of it is written as soon as no valve is open");
-    const auto written = testStorage;
+    const auto written = testBlobWrites;
     m.save();
-    require(testStorage == written, "each write happens once");
+    require(testBlobWrites == written, "each write happens once");
     v.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 44);
     testFailWrite = true;
     m.save();
     testFailWrite = false;
     m.save();
-    require(testStorage == written && v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
+    require(testBlobWrites == written + 1 && testStoredDose(1) == 33 && v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
             "a failed dose write keeps the previous dose and is not retried");
 
     // The same through the machine: tea learning finishes while a group still pours.
     StateMachineFixture n;
     n.tick(Event::CONTINUOUS);
     n.tick(Event::NONE, Event::NONE, false, 2000, true);
-    require(n.state.programmingTarget == ProgrammingTarget::TEA, "tea programming is selected during the drink");
+    require(n.state.programming.keypad() == ProgrammingTarget::TEA, "tea programming is selected during the drink");
     n.tick(Event::NONE, Event::NONE, true);
     n.tick(Event::NONE, Event::NONE, true, 4100);
-    require(n.state.programmingTarget == ProgrammingTarget::NONE && n.state.groupValveOpen() &&
+    require(n.state.programming.keypad() == ProgrammingTarget::NONE && n.state.groupValveOpen() &&
                 !testStorage.count("T_M") && n.volumes.getTeaWaterSetting() == 4100,
             "the learned tea duration waits for the group valve");
     n.tick(Event::CONTINUOUS);

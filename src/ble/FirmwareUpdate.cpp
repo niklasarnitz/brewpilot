@@ -213,8 +213,8 @@ bool loop(bool settled, bool boilerFilling)
     if (session.poll(settled && confirmed, now))
         statusPending = true;
     updateMode = session.active();
-    // A restart switches every output off, so it waits until a safety fill has finished.
-    const bool restart = session.restartDue(now) && !boilerFilling;
+    // A dry overfill reading or ADC error can close the valve without confirming fullness.
+    const bool restart = session.restartDue(now) && settled && !boilerFilling;
     xSemaphoreGive(lock);
     if (restart)
         ESP.restart();

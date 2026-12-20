@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BOILER = ROOT / "src/state/BoilerStateHandler.cpp"
 SWITCH_LINE = BOILER.read_text().splitlines().index("        switch (internalState)") + 1
-OTHER_BRANCH_LINE = BOILER.read_text().splitlines().index("            if (boilerIsFilled)") + 1
+OTHER_BRANCH_LINE = BOILER.read_text().splitlines().index("            if (lastReadingFull)") + 1
 
 
 class CoverageGateTests(unittest.TestCase):

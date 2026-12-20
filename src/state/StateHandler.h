@@ -8,28 +8,33 @@
 #include "state/TeaStateHandler.h"
 #include "storage/VolumetricsHelper.h"
 
+class StateActor;
+
 class StateHandler
 {
 private:
     State &state;
-    const ScaleControl &scale;
+    VolumetricsHelper &volumes;
+    ShotHistory &history;
     BoilerStateHandler boilerStateHandler;
-    GroupHeadStateHandler groupOneStateHandler;
-    GroupHeadStateHandler groupTwoStateHandler;
+    GroupHeadStateHandler groups[groupCount];
     TeaStateHandler teaStateHandler;
 
 public:
     StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper, ShotHistory &history);
 
+    // Claims the boiler probe pins. Call once from setup().
+    void setup();
     void handleState();
-    // Stops a weight dose whose scale stopped reporting since handleState(). Call before writing outputs.
-    void abortUnsafeDose();
+    // Apply only after the last live safety check, before any persistence.
+    void applyOutputs(StateActor &actor);
+    // After applying outputs. Returns true when the BLE history needs refreshing.
+    bool persist(PreferenceHelper &preferences);
     telemetry::Snapshot snapshot() const;
 
     // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.
     bool readyForFirmwareUpdate() const;
 
-    // Run in interrupt context and are placed in IRAM.
-    void groupOneFlowMeterPulseInterrupt();
-    void groupTwoFlowMeterPulseInterrupt();
+    // Resolve the installed meter at setup, not in the ISR.
+    FlowMeter &flowMeter(int group);
 };

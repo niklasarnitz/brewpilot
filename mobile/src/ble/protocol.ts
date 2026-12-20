@@ -436,7 +436,8 @@ export const buttons = [
 const targets = ['Off', 'Group 1', 'Group 2', 'Hot water'];
 
 export function decode(bytes: Uint8Array) {
-  const [version, flags, first, second, target, cycle1, cycle2, model] = bytes;
+  const [version, flags, first, second, targetAndWarnings, cycle1, cycle2, model] = bytes;
+  const target = targetAndWarnings & 0x1f;
   if (
     bytes.length !== 20 ||
     version !== 1 ||
@@ -453,6 +454,7 @@ export function decode(bytes: Uint8Array) {
   return {
     model: model === 1 ? 'Rancilio S27' : 'La Cimbali M29 Select',
     filling: !!(flags & 1),
+    boilerFillWarning: !!(targetAndWarnings & 0x80),
     pump: !!(flags & 2),
     tea: !!(flags & 4),
     meters: !!(flags & 128),
@@ -461,6 +463,7 @@ export function decode(bytes: Uint8Array) {
     groups: [first, second].map((button, i) => ({
       enabled: !!(flags & (32 << i)),
       extracting: !!(flags & (8 << i)),
+      noFlow: !!(targetAndWarnings & (0x20 << i)),
       taring: !!(flags & (32 << i)) && !(flags & (8 << i)) && !bytes[5 + i] && button <= 4,
       button: buttons[button],
       cycle: bytes[5 + i],

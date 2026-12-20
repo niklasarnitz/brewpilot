@@ -2,49 +2,50 @@
 
 #include "Log.h"
 
-TeaStateHandler::TeaStateHandler(const ButtonEventType &event, bool &isExtractingTeaWater, VolumetricsHelper &volumetricsHelper,
-                                 ProgrammingTarget &programmingTarget)
+TeaStateHandler::TeaStateHandler(const ButtonEventType &event, State &state, VolumetricsHelper &volumetricsHelper)
     : event(event),
-      isExtractingTeaWater(isExtractingTeaWater),
-      programmingTarget(programmingTarget),
+      isExtractingTeaWater(state.isExtractingTeaWater),
       volumetricsHelper(volumetricsHelper) {}
 
-void TeaStateHandler::handleState()
+void TeaStateHandler::stop()
 {
-    if (event == ButtonEventType::BUTTON_HELD && programmingTarget == ProgrammingTarget::NONE)
+    isExtractingTeaWater = false;
+    volumetricsHelper.programming.release(ProgrammingTarget::TEA);
+}
+
+void TeaStateHandler::handleState(uint32_t now)
+{
+    auto &programming = volumetricsHelper.programming;
+    if (event == ButtonEventType::BUTTON_HELD && programming.claim(ProgrammingTarget::TEA))
     {
         isExtractingTeaWater = false;
-        programmingTarget = ProgrammingTarget::TEA;
         appLog("TEA", "Entered programming; press Tea to start learning");
         return;
     }
 
+    const bool learning = programming.keypad() == ProgrammingTarget::TEA;
     if (isExtractingTeaWater)
     {
-        const auto elapsed = uint32_t(millis() - startTime);
+        const auto elapsed = now - startTime;
         if (event == ButtonEventType::BUTTON_PRESSED)
         {
-            if (programmingTarget == ProgrammingTarget::TEA)
-            {
+            stop();
+            if (learning)
                 volumetricsHelper.queueLearnedTea(elapsed);
-                programmingTarget = ProgrammingTarget::NONE;
-            }
-
-            isExtractingTeaWater = false;
         }
 
-        else if (programmingTarget != ProgrammingTarget::TEA && elapsed >= duration)
+        else if (!learning && elapsed >= duration)
         {
             appLog("TEA", "Stop extracting");
             isExtractingTeaWater = false;
         }
     }
-    else if ((volumetricsHelper.getTeaWaterSetting() != 0 || programmingTarget == ProgrammingTarget::TEA) &&
+    else if ((volumetricsHelper.getTeaWaterSetting() != 0 || learning) &&
              event == ButtonEventType::BUTTON_PRESSED)
     {
         appLog("TEA", "Start extracting");
         duration = volumetricsHelper.getTeaWaterSetting();
         isExtractingTeaWater = true;
-        startTime = millis();
+        startTime = now;
     }
 }

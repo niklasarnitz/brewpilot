@@ -17,7 +17,7 @@ namespace homeAssistant
 template <typename Publish>
 bool discovery(const char *device, Publish publish)
 {
-    enum class Kind { Sensor, Binary, Weight, Duration, Pulses, Cycles, Mode, Target, Dose };
+    enum class Kind { Sensor, Binary, Problem, Weight, Duration, Pulses, Cycles, Mode, Target, Dose };
     struct Entity
     {
         const char *key;
@@ -26,6 +26,7 @@ bool discovery(const char *device, Publish publish)
     };
     static constexpr Entity entities[] = {
         {"filling", "Boiler filling", Kind::Binary},
+        {"boiler_fill_warning", "Boiler filling too long", Kind::Problem},
         {"pump", "Pump", Kind::Binary},
         {"tea", "Hot water", Kind::Binary},
         {"meters", "Flow meters enabled", Kind::Binary},
@@ -33,6 +34,7 @@ bool discovery(const char *device, Publish publish)
         {"programming", "Programming target", Kind::Sensor},
         {"group1_enabled", "Group 1 enabled", Kind::Binary},
         {"group1_extracting", "Group 1 extracting", Kind::Binary},
+        {"group1_no_flow", "Group 1 no flow", Kind::Problem},
         {"group1_taring", "Group 1 taring", Kind::Binary},
         {"group1_button", "Group 1 button", Kind::Sensor},
         {"group1_cycle", "Group 1 backflush cycle", Kind::Sensor},
@@ -41,6 +43,7 @@ bool discovery(const char *device, Publish publish)
         {"group1_calibration", "Group 1 pulses per litre", Kind::Sensor},
         {"group2_enabled", "Group 2 enabled", Kind::Binary},
         {"group2_extracting", "Group 2 extracting", Kind::Binary},
+        {"group2_no_flow", "Group 2 no flow", Kind::Problem},
         {"group2_taring", "Group 2 taring", Kind::Binary},
         {"group2_button", "Group 2 button", Kind::Sensor},
         {"group2_cycle", "Group 2 backflush cycle", Kind::Sensor},
@@ -77,7 +80,7 @@ bool discovery(const char *device, Publish publish)
     };
     for (const auto &entity : entities)
     {
-        if (entity.kind == Kind::Binary)
+        if (entity.kind == Kind::Binary || entity.kind == Kind::Problem)
             topic = "homeassistant/binary_sensor";
         else if (entity.kind == Kind::Mode)
             topic = "homeassistant/select";
@@ -113,6 +116,8 @@ bool discovery(const char *device, Publish publish)
             json += R"(,"device_class":"weight","unit_of_measurement":"g")";
         if (entity.kind == Kind::Duration)
             json += R"(,"device_class":"duration","unit_of_measurement":"s")";
+        if (entity.kind == Kind::Problem)
+            json += R"(,"device_class":"problem")";
         if (entity.kind == Kind::Pulses || entity.kind == Kind::Dose)
             json += R"(,"unit_of_measurement":"pulses")";
         if (entity.kind == Kind::Cycles || entity.kind == Kind::Dose)
@@ -290,6 +295,9 @@ inline std::string state(const telemetry::Snapshot &machine, const scale::Status
     json = '{';
     StateWriter writer{json};
     writer.binary("filling", machine.flags & 1);
+    writer.binary("boiler_fill_warning", machine.boilerFillWarning);
+    writer.binary("group1_no_flow", machine.one.noFlow);
+    writer.binary("group2_no_flow", machine.two.noFlow);
     writer.binary("pump", machine.flags & 2);
     writer.binary("tea", machine.flags & 4);
     writer.binary("meters", machine.flags & 128);
