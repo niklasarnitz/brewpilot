@@ -70,6 +70,12 @@ void testCommandBurst()
     setCommandBusy(false, false);
     sendSetting("backflush", "8");
     assert(takeCommand(command) && command.value == 8);
+    for (int i = 0; i < 4; ++i)
+        sendSetting("backflush", "9");
+    assert(pending.size() == 4);
+    setCommandBusy(true, false);
+    setCommandBusy(false, false);
+    assert(!takeCommand(command) && pending.empty());
     sendSetting("scale_mode", "Volumetric");
     sendSetting("backflush", "7");
     setCommandBusy(true, false);

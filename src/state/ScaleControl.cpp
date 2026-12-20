@@ -76,10 +76,8 @@ void ScaleControl::configure(const scale::Request &request, bool busy, Preferenc
     requestId = request[1];
     if (request[0] != 2)
         result = save(request, busy, preferences);
-    else if ((request[2] && blockSession) || (request[2] == 2 && settingsFault))
-        result = settingsFault ? 2 : 1;
     else
-        result = command(request);
+        result = command(request, blockSession);
 }
 
 uint8_t ScaleControl::save(const scale::Request &settings, bool busy, PreferenceHelper &preferences)
@@ -133,13 +131,17 @@ uint8_t ScaleControl::setTarget(unsigned index, uint16_t tenths, bool busy, Pref
 }
 
 // [2, id, operation, target low, target high, unused...]: 0 cancels, 1 connects the scale, 2 arms the target.
-uint8_t ScaleControl::command(const scale::Request &request)
+uint8_t ScaleControl::command(const scale::Request &request, bool blockSession)
 {
     using scale::Program;
     const uint16_t weight = target(request, 0);
     const bool arm = request[2] == 2;
     if (request[2] > 2 || (arm && (weight < scale::minTarget || weight > scale::maxTarget)))
         return 3;
+    if (request[2] && blockSession)
+        return 1;
+    if (arm && settingsFault)
+        return 2;
     return change(false, request[2] == 0 ? Program::Idle : arm ? Program::Armed : Program::Open, weight);
 }
 
@@ -287,7 +289,7 @@ void ScaleControl::update(scale::Sample reading)
     {
         // Allow initial discovery, but never carry an arm across a disconnect between polls.
         const bool ready = link(now) == scale::Link::Ready;
-        if (calibrationReady && (!ready || previousGeneration != sample.receivedGeneration))
+        if (sample.interrupted || (calibrationReady && (!ready || previousGeneration != sample.receivedGeneration)))
             finishSession(false);
         calibrationReady = ready;
     }

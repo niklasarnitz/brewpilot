@@ -19,6 +19,8 @@ struct Sample
     // A disconnect can arrive after polling but before the group authorizes water.
     inline static std::atomic<uint32_t> generation{0};
     uint32_t receivedGeneration = generation.load();
+    // A first reading and the subsequent disconnect can both arrive in one poll.
+    bool interrupted = false;
     bool current() const { return receivedGeneration == generation.load(); }
 };
 

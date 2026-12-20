@@ -24,10 +24,16 @@ bool firmwareUpdate::loop(bool settled, bool)
     return updating;
 }
 void network::processSettings(bool) {}
-void network::setCommandBusy(bool, bool) {}
+static bool commandsBusy, dosesBusy, busyAtDequeue;
+void network::setCommandBusy(bool busy, bool programming)
+{
+    commandsBusy = busy;
+    dosesBusy = busy || programming;
+}
 void network::pause(bool paused) { networkPaused = paused; }
 bool network::takeCommand(network::Command &command)
 {
+    busyAtDequeue = commandsBusy;
     command = std::exchange(networkCommand, network::Command{});
     return command.kind != network::Command::Kind::None;
 }
@@ -278,6 +284,7 @@ void testFirmwareBoot()
             loop();
             require(!state.groupTwo.open(), "GPIO35 callbacks must finish group two's dose");
         }
+        require(busyAtDequeue && !commandsBusy, "STOP blocks queued commands before reopening admission");
         const time_t clockAfter = time(nullptr);
         const unsigned shotCount = 1 + machineConfig.groupTwoActive;
         require(shots::newest(publishedHistory) == shotCount && testStorage.count("SHOT01") &&
@@ -351,7 +358,7 @@ void testFirmwareBoot()
         scaleRequest = {2, 42, 1};
         doseRequest = {1, 53, 51, 0, 52, 0, 53, 0, 54, 0};
         loop();
-        require(publishedScale[2] == 0 && published.doses[2] == 1 && storedDoses(10, 20, 30, 77),
+        require(dosesBusy && !commandsBusy && publishedScale[2] == 0 && published.doses[2] == 1 && storedDoses(10, 20, 30, 77),
                 "an Open in the same pass immediately blocks the four-dose write");
         scaleRequest = {2, 43, 2, 180};
         loop();

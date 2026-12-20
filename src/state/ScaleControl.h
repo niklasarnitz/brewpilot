@@ -54,7 +54,7 @@ private:
     Plateau plateau(uint32_t now);
 
     scale::Link link(uint32_t now) const;
-    uint8_t command(const scale::Request &request);
+    uint8_t command(const scale::Request &request, bool blockSession);
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
     uint8_t change(bool calibrating, scale::Program state, uint16_t weightOrGroup);
     // The mode and targets as the record kept in flash.

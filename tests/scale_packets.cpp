@@ -201,6 +201,13 @@ int main()
     runUntil([] { return !client; });
 
     connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12");
+    deliver(cup);
+    client->disconnect();
+    const auto lost = pollClient(true);
+    assert(lost.link == Link::Scanning && lost.interrupted);
+    assert(!pollClient(true).interrupted);
+
+    connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12");
     expectWeight(zero, 0);
     pollClient(true, 200);
     fake::step();

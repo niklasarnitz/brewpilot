@@ -315,6 +315,11 @@ void weightProgramming()
     command(armProgram(181), 1);
     f.step(Event::CONTINUOUS);
     command(scale::Request{2, 53, 3}, 3);
+    for (auto bad : {scale::Request{2, 53, 3}, armProgram(9)})
+    {
+        control.configure(bad, true, f.preferences, true);
+        require(control.status()[2] == 3, "invalid packets remain invalid while busy");
+    }
     command(openProgram, 0);
     control.configure(armProgram(181), true, f.preferences, true);
     require(control.status()[2] == 1, "a keypad programming owner prevents arming by weight");
@@ -1205,6 +1210,11 @@ void calibrationOf(int number)
     require(state() == Calibration::Armed, "the dose shot leaves the calibration armed");
     require(send(0) == 0 && state() == Calibration::Idle, "cancel disarms");
 
+    require(send(1) == 0, "arm before the first reading");
+    scale::Sample lost{scale::Link::Scanning, 0, millis()};
+    lost.interrupted = true;
+    control.update(lost);
+    require(state() == Calibration::Failed, "a first reading followed by loss within one poll disarms calibration");
     for (auto loss : {scale::Link::Scanning, scale::Link::Stale, scale::Link::Ready})
     {
         control.update({scale::Link::Off, 0, millis()});
