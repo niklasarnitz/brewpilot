@@ -355,7 +355,7 @@ export function useMachine() {
               reply.result
             ] || 'The machine rejected the request.',
           );
-        if (active) updateScale(reply);
+        if (active) void updateScale(reply);
       }
       const program = programmable
         ? (command: keyof typeof programCommands, target = 0) => enqueue(() => run(command, target))
@@ -392,12 +392,12 @@ export function useMachine() {
             try {
               void updateScale(decodeScale(toByteArray(data.value)));
             } catch {
-              updateScale();
+              void updateScale();
             }
           }),
         );
       } catch {
-        updateScale();
+        void updateScale();
       }
     }
 
