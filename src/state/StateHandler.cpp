@@ -65,7 +65,7 @@ telemetry::Snapshot StateHandler::snapshot() const
                           (state.groupTwoIsExtracting << 4) | (GROUP_ONE_ACTIVE << 5) |
                           (GROUP_TWO_ACTIVE << 6) | (FLOWMETERS_ACTIVE << 7);
     return {flags, uint8_t(state.programmingTarget), groupOneStateHandler.snapshot(), groupTwoStateHandler.snapshot(),
-            state.updatingFirmware};
+            state.updatingFirmware, scale.activeGroup(), scale.phase()};
 }
 
 void IRAM_ATTR StateHandler::groupOneFlowMeterPulseInterrupt()

@@ -111,6 +111,26 @@ void scaleSettings()
     require(legacy.scale.status()[3] == 0 && !legacy.scale.enabled() && legacy.scale.status()[6] == 10 &&
                 legacy.scale.status()[8] == 105 && legacy.scale.status()[10] == 240 && legacy.scale.status()[12] == 232,
             "the retired program mode loads as volumetric and keeps the saved targets");
+
+    for (bool truncated : {false, true})
+    {
+        GroupFixture cold;
+        cold.volumes.writeFlowMeterSetting(doseKeys[0], 250);
+        cold.preferences.writeScale(brew);
+        if (truncated) testScaleBytes.resize(4);
+        else testScaleBytes[0] = 9;
+        cold.volumes.setup();
+        auto &scale = cold.volumes.scale;
+        require(scale.status()[2] == 2 && scale.setTarget(0, 200, false, cold.preferences) == 2,
+                "a target edit cannot implicitly select a mode after a storage error");
+        cold.step(doseKeys[0]);
+        require(!cold.extracting && !scale.owns(1), "invalid scale settings never start an automatic dose");
+        scale.configure(armProgram(181), false, cold.preferences);
+        require(scale.status()[2] == 2, "programming cannot bypass a storage fault");
+        require(scale.setMode(scale::Mode::Off, false, cold.preferences) == 0, "explicitly select volumetric mode");
+        cold.step(doseKeys[0]);
+        require(cold.extracting, "restoring the mode enables dosing again");
+    }
 }
 
 void weightDoses()
@@ -296,6 +316,8 @@ void weightProgramming()
     require(!control.enabled(), "arming needs an open session");
     command(scale::Request{2, 53, 3}, 3);
     command(openProgram, 0);
+    control.configure(armProgram(181), true, f.preferences, true);
+    require(control.status()[2] == 1, "a keypad programming owner prevents arming by weight");
     require(control.enabled() && session() == Program::Open && !control.required(doseKeys[0], 2),
             "opening connects the scale, even on a busy machine, without claiming the dose keys");
     for (uint16_t invalid : {9, 1001})
@@ -362,6 +384,13 @@ void weightProgramming()
         require(f.volumes.getFlowMeterSetting(doseKeys[0]) == (pulses == 9 ? 9u : 4u) &&
                     session() == (pulses == 9 ? Program::Saved : Program::Failed),
                 "save only a nonzero shot that reached the target; STOP, spikes and cancel do not");
+        if (pulses == 0)
+        {
+            f.step(Event::AUTO_BACKFLUSH);
+            require(f.extracting && f.state.groupTwoActiveButton == Event::AUTO_BACKFLUSH,
+                    "a failed shot with no result to save does not block backflush");
+            f.step(Event::CONTINUOUS);
+        }
     }
     control.update({scale::Link::Scanning, 0, millis()});
     f.step(doseKeys[0]);
@@ -460,6 +489,7 @@ void weightProgramming()
                 "no weight shot starts before the learned count is written");
         f.step(Event::CONTINUOUS);
         f.step(doseKeys[1]);
+        f.step(Event::AUTO_BACKFLUSH);
         require(!f.extracting && control.required(doseKeys[1], 2) && !control.required(doseKeys[1], 1),
                 "the session's group starts no water before its result is written; other groups may");
         command(openProgram, 1);
@@ -477,7 +507,9 @@ void weightProgramming()
     command(armProgram(181), 0);
     f.step(Event::CONTINUOUS);
     require(f.extracting && !control.owns(2), "continuous ignores the armed target");
-    f.step(Event::CONTINUOUS);
+    f.step(Event::CONTINUOUS_HELD);
+    require(!f.extracting && f.state.programmingTarget == ProgrammingTarget::NONE && session() == Program::Armed,
+            "holding continuous cannot take an armed scale session");
     command(cancelProgram, 0);
     require(session() == Program::Idle && !control.enabled(), "canceling an armed session releases the scale");
     command(cancelProgram, 0);
@@ -493,6 +525,10 @@ void weightProgramming()
         control.update({scale::Link::Scanning, 0, millis()});
         require(session() == Program::Failed && !control.enabled(), "an unused session times out");
     }
+
+    f.select();
+    f.step(Event::CONTINUOUS);
+    require(f.state.programmingTarget == ProgrammingTarget::NONE, "keypad programming works again after expiry");
 
     // In Brew by weight, a continuous shot is weighed but never becomes the program shot.
     control.configure(brew, false, f.preferences);
@@ -543,26 +579,36 @@ void programResultBlocksItsGroup()
     weigh(0, 100);
     weigh(1, 50);
     require(m.state.groupOneIsExtracting && session() == Program::Running, "group one pours the program shot");
+    m.tick(Event::NONE, Event::CONTINUOUS_HELD);
+    require(!m.state.groupTwoIsExtracting && m.state.programmingTarget == ProgrammingTarget::NONE,
+            "a hold stops continuous water but cannot claim programming during a weighed shot");
+    m.tick(Event::NONE, Event::CONTINUOUS);
     for (int i = 0; i < 5; ++i)
         weigh(100, 1000);
     m.pulses(1, 9);
     weigh(181, 100);
+    weigh(181, 0, Event::CONTINUOUS);
+    require(session() == Program::Saving && control.owns(1) && m.handler.snapshot().scalePhase == scale::Phase::Settling,
+            "STOP cannot discard the closing weight");
     weigh(181, 1500);
     require(!m.state.groupOneIsExtracting && m.state.groupTwoIsExtracting && session() == Program::Saving &&
                 m.volumes.getFlowMeterSetting(doseKeys[0]) == 4,
             "the settled result waits for flash while group two pours");
 
-    for (Event key : {doseKeys[0], doseKeys[1], doseKeys[2], doseKeys[3], Event::CONTINUOUS})
+    for (Event key : {doseKeys[0], doseKeys[1], doseKeys[2], doseKeys[3], Event::CONTINUOUS, Event::AUTO_BACKFLUSH})
     {
         weigh(181, 100, key);
         require(!m.state.groupOneIsExtracting && !control.owns(1) && m.state.groupOneActiveButton == Event::NONE &&
                     m.state.groupTwoIsExtracting && session() == Program::Saving,
-                "group one ignores every key until its program result is saved");
+                "group one ignores dose and backflush commands until its program result is saved");
     }
 
-    m.tick(Event::NONE, Event::CONTINUOUS);
-    require(!m.state.groupTwoIsExtracting && session() == Program::Saved && m.volumes.getFlowMeterSetting(doseKeys[0]) == 9,
-            "closing group two writes the program result");
+    m.tick(Event::AUTO_BACKFLUSH, Event::CONTINUOUS);
+    require(!m.state.groupOneIsExtracting && !m.state.groupTwoIsExtracting && session() == Program::Saved &&
+                m.volumes.getFlowMeterSetting(doseKeys[0]) == 9,
+            "a chord on the flash-write pass cannot reopen group one when group two closes");
+    m.tick();
+    require(!m.state.groupOneIsExtracting, "the ignored chord is not replayed after saving");
     m.tick(doseKeys[1]);
     require(m.state.groupOneIsExtracting, "then group one's dose key works");
     m.pulses(1, 3);
@@ -574,6 +620,9 @@ void programResultBlocksItsGroup()
                 program.weight == 181 && log.records[2].group == 2 && dose.group == 1 &&
                 dose.button == uint8_t(doseKeys[1]) && dose.flags == 0 && dose.pulses == 3,
             "both shots on group one are recorded, the program shot with its settled weight");
+    m.tick(Event::AUTO_BACKFLUSH);
+    require(m.state.groupOneIsExtracting && m.state.groupOneActiveButton == Event::AUTO_BACKFLUSH,
+            "a fresh chord works after the programmed result is saved");
 }
 
 void doseContracts()
@@ -697,7 +746,7 @@ void programmingContracts()
                         f.volumes.getFlowMeterSetting(dose) == 11,
                     "public stop aborts learning without saving");
 
-            for (int failure : {0, 1})
+            for (int failure : {0, 1, 2})
             {
                 f.select();
                 f.step(dose);
@@ -706,6 +755,11 @@ void programmingContracts()
                 testFailOpen = failure == 1;
                 testFailWrite = failure == 2;
                 f.step(Event::CONTINUOUS);
+                f.step(Event::CONTINUOUS);
+                f.step(Event::CONTINUOUS_HELD);
+                require(!f.extracting && f.state.programmingTarget == ProgrammingTarget::NONE,
+                        "a pending keypad result reserves programming until persistence");
+                f.save();
                 require(!f.extracting && f.state.programmingTarget == ProgrammingTarget::NONE &&
                             f.volumes.getFlowMeterSetting(dose) == 11,
                         "zero pulses and storage failures exit learning but preserve old dose");
@@ -754,10 +808,22 @@ void backflushContracts()
             require(!f.extracting, "stop cancels both phases permanently");
         }
 
-    f.step(Event::CONTINUOUS);
+    require(f.volumes.writeFlowMeterSetting(doseKeys[0], 2), "seed a two-pulse dose");
+    f.step(doseKeys[0]);
+    f.flow(1);
     f.step(Event::AUTO_BACKFLUSH);
+    require(f.extracting && f.state.groupOneActiveButton == doseKeys[0],
+            "a backflush chord below target leaves the active dose unchanged");
+    f.flow(1);
+    f.step(Event::AUTO_BACKFLUSH);
+    require(!f.extracting && f.state.groupOneActiveButton == Event::NONE,
+            "a backflush chord on the target pulse must not prevent the dose from stopping");
+    f.step();
+    require(!f.extracting, "ignored backflush chords are not replayed once the group is idle");
+    f.step(Event::AUTO_BACKFLUSH);
+    require(f.extracting && f.state.groupOneActiveButton == Event::AUTO_BACKFLUSH,
+            "a fresh chord starts backflush when the group is idle");
     f.step(Event::NONE, 10000);
-    require(!f.extracting, "backflush can replace a normal extraction");
     f.state.programmingTarget = ProgrammingTarget::GROUP_TWO;
     f.step(Event::CONTINUOUS);
     f.step(Event::NONE, 5000);
@@ -1092,7 +1158,7 @@ void calibrationOf(int number)
     weigh(2003);
     require(!f.extracting && state() == Calibration::Settling, "close at 200 g and wait for the drip");
     require(send(0) == 1 && state() == Calibration::Settling, "cancel cannot discard a full bowl");
-    weigh(2010, 600);
+    weigh(2010, 600, Event::CONTINUOUS);
     weigh(2010, 899);
     require(state() == Calibration::Settling && control.owns(number), "wait 1.5 s after closing");
     weigh(2010, 1);
@@ -1151,6 +1217,8 @@ void weightShotRecords()
     const auto start = [&] {
         control.update({scale::Link::Ready, 1200, millis(), tare});
         m.tick(doseKeys[2]);
+        const auto activity = telemetry::encodeScale(m.handler.snapshot(), control.status());
+        require(activity[18] == 1 && activity[19] == 1, "report group one taring before water flows");
         tare = control.tareRequest();
         weigh(0, 0);
         weigh(0, 100);
@@ -1222,6 +1290,8 @@ void weightSessionsAreGroupScoped()
         weigh(1, 50);
         require(m.state.groupTwoIsExtracting && control.owns(2), "group two pours by weight");
         weigh(20, 100, doseKeys[0]);
+        const auto activity = telemetry::encodeScale(m.handler.snapshot(), control.status());
+        require(activity[18] == 2 && activity[19] == 2, "only group two owns the weight during concurrent pours");
         for (int i = 0; i < 6; ++i)
             weigh(20, 1000);
         m.pulses(1, 7);

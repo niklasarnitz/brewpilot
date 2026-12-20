@@ -113,6 +113,7 @@ void backflushSetting()
 void settingsKeyMapping()
 {
     testStorage.clear();
+    testBlobs.clear();
     testFailOpen = testFailWrite = false;
     const Event doses[] = {Event::LEFT_SINGLE_ESPRESSO, Event::LEFT_DOUBLE_ESPRESSO,
                            Event::RIGHT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO};
@@ -124,18 +125,46 @@ void settingsKeyMapping()
 
     PreferenceHelper preferences;
     VolumetricsHelper volumes{preferences};
+    testFailReadKey = keys[2];
     volumes.setup();
+    testFailReadKey.clear();
+    require(!testStorage.count("DOSES") && !volumes.getFlowMeterSetting(doses[0]), "never migrate a partial read");
+    testFailWrite = true;
+    volumes.setup();
+    testFailWrite = false;
+    require(!testStorage.count("DOSES"), "failed migration leaves only legacy keys");
     for (unsigned i = 0; i < 4; ++i)
         require(volumes.getFlowMeterSetting(doses[i]) == values[i], "each stored dose key must load independently");
     require(volumes.getTeaWaterSetting() == 5050, "stored tea key must load independently");
 
+    volumes.setup();
+    require(testBlobs.at("DOSES").size() == 17 && testBlobs.at("DOSES")[0] == 1, "retry migration to version one");
+    const auto migrated = testStorage;
     for (unsigned i = 0; i < 4; ++i)
     {
-        auto expected = testStorage;
         require(volumes.writeFlowMeterSetting(doses[i], values[i] + 10), "each dose must be writable");
-        expected[keys[i]] = values[i] + 10;
-        require(testStorage == expected, "dose write must modify only its own NVS key");
+        require(testStorage == migrated, "dose writes leave the migration source alone");
+        for (unsigned j = 0; j < 4; ++j)
+            require(testStoredDose(j) == values[j] + (j <= i ? 10 : 0), "only the requested target changes");
     }
+    VolumetricsHelper reboot{preferences};
+    reboot.setup();
+    for (unsigned i = 0; i < 4; ++i)
+        require(reboot.getFlowMeterSetting(doses[i]) == values[i] + 10, "the record outranks stale legacy keys");
+
+    testFailReadKey = "DOSES";
+    reboot.setup();
+    testFailReadKey.clear();
+    require(reboot.setDose(0, 888, false) == 2, "never overwrite unreadable siblings");
+    testBlobs.at("DOSES")[0] = 2;
+    VolumetricsHelper unknown{preferences};
+    unknown.setup();
+    require(!unknown.getFlowMeterSetting(doses[0]), "an unknown version must not revive legacy settings");
+    testBlobs.at("DOSES").resize(8);
+    reboot.setup();
+    require(reboot.getFlowMeterSetting(doses[0]) == 111, "a truncated record preserves active doses");
+    reboot.configureDoses({1, 1, 111, 0, 212, 0, 57, 1, 158, 1}, false);
+    require(testStoredDose(3) == 414 && testBlobs.at("DOSES")[0] == 1, "a complete request repairs the record");
     auto expectedTea = testStorage;
     require(volumes.writeTeaWaterSetting(6060), "tea duration must be writable");
     expectedTea["T_M"] = 6060;
@@ -162,6 +191,15 @@ void settingsInvalidAndLoadFailure()
     testStorage.clear();
     testFailOpen = testFailWrite = false;
     PreferenceHelper preferences;
+    require(!preferences.scaleMissing(), "a closed handle cannot establish absence");
+    require(preferences.open() && preferences.scaleMissing(), "a missing scale key is confirmed by NVS");
+    testFailReadKey = "SCALE";
+    require(!preferences.scaleMissing(), "an NVS lookup error does not establish absence");
+    testFailReadKey.clear();
+    testStorage["SCALE"] = 0;
+    require(!preferences.scaleMissing(), "even a malformed key is present");
+    testStorage.erase("SCALE");
+    preferences.close();
     VolumetricsHelper volumes{preferences};
     volumes.setup();
     ShotHistory history;
@@ -179,7 +217,7 @@ void settingsInvalidAndLoadFailure()
 
     require(volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 71), "seed active dose");
     require(volumes.writeTeaWaterSetting(8000), "seed active tea");
-    testStorage["FM_P_L_S"] = 99;
+    require(preferences.writeDoses({99, 0, 0, 0}), "change stored dose independently");
     testStorage["T_M"] = 9000;
     testFailOpen = true;
     volumes.setup();

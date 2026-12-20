@@ -48,7 +48,7 @@ for path in sorted(sources & files.keys()):
             continue
         # Absent groups' interrupt handlers are compiled but never attached.
         absent = (args.machine == models[0] and (path, fn['name']) in {
-            (Path('main.cpp'), '_Z24groupTwoFlowMeterHandlerv'),
+            (Path('main.cpp'), '_Z24groupTwoFlowMeterHandlerPv'),
             (Path('state/StateHandler.cpp'), '_ZN12StateHandler31groupTwoFlowMeterPulseInterruptEv'),
         })
         if absent and not fn['count']:

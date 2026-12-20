@@ -14,6 +14,7 @@ public:
 
 private:
     scale::Mode mode = scale::Mode::Off;
+    bool settingsFault = false;
     uint16_t targets[4] = {180, 360, 240, 480};
     uint8_t requestId = 0, result = 0;
     scale::Sample sample{};
@@ -59,7 +60,12 @@ private:
 
 public:
     void load(PreferenceHelper &preferences);
-    void configure(const scale::Request &request, bool busy, PreferenceHelper &preferences);
+    void storageError();
+    bool dosingAllowed() const;
+    bool reservesProgramming() const;
+    uint8_t activeGroup() const;
+    scale::Phase phase() const;
+    void configure(const scale::Request &request, bool busy, PreferenceHelper &preferences, bool keypadProgramming = false);
     // Home Assistant changes one setting; these return the BLE result code and leave the app's request ID alone.
     uint8_t setMode(scale::Mode value, bool busy, PreferenceHelper &preferences);
     uint8_t setTarget(unsigned index, uint16_t tenths, bool busy, PreferenceHelper &preferences);
@@ -68,6 +74,8 @@ public:
     bool enabled() const;
     uint32_t tareRequest() const;
     bool required(GroupHeadButtonEvent dose, int group) const;
+    // A finished result for this group is waiting to be written to flash.
+    bool savingForGroup(int group) const;
     // command 0 cancels, 1 arms the group; returns the BLE result code.
     uint8_t calibrate(uint8_t command, int group);
     doses::Calibration calibrationState() const;

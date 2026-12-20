@@ -210,9 +210,29 @@ void extractionNoPulseLimit()
                 machine.tick(Event::CONTINUOUS, Event::NONE, false, 0);
             require(!machine.state.groupOneIsExtracting && machine.state.programmingTarget == ProgrammingTarget::NONE &&
                         machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 7 &&
-                        testStorage.at("FM_P_L_S") == 7,
+                        testStoredDose(0) == 7,
                     "no stop path changes the saved dose, and a stopped learning shot leaves programming");
         }
+
+    for (uint32_t elapsed : {14999u, 15000u, 15001u})
+    {
+        Machine machine;
+        machine.selectProgramming();
+        machine.tick(Event::LEFT_SINGLE_ESPRESSO);
+        machine.pulses(1, 3);
+        machine.tick(Event::NONE, Event::NONE, false, 0);
+        if (elapsed == 14999)
+            machine.pulses(1, 1); // A fresh pulse arrives on the STOP pass before the deadline.
+        machine.tick(Event::CONTINUOUS, Event::NONE, false, elapsed);
+        require(!machine.state.groupOneIsExtracting && machine.state.programmingTarget == ProgrammingTarget::NONE &&
+                    (testPins[pins::RELAY_GROUP_ONE] == HIGH) == machineConfig.relayConfig.groupOneInverted &&
+                    (testPins[pins::RELAY_PUMP] == HIGH) == machineConfig.relayConfig.pumpInverted,
+                "learning STOP immediately closes the valve and pump and releases programming");
+        const uint32_t expected = elapsed == 14999 ? 4 : 7;
+        require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == expected &&
+                    testStoredDose(0) == expected,
+                "learning STOP includes the fresh pulse before the deadline but never saves stale pulses at or after it");
+    }
 }
 
 void backflushRemainsBoundedWithoutFlow()

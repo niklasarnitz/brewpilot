@@ -1,5 +1,11 @@
 #include <Arduino.h>
+#if defined(ARDUINO_ARCH_ESP32)
+#include <driver/gpio.h>
+#include <esp_intr_alloc.h>
+#include <esp_task_wdt.h>
+#endif
 
+#include "Log.h"
 #include "ble/Ble.h"
 #include "network/Network.h"
 #include "config/BoardPins.h"
@@ -21,15 +27,36 @@ State state{};
 StateHandler stateHandler(state, buttonEvent, volumetricsHelper, shotHistory);
 StateActor stateActor(state);
 InputHandler inputHandler(buttonEvent);
+static bool machineReady = false;
 
-void IRAM_ATTR groupOneFlowMeterHandler()
+void IRAM_ATTR groupOneFlowMeterHandler(void *)
 {
     stateHandler.groupOneFlowMeterPulseInterrupt();
 }
 
-void IRAM_ATTR groupTwoFlowMeterHandler()
+void IRAM_ATTR groupTwoFlowMeterHandler(void *)
 {
     stateHandler.groupTwoFlowMeterPulseInterrupt();
+}
+
+static bool setupFlowMeters()
+{
+    // Arduino's GPIO dispatcher lives in flash on this SDK. Use the IDF IRAM service
+    // directly so bonding or another flash operation cannot mask flow pulses.
+    if (gpio_install_isr_service(ESP_INTR_FLAG_IRAM) != ESP_OK)
+        return false;
+    const auto attach = [](uint8_t pin, gpio_isr_t handler) {
+        pinMode(pin, INPUT); // R9 / R8 provide external 10k pull-ups.
+        return gpio_set_intr_type(gpio_num_t(pin), GPIO_INTR_NEGEDGE) == ESP_OK &&
+               gpio_isr_handler_add(gpio_num_t(pin), handler, nullptr) == ESP_OK;
+    };
+    if constexpr (GROUP_ONE_ACTIVE)
+        if (!attach(pins::GROUP_ONE_FLOW_METER, groupOneFlowMeterHandler))
+            return false;
+    if constexpr (GROUP_TWO_ACTIVE)
+        return attach(pins::GROUP_TWO_FLOW_METER, groupTwoFlowMeterHandler);
+    else
+        return true;
 }
 
 void setup()
@@ -42,18 +69,23 @@ void setup()
 
     Serial.begin(115200);
 
-    // R9 / R8 provide external 10k pull-ups for the flow meters.
-    if constexpr (GROUP_ONE_ACTIVE)
+    // Arduino's void helper can silently leave loopTask unsubscribed. Verify the
+    // current task before starting interrupts, BLE or any machine operation.
+    enableLoopWDT();
+    const auto status = esp_task_wdt_status(nullptr);
+    if (status != ESP_OK)
     {
-        pinMode(pins::GROUP_ONE_FLOW_METER, INPUT);
-        if constexpr (FLOWMETERS_ACTIVE)
-            attachInterrupt(digitalPinToInterrupt(pins::GROUP_ONE_FLOW_METER), groupOneFlowMeterHandler, FALLING);
+        appLog("BOOT", "Loop watchdog unavailable (%d); machine disabled", status);
+        return;
     }
-    if constexpr (GROUP_TWO_ACTIVE)
+
+    if constexpr (FLOWMETERS_ACTIVE)
     {
-        pinMode(pins::GROUP_TWO_FLOW_METER, INPUT);
-        if constexpr (FLOWMETERS_ACTIVE)
-            attachInterrupt(digitalPinToInterrupt(pins::GROUP_TWO_FLOW_METER), groupTwoFlowMeterHandler, FALLING);
+        if (!setupFlowMeters())
+        {
+            appLog("BOOT", "Flow interrupts unavailable; machine disabled");
+            return;
+        }
     }
 
     // Load Volumetric Settings
@@ -62,25 +94,29 @@ void setup()
     backflushMailbox.publish({1, 0, volumetricsHelper.backflushCycles(), backflush::Result::Saved});
     startBle();
     publishHistory(shotHistory.entries());
-
-    // Reboot, and with it switch all outputs off, if loop() ever hangs.
-    enableLoopWDT();
+    machineReady = true;
 }
 
 void loop()
 {
+    if (!machineReady)
+    {
+        delay(1000);
+        return;
+    }
     state.updatingFirmware = firmwareUpdate::loop(stateHandler.readyForFirmwareUpdate(), state.isFillingBoiler);
     const bool wasBusy = state.backflushSettingBusy();
     const bool wasProgramming = state.programmingTarget != ProgrammingTarget::NONE;
     auto &control = volumetricsHelper.scale;
     // The radio belongs to the firmware update while one runs.
     control.update(scale::pollClient(control.enabled() && !state.updatingFirmware, control.tareRequest()));
-    inputHandler.readInputs(state);
+    const int armedCalibrationGroup = control.calibrationState() == doses::Calibration::Armed ? control.calibrationTarget() : 0;
+    inputHandler.readInputs(state, armedCalibrationGroup);
     stateHandler.handleState();
     stateHandler.abortUnsafeDose();
     stateActor.loop();
     // Apply stops before writing learned settings or finished shots to flash, and write nothing while a group
-    // valve is open: a flash write can stall the loop and masks the flow-meter interrupts until it completes.
+    // valve is open: a flash write can stall the loop and delay valve closure.
     const bool mayWrite = !state.groupValveOpen();
     if (mayWrite)
         volumetricsHelper.saveLearnedSettings();
@@ -91,7 +127,7 @@ void loop()
     const bool busy = wasBusy || state.backflushSettingBusy();
     network::pause(state.updatingFirmware);
     network::processSettings(busy);
-    const bool programming = wasProgramming || state.programmingTarget != ProgrammingTarget::NONE;
+    const bool programming = wasProgramming || state.programmingTarget != ProgrammingTarget::NONE || volumetricsHelper.hasPendingDose();
     network::Command command;
     if (network::takeCommand(command))
     {
@@ -116,7 +152,7 @@ void loop()
     volumetricsHelper.processBackflushSetting(backflushMailbox, busy);
     scale::Request request;
     if (takeScaleRequest(request))
-        control.configure(request, busy || programming, preferenceHelper);
+        control.configure(request, busy || programming, preferenceHelper, programming);
     doses::Request doseRequest;
     if (takeDoseRequest(doseRequest))
         volumetricsHelper.configureDoses(doseRequest, busy || programming);

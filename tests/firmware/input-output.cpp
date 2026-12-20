@@ -116,11 +116,21 @@ PanelDecoder &panelDecoder()
 
 struct GpioMachine : StateMachineFixture
 {
-    explicit GpioMachine(uint32_t teaDuration = 3000)
+    PanelDecoder &decoder;
+
+    explicit GpioMachine(uint32_t teaDuration = 3000) : GpioMachine(panelDecoder(), teaDuration)
+    {
+        // Settled-contact scenarios begin with an already released panel, without shifting test deadlines.
+        testMillis -= 20;
+        decoder.input.readInputs(state);
+        testMillis += 20;
+        decoder.input.readInputs(state);
+    }
+
+    explicit GpioMachine(PanelDecoder &decoder, uint32_t teaDuration = 3000) : decoder(decoder)
     {
         releasePanel();
         testDigitalReadHook = readPanelPin;
-        panelDecoder().input.readInputs(state);
         const unsigned settings[] = {5, 8, 11, 14};
         for (unsigned key = 0; key < 4; ++key)
             require(volumes.writeFlowMeterSetting(panelEvents[key], settings[key]), "seed physical panel dose");
@@ -131,7 +141,7 @@ struct GpioMachine : StateMachineFixture
     ~GpioMachine()
     {
         releasePanel();
-        panelDecoder().input.readInputs(state);
+        decoder.input.readInputs(state);
         testDigitalReadHook = nullptr;
     }
 
@@ -140,10 +150,15 @@ struct GpioMachine : StateMachineFixture
     void tickPanel(uint32_t elapsed = 50)
     {
         testMillis -= 20;
-        panelDecoder().input.sampleKeys();
+        decoder.input.sampleKeys();
         testMillis += 20 + elapsed;
-        panelDecoder().input.readInputs(state);
-        events = panelDecoder().events;
+        scanPanel();
+    }
+
+    void scanPanel()
+    {
+        decoder.input.readInputs(state);
+        events = decoder.events;
         handler.handleState();
         handler.abortUnsafeDose();
         actor.loop();
@@ -618,6 +633,50 @@ void mixedPanelSessions()
 }
 } // namespace
 
+void physicalKeysRequireSettledRelease()
+{
+    for (bool afterUpdate : {false, true})
+    {
+        PanelDecoder decoder;
+        GpioMachine machine(decoder);
+        const auto run = [&](int passes) {
+            while (passes--)
+            {
+                machine.scanPanel();
+                testMillis += 10;
+            }
+        };
+
+        if (afterUpdate)
+        {
+            run(3); // Unlock normally before entering OTA.
+            machine.state.updatingFirmware = true;
+            run(3);
+        }
+        testMillis = UINT32_MAX - 85;
+        panelKeys[0][1] = true; // A dose key without the S27 backflush chord delay.
+        run(1);
+        machine.state.updatingFirmware = false;
+        releasePanel();
+        run(1);
+        panelKeys[0][1] = true;
+        for (int scan = 0; scan < 6; ++scan)
+        {
+            run(1); // Let the bounced press debounce through the real GPIO scan.
+            require(testPins[4] == outputOff && testPins[5] == outputOff,
+                    afterUpdate ? "a one-scan release after OTA must not energize the group valve or pump" :
+                                  "a one-scan release at boot must not energize the group valve or pump");
+        }
+
+        releasePanel();
+        run(3); // Exactly 20 ms of all keys up, across millis() rollover.
+        machine.expectWater(false, false, false);
+        panelKeys[0][1] = true;
+        run(3);
+        machine.expectWater(true, false, false);
+    }
+}
+
 void physicalKeysWaitForReleaseAfterUpdate()
 {
     GpioMachine machine;
@@ -651,10 +710,7 @@ void keyDebounce()
         while (passes--)
         {
             testMillis += 10;
-            panelDecoder().input.readInputs(machine.state);
-            machine.events = panelDecoder().events;
-            machine.handler.handleState();
-            machine.actor.loop();
+            machine.scanPanel();
         }
     };
     loop(true);
@@ -678,6 +734,7 @@ void keyDebounce()
 
 void runInputOutputTests()
 {
+    physicalKeysRequireSettledRelease();
 #if defined(BREWPILOT_MACHINE_LA_CIMBALI_M29_SELECT)
     physicalM29MatrixDecoding();
     physicalM29ScanDrive();

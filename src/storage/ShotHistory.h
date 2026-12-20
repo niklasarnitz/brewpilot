@@ -10,8 +10,8 @@ class ShotHistory
     shots::Log log{};
     // One finished shot per group, waiting for its weight to settle.
     std::array<shots::Record, 2> pending{};
-    // Slots committed since their last flash write.
-    std::array<bool, shots::capacity> unsaved{};
+    // Zero is clean, -1 is newly committed, otherwise a retry deadline in esp_timer microseconds.
+    std::array<int64_t, shots::capacity> saveAt{};
 
 public:
     // Reads the stored shots and counts this boot.
@@ -21,7 +21,7 @@ public:
     void submit(shots::Record record, time_t now = time(nullptr));
     // Moves the finished shots into the log in RAM, save() writes them to flash. True when the log changed.
     bool commit(int16_t weight);
-    // Writes the committed shots that are not in flash yet, a failed write keeps the shot in RAM only.
+    // Call with group valves closed. Failed slots remain pending until saved or overwritten.
     void save(PreferenceHelper &preferences);
     const shots::Log &entries() const;
 };

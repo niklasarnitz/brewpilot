@@ -10,7 +10,9 @@ inline constexpr int OUTPUT = 1;
 inline constexpr int INPUT_PULLUP = 2;
 inline constexpr int LOW = 0;
 inline constexpr int HIGH = 1;
-inline constexpr int FALLING = 3;
+inline constexpr int GPIO_INTR_NEGEDGE = 2, ESP_INTR_FLAG_IRAM = 1 << 10;
+using gpio_num_t = int;
+using gpio_isr_t = void (*)(void *);
 #define IRAM_ATTR
 
 inline uint32_t testMillis = 1;
@@ -19,7 +21,7 @@ inline int testPins[64]{};
 inline int testPinModes[64]{};
 // Like Arduino-ESP32 3.x, digitalWrite() is ignored until pinMode() claims the pin.
 inline bool testPinIsGpio[64]{};
-struct TestInterrupt { void (*callback)() = nullptr; int mode = 0; unsigned registrations = 0; };
+struct TestInterrupt { gpio_isr_t callback = nullptr; int mode = 0; unsigned registrations = 0; };
 inline TestInterrupt testInterrupts[64]{};
 // Pins in the order pinMode() first claimed them.
 inline std::vector<int> testClaimOrder;
@@ -45,18 +47,56 @@ inline void digitalWrite(int pin, int value)
         testGpioChangeHook();
 }
 inline int digitalRead(int pin) { return testDigitalReadHook ? testDigitalReadHook(pin) : testPins[pin]; }
-// Only the probe on GPIO34, excited via GPIO17, sees the simulated level.
-inline uint16_t analogRead(int pin)
+using esp_err_t = int;
+inline constexpr esp_err_t ESP_OK = 0;
+enum class AdcFailure { None, Unit, Config, Read };
+inline AdcFailure testAdcFailure = AdcFailure::None;
+inline constexpr int ADC_UNIT_1 = 0, ADC_CHANNEL_6 = 6, ADC_ATTEN_DB_12 = 3, ADC_BITWIDTH_12 = 12;
+using adc_oneshot_unit_handle_t = void *;
+struct adc_oneshot_unit_init_cfg_t { int unit_id; };
+struct adc_oneshot_chan_cfg_t { int atten, bitwidth; };
+inline esp_err_t adc_oneshot_new_unit(const adc_oneshot_unit_init_cfg_t *config, adc_oneshot_unit_handle_t *unit)
 {
-    return pin == 34 && testPinModes[17] == OUTPUT && testPins[17] == HIGH ? testProbe : 0;
+    if (testAdcFailure == AdcFailure::Unit || config->unit_id != ADC_UNIT_1)
+        return -1;
+    *unit = &testProbe;
+    return ESP_OK;
+}
+inline esp_err_t adc_oneshot_config_channel(adc_oneshot_unit_handle_t unit, int channel, const adc_oneshot_chan_cfg_t *config)
+{
+    return testAdcFailure != AdcFailure::Config && unit == &testProbe && channel == ADC_CHANNEL_6 &&
+                   config->atten == ADC_ATTEN_DB_12 && config->bitwidth == ADC_BITWIDTH_12 ? ESP_OK : -2;
+}
+inline esp_err_t adc_oneshot_read(adc_oneshot_unit_handle_t unit, int channel, int *raw)
+{
+    if (testAdcFailure == AdcFailure::Read || unit != &testProbe || channel != ADC_CHANNEL_6 ||
+        testPinModes[17] != OUTPUT || testPins[17] != HIGH)
+        return -3;
+    *raw = testProbe;
+    return ESP_OK;
 }
 inline void delay(uint32_t ms) { testMillis += ms; }
 inline bool testLoopWdtEnabled = false;
-inline void enableLoopWDT() { testLoopWdtEnabled = true; }
-inline int digitalPinToInterrupt(int pin) { return pin; }
-inline void attachInterrupt(int pin, void (*callback)(), int mode)
+inline bool testFailLoopWdt = false;
+inline void enableLoopWDT() { testLoopWdtEnabled = !testFailLoopWdt; }
+inline esp_err_t esp_task_wdt_status(void *task) { return !task && testLoopWdtEnabled ? ESP_OK : -1; }
+enum class InterruptFailure { None, Service, Edge, Handler };
+inline InterruptFailure interruptFailure = InterruptFailure::None;
+inline int gpio_install_isr_service(int flags)
 {
-    testInterrupts[pin] = {callback, mode, testInterrupts[pin].registrations + 1};
+    return flags == ESP_INTR_FLAG_IRAM && interruptFailure != InterruptFailure::Service ? ESP_OK : -1;
+}
+inline int gpio_set_intr_type(int pin, int mode)
+{
+    testInterrupts[pin].mode = mode;
+    return interruptFailure == InterruptFailure::Edge ? -1 : ESP_OK;
+}
+inline int gpio_isr_handler_add(int pin, gpio_isr_t callback, void *)
+{
+    if (interruptFailure == InterruptFailure::Handler) return -1;
+    testInterrupts[pin].callback = callback;
+    ++testInterrupts[pin].registrations;
+    return ESP_OK;
 }
 
 inline const char *testTaskName = "loopTask";

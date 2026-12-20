@@ -59,6 +59,7 @@ void GroupHeadStateHandler::handleState()
 
 void GroupHeadStateHandler::update()
 {
+    auto &scale = volumetricsHelper.scale;
     if (event == GroupHeadButtonEvent::CONTINUOUS && programmingTarget == ownTarget &&
         !isExtracting)
     {
@@ -75,24 +76,22 @@ void GroupHeadStateHandler::update()
     }
 
     const uint32_t totalPulses = pulseCounter.load();
-    if (volumetricsHelper.scale.owns(groupNumber))
+    if (scale.owns(groupNumber))
     {
         handleScaleDose(totalPulses);
         return;
     }
 
-    // Check for auto backflush activation
-    if (event == GroupHeadButtonEvent::AUTO_BACKFLUSH && programmingTarget == ProgrammingTarget::NONE)
-    {
-        startAutoBackflush();
-        return;
-    }
-
-    // Normal extraction handling
+    // An active extraction handles this pass even if it reaches its stop condition.
     if (isExtracting)
         handleExtraction(totalPulses - pulsesAtStart);
-    else if (event != GroupHeadButtonEvent::NONE && event != GroupHeadButtonEvent::CONTINUOUS_HELD &&
-             event != GroupHeadButtonEvent::AUTO_BACKFLUSH)
+    else if (event == GroupHeadButtonEvent::AUTO_BACKFLUSH)
+    {
+        // Once the scale releases its group, a learned result can still be waiting for flash.
+        if (programmingTarget == ProgrammingTarget::NONE && !scale.savingForGroup(groupNumber))
+            startAutoBackflush();
+    }
+    else if (event != GroupHeadButtonEvent::NONE && event != GroupHeadButtonEvent::CONTINUOUS_HELD)
         startExtraction(totalPulses);
 }
 
@@ -100,12 +99,11 @@ void GroupHeadStateHandler::handleScaleDose(uint32_t totalPulses)
 {
     using Progress = ScaleControl::Progress;
     auto &scale = volumetricsHelper.scale;
-    if (const auto progress = event == GroupHeadButtonEvent::CONTINUOUS
-                                  ? Progress::Abort
-                                  : scale.progress(activeButton, totalPulses - pulsesAtStart);
+    const bool cancel = event == GroupHeadButtonEvent::CONTINUOUS && scale.phase() != scale::Phase::Settling;
+    if (const auto progress = cancel ? Progress::Abort : scale.progress(activeButton, totalPulses - pulsesAtStart);
         progress == Progress::Abort)
     {
-        if (event != GroupHeadButtonEvent::CONTINUOUS)
+        if (!cancel)
             outcome = shots::Outcome::Aborted;
         stop();
         appLog("SCALE", "Group %d: weight dose canceled", groupNumber);
@@ -127,6 +125,7 @@ void GroupHeadStateHandler::handleScaleDose(uint32_t totalPulses)
 void GroupHeadStateHandler::handleExtraction(uint32_t currentPulses)
 {
     const bool isContinuous = activeButton == GroupHeadButtonEvent::CONTINUOUS;
+    const bool learning = programmingTarget == ownTarget;
     bool noPulse = false;
     if constexpr (FLOWMETERS_ACTIVE)
     {
@@ -142,13 +141,16 @@ void GroupHeadStateHandler::handleExtraction(uint32_t currentPulses)
     if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programmingTarget == ProgrammingTarget::NONE)
     {
         stop();
+        if (volumetricsHelper.scale.reservesProgramming() || volumetricsHelper.hasPendingDose())
+            return;
         appLog("BREW", "Group %d: entered programming mode", groupNumber);
         programmingTarget = ownTarget;
     }
-    else if (event == GroupHeadButtonEvent::CONTINUOUS)
+    // A stale learning shot must abort without learning, even if STOP arrives on this pass.
+    else if (event == GroupHeadButtonEvent::CONTINUOUS && !(learning && noPulse))
     {
         isExtracting = false;
-        if (programmingTarget == ownTarget)
+        if (learning)
         {
             // Written to flash by the loop after the valve has closed.
             volumetricsHelper.queueLearnedDose(activeButton, currentPulses);
@@ -161,7 +163,7 @@ void GroupHeadStateHandler::handleExtraction(uint32_t currentPulses)
 
         stop();
     }
-    else if (programmingTarget != ownTarget && !isContinuous && currentPulses >= targetPulses)
+    else if (!learning && !isContinuous && currentPulses >= targetPulses)
     {
         isExtracting = false;
         appLog("BREW", "Group %d: finished at %" PRIu32 " pulses; target: %" PRIu32 "; difference: %" PRIu32,
@@ -208,6 +210,8 @@ void GroupHeadStateHandler::stop()
 void GroupHeadStateHandler::startExtraction(uint32_t totalPulses)
 {
     const bool isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
+    if (!isContinuous && !volumetricsHelper.scale.dosingAllowed())
+        return;
     if (auto &scale = volumetricsHelper.scale; scale.required(event, groupNumber))
     {
         if (!scale.begin(groupNumber, event))

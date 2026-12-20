@@ -281,7 +281,11 @@ void start(NimBLEService *service, const char *name)
 
 void disconnected() { transfer = {}; }
 void pause(bool value) { paused = value; }
-bool takeCommand(Command &command) { return commands && xQueueReceive(commands, &command, 0) == pdTRUE; }
+bool takeCommand(Command &command)
+{
+    // start() publishes requests only after initializing both queues.
+    return requests.load() && xQueueReceive(commands, &command, 0) == pdTRUE;
+}
 
 void processSettings(bool busy)
 {

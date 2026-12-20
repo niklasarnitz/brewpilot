@@ -31,8 +31,11 @@ private:
 
     ButtonEvent &buttonEvent;
 
-    // Also set at boot, so a key held or stuck while the board starts never starts water.
+    // Boot and OTA require a debounced all-keys-up interval before accepting input.
     bool waitForRelease = true;
+    Debounce releaseDebounce{};
+    bool continuousReleased[2]{};
+    int previousCalibrationGroup = 0;
 
 public:
     explicit InputHandler(ButtonEvent &buttonEvent);
@@ -43,5 +46,5 @@ public:
     // Reads the panel and debounces every key. readInputs() does this itself.
     void sampleKeys();
 
-    void readInputs(const State &state);
+    void readInputs(const State &state, int armedCalibrationGroup = 0);
 };

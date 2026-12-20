@@ -21,13 +21,12 @@ void InputHandler::setup()
     buttonMatrix.initializePins();
 }
 
-void InputHandler::readInputs(const State &state)
+void InputHandler::readInputs(const State &state, int armedCalibrationGroup)
 {
     sampleKeys();
 
-    // After boot and during a firmware update, keys produce no events until every key has been released.
-    // Which key is held makes no difference, so the keys are combined without short-circuiting.
-    // The lock looks at the raw keys, so a bouncing release never unlocks early.
+    // Require a full debounce interval with every raw key up. A bouncing contact, or an
+    // update still in progress, interrupts that interval even if debounced keys are all up.
     const auto &keys = rawKeys;
     const auto anyGroupKey = [](const GroupButtonMatrixState &g) {
         return g.leftSingleDose | g.leftDoubleDose | g.continuous | g.rightSingleDose | g.rightDoubleDose;
@@ -35,16 +34,32 @@ void InputHandler::readInputs(const State &state)
     const bool anyKey = keys.tea | anyGroupKey(keys.groupOne) | anyGroupKey(keys.groupTwo);
     if (state.updatingFirmware)
         waitForRelease = true;
-    else if (!anyKey)
-        waitForRelease = false;
+    if (waitForRelease)
+    {
+        const bool allReleased = !state.updatingFirmware && !anyKey;
+        const uint32_t now = millis();
+        if (allReleased != releaseDebounce.level)
+            releaseDebounce = {allReleased, now};
+        else if (allReleased && uint32_t(now - releaseDebounce.since) >= DEBOUNCE_TIME_MS)
+            waitForRelease = false;
+    }
     const bool locked = waitForRelease;
 
     // Write Events. The handlers still run while locked so their edge and hold tracking stays current.
     buttonEvent.tea = teaButtonHandler.getEvent().event;
+    const auto handleGroup = [&](int group, GroupHeadButtonHandler &handler, GroupHeadButtonEvent active) {
+        const bool idle = active == GroupHeadButtonEvent::NONE;
+        // A press meant for a calibration that just disarmed must not start an ordinary pour.
+        // Leave an active group's Stop key alone.
+        if (previousCalibrationGroup == group && armedCalibrationGroup != group && idle)
+            handler.requireContinuousRelease();
+        handler.handle(!locked && idle && state.programmingTarget == ProgrammingTarget::NONE, continuousReleased[group - 1]);
+    };
     if constexpr (GROUP_ONE_ACTIVE)
-        groupOneHandler.handle(!locked && state.groupOneActiveButton == GroupHeadButtonEvent::NONE && state.programmingTarget == ProgrammingTarget::NONE);
+        handleGroup(1, groupOneHandler, state.groupOneActiveButton);
     if constexpr (GROUP_TWO_ACTIVE)
-        groupTwoHandler.handle(!locked && state.groupTwoActiveButton == GroupHeadButtonEvent::NONE && state.programmingTarget == ProgrammingTarget::NONE);
+        handleGroup(2, groupTwoHandler, state.groupTwoActiveButton);
+    previousCalibrationGroup = armedCalibrationGroup;
     if (locked)
         buttonEvent = ButtonEvent{};
 }
@@ -58,18 +73,21 @@ void InputHandler::sampleKeys()
     const auto settle = [&](bool raw, bool &stable) {
         if (raw != key->level)
             *key = {raw, now};
-        else if (uint32_t(now - key->since) >= DEBOUNCE_TIME_MS)
+        const bool confirmed = uint32_t(now - key->since) >= DEBOUNCE_TIME_MS;
+        if (confirmed)
             stable = raw;
         ++key;
+        return confirmed && !raw;
     };
     const auto settleGroup = [&](const GroupButtonMatrixState &raw, GroupButtonMatrixState &stable) {
         settle(raw.leftSingleDose, stable.leftSingleDose);
         settle(raw.leftDoubleDose, stable.leftDoubleDose);
-        settle(raw.continuous, stable.continuous);
+        const bool released = settle(raw.continuous, stable.continuous);
         settle(raw.rightSingleDose, stable.rightSingleDose);
         settle(raw.rightDoubleDose, stable.rightDoubleDose);
+        return released;
     };
-    settleGroup(rawKeys.groupOne, buttonMatrixState.groupOne);
-    settleGroup(rawKeys.groupTwo, buttonMatrixState.groupTwo);
+    continuousReleased[0] = settleGroup(rawKeys.groupOne, buttonMatrixState.groupOne);
+    continuousReleased[1] = settleGroup(rawKeys.groupTwo, buttonMatrixState.groupTwo);
     settle(rawKeys.tea, buttonMatrixState.tea);
 }

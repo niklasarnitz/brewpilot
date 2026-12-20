@@ -28,25 +28,29 @@ void doseSettings()
 
     // Home Assistant sets one dose while the other three are still unset, and leaves the app's acknowledgement alone.
     v.setDose(2, 250, false);
-    require(le16(status(), 9) == 250 && testStorage.at("FM_P_R_S") == 250 && !testStorage.count("FM_P_L_S") &&
+    require(le16(status(), 9) == 250 && testStoredDose(2) == 250 && !testStoredDose(0) &&
                 status()[1] == 0 && status()[2] == 0,
             "a Home Assistant dose is stored without the other doses and without a BLE request ID");
 
     // Left single 10, left double 300, right single 9999, right double 0x1234.
     const doses::Request set{1, 7, 10, 0, 44, 1, 15, 39, 0x34, 0x12};
+    const auto previous = testBlobs.at("DOSES");
+    const auto before = testBlobWrites;
     v.configureDoses(set, true);
-    require(status()[1] == 7 && status()[2] == 1 && !testStorage.count("FM_P_L_S"), "a busy machine keeps its doses");
+    require(status()[1] == 7 && status()[2] == 1 && testBlobWrites == before, "a busy machine keeps its doses");
     testFailWrite = true;
     v.configureDoses(set, false);
     testFailWrite = false;
-    require(status()[2] == 2, "a failed write reports a storage error");
+    require(status()[2] == 2 && !le16(status(), 5) && !le16(status(), 7) && le16(status(), 9) == 250 &&
+                !le16(status(), 11) && testBlobs.at("DOSES") == previous && testBlobWrites == before + 1,
+            "a failed write preserves all four doses in RAM and flash");
     v.configureDoses(set, false);
     require(status()[1] == 7 && status()[2] == 0 && le16(status(), 5) == 10 && le16(status(), 7) == 300 &&
                 le16(status(), 9) == 9999 && le16(status(), 11) == 0x1234,
             "doses are reported little endian in button order");
-    require(testStorage.at("FM_P_L_S") == 10 && testStorage.at("FM_P_L_D") == 300 && testStorage.at("FM_P_R_S") == 9999 &&
-                testStorage.at("FM_P_R_D") == 0x1234,
-            "each dose lands in the key the keypad programming uses");
+    require(testBlobWrites == before + 2 && testStoredDose(0) == 10 && testStoredDose(1) == 300 &&
+                testStoredDose(2) == 9999 && testStoredDose(3) == 0x1234,
+            "all four buttons commit in one write");
     for (auto [low, high] : {std::pair<uint8_t, uint8_t>{0, 0}, {0x10, 0x27}})
     {
         auto invalid = set;
@@ -77,16 +81,16 @@ void doseSettings()
 
     // Home Assistant changes one value; the request ID and result stay the app's.
     v.setDose(2, 250, false);
-    require(status()[1] == 16 && le16(status(), 9) == 250 && le16(status(), 5) == 10 && testStorage.at("FM_P_R_S") == 250,
+    require(status()[1] == 16 && le16(status(), 9) == 250 && le16(status(), 5) == 10 && testStoredDose(2) == 250,
             "a Home Assistant dose changes only its button");
     v.setDose(0, 20, true);
     v.setDose(0, 10000, false);
-    require(status()[1] == 16 && le16(status(), 5) == 10 && testStorage.at("FM_P_L_S") == 10,
+    require(status()[1] == 16 && le16(status(), 5) == 10 && testStoredDose(0) == 10,
             "Home Assistant cannot change doses on a busy machine or beyond 9999 pulses");
     testFailWrite = true;
     require(v.setDose(4, 20, false) == 3 && v.setDose(0, 0, false) == 3 && v.setDose(2, 250, false) == 0,
             "an unknown button or zero pulses are invalid; an unchanged dose needs no flash write");
-    require(v.setDose(2, 260, false) == 2 && le16(status(), 9) == 250 && testStorage.at("FM_P_R_S") == 250,
+    require(v.setDose(2, 260, false) == 2 && le16(status(), 9) == 250 && testStoredDose(2) == 250,
             "a failed flash write keeps the previous dose");
     testFailWrite = false;
     v.saveBackflushCycles(7, false);
@@ -109,6 +113,7 @@ void doseSettings()
     testStorage["FM_PPL_1"] = 70000;
     testStorage["FM_PPL_2"] = 1990;
     reboot.setup();
+    require(reboot.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 70000, "flash preserves 32-bit learned doses");
     require(le16(reboot.doseStatus(), 9) == 250 && le16(reboot.doseStatus(), 13) == 0 && le16(reboot.doseStatus(), 15) == 1990,
             "doses and calibrations survive a reboot; an impossible calibration loads as none");
 }
@@ -208,6 +213,15 @@ void shotHistory()
     m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
     testFailWrite = false;
     require(shots::newest(history.entries()) == 26 && stored(6).seq == 6, "a failed write keeps the old flash slot");
+    const auto attempts = testBlobWrites;
+    testMillis += 4999;
+    m.save();
+    require(testBlobWrites == attempts, "an idle pass before the retry deadline does not hammer flash");
+    ++testMillis;
+    m.save(true);
+    require(testBlobWrites == attempts, "even an overdue retry waits for closed valves");
+    m.save();
+    require(stored(26).seq == 26 && testBlobWrites == attempts + 1, "an idle pass retries without a new shot");
 
     // So does a flash that cannot be opened at all.
     const auto slot7 = testBlobs.at("SHOT07");
@@ -218,6 +232,9 @@ void shotHistory()
     require(shots::newest(history.entries()) == 27 && history.entries().records[7].seq == 27 &&
                 testBlobs.at("SHOT07") == slot7,
             "when flash cannot be opened the shot stays in the log in RAM only");
+    testMillis += 5000;
+    m.save();
+    require(stored(27).seq == 27 && testBlobWrites == attempts + 2, "opening is retried without rewriting saved slots");
 
     // A wall clock before 2023-11-14 is not a date: shots then carry no time. The limit itself is not a date.
     const auto stamp = [&](time_t clock) {
@@ -255,18 +272,18 @@ void flashWritesWaitForClosedValves()
     require(shots::newest(m.history.entries()) == 1 && v.getTeaWaterSetting() == 4200,
             "the shot is in the log and the tea duration applies while the writes wait");
     m.save();
-    require(testStorage.at("FM_P_L_D") == 33 && testStorage.at("T_M") == 4200 && testBlobs.count("SHOT01") &&
+    require(testStoredDose(1) == 33 && testStorage.at("T_M") == 4200 && testBlobs.count("SHOT01") &&
                 v.doseStatus()[1] == 0 && v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
             "all of it is written as soon as no valve is open");
-    const auto written = testStorage;
+    const auto written = testBlobWrites;
     m.save();
-    require(testStorage == written, "each write happens once");
+    require(testBlobWrites == written, "each write happens once");
     v.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 44);
     testFailWrite = true;
     m.save();
     testFailWrite = false;
     m.save();
-    require(testStorage == written && v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
+    require(testBlobWrites == written + 1 && testStoredDose(1) == 33 && v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
             "a failed dose write keeps the previous dose and is not retried");
 
     // The same through the machine: tea learning finishes while a group still pours.

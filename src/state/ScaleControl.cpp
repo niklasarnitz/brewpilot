@@ -1,4 +1,5 @@
 #include "state/ScaleControl.h"
+#include "Log.h"
 #include "ble/ScaleClient.h"
 #include "ble/Shots.h"
 
@@ -30,27 +31,47 @@ uint32_t perLitre(uint32_t pulses, int32_t tenths)
 }
 } // namespace
 
+void ScaleControl::storageError()
+{
+    settingsFault = true;
+    result = 2;
+    appLog("SCALE", "Settings unreadable; select a mode to enable automatic dosing");
+}
+
 void ScaleControl::load(PreferenceHelper &preferences)
 {
     scale::Request stored{};
     if (!preferences.readScale(stored))
+    {
+        if (!preferences.scaleMissing())
+            storageError();
         return;
+    }
     // Mode 2 was program by weight, now a session from the app: the record keeps its targets as volumetric.
     if (stored[2] == 2)
         stored[2] = uint8_t(scale::Mode::Off);
     if (valid(stored))
     {
+        settingsFault = false;
+        result = 0;
         mode = scale::Mode(stored[2]);
         for (unsigned i = 0; i < 4; ++i)
             targets[i] = target(stored, i);
     }
+    else
+        storageError();
 }
 
-void ScaleControl::configure(const scale::Request &request, bool busy, PreferenceHelper &preferences)
+void ScaleControl::configure(const scale::Request &request, bool busy, PreferenceHelper &preferences, bool keypadProgramming)
 {
     if (!request[1]) return;
     requestId = request[1];
-    result = request[0] == 2 ? command(request) : save(request, busy, preferences);
+    if (request[0] != 2)
+        result = save(request, busy, preferences);
+    else if (request[2] == 2 && (keypadProgramming || settingsFault))
+        result = settingsFault ? 2 : 1;
+    else
+        result = command(request);
 }
 
 uint8_t ScaleControl::save(const scale::Request &settings, bool busy, PreferenceHelper &preferences)
@@ -61,6 +82,7 @@ uint8_t ScaleControl::save(const scale::Request &settings, bool busy, Preference
         return 1;
     if (!preferences.writeScale(settings))
         return 2;
+    settingsFault = false;
     learning = nullptr;
     mode = scale::Mode(settings[2]);
     for (unsigned i = 0; i < 4; ++i)
@@ -94,6 +116,8 @@ uint8_t ScaleControl::setTarget(unsigned index, uint16_t tenths, bool busy, Pref
 {
     if (index >= 4)
         return 3;
+    if (settingsFault)
+        return 2;
     auto record = settings();
     record[3 + 2 * index] = uint8_t(tenths);
     record[4 + 2 * index] = uint8_t(tenths >> 8);
@@ -152,8 +176,13 @@ bool ScaleControl::required(GroupHeadButtonEvent dose, int group) const
 {
     // The session's group starts no water until its result is written: begin() refuses every key during Saving.
     const bool continuous = dose == GroupHeadButtonEvent::CONTINUOUS;
-    return mode == scale::Mode::Brew || (session == scale::Program::Saving && group == sessionResult.group) ||
+    return mode == scale::Mode::Brew || savingForGroup(group) ||
            (session == scale::Program::Armed && (calibration ? group == sessionTarget && continuous : !continuous));
+}
+
+bool ScaleControl::savingForGroup(int group) const
+{
+    return session == scale::Program::Saving && group == sessionResult.group;
 }
 
 uint32_t ScaleControl::estimatePulses() const
@@ -199,6 +228,22 @@ int ScaleControl::calibrationTarget() const
 bool ScaleControl::calibrating() const { return sessionShot && calibration; }
 
 bool ScaleControl::programming() const { return sessionShot && !calibration; }
+
+bool ScaleControl::dosingAllowed() const { return !settingsFault; }
+
+uint8_t ScaleControl::activeGroup() const { return uint8_t(owner); }
+
+scale::Phase ScaleControl::phase() const
+{
+    if (!owner) return scale::Phase::Idle;
+    if (taring) return scale::Phase::Taring;
+    return session == scale::Program::Saving ? scale::Phase::Settling : scale::Phase::Running;
+}
+
+bool ScaleControl::reservesProgramming() const
+{
+    return session >= scale::Program::Armed && session <= scale::Program::Saving;
+}
 
 // A calibration weighs no shot.
 bool ScaleControl::settled() const { return !learning && (calibration || session != scale::Program::Saving); }

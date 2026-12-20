@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Scale.h"
 #include <array>
 #include <stdint.h>
 #include <stdio.h>
@@ -63,7 +64,20 @@ struct Snapshot
     Group one;
     Group two;
     bool updatingFirmware = false;
+    uint8_t scaleOwner = 0;
+    scale::Phase scalePhase = scale::Phase::Idle;
 };
+
+// Optional 6E40000E: keep the original 18-byte characteristic intact for older apps.
+inline std::array<uint8_t, 20> encodeScale(const Snapshot &s, const scale::Status &status)
+{
+    std::array<uint8_t, 20> bytes{};
+    for (unsigned i = 0; i < status.size(); ++i)
+        bytes[i] = status[i];
+    bytes[18] = s.scaleOwner;
+    bytes[19] = uint8_t(s.scalePhase);
+    return bytes;
+}
 
 inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime)
 {

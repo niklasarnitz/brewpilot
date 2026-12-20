@@ -7,7 +7,7 @@ class BoilerStateHandler
 private:
     enum class BoilerState
     {
-        BOILER_ABOVE_TARGET_AND_FILLED,
+        IDLE,
         BOILER_ABOVE_TARGET_BUT_FILLING,
         BOILER_BELOW_TARGET
     };
@@ -20,8 +20,9 @@ private:
     bool hasTurnedOnBoilerProbeVoltage = false;
     bool lastReadingFull = false;
 
-    BoilerState internalState = BoilerState::BOILER_ABOVE_TARGET_AND_FILLED;
+    BoilerState internalState = BoilerState::IDLE;
 
+    // True on a valid conversion, including a dry reading.
     bool readBoilerProbe();
 
 public:

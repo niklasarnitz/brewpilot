@@ -16,7 +16,13 @@ static network::Command networkCommand{};
 static scale::Request scaleRequest{};
 void startBle() { bleStarted = true; }
 static bool updating = false, networkPaused = false, scaleWanted = false;
-bool firmwareUpdate::loop(bool, bool) { return updating; }
+static bool updatePolled = false, updateReady = false;
+bool firmwareUpdate::loop(bool settled, bool)
+{
+    updatePolled = true;
+    updateReady = settled;
+    return updating;
+}
 void network::processSettings(bool) {}
 void network::pause(bool paused) { networkPaused = paused; }
 bool network::takeCommand(network::Command &command)
@@ -60,6 +66,11 @@ void loop();
 
 namespace
 {
+bool storedDoses(unsigned a, unsigned b, unsigned c, unsigned d)
+{
+    return testStoredDose(0) == a && testStoredDose(1) == b && testStoredDose(2) == c && testStoredDose(3) == d;
+}
+
 // Runs one loop pass for each Home Assistant command.
 void sendCommands(std::initializer_list<network::Command> commands)
 {
@@ -97,6 +108,25 @@ void testFirmwareBoot()
     testStorage["FM_P_R_S"] = 5;
     testStorage["FM_P_R_D"] = 6;
     testLoopWdtEnabled = false;
+    testFailLoopWdt = true;
+    setup();
+    loop();
+    loop();
+    require(!bleStarted && !updatePolled && testPins[17] == LOW && Serial.lastLine.find("watchdog") != std::string::npos,
+            "a failed loop watchdog registration must report the fault and disable operation and OTA");
+    for (int pin : {2, 4, 5, 15, 18})
+        require(testPinModes[pin] == OUTPUT && testPins[pin] == outputOff,
+                "watchdog registration failure must leave all relays inactive");
+    testFailLoopWdt = false;
+    for (auto failure : {InterruptFailure::Service, InterruptFailure::Edge, InterruptFailure::Handler})
+    {
+        interruptFailure = failure;
+        setup();
+        loop();
+        require(!bleStarted && !updatePolled && Serial.lastLine.find("Flow interrupts") != std::string::npos,
+                "an unavailable flow counter prevents machine operation");
+    }
+    interruptFailure = InterruptFailure::None;
     setup();
     require(bleStarted, "setup must start BLE on every machine");
     require(bleLine == Serial.lastLine && bleLine.find("[NVS] [loopTask] ") == 0, "USB and BLE must share tagged logs");
@@ -143,8 +173,8 @@ void testFirmwareBoot()
         const unsigned groupTwo = machineConfig.groupTwoActive;
         require(registrations == 1 + groupTwo && testInterrupts[16].registrations == 1 &&
                     testInterrupts[35].registrations == groupTwo && testInterrupts[16].callback &&
-                    bool(testInterrupts[35].callback) == bool(groupTwo) && testInterrupts[16].mode == FALLING &&
-                    (testInterrupts[35].mode == FALLING) == bool(groupTwo),
+                    bool(testInterrupts[35].callback) == bool(groupTwo) && testInterrupts[16].mode == GPIO_INTR_NEGEDGE &&
+                    (testInterrupts[35].mode == GPIO_INTR_NEGEDGE) == bool(groupTwo),
                 "setup must attach one falling-edge interrupt per active group's flow meter, and none otherwise");
     }
     else
@@ -158,6 +188,22 @@ void testFirmwareBoot()
     loop();
     require(!state.groupOneIsExtracting && !state.groupTwoIsExtracting && testPins[5] == outputOff,
             "a key held across boot starts nothing until it is released");
+    for (auto failure : {AdcFailure::Unit, AdcFailure::Config, AdcFailure::None})
+    {
+        testAdcFailure = failure;
+        if (failure != AdcFailure::Unit)
+        {
+            testMillis += 2001;
+            loop();
+        }
+        testMillis += 50;
+        loop();
+        require(testPins[17] == LOW && !state.isFillingBoiler, "every conversion attempt must remove probe power");
+        if (failure != AdcFailure::None)
+            require(Serial.lastLine.find("ADC error") != std::string::npos, "ADC setup failures must be reported");
+        loop();
+        require(updateReady == (failure == AdcFailure::None), "only a valid wet conversion permits OTA after boot");
+    }
     releasePanel();
     loop();
 
@@ -197,19 +243,28 @@ void testFirmwareBoot()
     loop();
     require(backflushMailbox.read().count != 8 && publishedScale[1] == 7 && publishedScale[2] == 1,
             "an active dose must reject network and BLE settings");
-    require(published.doses[1] == 20 && published.doses[2] == 1 && testStorage.at("FM_P_L_D") == 4,
+    require(published.doses[1] == 20 && published.doses[2] == 1 && storedDoses(3, 4, 5, 6),
             "an active dose must reject a BLE dose change as busy");
     using Kind = network::Command::Kind;
     sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
     require(publishedScale[1] == 7 && publishedScale[3] == 0 && publishedScale[6] == 180 &&
-                testStorage.at("FM_P_L_S") == 3 && !testStorage.count("SCALE"),
+                storedDoses(3, 4, 5, 6) && !testStorage.count("SCALE"),
             "an active dose must reject Home Assistant settings");
+    volumetricsHelper.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 4);
+    scaleRequest = {2, 8, 1};
+    loop();
+    scaleRequest = {2, 9, 2, 180};
+    loop();
+    require(publishedScale[2] == 1 && volumetricsHelper.hasPendingDose(),
+            "a queued keypad result prevents arming while a valve delays persistence");
+    scaleRequest = {2, 10, 0};
+    loop();
     if constexpr (machineConfig.hasFlowMeters)
     {
         const time_t clockBefore = time(nullptr);
         testMillis += 5000; // Long enough to count as a shot.
         for (int i = 0; i < 3; ++i)
-            testInterrupts[16].callback();
+            testInterrupts[16].callback(nullptr);
         loop();
         require(!state.groupOneIsExtracting, "GPIO16 callbacks must finish group one's dose");
         if (machineConfig.groupTwoActive)
@@ -218,7 +273,7 @@ void testFirmwareBoot()
             require(shots::newest(publishedHistory) == 1 && !testStorage.count("SHOT01"),
                     "the finished shot is in the log, but not in flash while group two's valve is open");
             for (int i = 0; i < 3; ++i)
-                testInterrupts[35].callback();
+                testInterrupts[35].callback(nullptr);
             loop();
             require(!state.groupTwoIsExtracting, "GPIO35 callbacks must finish group two's dose");
         }
@@ -247,12 +302,12 @@ void testFirmwareBoot()
         loop();
         require(publishedScale[2] == 1 && !testStorage.count("SCALE"), "selection must block scale changes");
         sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
-        require(testStorage.at("FM_P_L_S") == 3 && publishedScale[3] == 0 && publishedScale[6] == 180 &&
+        require(storedDoses(3, 4, 5, 6) && publishedScale[3] == 0 && publishedScale[6] == 180 &&
                     !testStorage.count("SCALE"),
                 "Home Assistant settings must wait while programming is selected");
         doseRequest = doses::Request{1, 21, 10, 0, 20, 0, 30, 0, 40, 0};
         loop();
-        require(published.doses[1] == 21 && published.doses[2] == 1 && testStorage.at("FM_P_L_S") == 3,
+        require(published.doses[1] == 21 && published.doses[2] == 1 && storedDoses(3, 4, 5, 6),
                 "a BLE dose change must wait while programming is selected");
         state.programmingTarget = ProgrammingTarget::NONE;
         networkCommand = {network::Command::Kind::Cycles, 0, 8};
@@ -264,13 +319,12 @@ void testFirmwareBoot()
                 "the idle loop must save and publish BLE scale changes");
         doseRequest = doses::Request{1, 22, 10, 0, 20, 0, 30, 0, 40, 0};
         loop();
-        require(published.doses[1] == 22 && published.doses[2] == 0 && testStorage.at("FM_P_L_S") == 10 &&
-                    testStorage.at("FM_P_L_D") == 20 && testStorage.at("FM_P_R_S") == 30 &&
-                    testStorage.at("FM_P_R_D") == 40 && (published.doses[5] | (published.doses[6] << 8)) == 10,
+        require(published.doses[1] == 22 && published.doses[2] == 0 && storedDoses(10, 20, 30, 40) &&
+                    (published.doses[5] | (published.doses[6] << 8)) == 10,
                 "the idle loop must save and publish BLE dose changes");
         networkCommand = {network::Command::Kind::Dose, 3, 77};
         loop();
-        require(testStorage.at("FM_P_R_D") == 77 && testStorage.at("FM_P_L_S") == 10 &&
+        require(storedDoses(10, 20, 30, 77) &&
                     (published.doses[11] | (published.doses[12] << 8)) == 77,
                 "the idle loop must apply a Home Assistant dose change");
         sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 1, 150}});
@@ -329,6 +383,71 @@ void testFirmwareBoot()
         require(shots::newest(publishedHistory) == shotsBefore + 1 && weighed.flags == shots::ByWeight &&
                     weighed.weight == 101,
                 "the settled weight completes the shot record");
+
+        scaleRequest = volumetric;
+        weigh(1250);
+        for (uint32_t beforeExpiry : {10u, 0u, 50u})
+        {
+            // Only the S27 can still have a pending Continuous event after the press has debounced.
+            if (beforeExpiry == 50 && machineConfig.backflushChord != BackflushChord::FirstDoseAndStop)
+                continue;
+            doseRequest = doses::Request{2, 23, 1, 1};
+            const uint32_t armedAt = testMillis;
+            weigh(1250);
+            require(published.doses[3] == uint8_t(doses::Calibration::Armed), "BLE arms group one calibration");
+            if (beforeExpiry)
+                testMillis = armedAt + scale::sessionTimeoutMs - beforeExpiry;
+            else
+                doseRequest = doses::Request{2, 24, 0, 1};
+            panelKeys[0][stopKey] = true;
+            weigh(1250);
+            if (beforeExpiry == 50)
+            {
+                weigh(1250);
+                weigh(1250); // The S27 is now waiting to decide whether this is a backflush chord.
+                releasePanel(); // The debounced release would replay the pending press on the expiry scan.
+            }
+            for (int i = 0; i < 25; ++i)
+            {
+                weigh(1250);
+                require(testPins[4] == outputOff && testPins[5] == outputOff,
+                        "an expired or canceled calibration press must not start an unbounded pour");
+            }
+            releasePanel();
+            for (int i = 0; i < 3; ++i)
+                weigh(1250);
+            panelKeys[0][stopKey] = true;
+            for (int i = 0; i < 20; ++i)
+                weigh(1250);
+            require(testPins[4] == outputOn && testPins[5] == outputOn,
+                    "a fresh Continuous press after release must still pour");
+            releasePanel();
+            for (int i = 0; i < 3; ++i)
+                weigh(1250);
+            panelKeys[0][stopKey] = true;
+            for (int i = 0; i < 3; ++i)
+                weigh(1250);
+            require(!state.groupOneIsExtracting, "Continuous remains available to stop the fresh pour");
+            releasePanel();
+            for (int i = 0; i < 3; ++i)
+                weigh(1250);
+        }
+
+        doseRequest = doses::Request{2, 25, 1, 1};
+        weigh(1250);
+        panelKeys[0][stopKey] = true;
+        for (int i = 0; i < 20; ++i)
+            weigh(1250);
+        const auto calibrationTare = volumetricsHelper.scale.tareRequest();
+        require(calibrationTare && testPins[4] == outputOff, "a fresh armed calibration must tare before pouring");
+        releasePanel();
+        for (int i = 0; i < 12; ++i)
+            weigh(0, calibrationTare);
+        require(testPins[4] == outputOn, "stable zero starts the calibration pour");
+        panelKeys[0][stopKey] = true;
+        for (int i = 0; i < 3; ++i)
+            weigh(1, calibrationTare);
+        require(testPins[4] == outputOff && testPins[5] == outputOff, "Stop still cancels an active calibration");
     }
     else
     {

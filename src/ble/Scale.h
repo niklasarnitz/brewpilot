@@ -31,4 +31,5 @@ enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed
 constexpr uint32_t sessionTimeoutMs = 120000;
 using Request = std::array<uint8_t, 11>;
 using Status = std::array<uint8_t, 18>;
+enum class Phase : uint8_t { Idle, Taring, Running, Settling };
 } // namespace scale

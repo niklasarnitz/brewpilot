@@ -42,7 +42,7 @@ bool ShotHistory::commit(int16_t weight)
         // Only a weight shot owns the scale, so any other reading belongs to another drink.
         record.weight = record.flags & shots::ByWeight ? weight : shots::unknownWeight;
         log.records[record.seq % shots::capacity] = record;
-        unsaved[record.seq % shots::capacity] = true;
+        saveAt[record.seq % shots::capacity] = -1;
         appLog("SHOT", "Group %d: shot %" PRIu32 " recorded, %u.%u s, %u pulses", record.group, record.seq,
                record.durationTenths / 10, record.durationTenths % 10, record.pulses);
     }
@@ -51,13 +51,15 @@ bool ShotHistory::commit(int16_t weight)
 
 void ShotHistory::save(PreferenceHelper &preferences)
 {
+    constexpr int64_t retryMicros = 5000000;
+    const auto now = esp_timer_get_time();
     for (unsigned slot = 0; slot < shots::capacity; ++slot)
     {
-        if (!unsaved[slot])
+        if (!saveAt[slot] || now < saveAt[slot])
             continue;
-        unsaved[slot] = false;
         const auto &record = log.records[slot];
         const bool saved = preferences.writeShot(slot, shots::encode(record));
+        saveAt[slot] = saved ? 0 : now + retryMicros;
         appLog("SHOT", "Shot %" PRIu32 " %s", record.seq, saved ? "saved" : "NOT saved");
     }
 }

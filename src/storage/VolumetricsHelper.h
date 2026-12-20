@@ -28,6 +28,7 @@ private:
     uint16_t pulsesPerLitre[2]{};
     uint8_t doseRequestId = 0, doseResult = 0;
 
+    bool commitDoses(const DoseValues &values);
     uint8_t saveDoses(const doses::Request &request, bool busy);
 
     void logVolumetricSettings() const;
@@ -44,6 +45,7 @@ public:
 
     bool writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value);
     void queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses);
+    bool hasPendingDose() const;
     void queueLearnedTea(uint32_t elapsed);
     // Writes learned doses, tea durations and calibrations to flash. Call only while no group valve is open:
     // until then they wait in RAM, because a flash write delays flow-meter pulses.

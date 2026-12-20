@@ -153,6 +153,11 @@ Das Handy darf danach offline gehen.
   oder wird es innerhalb von fünf Sekunden nicht stabil, bleibt die alte Dosis.
 
 Die Maschine startet auch ohne Waage. Sie wechselt nie automatisch den Modus.
+Fehlt der Eintrag `SCALE` beim ersten Start, gilt Volumetric. Ist der Eintrag
+ungültig oder nicht lesbar, bleiben die Dosistasten gesperrt. Den Modus dann
+in der App erneut speichern oder in Home Assistant ausdrücklich wählen.
+Eine Änderung des Zielgewichts allein hebt die Sperre nicht auf.
+
 **Die Tasse aufstellen, nicht selbst tarieren.** Bei bereits genullter Waage
 startet kein Bezug. Der ESP32 sendet bei positivem Gewicht über 0,1 g den
 Tara-Befehl. Da der Versand allein die Ausführung nicht bestätigt, öffnet das
@@ -185,6 +190,25 @@ nie selbsttätig wieder.
 | 5 | u8 | Programmiervorgang: 0 keiner, 1 Waage verbinden, 2 Ziel gesetzt, 3 Bezug läuft, 4 speichert, 5 gespeichert, 6 nicht gespeichert |
 | 6–13 | 4 × u16 | Ziele in 0,1 g in der Reihenfolge der Tastencodes 0–3, ab Werk 18/36/24/48 g |
 | 14–17 | i32 | Messwert der Waage in 0,1 g, nur bei Status 3 gültig |
+
+Die optionale Charakteristik `6E40000E-B5A3-F393-E0A9-E50E24DCCA9E` liefert
+per READ und NOTIFY (4 Hz) dieselben 18 Bytes mit zwei zusätzlichen Angaben
+aus demselben Messzeitpunkt (insgesamt 20 Bytes):
+
+| Offset | Typ | Inhalt |
+| --- | --- | --- |
+| 18 | u8 | Gruppe, die die Waage belegt: 0 keine, 1 oder 2 |
+| 19 | u8 | Phase: 0 frei, 1 tariert, 2 Bezug läuft, 3 wartet bei geschlossenem Ventil auf stabiles Gewicht |
+
+Gruppe und Phase sind nur gemeinsam 0. Die App zeichnet das Gewicht nur für
+die angegebene Gruppe in Phase 2 auf. Ohne diese Charakteristik liest sie
+weiterhin `6E400007-…` und lässt bei gleichzeitigen Bezügen nicht eindeutig
+zuordenbare Messwerte aus. Alle Schreibbefehle gehen an `6E400007-…`.
+
+Änderungen über Home Assistant lassen die BLE-Anfrage-ID unverändert, auch
+vor dem ersten BLE-Befehl (ID 0). Ändern sich ID, Modus oder Ziele in einer
+Benachrichtigung, bestätigt die App alle drei per READ, bevor sie den neuen
+Stand übernimmt. So überschreiben verspätete Pakete keine Einstellungen.
 
 Verschlüsseltes WRITE mit Antwort: `[1, neue ID (1–255), Modus, vier Ziele wie oben]`
 (11 Bytes, je Ziel 10–1000). Im Leerlauf außerhalb der Programmierung speichert
@@ -223,7 +247,10 @@ READ und NOTIFY liefern 17 Bytes:
 WRITE mit Antwort, nur mit ID von 1 bis 255 (ID 0 und Pakete falscher Länge ignoriert die Firmware):
 
 * `[1, ID, 4 × u16]` (10 Bytes) setzt alle vier Dosen, je 1 bis 9999 Impulse.
-  Die Firmware speichert nur geänderte Werte. Ein Wert außerhalb des
+  Bei einer Änderung speichert die Firmware alle vier Werte zusammen in
+  `brewpilot/DOSES`. Beim ersten Start übernimmt sie die bisherigen Einzelwerte.
+  Nach einem Rollback auf ältere Firmware gelten wieder diese alten Werte.
+  Ein Wert außerhalb des
   Bereichs ergibt Ergebnis 3, ohne etwas zu speichern.
 * `[2, ID, Befehl, Gruppe]` (4 Bytes): Befehl 0 bricht die Kalibrierung ab, Befehl 1
   bereitet sie für Gruppe 1 oder 2 vor. Ergebnis 3 bei anderen Befehlen, bei einer
@@ -284,7 +311,9 @@ und READ, bis `Anzahl` unter acht liegt. Das Paket besteht aus dem Kopf und `Anz
 Bei NOTIFY sendet die Firmware nur den Kopf (8 Bytes), sobald sich die Nummer des
 neuesten Bezugs ändert; die Datensätze liest die App danach. Ein Bezug erscheint erst,
 wenn die Waage mit ihm fertig ist, und kommt erst ins Flash, wenn kein
-Gruppenventil offen ist; bis dahin liegt er nur im RAM. Eine Nummer ohne Datensatz
+Gruppenventil offen ist; bis dahin liegt er nur im RAM. Nach einem Schreibfehler
+versucht es die Firmware frühestens fünf Sekunden später erneut, solange der
+Eintrag noch zu den letzten 20 Bezügen gehört. Eine Nummer ohne Datensatz
 überspringt das Paket.
 
 ## WLAN und Home Assistant
@@ -353,7 +382,8 @@ pio run -e rancilio-s27                    # schreibt firmware.bin und firmware.
 
 Ohne Argumente scannt `ota-upload.py` zehn Sekunden und listet Adresse und Name
 jeder Maschine (`BrewPilot-S27-…` oder `BrewPilot-M29-…`). Mit Image und Adresse
-liest es das Image und die Datei `<Image>.sig` daneben (genau 64 Bytes), sucht die
+liest es das Image und die Datei `<Image>.sig` daneben (genau 64 Bytes). Beide
+müssen im Arbeitsverzeichnis oder einem Unterverzeichnis liegen. Das Skript sucht die
 Maschine mit dieser Adresse (bis 30 Sekunden) und prüft ihren Namen. Es sendet die
 signierte Anfrage `[3, Größe, Signatur]`, wartet, bis die Maschine den Update-Modus
 meldet, und schickt das Image in Fenstern zu 4096 Bytes. Nach jedem Fenster liest es den
@@ -397,10 +427,11 @@ nächsten Start aus. Läuft gerade eine Sicherheitsfüllung, wartet der Neustart
 bis sie fertig ist. Beim Neustart sind die Ausgänge etwa 1–2 Sekunden aus. Ein Abbruch
 durch die App, ein Verbindungsabbruch oder 30 Sekunden ohne Daten beenden den
 Update-Modus mit der alten Firmware. Die neue Firmware gilt als gut, sobald sie
-30 Sekunden läuft und per Bluetooth sichtbar ist. Jeder Neustart davor startet
+mindestens 30 Sekunden läuft, per Bluetooth sichtbar ist und die Maschine mit
+bestätigt vollem Kessel im Leerlauf ist. Jeder Neustart davor startet
 wieder die alte: Absturz, Loop-Watchdog, aber auch Ausschalten der Maschine.
-**Die Maschine nach einem Update deshalb mindestens 30 Sekunden eingeschaltet
-lassen.** Eine Firmware, die nie per Bluetooth sichtbar wird, bleibt auf Probe
+**Nach einem Update mindestens 30 Sekunden warten und die Maschine bis zum Ende
+der Kesselfüllung eingeschaltet lassen.** Eine Firmware, die nie per Bluetooth sichtbar wird, bleibt auf Probe
 und wird beim nächsten Neustart verworfen.
 
 ### Signierte Images

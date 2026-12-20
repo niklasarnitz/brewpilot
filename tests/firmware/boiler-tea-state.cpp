@@ -71,6 +71,24 @@ void boilerSamplingAndOverfill()
             "overfill must stop even when its sample is dry");
     machine.sample(1001);
     require(machine.state.isFillingBoiler, "dry sample after overfill must restart filling");
+
+    testAdcFailure = AdcFailure::Read;
+    machine.sample(0);
+    require(!machine.state.isFillingBoiler && !machine.boiler.confirmedFull(),
+            "failed conversion stops filling without confirming a full boiler");
+    machine.step(2000);
+    require(testPins[pins::OUT_BOILER_VOLTAGE] == LOW, "failed sample must not cause immediate retries");
+    testAdcFailure = AdcFailure::None;
+    machine.sample(1001, 1);
+    require(machine.state.isFillingBoiler, "a valid dry retry must restart filling");
+    machine.sample(0);
+    testAdcFailure = AdcFailure::Read;
+    machine.sample(0);
+    require(!machine.state.isFillingBoiler && !machine.boiler.confirmedFull(),
+            "failed overfill sample must not retain the earlier wet reading");
+    testAdcFailure = AdcFailure::None;
+    machine.sample(0);
+    require(machine.boiler.confirmedFull(), "successful zero is a real wet reading");
 }
 
 void boilerFillingHasNoDeadline()
@@ -121,6 +139,18 @@ void firmwareUpdateNeedsSettledMachine()
     require(!ready(), "a powered but unread probe is not confirmed full");
     machine.tick();
     require(ready(), "an idle machine with a boiler read as full is settled");
+
+    testAdcFailure = AdcFailure::Read;
+    machine.tick(Event::NONE, Event::NONE, false, 2001);
+    require(!ready(), "OTA must not use the previous wet reading while a conversion is pending");
+    machine.tick();
+    require(!ready() && !machine.state.isFillingBoiler && testPins[pins::OUT_BOILER_VOLTAGE] == LOW,
+            "an ADC error invalidates prior full confirmation and blocks OTA");
+    testAdcFailure = AdcFailure::None;
+    machine.tick(Event::NONE, Event::NONE, false, 2001);
+    require(!ready(), "a retry must settle and convert before accepting OTA");
+    machine.tick();
+    require(ready(), "a valid wet retry permits OTA again");
 
     auto [one, two] = onGroups(Event::CONTINUOUS);
     machine.tick(one, two);
