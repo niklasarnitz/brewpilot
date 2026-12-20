@@ -23,6 +23,7 @@
         "react-native-ble-plx",
         {
           "neverForLocation": true,
+          "modes": ["central"],
           "bluetoothAlwaysPermission": "Connect to your espresso machine to view activity, read logs and set backflush cycles."
         }
       ],
@@ -30,7 +31,25 @@
       "expo-status-bar",
       "expo-image",
       "expo-router",
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-widgets",
+        {
+          "bundleIdentifier": "com.niklasarnitz.brewpilot.widgets",
+          "groupIdentifier": "group.com.niklasarnitz.brewpilot"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "android": {
+            "backgroundColor": "#000000",
+            "image": "./assets/android-icon-foreground.png",
+            "imageWidth": 168
+          }
+        }
+      ],
+      "./plugins/with-release-signing"
     ]
   }
 }

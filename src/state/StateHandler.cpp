@@ -1,74 +1,104 @@
 #include "state/StateHandler.h"
 
 #include "Log.h"
+#include "output/StateActor.h"
 
 StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper,
                            ShotHistory &history)
-    : state(state), scale(volumetricsHelper.scale), boilerStateHandler(state.isFillingBoiler),
-      groupOneStateHandler(state.groupOneIsExtracting, state.groupOneActiveButton,
-                           buttonEvent.groupOne, volumetricsHelper, history, state.programmingTarget, 1),
-      groupTwoStateHandler(state.groupTwoIsExtracting, state.groupTwoActiveButton,
-                           buttonEvent.groupTwo, volumetricsHelper, history, state.programmingTarget, 2),
-      teaStateHandler(buttonEvent.tea,
-                      state.isExtractingTeaWater, volumetricsHelper, state.programmingTarget) {}
+    : state(state), volumes(volumetricsHelper), history(history), boilerStateHandler(state),
+      groups{
+#if GROUP_ONE_ACTIVE
+          {state.groupOne, buttonEvent.groupOne, volumetricsHelper, history, 1},
+#endif
+#if GROUP_TWO_ACTIVE
+          {state.groupTwo, buttonEvent.groupTwo, volumetricsHelper, history, 2},
+#endif
+      },
+      teaStateHandler(buttonEvent.tea, state, volumetricsHelper) {}
+
+void StateHandler::setup()
+{
+    boilerStateHandler.setup();
+}
 
 void StateHandler::handleState()
 {
-    boilerStateHandler.handleState();
+    // Sample every installed meter before the clock or any group's claim.
+    GroupHeadStateHandler::Input inputs[groupCount];
+    for (size_t i = 0; i < groupCount; ++i)
+        inputs[i] = groups[i].sample();
+    const uint32_t now = millis();
+    boilerStateHandler.handleState(now);
     // During a firmware update the boiler only refills if its probe reads dry, so the heater never runs
     // dry. The update starts only when nothing else runs; this keeps everything else off.
     if (state.updatingFirmware)
     {
-        if constexpr (GROUP_ONE_ACTIVE)
-            groupOneStateHandler.stop();
-        if constexpr (GROUP_TWO_ACTIVE)
-            groupTwoStateHandler.stop();
-        state.isExtractingTeaWater = false;
-        state.programmingTarget = ProgrammingTarget::NONE;
+        for (auto &group : groups)
+            group.stop();
+        teaStateHandler.stop();
+        if (volumes.scale.reservesProgramming())
+            volumes.scale.finishSession(false);
         return;
     }
-    if constexpr (GROUP_ONE_ACTIVE)
-        groupOneStateHandler.handleState();
-    if constexpr (GROUP_TWO_ACTIVE)
-        groupTwoStateHandler.handleState();
-    teaStateHandler.handleState();
+    for (size_t i = 0; i < groupCount; ++i)
+        groups[i].handleState(inputs[i], now);
+    teaStateHandler.handleState(now);
 }
 
-void StateHandler::abortUnsafeDose()
+void StateHandler::applyOutputs(StateActor &actor)
 {
-    const auto check = [&](bool extracting, GroupHeadStateHandler &group, int number) {
-        if (extracting && !scale.permitsWater(number))
-        {
-            group.abort();
-            appLog("SCALE", "Group %d: weight dose stopped, scale lost", number);
-        }
-    };
-    check(state.groupOneIsExtracting, groupOneStateHandler, 1);
-    check(state.groupTwoIsExtracting, groupTwoStateHandler, 2);
+    if (const int denied = actor.applyWater(state, volumes.scale))
+    {
+        groups[denied - firstGroup].abort();
+        appLog("SCALE", "Group %d: weight dose stopped, scale lost", denied);
+    }
+    for (auto &group : groups)
+        group.outputsApplied();
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    actor.ledActor.loop(state);
+#endif
+}
+
+bool StateHandler::persist(PreferenceHelper &preferences)
+{
+    // Flash can stall the next STOP or probe sample. Only RAM may change while water flows.
+    const auto frame = state.outputs();
+    const bool idle = !frame.pump() && !frame.tea && !state.updatingFirmware;
+    if (idle)
+    {
+        volumes.saveLearnedSettings();
+        for (auto &group : groups)
+            group.saveCompleted();
+    }
+    const bool committed = volumes.scale.settled() && history.commit(volumes.scale.lastShotWeight());
+    const bool restored = idle && history.save(preferences);
+    return committed || restored;
 }
 
 bool StateHandler::readyForFirmwareUpdate() const
 {
-    return boilerStateHandler.confirmedFull() && !state.backflushSettingBusy() &&
-           state.programmingTarget == ProgrammingTarget::NONE;
+    // The same physical conditions must hold for admission and for reboot during OTA.
+    return boilerStateHandler.confirmedFull() && !state.operationBusy() && !state.programming.busy();
 }
 
 telemetry::Snapshot StateHandler::snapshot() const
 {
-    const uint8_t flags = state.isFillingBoiler | (state.pumpRequested() << 1) |
-                          (state.isExtractingTeaWater << 2) | (state.groupOneIsExtracting << 3) |
-                          (state.groupTwoIsExtracting << 4) | (GROUP_ONE_ACTIVE << 5) |
+    const auto frame = state.outputs();
+    const uint8_t flags = frame.fill | (frame.pump() << 1) |
+                          (frame.tea << 2) | (frame.one << 3) |
+                          (frame.two << 4) | (GROUP_ONE_ACTIVE << 5) |
                           (GROUP_TWO_ACTIVE << 6) | (FLOWMETERS_ACTIVE << 7);
-    return {flags, uint8_t(state.programmingTarget), groupOneStateHandler.snapshot(), groupTwoStateHandler.snapshot(),
-            state.updatingFirmware};
+    // The BLE packet always has two slots, even on a single-group machine.
+    constexpr telemetry::Group idle{uint8_t(GroupHeadButtonEvent::NONE), 0, 0, 0};
+    telemetry::Group slots[2]{idle, idle};
+    for (size_t i = 0; i < groupCount; ++i)
+        slots[firstGroup - 1 + i] = groups[i].snapshot();
+    return {flags, uint8_t(state.programming.keypad()), slots[0], slots[1],
+            state.updatingFirmware, volumes.scale.activeGroup(), volumes.scale.phase(),
+            boilerStateHandler.fillingTooLong(millis())};
 }
 
-void IRAM_ATTR StateHandler::groupOneFlowMeterPulseInterrupt()
+FlowMeter &StateHandler::flowMeter(int group)
 {
-    groupOneStateHandler.flowMeterPulseInterrupt();
-}
-
-void IRAM_ATTR StateHandler::groupTwoFlowMeterPulseInterrupt()
-{
-    groupTwoStateHandler.flowMeterPulseInterrupt();
+    return groups[group - firstGroup].meter;
 }

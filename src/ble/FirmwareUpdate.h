@@ -21,7 +21,7 @@ void publishPending();
 // Call from every loop() before the state handlers. settled: nothing runs and the boiler is confirmed full.
 // boilerFilling delays the restart after an installed update until a safety fill has finished.
 // Returns true while the machine is in firmware update mode. Also confirms a newly installed image
-// after 30 s of loop uptime, once advertising() was called; until then any reset, including
+// once settled, advertising() was called and uptime reached 30 s; until then any reset, including
 // switching the machine off, rolls back to the previous one.
 bool loop(bool settled, bool boilerFilling);
 } // namespace firmwareUpdate

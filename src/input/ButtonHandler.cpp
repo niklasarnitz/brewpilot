@@ -9,16 +9,16 @@ ButtonHandler::ButtonHandler(const bool &matrixButtonState)
     buttonState.currentState = false;
 }
 
-ButtonState ButtonHandler::getEvent()
+ButtonState ButtonHandler::getEvent(uint32_t now)
 {
     buttonState.event = ButtonEventType::BUTTON_NONE;
     if (matrixButtonState && !buttonState.currentState)
     {
-        pressedAt = millis();
+        pressedAt = now;
         heldReported = false;
         buttonState.event = ButtonEventType::BUTTON_PRESSED;
     }
-    else if (matrixButtonState && !heldReported && uint32_t(millis() - pressedAt) >= HOLD_TIME_MS)
+    else if (matrixButtonState && !heldReported && uint32_t(now - pressedAt) >= HOLD_TIME_MS)
     {
         heldReported = true;
         buttonState.event = ButtonEventType::BUTTON_HELD;

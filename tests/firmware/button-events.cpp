@@ -10,7 +10,7 @@ void buttonLifecycle()
     bool down = false;
     ButtonHandler button(down);
     auto sample = [&](ButtonEventType expected, bool state) {
-        const ButtonState actual = button.getEvent();
+        const ButtonState actual = button.getEvent(millis());
         require(actual.event == expected, "button event must match the independent sample expectation");
         require(actual.currentState == state, "button currentState must follow the input");
     };
@@ -47,7 +47,7 @@ struct ButtonFixture
 
     void sample(Event expected, bool idle = false)
     {
-        handler.handle(idle);
+        handler.handle(millis(), idle);
         require(event == expected, "group button event must match the independent expectation");
     }
 
@@ -220,14 +220,14 @@ void stopPriority(int group)
             "post-Stop dose must have a nonzero configured target");
     ButtonFixture buttons(group);
     auto step = [&](Event expected) {
-        const auto active = group == 1 ? machine.state.groupOneActiveButton : machine.state.groupTwoActiveButton;
+        const auto active = group == 1 ? machine.state.groupOne.button() : machine.state.groupTwo.button();
         buttons.sample(expected, active == Event::NONE);
         machine.tick(group == 1 ? buttons.event : Event::NONE,
                      group == 2 ? buttons.event : Event::NONE);
     };
     auto stopped = [&] {
-        require(!machine.state.groupOneIsExtracting && !machine.state.groupTwoIsExtracting &&
-                    !machine.state.isExtractingTeaWater,
+        require(!machine.state.groupOne.open() && !machine.state.groupTwo.open() &&
+                    !machine.state.outputs().tea,
                 "dose/combo inputs must not start water while Stop is held");
     };
 
@@ -239,7 +239,7 @@ void stopPriority(int group)
     buttons.keys.leftSingleDose = buttons.keys.rightDoubleDose = true;
 #endif
     step(Event::AUTO_BACKFLUSH);
-    require(group == 1 ? machine.state.groupOneIsExtracting : machine.state.groupTwoIsExtracting,
+    require(group == 1 ? machine.state.groupOne.open() : machine.state.groupTwo.open(),
             "backflush must start before the Stop cancellation test");
     buttons.keys = {};
     step(Event::NONE);
@@ -259,7 +259,7 @@ void stopPriority(int group)
     step(Event::NONE);
     buttons.keys.rightSingleDose = true;
     step(Event::RIGHT_SINGLE_ESPRESSO);
-    require(group == 1 ? machine.state.groupOneIsExtracting : machine.state.groupTwoIsExtracting,
+    require(group == 1 ? machine.state.groupOne.open() : machine.state.groupTwo.open(),
             "a fresh dose after Stop release must start water again");
     buttons.keys.continuous = true;
     step(Event::CONTINUOUS);

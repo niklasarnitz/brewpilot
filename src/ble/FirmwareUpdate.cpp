@@ -7,8 +7,10 @@
 #include <atomic>
 #include <esp_ota_ops.h>
 
+#include "FirmwareSignature.h"
 #include "FirmwareUpdateSession.h"
 #include "Telemetry.h"
+#include <ble/FirmwareSigningKey.h>
 
 #if !defined(CONFIG_APP_ROLLBACK_ENABLE)
 #error "Firmware updates need a framework built with CONFIG_APP_ROLLBACK_ENABLE"
@@ -33,36 +35,19 @@ namespace
 {
 constexpr auto controlId = "6E400008-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto dataId = "6E400009-B5A3-F393-E0A9-E50E24DCCA9E";
-constexpr uint32_t CONFIRM_AFTER_MS = 30000;
 
 // Update erases sector by sector while writing and writes the image's first bytes only in end(),
-// after the MD5 check, so an interrupted or rejected image can never boot.
+// after the signature check, so an interrupted or rejected image can never boot.
 class UpdateFlash final : public ota::Flash
 {
-    bool begin(uint32_t size, const uint8_t (&md5)[16]) override
-    {
-        char hex[33];
-        for (unsigned i = 0; i < sizeof(md5); ++i)
-            snprintf(hex + 2 * i, 3, "%02x", md5[i]);
-        if (!Update.begin(size, U_FLASH))
-            return false;
-        if (Update.setMD5(hex))
-            return true;
-        Update.abort();
-        return false;
-    }
+    bool begin(uint32_t size) override { return Update.begin(size, U_FLASH); }
 
     bool write(const uint8_t *data, size_t size) override
     {
         return Update.write(const_cast<uint8_t *>(data), size) == size;
     }
 
-    ota::Result finish() override
-    {
-        if (Update.end())
-            return ota::Result::Installed;
-        return Update.getError() == UPDATE_ERROR_MD5 ? ota::Result::ChecksumMismatch : ota::Result::FlashError;
-    }
+    bool finish() override { return Update.end(); }
 
     void abort() override { Update.abort(); }
 };
@@ -78,7 +63,8 @@ uint32_t updateCapacity()
 struct Shared
 {
     SemaphoreHandle_t lock = xSemaphoreCreateMutex();
-    ota::Session session{flash, brewpilotImageTarget, updateCapacity()};
+    ota::SignatureVerifier verifier{ota::signingKey};
+    ota::Session session{flash, verifier, brewpilotImageTarget, updateCapacity()};
 };
 
 // Created on first use at runtime, not during static initialisation.
@@ -100,6 +86,15 @@ SemaphoreHandle_t publishing()
     return lock;
 }
 
+ota::Status currentStatus()
+{
+    [[maybe_unused]] const auto &[lock, verifier, session] = shared();
+    xSemaphoreTake(lock, portMAX_DELAY);
+    const auto status = session.status();
+    xSemaphoreGive(lock);
+    return status;
+}
+
 // Sends the current status. Reading it inside the publishing lock keeps notifications in order: a task
 // that changed the status earlier can never send an older status after a later one.
 void publish()
@@ -107,20 +102,16 @@ void publish()
     auto *characteristic = control.load();
     if (!characteristic)
         return;
-    const auto &[lock, session] = shared();
     xSemaphoreTake(publishing(), portMAX_DELAY);
-    xSemaphoreTake(lock, portMAX_DELAY);
-    const auto status = session.status();
-    xSemaphoreGive(lock);
-    characteristic->setValue(status.data(), status.size());
-    characteristic->notify();
+    const auto status = currentStatus();
+    characteristic->notify(status.data(), status.size());
     xSemaphoreGive(publishing());
 }
 
 // Runs fn under the lock, then sends the status when fn reports a change. BLE tasks only.
 template <typename Fn> void changeSession(Fn fn)
 {
-    auto &[lock, session] = shared();
+    [[maybe_unused]] auto &[lock, verifier, session] = shared();
     xSemaphoreTake(lock, portMAX_DELAY);
     const bool changed = fn(session);
     xSemaphoreGive(lock);
@@ -130,6 +121,12 @@ template <typename Fn> void changeSession(Fn fn)
 
 class Control : public NimBLECharacteristic
 {
+    void readEvent(NimBLEConnInfo &) override
+    {
+        const auto status = currentStatus();
+        setValue(status.data(), status.size());
+    }
+
     void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &connection) override
     {
         changeSession([data, size, &connection](ota::Session &session) {
@@ -148,7 +145,7 @@ class Data : public NimBLECharacteristic
     void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &connection) override
     {
         changeSession([data, size, &connection](ota::Session &session) {
-            return session.data(data, size, connection.getConnHandle(), millis());
+            return session.data(data, size, connection.getConnHandle(), millis);
         });
     }
 
@@ -179,8 +176,6 @@ void start(NimBLEService *service)
 {
     NimBLEDevice::setMTU(517); // Up to 508 firmware bytes per write.
     auto *characteristic = new Control();
-    const auto status = shared().session.status(); // Idle; no update can start before the service exists.
-    characteristic->setValue(status.data(), status.size());
     service->addCharacteristic(characteristic);
     service->addCharacteristic(new Data());
     control = characteristic;
@@ -204,18 +199,12 @@ void publishPending()
 
 bool loop(bool settled, bool boilerFilling)
 {
-    static bool checked = false, confirmed = false;
-    // An image that cannot advertise could never be replaced over BLE, so it stays on probation
-    // and the next reset rolls it back.
-    if (!checked && millis() >= CONFIRM_AFTER_MS && reachable)
-    {
-        checked = true;
-        confirmed = confirmRunningImage(); // On failure no update is accepted and the next reset rolls back.
-    }
+    static ota::Probation probation;
+    const bool confirmed = probation.poll(settled && !boilerFilling, reachable, millis(), confirmRunningImage);
 
     // The loop never waits on BLE: it only tries this lock, which the BLE side may hold while a flash
     // sector is erased, and leaves notifications, which wait for the NimBLE host, to the BLE task.
-    auto &[lock, session] = shared();
+    [[maybe_unused]] auto &[lock, verifier, session] = shared();
     if (xSemaphoreTake(lock, 0) != pdTRUE)
         return updateMode;
     // Read the clock under the lock, so it is never older than the latest write's progress time.
@@ -224,8 +213,8 @@ bool loop(bool settled, bool boilerFilling)
     if (session.poll(settled && confirmed, now))
         statusPending = true;
     updateMode = session.active();
-    // A restart switches every output off, so it waits until a safety fill has finished.
-    const bool restart = session.restartDue(now) && !boilerFilling;
+    // A dry overfill reading or ADC error can close the valve without confirming fullness.
+    const bool restart = session.restartDue(now) && settled && !boilerFilling;
     xSemaphoreGive(lock);
     if (restart)
         ESP.restart();

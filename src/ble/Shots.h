@@ -79,10 +79,14 @@ inline bool decode(const Bytes &bytes, unsigned slot, Record &r)
     r.unixTime = get<uint32_t>(in);
     r.boot = get<uint16_t>(in);
     r.uptime = get<uint32_t>(in);
-    for (uint8_t *value : {&r.group, &r.button, &r.outcome, &r.flags})
-        *value = get<uint8_t>(in);
-    for (uint16_t *value : {&r.durationTenths, &r.pulses, &r.targetPulses, &r.targetTenths})
-        *value = get<uint16_t>(in);
+    r.group = get<uint8_t>(in);
+    r.button = get<uint8_t>(in);
+    r.outcome = get<uint8_t>(in);
+    r.flags = get<uint8_t>(in);
+    r.durationTenths = get<uint16_t>(in);
+    r.pulses = get<uint16_t>(in);
+    r.targetPulses = get<uint16_t>(in);
+    r.targetTenths = get<uint16_t>(in);
     r.weight = get<int16_t>(in);
     r.correction = get<int16_t>(in);
     return r.seq && r.seq % capacity == slot;

@@ -23,5 +23,5 @@ private:
 public:
     explicit ButtonHandler(const bool &matrixButtonState);
 
-    ButtonState getEvent();
+    ButtonState getEvent(uint32_t now);
 };

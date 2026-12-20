@@ -9,13 +9,16 @@ struct Settings
 {
     uint16_t port = 0; // Zero means off.
     char ssid[33]{}, wifiPassword[64]{}, host[129]{}, username[65]{}, password[129]{};
+    uint32_t generation = 0; // Runtime only: travels with the configuration through the restart queue.
 };
 
 constexpr uint8_t keep = 0xff;
 
-inline bool Packet::decode(Settings &settings, const Settings &saved) const
+inline bool Packet::decode(Settings &settings, const Settings &saved, bool *missingSaved) const
 {
     settings = {};
+    if (missingSaved)
+        *missingSaved = false;
     if (length == 1 && bytes[0] == 0)
         return true;
     if (length < 3 || length > sizeof(bytes) || bytes[0] != 1)
@@ -30,6 +33,12 @@ inline bool Packet::decode(Settings &settings, const Settings &saved) const
         offset = end - bytes + 1;
         if (previous && end - start == 1 && *start == keep)
         {
+            if (!saved.port)
+            {
+                if (missingSaved)
+                    *missingSaved = true;
+                return false;
+            }
             const size_t size = strnlen(*previous, sizeof(out));
             if (size == sizeof(out))
                 return false;
