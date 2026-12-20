@@ -2,7 +2,17 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { availableRelease, checkReleases, decodeInfo, verifyImage } from './firmware.ts';
-import { backflush, capabilities, infoId, logs, network, networkConfig, scale } from './protocol.ts';
+import {
+  backflush,
+  capabilities,
+  doses,
+  history,
+  infoId,
+  logs,
+  network,
+  networkConfig,
+  scale,
+} from './protocol.ts';
 
 const board = { protocol: 1, machine: 'rancilio-s27', pcb: '0.3', firmware: 'v1.9.0' };
 const info = Buffer.from(JSON.stringify(board));
@@ -41,16 +51,27 @@ test('show only controls available on the connected board and protocol', () => {
   assert.deepEqual(capabilities(services, 1), {
     backflush: true,
     scale: false,
+    scaleFeed: scale,
+    program: false,
     network: false,
     networkConfig: false,
     logs: true,
+    doses: false,
+    history: false,
     ota: true,
   });
+  const added = [doses, history].map((uuid) => ({ ...characteristic(uuid), isNotifiable: true }));
+  assert.deepEqual(capabilities(added, 1), { ...capabilities(added, 1), doses: true, history: true });
+  assert.equal(capabilities(added.map((c) => ({ ...c, isNotifiable: false })), 1).doses, false);
+  assert.equal(capabilities([...services, ...added], 2).history, true);
+  assert.equal(capabilities([...services, ...added], 3).history, false);
   const configurable = [characteristic(network), { uuid: networkConfig, isReadable: true }];
   assert.equal(capabilities(configurable).networkConfig, true);
   assert.equal(capabilities(configurable.slice(0, 1)).networkConfig, false);
   assert.equal(capabilities(services.slice(0, -1), 1).ota, false);
-  assert.equal(capabilities(services, 2).backflush, false);
+  assert.equal(capabilities(services, 2).ota, true);
+  assert.equal(capabilities(services, 3).backflush, false);
+  assert.equal(capabilities(services, 3).ota, false);
   assert.equal(capabilities(services).ota, false);
   assert.equal(capabilities([characteristic(backflush)]).backflush, true);
 });
@@ -87,7 +108,7 @@ test('look beyond the first page and distinguish offline from no match', async (
   await assert.rejects(checkReleases(board, signal), /GitHub/);
 });
 
-test('verify the ESP32 target field and GitHub digest before generating the OTA checksum', () => {
+test('verify the ESP32 target field and GitHub digest, returning MD5 only for protocol 1', () => {
   const image = Buffer.alloc(400);
   image[0] = 0xe9;
   image.write('BrewPilot image: machine=rancilio-s27 pcb=0.3', 0x120);
@@ -99,7 +120,28 @@ test('verify the ESP32 target field and GitHub digest before generating the OTA 
     Buffer.from(verifyImage(board, download, image)),
     createHash('md5').update(image).digest(),
   );
+  assert.equal(verifyImage({ ...board, protocol: 2 }, download, image), undefined);
   assert.throws(() => verifyImage({ ...board, pcb: '0.4' }, download, image));
   image[399] = 1;
   assert.throws(() => verifyImage(board, download, image));
+});
+
+test('protocol 2 offers a release only when its .sig sits next to the image', () => {
+  const signed = { ...board, protocol: 2 };
+  const withSig = (version, size = 64) => {
+    const r = release(version);
+    return { ...r, assets: [...r.assets, { ...asset, size, name: `${r.assets[0].name}.sig` }] };
+  };
+  // No signature: nothing to offer, but protocol 1 does not need one.
+  assert.equal(availableRelease(signed, [release('2.0.0')]), undefined);
+  assert.equal(availableRelease(board, [release('2.0.0')]).signatureUrl, undefined);
+  // A newer unsigned release does not hide an older signed one.
+  const update = availableRelease(signed, [release('3.0.0'), withSig('2.0.0')]);
+  assert.equal(update.version, 'v2.0.0');
+  assert.ok(update.signatureUrl.endsWith('/fw-v2.0.0/BrewPilot-rancilio-s27-pcb-0.3-fw-v2.0.0.bin.sig'));
+  // A signature of the wrong size, or one that is not uploaded, does not count.
+  assert.equal(availableRelease(signed, [withSig('2.0.0', 63)]), undefined);
+  const pending = withSig('2.0.0');
+  pending.assets[1].state = 'new';
+  assert.equal(availableRelease(signed, [pending]), undefined);
 });

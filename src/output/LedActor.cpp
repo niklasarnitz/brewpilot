@@ -4,10 +4,16 @@
 
 #include <Arduino.h>
 
+void LedActor::setup()
+{
+    for (auto &led : leds)
+        led.setup();
+}
+
 void LedActor::loop(const State &state)
 {
     using Button = GroupHeadButtonEvent;
-    const auto active = state.groupOneActiveButton;
+    const auto active = state.groupOne.button();
     const uint32_t now = millis();
     if (active == Button::AUTO_BACKFLUSH)
     {
@@ -30,7 +36,7 @@ void LedActor::loop(const State &state)
     leds[1].setActive(active == Button::LEFT_DOUBLE_ESPRESSO);
     leds[2].setActive(active == Button::RIGHT_SINGLE_ESPRESSO);
     leds[3].setActive(active == Button::RIGHT_DOUBLE_ESPRESSO);
-    const bool programming = state.programmingTarget == ProgrammingTarget::GROUP_ONE;
+    const bool programming = state.programming.keypad() == ProgrammingTarget::GROUP_ONE;
     leds[4].setActive(active == Button::CONTINUOUS || (programming && now % 1000 < 500));
 }
 

@@ -1,8 +1,8 @@
 import { use, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Host, Picker, TextInput } from '@expo/ui';
-import { Stack } from 'expo-router';
-import { buttons, scaleModes } from '@/ble/protocol';
+import { router, Stack } from 'expo-router';
+import { buttons, errorText, scaleModes } from '@/ble/protocol';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
@@ -13,7 +13,6 @@ import { isBusy } from '@/lib/activities';
 const descriptions = [
   'The machine uses saved flow meter pulses. The scale stays off.',
   'Every shot requires a connected scale, including continuous shots. Dose buttons stop at the target weight.',
-  'Only programming shots stop by weight. Regular shots use the learned flow meter pulses.',
 ];
 // Without flow meters there are no pulses to stop a volumetric dose.
 const noMeters = 'The scale stays off. Without flow meters, stop shots with STOP.';
@@ -22,11 +21,14 @@ export default function ScaleSettings() {
   const session = use(MachineContext)!;
   const balance = session.balance!;
   const busy = isBusy(session);
-  const [mode, setMode] = useState(balance.mode);
-  const [values, setValues] = useState(balance.targets.map((t) => (t / 10).toFixed(1)));
+  // Keep untouched fields live when Home Assistant changes a setting on this screen.
+  const [draftMode, setMode] = useState<number>();
+  const [edits, setEdits] = useState<Record<number, string>>({});
+  const mode = draftMode ?? balance.mode;
+  const values = balance.targets.map((t, i) => edits[i] ?? (t / 10).toFixed(1));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const usesScale = mode === 1 || mode === 2;
+  const usesScale = mode === 1;
   const targets = !usesScale
     ? balance.targets
     : values.map((v) =>
@@ -43,11 +45,7 @@ export default function ScaleSettings() {
       await balance.save(mode, targets);
       leave();
     } catch (e) {
-      setError(
-        e instanceof Error && !('errorCode' in e)
-          ? e.message
-          : 'Save not confirmed. Check Bluetooth pairing.',
-      );
+      setError(errorText(e, 'Save not confirmed. Check Bluetooth pairing.'));
     } finally {
       setSaving(false);
     }
@@ -94,15 +92,14 @@ export default function ScaleSettings() {
                 <View className="min-h-12 justify-center rounded-xl bg-page">
                   <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
                     <TextInput
+                      key={balance.targets[i]}
                       textAlign="center"
                       accessibilityLabel={`${buttons[i]} in grams`}
                       keyboardType="decimal-pad"
                       editable={!saving}
                       selectTextOnFocus
                       defaultValue={v}
-                      onChangeText={(text) =>
-                        setValues((old) => old.map((item, j) => (j === i ? text : item)))
-                      }
+                      onChangeText={(text) => setEdits((old) => ({ ...old, [i]: text }))}
                     />
                   </Host>
                 </View>
@@ -117,8 +114,22 @@ export default function ScaleSettings() {
         </Card>
       )}
       <Text variant="detail" tone="muted">
-        Weight modes connect automatically to a nearby Acaia, Bookoo or Felicita Arc.
+        Brew by weight connects automatically to a nearby Acaia, Bookoo or Felicita Arc.
       </Text>
+      {!!session.snapshot?.meters && !!balance.program && (
+        <Card className="gap-3">
+          <Text className="font-medium">Program by weight</Text>
+          <Text variant="detail" tone="muted">
+            Teach one dose key how much water to use by weighing a single shot. Regular shots keep
+            using the flow meter afterwards.
+          </Text>
+          <Action
+            label="Program by weight"
+            off={saving || changed}
+            run={() => router.push('/settings/program')}
+          />
+        </Card>
+      )}
       {!!error && (
         <Text accessibilityRole="alert" tone="error">
           {error}

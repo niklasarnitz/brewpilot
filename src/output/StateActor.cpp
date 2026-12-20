@@ -2,26 +2,103 @@
 
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
+#include "state/ScaleControl.h"
+#include "state/State.h"
 
-StateActor::StateActor(const State &state)
-    : state(state), pumpRelay(pins::RELAY_PUMP, "Pump", machineConfig.relayConfig.pumpInverted),
+StateActor::StateActor()
+    : pumpRelay(pins::RELAY_PUMP, "Pump", machineConfig.relayConfig.pumpInverted),
       boilerFillSolenoid(pins::RELAY_BOILER_FILL, "Boiler Fill", machineConfig.relayConfig.boilerFillInverted),
-      groupOneSolenoid(pins::RELAY_GROUP_ONE, "Group One", machineConfig.relayConfig.groupOneInverted),
-      groupTwoSolenoid(pins::RELAY_GROUP_TWO, "Group Two", machineConfig.relayConfig.groupTwoInverted),
+      groupValves{
+#if GROUP_ONE_ACTIVE
+          {pins::RELAY_GROUP_ONE, "Group One", machineConfig.relayConfig.groupOneInverted},
+#endif
+#if GROUP_TWO_ACTIVE
+          {pins::RELAY_GROUP_TWO, "Group Two", machineConfig.relayConfig.groupTwoInverted},
+#endif
+      },
       teaWaterSolenoid(pins::RELAY_TEA, "Tea Water Cold Water", machineConfig.relayConfig.teaInverted) {}
 
-void StateActor::loop()
+void StateActor::setup()
 {
-    boilerFillSolenoid.setOpen(state.isFillingBoiler);
-    teaWaterSolenoid.setOpen(state.isExtractingTeaWater);
-
-    if constexpr (GROUP_ONE_ACTIVE)
-        groupOneSolenoid.setOpen(state.groupOneIsExtracting);
-    if constexpr (GROUP_TWO_ACTIVE)
-        groupTwoSolenoid.setOpen(state.groupTwoIsExtracting);
-    pumpRelay.setEnabled(state.pumpRequested());
-
+    pumpRelay.setup();
+    boilerFillSolenoid.setup();
+    for (auto &valve : groupValves)
+        valve.setup();
+    teaWaterSolenoid.setup();
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
-    ledActor.loop(state);
+    ledActor.setup();
 #endif
+}
+
+void StateActor::updatePump(const DigitalOutput::Permit *permit)
+{
+    bool independent = boilerFillSolenoid.isOpen();
+    for (const auto &valve : groupValves)
+        independent |= valve.isOpen() && weighedValve != &valve;
+    if (weighedValve && !independent)
+        pumpRelay.setEnabled(permit != nullptr, permit);
+    else
+        pumpRelay.setEnabled(independent);
+}
+
+void StateActor::closeWeighedValve()
+{
+    weighedValve->setOpen(false);
+    weighedValve = nullptr;
+    updatePump(nullptr);
+}
+
+void StateActor::scaleLost()
+{
+    // Signal an in-flight commit, but serialize the generation change with
+    // GPIO writes. No old-generation write can follow a completed cutoff.
+    DigitalOutput::inhibit(scale::Sample::pendingLosses);
+    std::lock_guard<std::mutex> lock(waterLock);
+    if (weighedValve)
+        closeWeighedValve();
+    ++scale::Sample::generation;
+    --scale::Sample::pendingLosses;
+}
+
+int StateActor::applyWater(const State &state, const ScaleControl &scale)
+{
+    const auto frame = state.outputs();
+    teaWaterSolenoid.setOpen(frame.tea);
+    std::lock_guard<std::mutex> lock(waterLock);
+    boilerFillSolenoid.setOpen(frame.fill);
+    const DigitalOutput::Permit permit{scale::Sample::pendingLosses, scale.sampleTime(), scale::staleAfterMs};
+    weighedValve = nullptr;
+    int denied = 0;
+    const auto apply = [&](Solenoid &valve, int group, bool open) {
+        if (open && !scale.permitsWater(group))
+        {
+            denied = group;
+            open = false;
+        }
+        if (open && scale.owns(group))
+            weighedValve = &valve;
+        valve.setOpen(open, weighedValve == &valve ? &permit : nullptr);
+    };
+    if constexpr (GROUP_ONE_ACTIVE)
+        apply(groupValves[0], 1, frame.one);
+    if constexpr (GROUP_TWO_ACTIVE)
+        apply(groupValves[groupCount - 1], 2, frame.two);
+
+    // A loss during the valve write must not start the pump. Check again
+    // after the last GPIO write so the loop records a late abort this pass.
+    const auto veto = [&] {
+        if (weighedValve && !scale.permitsWater(scale.activeGroup()))
+        {
+            denied = scale.activeGroup();
+            closeWeighedValve();
+            return true;
+        }
+        return false;
+    };
+    if (!veto())
+    {
+        updatePump(&permit);
+        veto();
+    }
+    return denied;
 }

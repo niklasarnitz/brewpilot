@@ -2,12 +2,14 @@
 
 #include <stdint.h>
 
+struct State;
+
 class BoilerStateHandler
 {
 private:
     enum class BoilerState
     {
-        BOILER_ABOVE_TARGET_AND_FILLED,
+        IDLE,
         BOILER_ABOVE_TARGET_BUT_FILLING,
         BOILER_BELOW_TARGET
     };
@@ -16,18 +18,24 @@ private:
 
     uint32_t lastCheckTime = 0;
     uint32_t probePoweredAt = 0;
+    uint32_t fillStartedAt = 0;
 
     bool hasTurnedOnBoilerProbeVoltage = false;
     bool lastReadingFull = false;
 
-    BoilerState internalState = BoilerState::BOILER_ABOVE_TARGET_AND_FILLED;
+    BoilerState internalState = BoilerState::IDLE;
 
+    // True on a valid conversion, including a dry reading.
     bool readBoilerProbe();
 
 public:
-    explicit BoilerStateHandler(bool &isFillingBoiler);
+    explicit BoilerStateHandler(State &state);
 
-    void handleState();
+    // Claims the probe pins. Call once before handleState().
+    void setup();
+
+    void handleState(uint32_t now);
+    bool fillingTooLong(uint32_t now) const;
 
     // The latest probe reading said full and no fill or overfill runs.
     bool confirmedFull() const;

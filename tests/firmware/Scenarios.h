@@ -2,6 +2,9 @@
 
 // Scenarios defined in the suite files and run by state-machine.cpp.
 
+// transition-matrix.cpp
+void boundedTransitionMatrix();
+
 // boot.cpp
 void testFirmwareBoot();
 
@@ -17,13 +20,22 @@ void programmingDoesNotCaptureOtherDrinks();
 void programmingCancelPreservesLastDose();
 void stopWinsOverBackflush();
 void normalDosesAndBoilerStillStop();
-void extractionHasNoDeadline();
+void extractionNoPulseLimit();
 void backflushRemainsBoundedWithoutFlow();
 
+// history.cpp
+void doseSettings();
+void shotHistory();
+void flashWritesWaitForClosedValves();
+
 // group-state.cpp
+void calibration();
+void weightShotRecords();
+void weightSessionsAreGroupScoped();
 void scaleSettings();
 void weightDoses();
 void weightProgramming();
+void programResultBlocksItsGroup();
 void doseContracts();
 void continuousAndOwnership();
 void programmingContracts();

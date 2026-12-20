@@ -1,13 +1,14 @@
 #pragma once
 
+#include <array>
 #include <stdint.h>
+
+using DoseValues = std::array<uint32_t, 4>;
 
 struct VolumetricSettings
 {
-    uint32_t leftSingleEspressoPulses = 0;
-    uint32_t leftDoubleEspressoPulses = 0;
-    uint32_t rightSingleEspressoPulses = 0;
-    uint32_t rightDoubleEspressoPulses = 0;
+    DoseValues pulses{};
+    bool dosesReadable = true;
 
     uint32_t teaWaterMilliseconds = 0;
 };

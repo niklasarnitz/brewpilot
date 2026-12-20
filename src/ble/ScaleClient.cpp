@@ -25,10 +25,11 @@ std::atomic<uint32_t> requestedTare{0}, sentTare{0};
 
 void publish(Sample sample)
 {
-    if (sample.link != Link::Ready) ++Sample::generation;
+    // Cup removal revokes even a zero already consumed by the output loop.
+    if (sample.link != Link::Ready || sample.tenths < minimumTenths) invalidateScale();
     if (!xQueueSend(samples.load(), &sample, 0))
     {
-        ++Sample::generation;
+        invalidateScale();
         overflow = true;
     }
 }
@@ -211,7 +212,8 @@ Sample pollClient(bool enabled, uint32_t tareId)
         }
         latest = next;
     }
-    if (overflow.exchange(false) || (interrupted && latest.link == Link::Ready))
+    const bool lostSamples = overflow.exchange(false);
+    if (lostSamples || (interrupted && latest.link == Link::Ready))
         latest = {Link::Stale, 0, 0};
     if (!enabled)
     {
@@ -219,6 +221,7 @@ Sample pollClient(bool enabled, uint32_t tareId)
         return {Link::Off, 0, 0};
     }
     Sample result = latest;
+    result.interrupted = interrupted || lostSamples;
     latest.low = latest.high = latest.tenths;
     return result;
 }

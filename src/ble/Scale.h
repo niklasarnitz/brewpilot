@@ -7,6 +7,7 @@
 namespace scale
 {
 constexpr uint32_t staleAfterMs = 1000;
+constexpr int32_t minimumTenths = -20;
 enum class Link : uint8_t { Off, Scanning, Connecting, Ready, Stale };
 struct Sample
 {
@@ -16,13 +17,23 @@ struct Sample
     uint32_t tareId = 0;
     // Range of all notifications since the previous machine-loop poll.
     int32_t low = tenths, high = tenths;
-    // A disconnect can arrive after polling but before the group authorizes water.
+    // The host and scale worker can both request a cutoff during a relay commit.
+    inline static std::atomic<unsigned> pendingLosses{0};
     inline static std::atomic<uint32_t> generation{0};
     uint32_t receivedGeneration = generation.load();
-    bool current() const { return receivedGeneration == generation.load(); }
+    // A first reading and the subsequent disconnect can both arrive in one poll.
+    bool interrupted = false;
+    bool current() const { return !pendingLosses.load() && receivedGeneration == generation.load(); }
 };
 
-enum class Mode : uint8_t { Off, Brew, Program };
+enum class Mode : uint8_t { Off, Brew };
+// Weight targets in tenths of a gram.
+constexpr uint16_t minTarget = 10, maxTarget = 1000;
+// A one-time program-by-weight session started from the app. It is never saved.
+enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed };
+// An open or armed session of program by weight or calibration (ble/Doses.h) ends unused after two minutes.
+constexpr uint32_t sessionTimeoutMs = 120000;
 using Request = std::array<uint8_t, 11>;
 using Status = std::array<uint8_t, 18>;
+enum class Phase : uint8_t { Idle, Taring, Running, Settling };
 } // namespace scale

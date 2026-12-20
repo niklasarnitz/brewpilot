@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 struct RelayConfig
 {
     bool pumpInverted;
@@ -30,4 +32,8 @@ struct MachineConfig
     bool hasFlowMeters;
 
     BackflushChord backflushChord;
+
+    // A group shot that doses by flow-meter pulses, or learns a dose, stops after this long without a
+    // new pulse. Needs hasFlowMeters; continuous shots, backflush and weight doses are exempt.
+    uint32_t noPulseLimitMs;
 };

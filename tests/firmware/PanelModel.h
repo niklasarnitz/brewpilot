@@ -35,3 +35,11 @@ inline bool panelTea = false;
 // Model independently decoded contacts, not ghosting through the real keypad.
 int readPanelPin(int pin);
 void releasePanel();
+
+// Raw 10 ms scans starting with an accepted calibration tare.
+struct TareOracle
+{
+    unsigned downSamples = 0, zeroSamples = 0;
+    bool canceled = false, active = true, water = false;
+    void advance(bool stopDown, bool bleCancel, const scale::Sample &sample, uint32_t tare);
+};

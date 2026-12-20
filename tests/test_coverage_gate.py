@@ -10,17 +10,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BOILER = ROOT / "src/state/BoilerStateHandler.cpp"
-HANDLER = ROOT / "src/state/StateHandler.cpp"
-HANDLER_LINE = HANDLER.read_text().splitlines().index("void IRAM_ATTR StateHandler::groupTwoFlowMeterPulseInterrupt()") + 1
 SWITCH_LINE = BOILER.read_text().splitlines().index("        switch (internalState)") + 1
-OTHER_BRANCH_LINE = BOILER.read_text().splitlines().index("            if (boilerIsFilled)") + 1
+OTHER_BRANCH_LINE = BOILER.read_text().splitlines().index("            if (lastReadingFull)") + 1
 
 
 class CoverageGateTests(unittest.TestCase):
     def report(self, counters):
         group = BOILER.with_name("GroupHeadStateHandler.cpp")
         main = ROOT / "src/main.cpp"
-        protocol = [ROOT / "src/ble" / name for name in ("Backflush.h", "FirmwareUpdateSession.h", "Scale.h", "Telemetry.h")]
+        protocol = [ROOT / "src/ble" / name for name in ("Backflush.h", "FirmwareUpdateSession.h", "Scale.h", "Shots.h", "Telemetry.h")]
         headers = [BOILER, group, *sorted(set((ROOT / "src").rglob("*.cpp")) - {BOILER, group, main}), *protocol, main]
         files = [{
             "filename": str(header),
@@ -56,21 +54,9 @@ class CoverageGateTests(unittest.TestCase):
             report = self.report([0, 162])
             for file in report["data"][0]["files"]:
                 file["filename"] = str(link / Path(file["filename"]).relative_to(ROOT))
-            # Both the file and the absent group's function must resolve through the checkout link.
-            filename = str(link / HANDLER.relative_to(ROOT))
-            handler = next(file for file in report["data"][0]["files"] if file["filename"] == filename)
-            for metric in ("lines", "functions", "regions"):
-                handler["summary"][metric] = {"count": 2, "covered": 1}
-            report["data"][0]["functions"] = [{
-                "name": "_ZN12StateHandler31groupTwoFlowMeterPulseInterruptEv",
-                "count": 0,
-                "filenames": [filename],
-                "regions": [[HANDLER_LINE, 1, HANDLER_LINE, 40, 0, 0, 0, 0]],
-            }]
             result = self.check(report)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("UNREACHABLE (not covered)", result.stdout)
-        self.assertIn(f"UNREACHABLE (not covered): state/StateHandler.cpp:{HANDLER_LINE}", result.stdout)
+        self.assertIn(f"UNREACHABLE (not covered): state/BoilerStateHandler.cpp:{SWITCH_LINE}", result.stdout)
 
     def test_rejects_paths_outside_the_source_inventory(self):
         for name in ('README.md', 'missing.cpp'):

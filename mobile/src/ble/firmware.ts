@@ -27,7 +27,16 @@ export function decodeInfo(bytes: Uint8Array, name: string): Board {
   return info;
 }
 
-export type Release = { version: string; notes: string; url: string; digest: string; size: number };
+// signatureUrl is set for boards that need a signed image (protocol 2 and newer).
+export type Release = {
+  version: string;
+  notes: string;
+  url: string;
+  digest: string;
+  size: number;
+  signatureUrl?: string;
+};
+export const signatureSize = 64;
 type GithubRelease = {
   tag_name: string;
   draft: boolean;
@@ -54,12 +63,22 @@ export function availableRelease(board: Board, releases: GithubRelease[]): Relea
     const name = `BrewPilot-${board.machine}-pcb-${board.pcb}-${tag}.bin`;
     const asset = assets.find((item) => item.name === name && item.state === 'uploaded');
     if (!asset || !/^sha256:[0-9a-f]{64}$/.test(asset.digest) || asset.size < 0x160) continue;
+    // A raw ECDSA P-256 signature (r, s) next to the image. Protocol 1 boards do not check it.
+    const signed =
+      board.protocol >= 2 &&
+      assets.some(
+        (item) => item.name === `${name}.sig` && item.state === 'uploaded' && item.size === signatureSize,
+      );
+    if (board.protocol >= 2 && !signed) continue;
     latest = {
       version,
       notes: body?.trim() || 'No release notes were provided.',
       url: `https://github.com/${repo}/releases/download/${tag}/${name}`,
       digest: asset.digest,
       size: asset.size,
+      ...(signed && {
+        signatureUrl: `https://github.com/${repo}/releases/download/${tag}/${name}.sig`,
+      }),
     };
   }
   return latest;
@@ -88,5 +107,5 @@ export function verifyImage(board: Board, release: Release, image: Uint8Array) {
     `sha256:${bytesToHex(sha256(image))}` !== release.digest
   )
     throw new Error('Firmware verification failed. Nothing was installed.');
-  return md5(image); // The ESP32 update protocol also requires an MD5 checksum.
+  return board.protocol < 2 ? md5(image) : undefined; // Protocol 1 still requires an MD5 checksum.
 }

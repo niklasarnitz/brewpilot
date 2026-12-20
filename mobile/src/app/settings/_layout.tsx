@@ -14,6 +14,9 @@ export default function SettingsLayout() {
     >
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="scale" options={{ title: 'Scale & doses' }} />
+      <Stack.Screen name="program" options={{ title: 'Program by weight' }} />
+      <Stack.Screen name="doses" options={{ title: 'Doses' }} />
+      <Stack.Screen name="calibrate" options={{ title: 'Calibrate' }} />
       <Stack.Screen name="backflush" options={{ title: 'Auto backflush' }} />
       <Stack.Screen name="network" options={{ title: 'Wi-Fi & MQTT' }} />
       <Stack.Screen name="firmware" options={{ title: 'Firmware' }} />

@@ -3,7 +3,7 @@
     "name": "BrewPilot",
     "slug": "brewpilot",
     "scheme": "brewpilot",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -23,13 +23,33 @@
         "react-native-ble-plx",
         {
           "neverForLocation": true,
+          "modes": ["central"],
           "bluetoothAlwaysPermission": "Connect to your espresso machine to view activity, read logs and set backflush cycles."
         }
       ],
       "expo-secure-store",
       "expo-status-bar",
       "expo-image",
-      "expo-router"
+      "expo-router",
+      "expo-sqlite",
+      [
+        "expo-widgets",
+        {
+          "bundleIdentifier": "com.niklasarnitz.brewpilot.widgets",
+          "groupIdentifier": "group.com.niklasarnitz.brewpilot"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "android": {
+            "backgroundColor": "#000000",
+            "image": "./assets/android-icon-foreground.png",
+            "imageWidth": 168
+          }
+        }
+      ],
+      "./plugins/with-release-signing"
     ]
   }
 }

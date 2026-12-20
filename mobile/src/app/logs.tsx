@@ -15,18 +15,20 @@ import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import type { LogLine } from '@/hooks/use-machine';
 
+const filters = ['All', 'Boiler', 'Network', 'Hardware'] as const;
 // How close to the bottom a scroll has to stop to count as being at the latest line.
 const followSlack = 32;
 
 export default function Console() {
   const { lines, clear } = use(MachineContext)!;
   const [follow, setFollow] = useState(true);
-  const [source, setSource] = useState<string>();
+  const [filter, setFilter] = useState<(typeof filters)[number]>('All');
   const list = useRef<FlatList<LogLine>>(null);
-  const sources = [...new Set(lines.map((line) => line.source))].sort();
-  // Clearing the logs can remove the selected source; fall back to all lines.
-  const active = source && sources.includes(source) ? source : undefined;
-  const shown = active ? lines.filter((line) => line.source === active) : lines;
+  const shown = filter === 'All' ? lines : lines.filter(({ source }) => {
+    if (source === 'BOILER') return filter === 'Boiler';
+    if (source === 'WIFI' || source === 'MQTT' || source === 'BLE') return filter === 'Network';
+    return filter === 'Hardware';
+  });
 
   // Scrolling back down to the newest line resumes following, as if Jump to latest was tapped.
   const resumeAtEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -52,7 +54,7 @@ export default function Console() {
       <View className="flex-row items-center justify-end gap-3">
         <Action
           label="Share"
-          off={!lines.length}
+          off={!shown.length}
           run={() =>
             void Share.share({
               message: shown.map((l) => `${l.time}  [${l.source}] ${l.text}`).join('\n'),
@@ -61,31 +63,29 @@ export default function Console() {
         />
         <Action label="Clear" off={!lines.length} run={confirmClear} />
       </View>
-      {sources.length > 1 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          className="-mx-4 grow-0 ios:-mx-5"
-          contentContainerClassName="gap-2 px-4 ios:px-5"
-        >
-          {[undefined, ...sources].map((item) => {
-            const selected = item === active;
-            return (
-              <Pressable
-                key={item ?? 'all'}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                onPress={() => setSource(item)}
-                className={`min-h-9 justify-center rounded-full px-3.5 active:opacity-70 ${selected ? 'bg-accent' : 'bg-card'}`}
-              >
-                <Text variant="detail" className={selected ? 'font-semibold text-page' : undefined}>
-                  {item ?? 'All'}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      )}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        className="-mx-4 grow-0 ios:-mx-5"
+        contentContainerClassName="gap-2 px-4 ios:px-5"
+      >
+        {filters.map((item) => {
+          const selected = item === filter;
+          return (
+            <Pressable
+              key={item}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              onPress={() => setFilter(item)}
+              className={`min-h-9 justify-center rounded-full px-3.5 active:opacity-70 ${selected ? 'bg-accent' : 'bg-card'}`}
+            >
+              <Text variant="detail" className={selected ? 'font-semibold text-page' : undefined}>
+                {item}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
       <View className="mb-3 flex-1">
         <FlatList
           ref={list}
@@ -99,7 +99,7 @@ export default function Console() {
           onContentSizeChange={() => {
             if (follow) list.current?.scrollToEnd({ animated: false });
           }}
-          ListEmptyComponent={<Text tone="muted">Waiting for machine logs…</Text>}
+          ListEmptyComponent={<Text tone="muted">{filter === 'All' ? 'Waiting for machine logs…' : `No ${filter.toLowerCase()} logs yet.`}</Text>}
           renderItem={({ item }) => (
             <Text selectable variant="detail" className="font-mono">
               <Text variant="detail" tone="muted" className="font-mono">
@@ -112,7 +112,7 @@ export default function Console() {
             </Text>
           )}
         />
-        {!follow && lines.length > 0 && (
+        {!follow && shown.length > 0 && (
           <Pressable
             accessibilityRole="button"
             onPress={jump}

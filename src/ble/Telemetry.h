@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Scale.h"
 #include <array>
 #include <stdint.h>
 #include <stdio.h>
@@ -26,7 +27,10 @@ constexpr auto machine = BREWPILOT_MACHINE_ID;
 #define BREWPILOT_IMAGE_TARGET "BrewPilot image: machine=" BREWPILOT_MACHINE_ID " pcb=" BREWPILOT_PCB_REV
 
 // Version of the BLE interface: status packet, info and firmware update.
-constexpr unsigned protocol = 1;
+// 2: program by weight from the app (scale status byte 5, scale command version 2), the doses and history
+// characteristics, the signed update request (command 3) and update result 11.
+// Everything in protocol 2 ships together as one firmware release.
+constexpr unsigned protocol = 2;
 
 // What this image was built for, so the app can pick a matching update.
 inline auto info()
@@ -51,6 +55,7 @@ struct Group
     uint8_t cycle;
     uint32_t current;
     uint32_t target;
+    bool noFlow = false;
 };
 
 struct Snapshot
@@ -60,11 +65,27 @@ struct Snapshot
     Group one;
     Group two;
     bool updatingFirmware = false;
+    uint8_t scaleOwner = 0;
+    scale::Phase scalePhase = scale::Phase::Idle;
+    bool boilerFillWarning = false;
 };
+
+// Optional 6E40000E: keep the original 18-byte characteristic intact for older apps.
+inline std::array<uint8_t, 20> encodeScale(const Snapshot &s, const scale::Status &status)
+{
+    std::array<uint8_t, 20> bytes{};
+    for (unsigned i = 0; i < status.size(); ++i)
+        bytes[i] = status[i];
+    bytes[18] = s.scaleOwner;
+    bytes[19] = uint8_t(s.scalePhase);
+    return bytes;
+}
 
 inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime)
 {
-    std::array<uint8_t, 20> bytes{1, s.flags, s.one.button, s.two.button, s.programming,
+    const auto targetAndWarnings = uint8_t(s.programming | (s.one.noFlow << 5) |
+                                          (s.two.noFlow << 6) | (s.boilerFillWarning << 7));
+    std::array<uint8_t, 20> bytes{1, s.flags, s.one.button, s.two.button, targetAndWarnings,
                                   s.one.cycle, s.two.cycle, model};
     unsigned offset = 8;
     for (uint32_t pulses : {s.one.current, s.one.target, s.two.current, s.two.target})

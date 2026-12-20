@@ -16,7 +16,7 @@ data = json.load(sys.stdin)['data'][0]
 # The portable BLE protocol headers are executable units in both host builds.
 sources = {p.relative_to(src) for p in src.rglob('*')
            if p.suffix in {'.h', '.hpp', '.cpp', '.c', '.cc', '.ino'} and p.resolve().is_relative_to(src)}
-protocol = {Path('ble') / name for name in ('Backflush.h', 'FirmwareUpdateSession.h', 'Scale.h', 'Telemetry.h')}
+protocol = {Path('ble') / name for name in ('Backflush.h', 'FirmwareUpdateSession.h', 'Scale.h', 'Shots.h', 'Telemetry.h')}
 headers = {p for p in sources if p.suffix in {'.h', '.hpp'}} - protocol
 
 # Match LLVM's checkout aliases, but only use paths from the local source inventory for reads.
@@ -37,7 +37,7 @@ inactive = ('LaCimbaliM29ButtonMatrixHandler.cpp' if args.machine == models[0]
             else 'RancilioS27ButtonMatrixHandler.cpp')
 # The host loop substitutes the ESP32 adapters at link time.
 unused = {Path('input/matrix') / inactive, Path('ble/Ble.cpp'), Path('ble/FirmwareUpdate.cpp'),
-          Path('ble/ScaleClient.cpp'), Path('network/Network.cpp')}
+          Path('ble/FirmwareSignature.cpp'), Path('ble/ScaleClient.cpp'), Path('network/Network.cpp')}
 # The scale packet suite links the real drivers separately against fake NimBLE.
 unused.update(p for p in sources if p.parent == Path('ble/scales') and p.suffix == '.cpp')
 if args.machine == models[0]:
@@ -60,23 +60,11 @@ for path in sorted(sources):
     source = (src / path).read_text().splitlines()
     allowed = {'lines': 0, 'functions': 0, 'regions': 0, 'branches': 0}
     for fn in functions.get(path, []):
-        # Absent groups' interrupt handlers are compiled but never attached.
-        absent = (args.machine == models[0] and (path, fn['name']) in {
-            (Path('main.cpp'), '_Z24groupTwoFlowMeterHandlerv'),
-            (Path('state/StateHandler.cpp'), '_ZN12StateHandler31groupTwoFlowMeterPulseInterruptEv'),
-        })
-        if absent and not fn['count']:
-            allowed['functions'] += 1
         for start, _, end, _, count, _, _, kind in fn['regions']:
             if kind != 0 or count:
                 continue
             line = source[start - 1].strip()
-            if absent:
-                allowed['regions'] += 1
-                allowed['lines'] += end - start + 1
-                print(f'UNREACHABLE (not covered): {path}:{start}-{end} {line}')
-            else:
-                failures.append(f'{path}:{start}-{end}: uncovered region: {line}')
+            failures.append(f'{path}:{start}-{end}: uncovered region: {line}')
     for start, _, _, _, yes, no, *_ in file['branches']:
         if yes and no:
             continue
