@@ -4,12 +4,15 @@ on:
   push:
     branches: [master]
     paths: [mobile/**, .github/workflows/mobile-android.yml]
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 jobs:
   apk:
+    if: github.event_name == 'push' || startsWith(github.event.release.tag_name, 'fw-v')
     name: Build release APK
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -78,7 +81,7 @@ jobs:
 
           "$apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/apksigner.txt"
           signers="$(grep -c 'certificate SHA-256 digest:' "$RUNNER_TEMP/apksigner.txt")"
-          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apksigner.txt")"
+          actual="$(sed -En 's/^(Signer #1|V[0-9]+ Signer:) certificate SHA-256 digest: //p' "$RUNNER_TEMP/apksigner.txt")"
 
           if [ "$signers" -ne 1 ] || [ "$actual" != "$expected" ]; then
             echo "::error::APK is not signed with the BrewPilot release key (expected SHA-256 $expected, got $actual)"
@@ -104,3 +107,21 @@ jobs:
       - name: Delete release keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/brewpilot-release.keystore"
+
+  attach:
+    if: github.event_name == 'release'
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: brewpilot-android-apk
+      - name: Attach signed APK to the firmware release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" brewpilot-*.apk --clobber
