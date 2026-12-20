@@ -44,16 +44,15 @@ void StateHandler::handleState()
 
 void StateHandler::applyOutputs(StateActor &actor)
 {
-    const auto check = [&](bool extracting, GroupHeadStateHandler &group, int number) {
-        if (extracting && !volumes.scale.permitsWater(number))
-        {
-            group.abort();
-            appLog("SCALE", "Group %d: weight dose stopped, scale lost", number);
-        }
-    };
-    check(state.groupOne.open(), groupOneStateHandler, 1);
-    check(state.groupTwo.open(), groupTwoStateHandler, 2);
-    actor.apply(state);
+    if (const int denied = actor.applyWater(state, volumes.scale))
+    {
+        GroupHeadStateHandler *groups[]{&groupOneStateHandler, &groupTwoStateHandler};
+        groups[denied - 1]->abort();
+        appLog("SCALE", "Group %d: weight dose stopped, scale lost", denied);
+    }
+#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
+    actor.ledActor.loop(state);
+#endif
 }
 
 void StateHandler::saveLearnedSettings()

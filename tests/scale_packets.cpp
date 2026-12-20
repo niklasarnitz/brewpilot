@@ -8,6 +8,8 @@ using NimBLEDevice::scan;
 using scale::Link;
 using scale::pollClient;
 
+void scale::invalidateScale() { ++Sample::generation; }
+
 static void runUntil(auto done)
 {
     for (int steps = 0; !done(); ++steps)

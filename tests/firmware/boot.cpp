@@ -126,7 +126,7 @@ void calibrationTransitions()
         {
         case End::Silence: testMillis = scaleSample.at + scale::staleAfterMs; break;
         case End::Disconnect: scaleSample = {scale::Link::Scanning, 0, millis()}; break;
-        case End::Reconnect: ++scale::Sample::generation; ready(); break;
+        case End::Reconnect: scale::invalidateScale(); ready(); break;
         case End::Interrupted: ready(); scaleSample.interrupted = true; break;
         case End::Cancel: ready(); break;
         case End::Expire: testMillis = armedAt + scale::sessionTimeoutMs; ready(); break;

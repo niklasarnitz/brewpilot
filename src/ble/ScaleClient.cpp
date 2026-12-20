@@ -25,10 +25,10 @@ std::atomic<uint32_t> requestedTare{0}, sentTare{0};
 
 void publish(Sample sample)
 {
-    if (sample.link != Link::Ready) ++Sample::generation;
+    if (sample.link != Link::Ready) invalidateScale();
     if (!xQueueSend(samples.load(), &sample, 0))
     {
-        ++Sample::generation;
+        invalidateScale();
         overflow = true;
     }
 }

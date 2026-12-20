@@ -150,8 +150,14 @@ void weightDoses()
     f.step(Event::CONTINUOUS);
     require(!control.tareRequest() && !f.observed.open(), "already zero cannot demonstrate an executed tare");
     weight(1250);
+    require(!control.begin(0, doseKeys[0], millis()) && !control.begin(3, doseKeys[0], millis()),
+            "only the two physical groups can own the scale");
+    require(control.progress(doseKeys[0], 0, millis()) == ScaleControl::Progress::Abort,
+            "a ready scale with no owner cannot advance a dose");
     f.step(Event::CONTINUOUS);
     id = control.tareRequest();
+    require(control.progress(Event::NONE, 0, millis()) == ScaleControl::Progress::Abort,
+            "an invalid button cannot advance a dose");
     control.update({scale::Link::Ready, 0, millis(), id, -1000, 0});
     f.step();
     require(!control.owns(1) && !f.observed.open(), "cup removal aborts even during continuous tare");

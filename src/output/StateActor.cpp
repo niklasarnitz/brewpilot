@@ -2,6 +2,7 @@
 
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
+#include "state/ScaleControl.h"
 #include "state/State.h"
 
 StateActor::StateActor()
@@ -23,19 +24,67 @@ void StateActor::setup()
 #endif
 }
 
-void StateActor::apply(const State &state)
+void StateActor::updatePump()
+{
+    const Outputs applied{boilerFillSolenoid.isOpen(), groupOneSolenoid.isOpen(), groupTwoSolenoid.isOpen(), false};
+    pumpRelay.setEnabled(applied.pump());
+}
+
+void StateActor::closeWeighedValve()
+{
+    weighedValve->setOpen(false);
+    weighedValve = nullptr;
+    updatePump();
+}
+
+void StateActor::scaleLost()
+{
+    // Signal even an in-flight commit. If it already finished, cut water here
+    // rather than waiting for another machine pass or for the sample queue.
+    ++scale::Sample::generation;
+    std::lock_guard<std::mutex> lock(waterLock);
+    if (weighedValve)
+        closeWeighedValve();
+}
+
+int StateActor::applyWater(const State &state, const ScaleControl &scale)
 {
     const auto frame = state.outputs();
-    boilerFillSolenoid.setOpen(frame.fill);
     teaWaterSolenoid.setOpen(frame.tea);
-
+    std::lock_guard<std::mutex> lock(waterLock);
+    boilerFillSolenoid.setOpen(frame.fill);
+    weighedValve = nullptr;
+    int denied = 0;
+    const auto apply = [&](Solenoid &valve, int group, bool open) {
+        if (open && !scale.permitsWater(group))
+        {
+            denied = group;
+            open = false;
+        }
+        if (open && scale.owns(group))
+            weighedValve = &valve;
+        valve.setOpen(open);
+    };
     if constexpr (GROUP_ONE_ACTIVE)
-        groupOneSolenoid.setOpen(frame.one);
+        apply(groupOneSolenoid, 1, frame.one);
     if constexpr (GROUP_TWO_ACTIVE)
-        groupTwoSolenoid.setOpen(frame.two);
-    pumpRelay.setEnabled(frame.pump());
+        apply(groupTwoSolenoid, 2, frame.two);
 
-#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
-    ledActor.loop(state);
-#endif
+    // A loss during the valve write must not start the pump. Check again
+    // after the last GPIO write so the loop records a late abort this pass.
+    const auto veto = [&] {
+        if (weighedValve && !scale.permitsWater(scale.activeGroup()))
+        {
+            denied = scale.activeGroup();
+            closeWeighedValve();
+            return true;
+        }
+        return false;
+    };
+    if (!veto())
+    {
+        updatePump();
+        veto();
+    }
+    return denied;
 }

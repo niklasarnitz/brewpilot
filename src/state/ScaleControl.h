@@ -21,6 +21,7 @@ private:
     uint8_t requestId = 0, result = 0;
     scale::Sample sample{};
     int owner = 0;
+    uint32_t shotGeneration = 0;
     uint32_t tareId = 0;
     bool taring = false, nearZero = false;
     uint32_t zeroAt = 0;

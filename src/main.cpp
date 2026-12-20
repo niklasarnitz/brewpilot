@@ -29,6 +29,11 @@ StateActor stateActor;
 InputHandler inputHandler(buttonEvent);
 static bool machineReady = false;
 
+void scale::invalidateScale()
+{
+    stateActor.scaleLost();
+}
+
 void IRAM_ATTR groupOneFlowMeterHandler(void *)
 {
     stateHandler.groupOneFlowMeterPulseInterrupt();

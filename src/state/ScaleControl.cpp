@@ -328,7 +328,8 @@ scale::Link ScaleControl::link(uint32_t now) const
 {
     if (!enabled())
         return scale::Link::Off;
-    if (sample.link == scale::Link::Ready && (!sample.current() || uint32_t(now - sample.at) >= scale::staleAfterMs))
+    if (sample.link == scale::Link::Ready && (!sample.current() || (owner && sample.receivedGeneration != shotGeneration) ||
+                                             uint32_t(now - sample.at) >= scale::staleAfterMs))
         return scale::Link::Stale;
     return sample.link;
 }
@@ -353,10 +354,13 @@ scale::Status ScaleControl::status() const
 
 bool ScaleControl::begin(int group, GroupHeadButtonEvent dose, uint32_t now)
 {
+    if (group < 1 || group > 2)
+        return false;
     // A write without response cannot prove tare when the scale already reads zero.
     if (owner || session == scale::Program::Saving || link(now) != scale::Link::Ready || sample.low <= 1)
         return false;
     owner = group;
+    shotGeneration = sample.receivedGeneration;
     points = 0;
     shotTarget = 0;
     shotCorrection = 0;
@@ -399,6 +403,8 @@ void ScaleControl::release(int group)
 
 ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now)
 {
+    if (!owner || unsigned(dose) > unsigned(GroupHeadButtonEvent::CONTINUOUS))
+        return Progress::Abort;
     if (session == scale::Program::Saving)
     {
         const auto state = plateau(now);

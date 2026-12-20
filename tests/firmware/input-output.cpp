@@ -1,4 +1,5 @@
 #include "PanelModel.h"
+#include "RelayInterlock.h"
 #include "Scenarios.h"
 #include "StateMachineFixture.h"
 #include "input/InputHandler.h"
@@ -340,6 +341,58 @@ void physicalDoseButtons()
             require(machine.volumes.getFlowMeterSetting(panelEvents[key]) == targets[key],
                     "physical normal extraction must not overwrite its setting");
         }
+}
+
+void scaleRelayInterlock()
+{
+    for (int group : activeGroups)
+    {
+        const int valve = group == 1 ? 4 : 2;
+        for (int position = 1; position <= 3 + int(panelGroups); ++position)
+        {
+            StateMachineFixture m;
+            prepareCalibration(m, group);
+            static int remaining;
+            static bool latePump, lateValve;
+            remaining = position;
+            latePump = lateValve = false;
+            // The radio marks the reading invalid before waiting for the actuator lock.
+            testGpioChangeHook = [] {
+                if (--remaining == 0)
+                    ++scale::Sample::generation;
+                if (remaining < 0)
+                {
+                    latePump |= testPins[5];
+                    lateValve |= testPins[4] || testPins[2];
+                }
+            };
+            m.handler.applyOutputs(m.actor);
+            testGpioChangeHook = nullptr;
+            require(!testPins[valve] && !testPins[5] && !m.state.groupValveOpen() && !m.volumes.scale.activeGroup(),
+                    "loss during any relay write must abort within the same pass");
+            require(position >= 2 + group || !lateValve, "loss before the valve must prevent even a transient open");
+            require(position == 3 + int(panelGroups) || !latePump, "loss before pump activation must prevent a pulse");
+        }
+        for (int other = 0; other <= int(panelGroups); ++other)
+        {
+            StateMachineFixture m;
+            // No other demand, a dry boiler, or the opposite group pouring.
+            if (other == group)
+                testProbe = 3000;
+            const auto token = prepareCalibration(m, group);
+            m.handler.applyOutputs(m.actor);
+            if (other && other != group)
+                m.tick(other == 1 ? Event::CONTINUOUS : Event::NONE, other == 2 ? Event::CONTINUOUS : Event::NONE);
+            require(testPins[valve] && testPins[5], "valid authorization must open water");
+            m.actor.scaleLost();
+            require(!testPins[valve] && testPins[5] == bool(other) && testPins[18] == (other == group) &&
+                        testPins[group == 1 ? 2 : 4] == (other && other != group),
+                    "loss must cut only the weighed valve immediately and preserve independent pump demand");
+            m.volumes.scale.update({scale::Link::Ready, 0, millis(), token});
+            m.tick();
+            require(!testPins[valve] && !m.volumes.scale.activeGroup(), "a reconnect cannot resume the old tare");
+        }
+    }
 }
 
 // Every nonempty key combination on every installed group, at each scan straddling a save.
@@ -932,6 +985,7 @@ void runInputOutputTests()
 #endif
     keyDebounce();
     physicalDoseButtons();
+    scaleRelayInterlock();
     contactsAcrossSave();
     physicalDoseIntentChanges();
     physicalTeaAndStopPriority();

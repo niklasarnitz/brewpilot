@@ -3,16 +3,22 @@
 #include "config/SelectedMachine.h"
 #include "drivers/Relay.h"
 #include "drivers/Solenoid.h"
+#include <mutex>
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
 #include "output/LedActor.h"
 #endif
 struct State;
+class ScaleControl;
 
 class StateActor
 {
 private:
     friend class StateHandler;
-    void apply(const State &state);
+    int applyWater(const State &state, const ScaleControl &scale);
+    void updatePump();
+    void closeWeighedValve();
+    std::mutex waterLock;
+    Solenoid *weighedValve = nullptr;
 
     Relay pumpRelay;
 
@@ -30,4 +36,6 @@ public:
 
     // Drives every relay and LED inactive. Call first in setup(), before anything else can run.
     void setup();
+    // Radio tasks can only withdraw permission, never start water or mutate machine state.
+    void scaleLost();
 };
