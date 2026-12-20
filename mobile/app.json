@@ -48,7 +48,8 @@
             "imageWidth": 168
           }
         }
-      ]
+      ],
+      "./plugins/with-release-signing"
     ]
   }
 }
