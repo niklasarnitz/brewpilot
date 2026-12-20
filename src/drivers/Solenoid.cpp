@@ -8,9 +8,9 @@ void Solenoid::setup()
     output.setup();
 }
 
-void Solenoid::setOpen(bool newState, const std::atomic<unsigned> *inhibitors)
+void Solenoid::setOpen(bool newState, const DigitalOutput::Permit *permit)
 {
-    output.setActive(newState, inhibitors);
+    output.setActive(newState, permit);
 }
 
 bool Solenoid::isOpen() const

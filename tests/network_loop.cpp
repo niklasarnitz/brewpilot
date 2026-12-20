@@ -24,41 +24,7 @@ namespace
 {
 struct Finished {};
 network::Settings saved;
-
-void testFailedRead(NimBLECharacteristic &setting)
-{
-    NimBLEConnInfo connection(1);
-    constexpr uint8_t success = 0, storageError = 2;
-    uint8_t id = 0;
-    auto submit = [&](bool wifi, bool mqtt, uint8_t expected) {
-        network::Settings next{1883, "new", "", "ha", "u", ""};
-        if (wifi)
-            next.wifiPassword[0] = '\xff';
-        if (mqtt)
-            next.password[0] = '\xff';
-        const auto packet = network::encode(next);
-        uint8_t chunk[20]{1, ++id, 0x80};
-        assert(packet.length <= sizeof(chunk) - 3);
-        memcpy(chunk + 3, packet.bytes, packet.length);
-        setting.writeEvent(chunk, 3 + packet.length, connection);
-        network::processSettings(false);
-        setting.readEvent(connection);
-        const auto &status = setting.getValue();
-        assert(status.size() == 4 && status[0] == 1 && status[1] == id && status[2] == expected);
-    };
-    failRead = true;
-    submit(true, true, storageError);
-    submit(true, false, storageError);
-    submit(false, true, storageError);
-    assert(!writes && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
-    failRead = false;
-    submit(true, true, success);
-    assert(writes == 1 && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
-    failRead = true;
-    submit(false, false, success);
-    assert(writes == 2 && !saved.wifiPassword[0] && !saved.password[0]);
-    failRead = false;
-}
+NimBLEService service;
 
 void sendSetting(const char *key, const char *value)
 {
@@ -66,6 +32,54 @@ void sendSetting(const char *key, const char *value)
     const int length = int(strlen(value));
     FakeEvent event{false, length, length, int(topic.size()), topic.c_str(), value};
     broker.event(nullptr, nullptr, MQTT_EVENT_DATA, &event);
+}
+
+void submit(bool wifi, bool mqtt, uint8_t expected)
+{
+    auto &setting = *service.characteristics.front();
+    NimBLEConnInfo connection(1);
+    static uint8_t id = 0;
+    network::Settings next{1883, "new", "", "ha", "u", ""};
+    if (wifi)
+        next.wifiPassword[0] = '\xff';
+    if (mqtt)
+        next.password[0] = '\xff';
+    const auto packet = network::encode(next);
+    uint8_t chunk[20]{1, ++id, 0x80};
+    assert(packet.length <= sizeof(chunk) - 3);
+    memcpy(chunk + 3, packet.bytes, packet.length);
+    setting.writeEvent(chunk, 3 + packet.length, connection);
+    network::processSettings(false);
+    setting.readEvent(connection);
+    const auto &status = setting.getValue();
+    assert(status.size() == 4 && status[0] == 1 && status[1] == id && status[2] == expected);
+}
+
+void testReconfiguration()
+{
+    using namespace network;
+    Command command;
+    constexpr uint8_t success = 0, storageError = 2;
+    sendSetting("backflush", "8");
+    failRead = true;
+    submit(true, true, storageError);
+    submit(true, false, storageError);
+    submit(false, true, storageError);
+    assert(!writes && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
+    assert(takeCommand(command) && command.value == 8);
+    failRead = false;
+    sendSetting("scale_mode", "Volumetric");
+    sendSetting("backflush", "7");
+    // Save while another command is halfway through enqueueing on the old client.
+    beforeSend = [] { submit(true, true, success); };
+    sendSetting("backflush", "9");
+    beforeSend = nullptr;
+    assert(writes == 1 && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
+    setCommandBusy(false, false);
+    assert(!takeCommand(command));
+    sendSetting("scale_mode", "Volumetric");
+    sendSetting("backflush", "8");
+    assert(!takeCommand(command));
 }
 
 void testCommandBurst()
@@ -120,6 +134,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
 {
     assert(*queue == sizeof(saved));
     static unsigned step = 0;
+    network::Command command;
     switch (step++)
     {
     case 0:
@@ -128,24 +143,41 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 1:
         assert(WiFi.ssid == "first" && broker.host == "old");
         testCommandBurst();
+        testReconfiguration();
+        *settings = saved;
+        // A second save supersedes the first after dequeue but before client startup.
+        failRead = true;
+        submit(false, false, 0);
+        assert(writes == 2 && !saved.wifiPassword[0] && !saved.password[0]);
+        failRead = false;
+        return true;
+    case 2:
+        assert(broker.host == "ha");
+        sendSetting("backflush", "9");
+        assert(!network::takeCommand(command));
+        *settings = saved;
+        return true;
+    case 3:
+        assert(broker.host == "ha");
+        testCommandBurst();
         network::pause(true);
         break;
-    case 2:
-    case 3:
+    case 4:
+    case 5:
         // A timeout must not fall through to the 30 s Wi-Fi retry during a long OTA.
         assert(wait > 0 && wait <= 1000 && WiFi.ssid.empty() && broker.host.empty());
         fake::now += 31000;
         break;
-    case 4:
-        assert(WiFi.starts == 1 && WiFi.ssid.empty() && broker.host.empty());
+    case 6:
+        assert(WiFi.starts == 3 && WiFi.ssid.empty() && broker.host.empty());
         *settings = {1883, "second", "", "new"};
         return true;
-    case 5:
-        assert(wait > 0 && wait <= 1000 && WiFi.starts == 1 && broker.host.empty());
+    case 7:
+        assert(wait > 0 && wait <= 1000 && WiFi.starts == 3 && broker.host.empty());
         network::pause(false);
         break;
-    case 6:
-        assert(WiFi.starts == 2 && WiFi.ssid == "second" && broker.host == "new");
+    case 8:
+        assert(WiFi.starts == 4 && WiFi.ssid == "second" && broker.host == "new");
         network::pause(true);
         *settings = {};
         return true;
@@ -158,13 +190,11 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
 
 int main()
 {
-    NimBLEService service;
     network::start(&service, "test");
     assert(networkTask);
     try { networkTask(nullptr); }
     catch (const Finished &)
     {
-        testFailedRead(*service.characteristics.front());
         return 0;
     }
     return 1;

@@ -37,6 +37,7 @@ private:
     bool continuousReleased[2]{};
     int previousCalibrationGroup = 0;
     uint32_t previousDoseIntent = 0;
+    uint32_t previousDoseRevision = 0;
     bool groupReleased[2]{};
     bool blockedContact[2]{};
     bool teaReleased = false;
@@ -54,6 +55,6 @@ public:
 
     // BLE can arm after the last scan and the scale can disarm before this one.
     struct CalibrationArm { int beforePoll, afterPoll; };
-    // Change doseIntent whenever the mode or weight program changes the meaning of a dose key.
-    void readInputs(const State &state, CalibrationArm arm = {}, uint32_t doseIntent = 0);
+    // Both scale intent and stored pulse targets determine what a dose key means.
+    void readInputs(const State &state, CalibrationArm arm, uint32_t doseIntent, uint32_t doseRevision);
 };

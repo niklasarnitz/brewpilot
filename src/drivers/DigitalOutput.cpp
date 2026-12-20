@@ -27,17 +27,17 @@ void DigitalOutput::inhibit(std::atomic<unsigned> &inhibitors)
     portEXIT_CRITICAL(&edgeLock);
 }
 
-void DigitalOutput::setActive(bool newState, const std::atomic<unsigned> *inhibitors)
+void DigitalOutput::setActive(bool newState, const Permit *permit)
 {
     // Only the final veto and pin store are indivisible. Never log or wait
     // for the frame mutex while holding the cross-core spinlock.
-    if (inhibitors)
+    if (permit)
     {
         portENTER_CRITICAL(&edgeLock);
-        newState = newState && !inhibitors->load();
+        newState = newState && !permit->inhibitors.load() && uint32_t(millis() - permit->issuedAt) < permit->lifetimeMs;
     }
     digitalWrite(pin, newState != isInverted ? HIGH : LOW);
-    if (inhibitors)
+    if (permit)
         portEXIT_CRITICAL(&edgeLock);
 
     const bool changed = newState != active;

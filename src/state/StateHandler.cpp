@@ -50,6 +50,10 @@ void StateHandler::applyOutputs(StateActor &actor)
         groups[denied - 1]->abort();
         appLog("SCALE", "Group %d: weight dose stopped, scale lost", denied);
     }
+    if constexpr (GROUP_ONE_ACTIVE)
+        groupOneStateHandler.outputsApplied();
+    if constexpr (GROUP_TWO_ACTIVE)
+        groupTwoStateHandler.outputsApplied();
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
     actor.ledActor.loop(state);
 #endif

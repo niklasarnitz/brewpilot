@@ -21,8 +21,11 @@ void InputHandler::setup()
     buttonMatrix.initializePins();
 }
 
-void InputHandler::readInputs(const State &state, CalibrationArm arm, uint32_t doseIntent)
+void InputHandler::readInputs(const State &state, CalibrationArm arm, uint32_t doseIntent, uint32_t doseRevision)
 {
+    // Boot and OTA already require a settled release; the first scan establishes the baseline.
+    const bool doseChanged = !waitForRelease &&
+                             (doseIntent != previousDoseIntent || doseRevision != previousDoseRevision);
     // A first contact on this scan belongs to the new intent if the panel was already clear.
     const bool wasReleased[] = {groupReleased[0], groupReleased[1]};
     const bool continuousWasReleased[] = {continuousReleased[0], continuousReleased[1]};
@@ -70,7 +73,7 @@ void InputHandler::readInputs(const State &state, CalibrationArm arm, uint32_t d
 
         // Discard the whole gesture, including an S27 press pending replay on the release scan.
         // Keep tracking edges so an active group's Stop still works during the lockout.
-        const bool discard = (doseIntent != previousDoseIntent && !wasReleased[index]) ||
+        const bool discard = (doseChanged && !wasReleased[index]) ||
                              (idle && blockedContact[index]) || waitForGroupRelease[index];
         blockedContact[index] = !idle && !groupReleased[index];
         waitForGroupRelease[index] = discard && !groupReleased[index];
@@ -90,6 +93,7 @@ void InputHandler::readInputs(const State &state, CalibrationArm arm, uint32_t d
         handleGroup(2, groupTwoHandler, state.groupTwo, buttonEvent.groupTwo);
     previousCalibrationGroup = arm.afterPoll;
     previousDoseIntent = doseIntent;
+    previousDoseRevision = doseRevision;
     if (locked)
         buttonEvent = ButtonEvent{};
 }

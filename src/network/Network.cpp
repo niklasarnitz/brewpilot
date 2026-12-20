@@ -20,7 +20,10 @@ struct QueuedCommand
 {
     Command command;
     uint32_t epoch;
+    uint32_t generation;
 };
+// A save takes effect on the machine loop before the network task replaces the client.
+std::atomic<uint32_t> savedGeneration{0}, clientGeneration{0};
 // Odd epochs block admission. A transition also invalidates sends still in flight on the MQTT task.
 std::atomic<uint32_t> cycleEpoch{1}, settingEpoch{1};
 QueueHandle_t commands;
@@ -96,12 +99,15 @@ void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
     }
     else if (type == MQTT_EVENT_DATA && !message->retain && message->data_len == message->total_data_len)
     {
+        const auto generation = clientGeneration.load();
+        if (generation != savedGeneration.load())
+            return;
         const auto cycles = cycleEpoch.load(), settings = settingEpoch.load();
         const auto key = homeAssistant::topicKey({message->topic, size_t(message->topic_len)}, commandPrefix);
         if (key.empty())
             return;
         const auto setting = homeAssistant::command(key, message->data, size_t(message->data_len));
-        const QueuedCommand queued{setting, setting.kind == Command::Kind::Cycles ? cycles : settings};
+        const QueuedCommand queued{setting, setting.kind == Command::Kind::Cycles ? cycles : settings, generation};
         if (setting.kind != Command::Kind::None && !(queued.epoch & 1) && !xQueueSend(commands, &queued, 0))
             appLog("MQTT", "Setting %s dropped; machine busy", key.c_str());
     }
@@ -109,6 +115,8 @@ void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
 
 esp_mqtt_client_handle_t startBroker(const Settings &settings)
 {
+    // The previous client and its callbacks have stopped. A newer save may already be pending.
+    clientGeneration = settings.generation;
     esp_mqtt_client_config_t config{};
     config.broker.address.hostname = settings.host;
     config.broker.address.port = settings.port;
@@ -308,7 +316,7 @@ bool takeCommand(Command &command)
     for (int i = 0; i < commandDepth && xQueueReceive(commands, &queued, 0) == pdTRUE; ++i)
     {
         const auto &epoch = queued.command.kind == Command::Kind::Cycles ? cycleEpoch : settingEpoch;
-        if (queued.epoch == epoch.load())
+        if (queued.generation == savedGeneration.load() && queued.epoch == epoch.load())
         {
             command = queued.command;
             return true;
@@ -336,6 +344,7 @@ void processSettings(bool busy)
         reply.store({request.id, Result::StorageError});
     else
     {
+        settings.generation = ++savedGeneration;
         xQueueOverwrite(configurations, &settings);
         reply.store({request.id, Result::Saved});
     }

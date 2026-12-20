@@ -123,9 +123,9 @@ struct GpioMachine : StateMachineFixture
     {
         // Settled-contact scenarios begin with an already released panel, without shifting test deadlines.
         testMillis -= 20;
-        decoder.input.readInputs(state);
+        decoder.input.readInputs(state, {}, volumes.scale.doseIntent(), volumes.pulseDoseRevision());
         testMillis += 20;
-        decoder.input.readInputs(state);
+        decoder.input.readInputs(state, {}, volumes.scale.doseIntent(), volumes.pulseDoseRevision());
     }
 
     explicit GpioMachine(PanelDecoder &decoder, uint32_t teaDuration = 3000) : decoder(decoder)
@@ -142,7 +142,7 @@ struct GpioMachine : StateMachineFixture
     ~GpioMachine()
     {
         releasePanel();
-        decoder.input.readInputs(state);
+        decoder.input.readInputs(state, {}, volumes.scale.doseIntent(), volumes.pulseDoseRevision());
         testDigitalReadHook = nullptr;
     }
 
@@ -158,7 +158,7 @@ struct GpioMachine : StateMachineFixture
 
     void scanPanel(uint32_t doseIntent = 0, InputHandler::CalibrationArm arm = {})
     {
-        decoder.input.readInputs(state, arm, doseIntent);
+        decoder.input.readInputs(state, arm, doseIntent, volumes.pulseDoseRevision());
         events = decoder.events;
         handler.handleState();
         handler.applyOutputs(actor);
@@ -349,11 +349,19 @@ void scaleRelayInterlock()
     {
         const int valve = group == 1 ? 4 : 2;
         for (int edge : {1, 2})
+        for (bool expire : {false, true})
+        for (bool fill : {false, true})
         {
+            if (fill && edge == 2)
+                continue; // The boiler authorizes the pump independently.
             StateMachineFixture m;
+            if (fill)
+                testProbe = 3000;
             prepareCalibration(m, group);
+            testMillis += scale::staleAfterMs - 1;
             static int untilEdge;
-            static bool valveRose, pumpRose;
+            static bool valveRose, pumpRose, expireAtEdge;
+            expireAtEdge = expire;
             untilEdge = edge;
             valveRose = pumpRose = false;
             // Revoke after the frame check but before the indivisible GPIO commit.
@@ -361,7 +369,10 @@ void scaleRelayInterlock()
                 if (--untilEdge == 0)
                 {
                     testBeforeCritical = nullptr;
-                    DigitalOutput::inhibit(scale::Sample::pendingLosses);
+                    if (expireAtEdge)
+                        ++testMillis;
+                    else
+                        DigitalOutput::inhibit(scale::Sample::pendingLosses);
                 }
             };
             testGpioChangeHook = [] {
@@ -370,8 +381,10 @@ void scaleRelayInterlock()
             };
             m.handler.applyOutputs(m.actor);
             testGpioChangeHook = nullptr;
-            require(!untilEdge && !pumpRose && valveRose == (edge == 2), "a veto must prevent the selected edge");
-            --scale::Sample::pendingLosses;
+            require(!untilEdge && pumpRose == fill && valveRose == (edge == 2),
+                    "a veto must prevent the selected edge without cutting boiler demand");
+            if (!expire)
+                --scale::Sample::pendingLosses;
             require(!testPins[valve] && !m.state.groupValveOpen(), "veto must close the valve and abort the frame");
         }
         for (int position = 1; position <= 3 + int(panelGroups); ++position)
@@ -556,6 +569,73 @@ void contactsAcrossCalibrationArm()
         }
         scan(3 + chordWindow / 10);
         require(control.calibrating() && control.tareRequest(), "a fresh armed Continuous must start tare");
+    }
+}
+
+void physicalDoseSettingChanges()
+{
+    enum class Source { Ble, Mqtt, Learned, ScaleTarget };
+    for (int group : activeGroups)
+    for (Source source : {Source::Ble, Source::Mqtt, Source::Learned, Source::ScaleTarget})
+    for (bool pending : {false, true})
+    {
+        if (pending && !chordWindow)
+            continue;
+        PanelDecoder decoder;
+        GpioMachine m(decoder);
+        auto &control = m.volumes.scale;
+        const bool byWeight = source == Source::ScaleTarget;
+        if (byWeight)
+            require(control.setMode(scale::Mode::Brew, false, m.preferences) == 0, "enable weight mode");
+        const auto scan = [&](int passes) {
+            while (passes--)
+            {
+                if (byWeight)
+                    control.update({scale::Link::Ready, 50, millis()});
+                m.scanPanel(control.doseIntent());
+                testMillis += 10;
+            }
+        };
+        scan(3);
+        const unsigned key = pending ? 0 : 1;
+        require(m.volumes.setDose(key, 5, false) == 0, "seed five-pulse dose");
+        panelKeys[group - 1][key] = true;
+        scan(pending ? 3 : 1);
+        if (pending)
+        {
+            releasePanel();
+            scan(2); // The next scan would replay the S27 first dose on release.
+        }
+        const bool busy = m.state.backflushSettingBusy() || m.state.programming.busy();
+        if (source == Source::Ble)
+            m.volumes.configureDoses({1, 8, 2, 0, 15, 39, 3, 0, 4, 0}, busy);
+        else if (source == Source::Mqtt)
+            require(m.volumes.setDose(key, 9, busy) == 0, "save MQTT dose");
+        else if (byWeight)
+            require(control.setTarget(key, 425, busy, m.preferences) == 0, "change only the weight target");
+        else
+        {
+            m.volumes.queueLearnedDose(panelEvents[key], 9);
+            m.volumes.saveLearnedSettings();
+        }
+        scan(20);
+        m.expectWater(false, false, false);
+        require(!control.tareRequest(), "stale dose must not start a tare");
+        releasePanel();
+        scan(3);
+        panelKeys[group - 1][key] = true;
+        scan(20);
+        if (byWeight)
+        {
+            require(control.activeGroup() == group && control.tareRequest(), "fresh dose must request tare");
+            continue;
+        }
+        const unsigned target = source == Source::Ble ? (pending ? 2 : 9999) : 9;
+        require(m.volumes.getFlowMeterSetting(panelEvents[key]) == target, "changed dose must be live");
+        m.expectWater(group == 1, group == 2, false);
+        m.pulses(group, target);
+        scan(1);
+        m.expectWater(false, false, false);
     }
 }
 
@@ -1081,6 +1161,7 @@ void runInputOutputTests()
     scaleRelayInterlock();
     contactsAcrossSave();
     contactsAcrossCalibrationArm();
+    physicalDoseSettingChanges();
     physicalDoseIntentChanges();
     physicalTeaAndStopPriority();
     physicalLoopJitter();

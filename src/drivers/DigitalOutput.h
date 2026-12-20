@@ -23,7 +23,12 @@ public:
     // Inhibition and a guarded edge share one GPIO critical section. The owner
     // clears its inhibition only after driving the affected outputs inactive.
     static void inhibit(std::atomic<unsigned> &inhibitors);
-    void setActive(bool newState, const std::atomic<unsigned> *inhibitors = nullptr);
+    struct Permit
+    {
+        const std::atomic<unsigned> &inhibitors;
+        uint32_t issuedAt, lifetimeMs;
+    };
+    void setActive(bool newState, const Permit *permit = nullptr);
 
     bool isActive() const;
 

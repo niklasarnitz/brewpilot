@@ -34,7 +34,6 @@ class GroupHeadStateHandler
     // The operation's shot record, from the first time water flows until the operation ends.
     shots::Record shot{};
     shots::Outcome outcome = shots::Outcome::Stopped;
-    uint32_t openedAt = 0;
     bool recording = false;
 
 public:
@@ -44,6 +43,7 @@ public:
     struct Input { FlowMeter::Sample flow; bool requiresScale; };
     Input sample() const;
     void handleState(Input input, uint32_t now);
+    void outputsApplied();
     void saveCompleted();
     telemetry::Group snapshot() const;
 
@@ -55,8 +55,7 @@ public:
     void abort();
 
 private:
-    void update(Input input, uint32_t now);
-    void closeShot(FlowMeter::Sample flow, uint32_t now);
+    void closeShot(FlowMeter::Sample flow);
 
     void startExtraction(Input input, uint32_t now);
     void handleScaleDose(FlowMeter::Sample flow, uint32_t now);

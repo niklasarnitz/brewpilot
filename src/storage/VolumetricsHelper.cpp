@@ -150,6 +150,8 @@ bool VolumetricsHelper::writeFlowMeterSetting(GroupHeadButtonEvent event, uint32
     return commitDoses(values);
 }
 
+uint32_t VolumetricsHelper::pulseDoseRevision() const { return doseRevision; }
+
 bool VolumetricsHelper::commitDoses(const DoseValues &values)
 {
     if (values == volumetricSettings.pulses && volumetricSettings.dosesReadable)
@@ -158,6 +160,7 @@ bool VolumetricsHelper::commitDoses(const DoseValues &values)
         return false;
     volumetricSettings.pulses = values;
     volumetricSettings.dosesReadable = true;
+    ++doseRevision; // BLE, MQTT and learned doses all become live here.
     logVolumetricSettings();
     return true;
 }

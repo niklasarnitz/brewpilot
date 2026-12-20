@@ -11,7 +11,7 @@ public:
 
     void setup();
 
-    void setEnabled(bool newState, const std::atomic<unsigned> *inhibitors = nullptr);
+    void setEnabled(bool newState, const DigitalOutput::Permit *permit = nullptr);
 
     bool isEnabled() const;
 

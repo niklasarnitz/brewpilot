@@ -26,6 +26,7 @@ private:
     uint32_t pendingTeaMs = 0;
     uint16_t pulsesPerLitre[2]{};
     uint8_t doseRequestId = 0, doseResult = 0;
+    uint32_t doseRevision = 0;
 
     bool commitDoses(const DoseValues &values);
     uint8_t saveDoses(const doses::Request &request, bool busy);
@@ -53,6 +54,7 @@ public:
     // Saves the dose of button 0-3 alone, whatever the other three hold; returns the BLE result code.
     uint8_t setDose(unsigned index, uint32_t pulses, bool busy);
     doses::Status doseStatus() const;
+    uint32_t pulseDoseRevision() const;
 
     bool writeTeaWaterSetting(uint32_t value);
 

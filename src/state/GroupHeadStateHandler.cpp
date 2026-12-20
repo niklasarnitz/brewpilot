@@ -1,7 +1,6 @@
 #include "state/GroupHeadStateHandler.h"
 
 #include "Log.h"
-#include "config/SelectedMachine.h"
 #include <algorithm>
 #include <inttypes.h>
 
@@ -17,14 +16,13 @@ GroupHeadStateHandler::Input GroupHeadStateHandler::sample() const
     return {meter.sample(), volumetricsHelper.scale.required(event, groupNumber)};
 }
 
-void GroupHeadStateHandler::handleState(Input input, uint32_t now)
+void GroupHeadStateHandler::outputsApplied()
 {
-    update(input, now);
     auto &scale = volumetricsHelper.scale;
     if (group.open() && !shot.group)
     {
-        // The first time water flows in this operation: start a shot record.
-        openedAt = now;
+        // Exclude interrupts during tare and while the opening frame was pending.
+        baseline = meter.sample();
         // A weight dose that aborted during tare opened no record and left its outcome behind.
         outcome = shots::Outcome::Stopped;
         // A calibration or program shot on the other group says nothing about this one.
@@ -37,13 +35,33 @@ void GroupHeadStateHandler::handleState(Input input, uint32_t now)
         shot.flags = (ownsScale ? shots::ByWeight : 0) | (learning ? shots::Programming : 0);
         shot.targetPulses = learning ? 0 : uint16_t(std::min<uint32_t>(targetPulses, UINT16_MAX));
     }
-    if (!group.open() && shot.group)
-        closeShot(input.flow, now);
+    else if (!group.open() && shot.group)
+    {
+        const auto flow = meter.sample();
+        // Keep the reservation until the closing frame confirms the whole flow interval.
+        if (group.phase == Phase::ClosingDose || group.phase == Phase::Settling)
+        {
+            if (FlowMeter::stalled(baseline, flow))
+            {
+                outcome = shots::Outcome::Aborted;
+                stop();
+            }
+            else if (group.phase == Phase::ClosingDose)
+            {
+                const auto dose = group.active;
+                stop();
+                volumetricsHelper.queueLearnedDose(dose, flow.count - baseline.count);
+            }
+            else
+                scale.confirmClosure(flow.at, flow.count - baseline.count);
+        }
+        closeShot(flow);
+    }
 }
 
-void GroupHeadStateHandler::closeShot(FlowMeter::Sample flow, uint32_t now)
+void GroupHeadStateHandler::closeShot(FlowMeter::Sample flow)
 {
-    const auto elapsed = now - openedAt;
+    const auto elapsed = flow.at - baseline.at;
     if (recording && elapsed >= shots::minimumMs)
     {
         shot.durationTenths = uint16_t(std::min<uint32_t>(elapsed / 100, UINT16_MAX));
@@ -66,10 +84,10 @@ void GroupHeadStateHandler::saveCompleted()
         group.phase = Phase::Idle;
 }
 
-void GroupHeadStateHandler::update(Input input, uint32_t now)
+void GroupHeadStateHandler::handleState(Input input, uint32_t now)
 {
     auto &scale = volumetricsHelper.scale;
-    if (group.phase == Phase::AwaitingSave)
+    if (group.phase == Phase::AwaitingSave || group.phase == Phase::ClosingDose)
         return;
     if (event == GroupHeadButtonEvent::CONTINUOUS && group.phase == Phase::Selecting)
     {
@@ -107,11 +125,8 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
 {
     using Progress = ScaleControl::Progress;
     auto &scale = volumetricsHelper.scale;
-    // Only learning needs pulses. Check before progress can accept a cutoff,
-    // using the baseline taken when tare finished and excluding settlement.
-    bool stalled = false;
-    if constexpr (FLOWMETERS_ACTIVE)
-        stalled = group.open() && (scale.programming() || scale.calibrating()) && FlowMeter::stalled(baseline, flow);
+    // Only learning needs pulses. A gap beats a cutoff, but settlement is dry.
+    const bool stalled = group.open() && (scale.programming() || scale.calibrating()) && FlowMeter::stalled(baseline, flow);
     const bool cancel = event == GroupHeadButtonEvent::CONTINUOUS && scale.phase() != scale::Phase::Settling;
     if (const auto progress = stalled || cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now);
         progress == Progress::Abort)
@@ -125,7 +140,6 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     }
     else if (progress == Progress::Running && !group.open())
     {
-        baseline = flow;
         group.phase = Phase::Pouring;
     }
     else if (progress == Progress::Settling)
@@ -148,15 +162,12 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
     const bool isContinuous = group.active == GroupHeadButtonEvent::CONTINUOUS;
     const bool learning = programming.keypad() == ownTarget;
     // An expired gap wins over a late target pulse and over a learning STOP.
-    if constexpr (FLOWMETERS_ACTIVE)
+    if (!isContinuous && FlowMeter::stalled(baseline, flow))
     {
-        if (!isContinuous && FlowMeter::stalled(baseline, flow))
-        {
-            outcome = shots::Outcome::Aborted;
-            stop();
-            appLog("BREW", "Group %d: flow-meter timeout at %" PRIu32 " pulses", groupNumber, currentPulses);
-            return;
-        }
+        outcome = shots::Outcome::Aborted;
+        stop();
+        appLog("BREW", "Group %d: flow-meter timeout at %" PRIu32 " pulses", groupNumber, currentPulses);
+        return;
     }
     if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programming.keypad() == ProgrammingTarget::NONE)
     {
@@ -170,10 +181,12 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
     {
         if (learning)
         {
-            // Written to flash by the loop after the valve has closed.
+            // End keypad ownership now so a simultaneous hold on the other group
+            // still stops Continuous, without letting it claim programming.
             programming.release(ownTarget);
-            volumetricsHelper.queueLearnedDose(group.active, currentPulses);
-            appLog("BREW", "Group %d: left programming mode", groupNumber);
+            programming.claim(ProgrammingTarget::PENDING);
+            group.phase = Phase::ClosingDose;
+            return;
         }
         else if (isContinuous)
             appLog("BREW", "Group %d: stopped continuous extraction at %" PRIu32 " pulses", groupNumber, currentPulses);
@@ -208,14 +221,13 @@ void GroupHeadStateHandler::abort()
 {
     outcome = shots::Outcome::Aborted;
     stop();
-    closeShot(meter.sample(), millis());
 }
 
 void GroupHeadStateHandler::stop()
 {
     volumetricsHelper.scale.release(groupNumber);
+    programming.release(group.phase == Phase::ClosingDose ? ProgrammingTarget::PENDING : ownTarget);
     stopAutoBackflush();
-    programming.release(ownTarget);
 }
 
 void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
@@ -240,7 +252,6 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
 
     if (isContinuous || targetPulses != 0 || programming.keypad() == ownTarget)
     {
-        baseline = input.flow;
         group.active = event;
         group.phase = Phase::Pouring;
         if (isContinuous)

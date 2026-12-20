@@ -1,5 +1,6 @@
 #include "StateMachineFixture.h"
 #include "Scenarios.h"
+#include "RelayInterlock.h"
 
 namespace
 {
@@ -25,6 +26,7 @@ struct GroupFixture : StateMachineFixture
         testMillis += elapsed;
         event = next;
         group.handleState(group.sample(), millis());
+        group.outputsApplied();
     }
 
     void flow(unsigned count)
@@ -985,6 +987,33 @@ void learningStopBoundary(int number, uint32_t start)
 
 void weightedLearningGap(int number)
 {
+    {
+        GroupFixture f(number);
+        require(f.volumes.writeFlowMeterSetting(doseKeys[0], 80), "seed previous dose");
+        auto &control = f.volumes.scale;
+        control.configure(openProgram, false, f.preferences);
+        control.configure(armProgram(360), false, f.preferences);
+        control.update({scale::Link::Ready, 50, millis()});
+        f.step(doseKeys[0]);
+        const auto tare = f.tare();
+        f.flow(100);
+        control.update({scale::Link::Ready, 359, ++testMillis, tare});
+        f.step();
+        f.flow(10);
+        control.update({scale::Link::Ready, 358, ++testMillis, tare, 358, 360});
+        f.step();
+        require(!f.observed.open(), "a peak in a batch must cut water");
+        for (int i = 0; i < 2; ++i)
+        {
+            testMillis += 750;
+            control.update({scale::Link::Ready, 360, millis(), tare});
+            f.step();
+        }
+        f.save();
+        require(scale::Program(control.status()[5]) == scale::Program::Failed &&
+                    f.volumes.getFlowMeterSetting(doseKeys[0]) == 80,
+                "a peak without a measured crossing cannot teach the previous point");
+    }
     for (uint32_t cutoff : {18000u, 15000u, 14999u, 10000u})
     {
         GroupFixture f(number);
@@ -1024,6 +1053,37 @@ void weightedLearningGap(int number)
     }
 }
 
+void appliedFlowWindow(int number)
+{
+    for (unsigned delay : {0u, 1u, 2u})
+    {
+        StateMachineFixture m;
+        m.volumes.writeFlowMeterSetting(doseKeys[0], 80);
+        m.selectProgramming(number);
+        auto &key = number == 1 ? m.events.groupOne : m.events.groupTwo;
+        key = doseKeys[0];
+        m.handler.handleState();
+        m.pulses(number, 3); // Noise before the opening frame.
+        m.handler.applyOutputs(m.actor);
+        m.pulses(number, 10);
+        testMillis += noPulseLimit - 1;
+        key = Event::CONTINUOUS;
+        m.handler.handleState();
+        require(m.state.programming.busy(), "STOP retains ownership until the valve closes");
+        if (delay == 1)
+        {
+            key = doseKeys[1];
+            m.handler.handleState();
+            require(!m.state.groupValveOpen(), "another input cannot replace a pending close");
+        }
+        testMillis += delay;
+        m.handler.applyOutputs(m.actor);
+        m.save();
+        require(!m.state.programming.busy() && m.volumes.getFlowMeterSetting(doseKeys[0]) == (delay ? 80u : 10u),
+                "learn only pulses inside the applied frame and check timeout through valve closure");
+    }
+}
+
 void noPulseContracts(int number)
 {
     require(machineConfig.hasFlowMeters && machineConfig.noPulseLimitMs == noPulseLimit,
@@ -1043,6 +1103,7 @@ void noPulseContracts(int number)
             const auto initial = split.group.sample();
             split.flow(1);
             split.group.handleState(initial, ++testMillis);
+            split.group.outputsApplied();
             split.step();
             require(split.observed.open(), "a pulse before the handler clock is not an underflow");
             testMillis = start + 14999;
@@ -1199,6 +1260,8 @@ void noPulseContracts(int number)
 
 void prolongedGroupExtractions()
 {
+    for (int number : activeGroups)
+        appliedFlowWindow(number);
     for (int number : {1, 2})
         noPulseContracts(number);
 }
@@ -1309,6 +1372,7 @@ void calibrationOf(int number)
     weigh(2003);
     require(!f.observed.open() && state() == Calibration::Settling, "close at 200 g and wait for the drip");
     require(send(0) == 1 && state() == Calibration::Settling, "cancel cannot discard a full bowl");
+    f.flow(20); // Settlement changes the weight, never the closed valve's count.
     weigh(2010, 600, Event::CONTINUOUS);
     weigh(2010, 899);
     require(state() == Calibration::Settling && control.owns(number), "wait 1.5 s after closing");
@@ -1368,8 +1432,21 @@ void calibrationOf(int number)
 
 void calibration()
 {
-    for (int number : activeGroups)
-        calibrationOf(number);
+    for (int group : activeGroups)
+    {
+        StateMachineFixture m;
+        const auto token = prepareCalibration(m, group);
+        m.handler.applyOutputs(m.actor);
+        m.pulses(group, 400);
+        testMillis += noPulseLimit - 1;
+        m.volumes.scale.update({scale::Link::Ready, 2000, millis(), token});
+        m.handler.handleState();
+        ++testMillis;
+        m.handler.applyOutputs(m.actor);
+        require(m.volumes.scale.calibrationState() == doses::Calibration::Failed && !m.state.programming.busy(),
+                "a gap expiring in the closing frame must prevent calibration settlement");
+        calibrationOf(group);
+    }
 }
 
 void weightShotRecords()

@@ -149,7 +149,8 @@ Das Handy darf danach offline gehen.
   Taste, auch Continuous. Volumetrische Bezüge der anderen Gruppe und Tee
   laufen normal. Der ESP32 zieht das Mehrgewicht vom Gewicht beim Stopp ab
   und ermittelt die Impulszahl zwischen den benachbarten Messpunkten dieses
-  Bezugs. Frühere Bezüge spielen keine Rolle. Fehlen
+  Bezugs. Erreicht nur der Spitzenwert einer Messserie das Ziel, stoppt der Bezug,
+  aber die alte Dosis bleibt erhalten. Fehlen
   Messpunkte, ergibt die Rechnung weniger als zwei Impulse, liegt das Endgewicht mehr als 5 g über dem Ziel
   oder wird es innerhalb von fünf Sekunden nicht stabil, bleibt die alte Dosis.
 
@@ -266,7 +267,8 @@ Programmierung nach Gewicht die Waage belegt.
 Kalibrieren: Waage verbinden, Tasse aufstellen, Befehl 1 senden und an der
 bereiten Gruppe **Continuous** neu drücken (die Waage tariert wie bei jedem Gewichtsbezug).
 War die Taste schon gedrückt, zuerst vollständig loslassen.
-Bei 200 g schließt das Ventil. Nach stabilem Gewicht speichert die Firmware
+Bei 200 g schließt das Ventil. Danach zählt nur noch das Gewicht, keine weiteren
+Impulse. Nach stabilem Gewicht speichert die Firmware
 `Impulse × 10000 / Gewicht in 0,1 g` als Impulse pro Liter (1 g zählt als 1 ml); Zustand
 4 bestätigt das. Zustand 5 meldet den Fehler: kein Bezug innerhalb von 120 Sekunden,
 Verbindungsverlust der Waage, Befehl 0 während des Bezugs, weniger als zwei Impulse bis zum Stopp, ein Ergebnis über 65535
@@ -342,7 +344,8 @@ der Bezüge, Laufzeit und Rückspülzyklen. Einstellbar sind die Rückspülzykle
 die vier Dosen, die vier Zielgewichte und der Waagenmodus. Die Maschine verwirft jede
 Änderung, solange der Kessel füllt, Tee oder ein Gruppenbezug läuft, gerade rückgespült
 oder aktualisiert wird. Dosen, Zielgewichte und Waagenmodus verwirft sie
-zusätzlich während des Programmierens. Ein Fernstart ist nicht möglich.
+zusätzlich während des Programmierens. Sobald die Maschine neue Netzwerkeinstellungen
+bestätigt, verwirft sie auch ausstehende Befehle der alten Verbindung. Ein Fernstart ist nicht möglich.
 
 Unter `brewpilot/<Gerätename>/` veröffentlicht die Maschine `state` als JSON jede
 Sekunde und `availability` als `online` oder `offline` (Retain und Last Will).
@@ -425,7 +428,7 @@ Jede Taste ist entprellt: Drücken und Loslassen zählen erst, wenn die Taste
 20 ms lang durchgehend denselben Zustand hatte. Kontaktprellen und kurze
 Störimpulse auf dem Tastaturkabel lösen so nichts aus.
 
-Wechselt der Dosiermodus oder endet die Gewichtsprogrammierung, gilt eine
+Ändern sich Dosis, Zielgewicht oder Dosiermodus oder endet die Gewichtsprogrammierung, gilt eine
 bereits gedrückte Taste nicht als neuer Bezug. Alle Tasten der betroffenen
 Gruppe 20 ms loslassen und erneut drücken. STOP für laufende Bezüge bleibt
 wirksam. Drücken beide Gruppen im selben Durchlauf eine Dosistaste für ein

@@ -11,7 +11,7 @@ public:
 
     void setup();
 
-    void setOpen(bool newState, const std::atomic<unsigned> *inhibitors = nullptr);
+    void setOpen(bool newState, const DigitalOutput::Permit *permit = nullptr);
 
     bool isOpen() const;
 

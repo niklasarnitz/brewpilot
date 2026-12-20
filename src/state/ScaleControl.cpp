@@ -35,8 +35,9 @@ ScaleControl::ScaleControl(Programming &reservation) : reservation(reservation) 
 
 uint32_t ScaleControl::doseIntent() const
 {
+    static_assert(scale::maxTarget < (1u << 10));
     const uint32_t armed = !calibration && session == scale::Program::Armed ? sessionTarget : 0;
-    return (uint32_t(mode) << 16) | (uint32_t(settingsFault) << 17) | armed;
+    return (settingsRevision << 12) | (uint32_t(mode) << 11) | (uint32_t(settingsFault) << 10) | armed;
 }
 
 void ScaleControl::storageError()
@@ -88,6 +89,7 @@ uint8_t ScaleControl::save(const scale::Request &settings, bool busy, Preference
         return 1;
     if (!preferences.writeScale(settings))
         return 2;
+    ++settingsRevision;
     settingsFault = false;
     learning = nullptr;
     mode = scale::Mode(settings[2]);
@@ -380,6 +382,8 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent dose, uint32_t now)
 
 bool ScaleControl::owns(int group) const { return owner == group; }
 
+uint32_t ScaleControl::sampleTime() const { return sample.at; }
+
 bool ScaleControl::permitsWater(int group) const
 {
     return !owns(group) || (!taring && session != scale::Program::Saving && sample.tareId == tareId && link(millis()) == scale::Link::Ready);
@@ -401,6 +405,13 @@ void ScaleControl::release(int group)
     }
 }
 
+void ScaleControl::confirmClosure(uint32_t now, uint32_t pulses)
+{
+    closedPulses = pulses;
+    closedAt = stableAt = now;
+    stableWeight = sample.tenths;
+}
+
 ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now)
 {
     if (!owner || unsigned(dose) > unsigned(GroupHeadButtonEvent::CONTINUOUS))
@@ -413,7 +424,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         if (state == Plateau::Stable)
         {
             shotWeight = sample.tenths;
-            const auto learned = calibration ? perLitre(pulses, sample.tenths) : estimatePulses();
+            const auto learned = calibration ? perLitre(closedPulses, sample.tenths) : estimatePulses();
             if (learned >= 2)
                 sessionResult = {dose, owner, learned};
         }
@@ -448,8 +459,6 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         if (pulses < 2) // A single edge cannot establish a flow interval.
             return Progress::Abort;
         cutoff = doses::calibrationTenths;
-        closedAt = stableAt = now;
-        stableWeight = sample.tenths;
         session = scale::Program::Saving;
         return Progress::Settling;
     }
@@ -471,10 +480,9 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
     if (sample.high < cutoff)
         return Progress::Running;
     // Reject both the flow-meter dose and the correction on an implausible peak.
-    if (sample.high > cutoff + 50 || sample.tenths < cutoff - 2)
+    // A batch peak stops water, but only its final reading has a matching pulse count.
+    if (sample.high > cutoff + 50 || sample.tenths < (sessionShot ? cutoff : cutoff - 2))
         return Progress::Abort;
-    closedAt = stableAt = now;
-    stableWeight = sample.tenths;
     shotWeight = sample.tenths;
     shotCorrection = shotTarget - cutoff;
     if (sessionShot)
@@ -482,6 +490,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         session = scale::Program::Saving;
         return Progress::Settling;
     }
+    confirmClosure(now, pulses);
     learning = &offset;
     return Progress::Reached;
 }

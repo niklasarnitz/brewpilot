@@ -15,7 +15,7 @@ class StateActor
 private:
     friend class StateHandler;
     int applyWater(const State &state, const ScaleControl &scale);
-    void updatePump();
+    void updatePump(const DigitalOutput::Permit *permit);
     void closeWeighedValve();
     std::mutex waterLock;
     Solenoid *weighedValve = nullptr;

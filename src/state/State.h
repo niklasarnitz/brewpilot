@@ -26,7 +26,7 @@ public:
 class GroupState
 {
     friend class GroupHeadStateHandler;
-    enum class Phase { Idle, Selecting, Taring, Pouring, Settling, AwaitingSave, Washing, Paused };
+    enum class Phase { Idle, Selecting, Taring, Pouring, ClosingDose, Settling, AwaitingSave, Washing, Paused };
     Phase phase = Phase::Idle;
     GroupHeadButtonEvent active = GroupHeadButtonEvent::NONE;
 

@@ -16,6 +16,7 @@ public:
 private:
     Programming &reservation;
     scale::Mode mode = scale::Mode::Off;
+    uint32_t settingsRevision = 0;
     bool settingsFault = false;
     uint16_t targets[4] = {180, 360, 240, 480};
     uint8_t requestId = 0, result = 0;
@@ -31,6 +32,7 @@ private:
     int *learning = nullptr;
     int cutoff = 0, stableWeight = 0;
     uint32_t closedAt = 0, stableAt = 0;
+    uint32_t closedPulses = 0;
     struct Point { int weight; uint32_t pulses; };
     // One point per rising tenth of a gram covers the full 5 g correction window.
     std::array<Point, 52> history{};
@@ -100,6 +102,8 @@ public:
     void release(int group);
     bool owns(int group) const;
     bool permitsWater(int group) const;
+    uint32_t sampleTime() const;
+    void confirmClosure(uint32_t now, uint32_t pulses);
     enum class Progress { Taring, Running, Settling, Reached, Abort };
     Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now);
 };

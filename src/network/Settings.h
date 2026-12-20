@@ -9,6 +9,7 @@ struct Settings
 {
     uint16_t port = 0; // Zero means off.
     char ssid[33]{}, wifiPassword[64]{}, host[129]{}, username[65]{}, password[129]{};
+    uint32_t generation = 0; // Runtime only: travels with the configuration through the restart queue.
 };
 
 constexpr uint8_t keep = 0xff;

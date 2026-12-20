@@ -48,6 +48,8 @@ FlowMeter::Sample FlowMeter::sample() const
 
 bool FlowMeter::stalled(Sample start, Sample current)
 {
+    if constexpr (!FLOWMETERS_ACTIVE)
+        return false;
     constexpr auto limit = machineConfig.noPulseLimitMs;
     const auto last = current.count == start.count ? start.at : current.lastAt;
     // The first gap may include idle time before the valve opened. Any second

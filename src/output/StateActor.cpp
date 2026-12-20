@@ -24,7 +24,7 @@ void StateActor::setup()
 #endif
 }
 
-void StateActor::updatePump()
+void StateActor::updatePump(const DigitalOutput::Permit *permit)
 {
     const auto independentDemand = [&](const Solenoid &valve) {
         return valve.isOpen() && weighedValve != &valve;
@@ -32,7 +32,7 @@ void StateActor::updatePump()
     const Outputs independent{boilerFillSolenoid.isOpen(), independentDemand(groupOneSolenoid),
                               independentDemand(groupTwoSolenoid), false};
     if (weighedValve && !independent.pump())
-        pumpRelay.setEnabled(true, &scale::Sample::pendingLosses);
+        pumpRelay.setEnabled(permit != nullptr, permit);
     else
         pumpRelay.setEnabled(independent.pump());
 }
@@ -41,7 +41,7 @@ void StateActor::closeWeighedValve()
 {
     weighedValve->setOpen(false);
     weighedValve = nullptr;
-    updatePump();
+    updatePump(nullptr);
 }
 
 void StateActor::scaleLost()
@@ -62,6 +62,7 @@ int StateActor::applyWater(const State &state, const ScaleControl &scale)
     teaWaterSolenoid.setOpen(frame.tea);
     std::lock_guard<std::mutex> lock(waterLock);
     boilerFillSolenoid.setOpen(frame.fill);
+    const DigitalOutput::Permit permit{scale::Sample::pendingLosses, scale.sampleTime(), scale::staleAfterMs};
     weighedValve = nullptr;
     int denied = 0;
     const auto apply = [&](Solenoid &valve, int group, bool open) {
@@ -72,7 +73,7 @@ int StateActor::applyWater(const State &state, const ScaleControl &scale)
         }
         if (open && scale.owns(group))
             weighedValve = &valve;
-        valve.setOpen(open, weighedValve == &valve ? &scale::Sample::pendingLosses : nullptr);
+        valve.setOpen(open, weighedValve == &valve ? &permit : nullptr);
     };
     if constexpr (GROUP_ONE_ACTIVE)
         apply(groupOneSolenoid, 1, frame.one);
@@ -92,7 +93,7 @@ int StateActor::applyWater(const State &state, const ScaleControl &scale)
     };
     if (!veto())
     {
-        updatePump();
+        updatePump(&permit);
         veto();
     }
     return denied;
