@@ -38,23 +38,15 @@ void GroupHeadStateHandler::outputsApplied()
     else if (!group.open() && shot.group)
     {
         const auto flow = meter.sample();
-        // Keep the reservation until the closing frame confirms the whole flow interval.
-        if (group.phase == Phase::ClosingDose || group.phase == Phase::Settling)
+        // Only count pulses from the applied valve-open interval.
+        if (group.phase == Phase::ClosingDose)
         {
-            if (FlowMeter::stalled(baseline, flow))
-            {
-                outcome = shots::Outcome::Aborted;
-                stop();
-            }
-            else if (group.phase == Phase::ClosingDose)
-            {
-                const auto dose = group.active;
-                stop();
-                volumetricsHelper.queueLearnedDose(dose, flow.count - baseline.count);
-            }
-            else
-                scale.confirmClosure(flow.at, flow.count - baseline.count);
+            const auto dose = group.active;
+            stop();
+            volumetricsHelper.queueLearnedDose(dose, flow.count - baseline.count);
         }
+        else if (group.phase == Phase::Settling)
+            scale.confirmClosure(flow.at, flow.count - baseline.count);
         closeShot(flow);
     }
 }
@@ -125,13 +117,11 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
 {
     using Progress = ScaleControl::Progress;
     auto &scale = volumetricsHelper.scale;
-    // Only learning needs pulses. A gap beats a cutoff, but settlement is dry.
-    const bool stalled = group.open() && (scale.programming() || scale.calibrating()) && FlowMeter::stalled(baseline, flow);
     const bool cancel = event == GroupHeadButtonEvent::CONTINUOUS && scale.phase() != scale::Phase::Settling;
-    if (const auto progress = stalled || cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now);
+    if (const auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now);
         progress == Progress::Abort)
     {
-        if (stalled || !cancel)
+        if (!cancel)
             outcome = shots::Outcome::Aborted;
         if (group.phase == Phase::Settling)
             history.abortSettlement(groupNumber);
@@ -161,14 +151,6 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
     const auto currentPulses = flow.count - baseline.count;
     const bool isContinuous = group.active == GroupHeadButtonEvent::CONTINUOUS;
     const bool learning = programming.keypad() == ownTarget;
-    // An expired gap wins over a late target pulse and over a learning STOP.
-    if (!isContinuous && FlowMeter::stalled(baseline, flow))
-    {
-        outcome = shots::Outcome::Aborted;
-        stop();
-        appLog("BREW", "Group %d: flow-meter timeout at %" PRIu32 " pulses", groupNumber, currentPulses);
-        return;
-    }
     if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programming.keypad() == ProgrammingTarget::NONE)
     {
         stop();
@@ -208,8 +190,17 @@ telemetry::Group GroupHeadStateHandler::snapshot() const
 {
     if (group.washing())
         return {uint8_t(group.active), uint8_t(autoBackflushCycle / 2 + 1), 0, 0};
-    const uint32_t current = group.open() ? meter.sample().count - baseline.count : 0;
-    return {uint8_t(group.active), 0, current, programming.keypad() == ownTarget ? 0 : targetPulses};
+    telemetry::Group status{uint8_t(group.active), 0, 0, programming.keypad() == ownTarget ? 0 : targetPulses};
+    if (group.open())
+    {
+        const auto flow = meter.sample();
+        const auto &scale = volumetricsHelper.scale;
+        const bool usesPulses = scale.owns(groupNumber) ? scale.programming() || scale.calibrating()
+                                                       : group.active != GroupHeadButtonEvent::CONTINUOUS;
+        status.current = flow.count - baseline.count;
+        status.noFlow = usesPulses && FlowMeter::stalled(baseline, flow);
+    }
+    return status;
 }
 
 void GroupHeadStateHandler::abort()

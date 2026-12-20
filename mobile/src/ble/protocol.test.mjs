@@ -308,6 +308,7 @@ test('v1: simultaneous extraction and paused cleaning, little-endian counts', ()
   assert.deepEqual(decode(frame), {
     model: 'La Cimbali M29 Select',
     filling: false,
+    boilerFillWarning: false,
     pump: true,
     tea: false,
     meters: true,
@@ -317,6 +318,7 @@ test('v1: simultaneous extraction and paused cleaning, little-endian counts', ()
       {
         enabled: true,
         extracting: true,
+        noFlow: false,
         taring: false,
         button: 'Right double',
         cycle: 0,
@@ -326,6 +328,7 @@ test('v1: simultaneous extraction and paused cleaning, little-endian counts', ()
       {
         enabled: true,
         extracting: false,
+        noFlow: false,
         taring: false,
         button: 'Backflush',
         cycle: 4,
@@ -341,6 +344,16 @@ test('v1: simultaneous extraction and paused cleaning, little-endian counts', ()
   assert.throws(() => decode(frame.with(5, 11)));
   assert.ok(machineName.test('BrewPilot-S27-000102ABCDEF'));
   assert.ok(!machineName.test('BrewPilot-S27-000102ABCDE'));
+});
+
+test('status warning bits are independent of the programming target', () => {
+  const frame = Uint8Array.of(1, 0xf9, 0, 1, 0xc2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  const state = decode(frame);
+  assert.equal(state.programming, 'Group 2');
+  assert.equal(state.boilerFillWarning, true);
+  assert.deepEqual(state.groups.map((g) => g.noFlow), [false, true]);
+  assert.deepEqual(decode(frame.with(4, 0x22)).groups.map((g) => g.noFlow), [true, false]);
+  assert.throws(() => decode(frame.with(4, 0x84)));
 });
 
 test('UART fragments survive CRLF and split UTF-8 without leaking across sessions', () => {

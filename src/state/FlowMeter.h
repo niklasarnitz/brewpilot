@@ -12,7 +12,7 @@ class FlowMeter
 public:
     struct Sample
     {
-        uint32_t at, count, lastAt, gaps, gapEndedAt;
+        uint32_t at, count, lastAt;
     };
 
     void pulse();
@@ -22,7 +22,6 @@ public:
 private:
     // Only the ISR writes. The loop timestamps its copy under the same lock.
     Sample reading{};
-    uint64_t previousMs = UINT64_MAX;
 #if defined(ARDUINO_ARCH_ESP32)
     mutable portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 #else

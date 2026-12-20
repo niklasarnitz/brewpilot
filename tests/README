@@ -27,10 +27,9 @@ API are replaced. The fake clock wraps at 32 bits like millis() on ESP32.
 Coverage includes programming isolation/cancellation, stop precedence, NVS open
 and write failure, successful reload, sampling/timing boundaries, clock rollover,
 backflush without flow, and prolonged probe-controlled boiler filling.
-A dose or learning shot with no flow-meter pulse for 15 s is aborted (a learning
-shot saves nothing); the tests check 14999 ms against 15000 ms, that each pulse
-restarts the time, and that continuous shots, backflush and steady flow beyond two
-minutes are not cut off.
+A dose or learning shot with no flow-meter pulse for 15 s warns without stopping.
+Tests check the 15 s boundary, clearing the warning on a new pulse or STOP, and
+that the boiler fill warns at 120 s without interrupting its normal operation.
 Learned doses, tea durations, calibrations and shot records reach flash only while no
 group valve is open; the tests check that they wait in RAM and are written in the pass
 that closes the last valve.

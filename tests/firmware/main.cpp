@@ -194,24 +194,26 @@ void extractionNoPulseLimit()
             {
                 testMillis = uint32_t(began + elapsed);
                 machine.tick(Event::NONE, Event::NONE, false, 0);
-                require(machine.state.groupOne.open() && valvesOpen(), "extraction runs until 14999 ms without a pulse");
+                require(machine.state.groupOne.open() && valvesOpen() && !machine.handler.snapshot().one.noFlow,
+                        "extraction runs without warning before 15000 ms");
             }
             machine.tick(Event::NONE, Event::NONE, false, 1);
-            require(machine.state.groupOne.open() == !limited && valvesOpen() == !limited,
-                    "a dose or learning shot stops at 15000 ms without a pulse and closes valve and pump; continuous goes on");
+            require(machine.state.groupOne.open() && valvesOpen() && machine.handler.snapshot().one.noFlow == limited,
+                    "after 15000 ms only a dose or learning shot warns; all modes keep dispensing");
             for (uint32_t elapsed : {15001u, 119999u, 120000u, 240000u})
             {
                 testMillis = uint32_t(began + elapsed);
                 machine.tick(Event::NONE, Event::NONE, false, 0);
-                require(machine.state.groupOne.open() == !limited && valvesOpen() == !limited,
-                        "the stop holds, and a continuous shot has no elapsed-time cutoff");
+                require(machine.state.groupOne.open() && valvesOpen() && machine.handler.snapshot().one.noFlow == limited,
+                        "the warning holds without imposing an elapsed-time cutoff");
             }
-            if (!limited)
-                machine.tick(Event::CONTINUOUS, Event::NONE, false, 0);
+            machine.tick(Event::CONTINUOUS, Event::NONE, false, 0);
+            const auto expected = learning ? 3u : 7u;
             require(!machine.state.groupOne.open() && machine.state.programming.keypad() == ProgrammingTarget::NONE &&
-                        machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 7 &&
-                        testStoredDose(0) == 7,
-                    "no stop path changes the saved dose, and a stopped learning shot leaves programming");
+                        !machine.handler.snapshot().one.noFlow &&
+                        machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == expected &&
+                        testStoredDose(0) == expected,
+                    "STOP clears the warning and only learning saves the dose");
         }
 
     for (uint32_t elapsed : {14999u, 15000u, 15001u})
@@ -222,16 +224,16 @@ void extractionNoPulseLimit()
         machine.pulses(1, 3);
         machine.tick(Event::NONE, Event::NONE, false, 0);
         if (elapsed == 14999)
-            machine.pulses(1, 1); // A fresh pulse arrives on the STOP pass before the deadline.
+            machine.pulses(1, 1); // A fresh pulse arrives just before STOP.
         machine.tick(Event::CONTINUOUS, Event::NONE, false, elapsed);
         require(!machine.state.groupOne.open() && machine.state.programming.keypad() == ProgrammingTarget::NONE &&
                     (testPins[pins::RELAY_GROUP_ONE] == HIGH) == machineConfig.relayConfig.groupOneInverted &&
                     (testPins[pins::RELAY_PUMP] == HIGH) == machineConfig.relayConfig.pumpInverted,
                 "learning STOP immediately closes the valve and pump and releases programming");
-        const uint32_t expected = elapsed == 14999 ? 4 : 7;
+        const uint32_t expected = elapsed == 14999 ? 4 : 3;
         require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == expected &&
                     testStoredDose(0) == expected,
-                "learning STOP includes the fresh pulse before the deadline but never saves stale pulses at or after it");
+                "learning STOP saves the actual pulse count regardless of gaps");
     }
 }
 
@@ -241,7 +243,8 @@ void backflushRemainsBoundedWithoutFlow()
     machine.tick(Event::AUTO_BACKFLUSH);
     for (int cycle = 0; cycle < 5; ++cycle)
     {
-        require(machine.state.groupOne.open(), "each backflush extraction must start, though no pulse ever arrives and the no-pulse limit is 15 s");
+        require(machine.state.groupOne.open() && !machine.handler.snapshot().one.noFlow,
+                "backflush runs without a no-flow warning");
         machine.tick(Event::NONE, Event::NONE, false, 9999);
         require(machine.state.groupOne.open(), "backflush must last ten seconds without flow");
         machine.tick(Event::NONE, Event::NONE, false, 1);

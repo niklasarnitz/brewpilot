@@ -94,7 +94,8 @@ telemetry::Snapshot StateHandler::snapshot() const
     for (size_t i = 0; i < groupCount; ++i)
         slots[firstGroup - 1 + i] = groups[i].snapshot();
     return {flags, uint8_t(state.programming.keypad()), slots[0], slots[1],
-            state.updatingFirmware, volumes.scale.activeGroup(), volumes.scale.phase()};
+            state.updatingFirmware, volumes.scale.activeGroup(), volumes.scale.phase(),
+            boilerStateHandler.fillingTooLong(millis())};
 }
 
 FlowMeter &StateHandler::flowMeter(int group)

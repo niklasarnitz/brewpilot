@@ -55,6 +55,7 @@ struct Group
     uint8_t cycle;
     uint32_t current;
     uint32_t target;
+    bool noFlow = false;
 };
 
 struct Snapshot
@@ -66,6 +67,7 @@ struct Snapshot
     bool updatingFirmware = false;
     uint8_t scaleOwner = 0;
     scale::Phase scalePhase = scale::Phase::Idle;
+    bool boilerFillWarning = false;
 };
 
 // Optional 6E40000E: keep the original 18-byte characteristic intact for older apps.
@@ -81,7 +83,9 @@ inline std::array<uint8_t, 20> encodeScale(const Snapshot &s, const scale::Statu
 
 inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime)
 {
-    std::array<uint8_t, 20> bytes{1, s.flags, s.one.button, s.two.button, s.programming,
+    const auto targetAndWarnings = uint8_t(s.programming | (s.one.noFlow << 5) |
+                                          (s.two.noFlow << 6) | (s.boilerFillWarning << 7));
+    std::array<uint8_t, 20> bytes{1, s.flags, s.one.button, s.two.button, targetAndWarnings,
                                   s.one.cycle, s.two.cycle, model};
     unsigned offset = 8;
     for (uint32_t pulses : {s.one.current, s.one.target, s.two.current, s.two.target})

@@ -93,19 +93,14 @@ struct Oracle
             if (key == stop) g = {};
             return;
         }
-        // Pulses arrive at the end of the interval: a missed deadline wins
-        // even over a simultaneous STOP with enough pulses to save a dose.
-        if (now >= g.deadline || key == stop || (g.target && g.count >= g.target))
+        if (key == stop || (g.target && g.count >= g.target))
         {
             if (mine)
             {
                 owner = 0;
-                if (now < g.deadline && key == stop)
-                {
-                    pending = true;
-                    learned = g.button;
-                    value = g.count;
-                }
+                pending = true;
+                learned = g.button;
+                value = g.count;
             }
             g = {};
         }
@@ -168,6 +163,7 @@ struct Oracle
             const auto &a = i ? actual.two : actual.one;
             require(a.button == unsigned(g.button) && a.cycle == g.cycle && a.current == g.count && a.target == g.target,
                     i ? "group 2 button/cycle/pulses/target" : "group 1 button/cycle/pulses/target");
+            require(a.noFlow == (unsigned(g.button) < 4 && now >= g.deadline), "per-group no-flow warning");
         }
         for (unsigned i = 0; i < 4; ++i)
             require(machine.volumes.getFlowMeterSetting(Event(i)) == doses[i], "shared dose");

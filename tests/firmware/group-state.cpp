@@ -979,10 +979,8 @@ void learningStopBoundary(int number, uint32_t start)
         const auto shot = lastShot(f);
         require(!f.observed.open() && f.state.programming.keypad() == ProgrammingTarget::NONE && shot.pulses == 4,
                 "STOP releases learning and records the fourth interrupt on the same pass");
-        const bool late = gap >= noPulseLimit;
-        require(f.volumes.getFlowMeterSetting(doseKeys[0]) == (late ? 77u : 4u) &&
-                    shot.outcome == uint8_t(late ? shots::Outcome::Aborted : shots::Outcome::Stopped),
-                "a late interrupt cannot rescue a stalled dose for STOP to save");
+        require(f.volumes.getFlowMeterSetting(doseKeys[0]) == 4 && shot.outcome == uint8_t(shots::Outcome::Stopped),
+                "learning STOP saves the count regardless of a prior gap");
     }
 }
 
@@ -1036,7 +1034,7 @@ void weightedLearningGap(int number)
             testMillis = opened + elapsed;
             report(elapsed / 50);
             if (elapsed == noPulseLimit)
-                require(!f.observed.open(), "rising weight cannot keep teaching open after flow stalls");
+                require(f.observed.open() && f.group.snapshot().noFlow, "stalled weight learning warns without closing");
         }
         testMillis = opened + cutoff;
         if (cutoff == noPulseLimit || cutoff == noPulseLimit - 1)
@@ -1045,12 +1043,12 @@ void weightedLearningGap(int number)
         testMillis += 1500;
         report(360);
         const auto shot = lastShot(f);
-        const bool valid = cutoff == noPulseLimit - 1;
+        const bool valid = cutoff == noPulseLimit - 1 || cutoff == noPulseLimit;
         require(!control.owns(number) && !f.state.programming.busy() &&
                     scale::Program(control.status()[5]) == (valid ? scale::Program::Saved : scale::Program::Failed) &&
                     f.volumes.getFlowMeterSetting(doseKeys[0]) == (valid ? 2u : 80u) &&
                     shot.outcome == uint8_t(valid ? shots::Outcome::Target : shots::Outcome::Aborted),
-                "teaching needs two edges before timeout; settling with water off does not count");
+                "teaching still needs two edges; a gap alone cannot invalidate a dose");
     }
 }
 
@@ -1080,15 +1078,15 @@ void appliedFlowWindow(int number)
         testMillis += delay;
         m.handler.applyOutputs(m.actor);
         m.save();
-        require(!m.state.programming.busy() && m.volumes.getFlowMeterSetting(doseKeys[0]) == (delay ? 80u : 10u),
-                "learn only pulses inside the applied frame and check timeout through valve closure");
+        require(!m.state.programming.busy() && m.volumes.getFlowMeterSetting(doseKeys[0]) == 10,
+                "learn only pulses inside the applied frame, even when closing after a gap");
     }
 }
 
 void noPulseContracts(int number)
 {
     require(machineConfig.hasFlowMeters && machineConfig.noPulseLimitMs == noPulseLimit,
-            "machines with flow meters stop a shot after 15 s without a pulse");
+            "machines with flow meters warn after 15 s without a pulse");
     weightedLearningGap(number);
     const auto idle = [](GroupFixture &f) { return f.group.snapshot().button == uint8_t(Event::NONE); };
     for (uint32_t start : {1u, 0xfffff000u})
@@ -1115,7 +1113,7 @@ void noPulseContracts(int number)
             require(split.observed.open(), "a timely edge after the snapshot gets its own pass");
         }
 
-        // A gap before the first pulse or inside a burst must beat reaching the target.
+        // A gap before the first pulse or inside a burst cannot override a target.
         for (bool first : {true, false})
         {
             GroupFixture burst(number);
@@ -1128,8 +1126,8 @@ void noPulseContracts(int number)
             burst.flow(first ? 100 : 99);
             burst.step();
             const auto shot = lastShot(burst);
-            require(!burst.observed.open() && shot.outcome == uint8_t(shots::Outcome::Aborted) && shot.pulses == 100,
-                    "reaching the dose between loop passes cannot hide a 15000 ms gap");
+            require(!burst.observed.open() && shot.outcome == uint8_t(shots::Outcome::Target) && shot.pulses == 100,
+                    "a delayed burst can finish the shot normally");
         }
 
         GroupFixture f(number);
@@ -1139,13 +1137,15 @@ void noPulseContracts(int number)
         require(f.volumes.writeFlowMeterSetting(doseKeys[0], 100), "seed a dose");
         f.step(doseKeys[0]);
         f.step(Event::NONE, noPulseLimit - 1);
-        require(f.observed.open(), "a dose without any pulse still runs at 14999 ms");
+        require(f.observed.open() && !f.group.snapshot().noFlow, "no warning at 14999 ms without a pulse");
         f.step(Event::NONE, 1);
-        require(!f.observed.open() && idle(f), "a dose without any pulse stops at 15000 ms");
+        require(f.observed.open() && f.group.snapshot().noFlow, "a dose without any pulse warns at 15000 ms");
+        f.step(Event::CONTINUOUS);
+        require(idle(f) && !f.group.snapshot().noFlow, "STOP ends the dose and clears the warning");
         auto shot = lastShot(f);
-        require(shot.outcome == uint8_t(shots::Outcome::Aborted) && shot.durationTenths == 150 && shot.pulses == 0 &&
+        require(shot.outcome == uint8_t(shots::Outcome::Stopped) && shot.durationTenths == 150 && shot.pulses == 0 &&
                     shot.targetPulses == 100 && shot.flags == 0 && shot.button == 0,
-                "the shot record says aborted");
+                "the shot record says manually stopped");
         require(f.volumes.getFlowMeterSetting(doseKeys[0]) == 100, "a stopped dose keeps its setting");
 
         // A timely pulse restarts the timer at the interrupt, not the following loop.
@@ -1161,10 +1161,14 @@ void noPulseContracts(int number)
         f.step(Event::NONE, noPulseLimit - 2);
         require(f.observed.open(), "the limit counts from the newest pulse");
         f.step(Event::NONE, 1);
-        require(!f.observed.open() && idle(f), "no pulse for 15000 ms stops a dose that had flow");
+        require(f.observed.open() && f.group.snapshot().noFlow, "15000 ms after the last pulse, warn but keep dispensing");
+        f.flow(1);
+        f.step();
+        require(f.observed.open() && !f.group.snapshot().noFlow, "a new pulse clears the active warning");
+        f.step(Event::CONTINUOUS);
         shot = lastShot(f);
-        require(shot.outcome == uint8_t(shots::Outcome::Aborted) && shot.durationTenths == 400 && shot.pulses == 2,
-                "a stalled dose records its pulses and duration");
+        require(shot.outcome == uint8_t(shots::Outcome::Stopped) && shot.durationTenths == 400 && shot.pulses == 3,
+                "a manually stopped dose records its pulses and duration");
 
         // Continuous has no limit, with or without flow.
         f.step(Event::CONTINUOUS);
@@ -1179,7 +1183,7 @@ void noPulseContracts(int number)
         require(shot.outcome == uint8_t(shots::Outcome::Stopped) && shot.button == uint8_t(Event::CONTINUOUS),
                 "STOP is recorded as stopped, not aborted");
 
-        // A learning shot stops the same way and saves nothing.
+        // A learning shot warns the same way and can still be saved with STOP.
         f.select();
         f.step(doseKeys[1]);
         f.flow(2);
@@ -1187,16 +1191,16 @@ void noPulseContracts(int number)
         f.step(Event::NONE, noPulseLimit - 1);
         require(f.observed.open() && f.state.programming.keypad() == f.own, "learning runs at 14999 ms without a pulse");
         f.step(Event::NONE, 1);
-        require(!f.observed.open() && f.state.programming.keypad() == ProgrammingTarget::NONE && idle(f),
-                "learning stops at 15000 ms without a pulse and releases programming");
+        require(f.observed.open() && f.state.programming.keypad() == f.own && f.group.snapshot().noFlow,
+                "learning warns at 15000 ms without a pulse and retains programming ownership");
+        f.step(Event::CONTINUOUS);
         const auto before = testStorage;
         shot = lastShot(f);
-        require(testStorage != before, "the aborted shot itself is still recorded in flash");
-        require(shot.outcome == uint8_t(shots::Outcome::Aborted) && shot.flags == shots::Programming && shot.pulses == 2,
-                "the learning shot is recorded as an aborted programming shot");
-        require(f.volumes.getFlowMeterSetting(doseKeys[1]) == 0 && !testStorage.count("FM_P_L_D") &&
-                    f.volumes.doseStatus()[1] == 0,
-                "an aborted learning shot saves no dose");
+        require(testStorage != before, "the learned dose and shot are recorded in flash");
+        require(shot.outcome == uint8_t(shots::Outcome::Stopped) && shot.flags == shots::Programming && shot.pulses == 2,
+                "the learning shot is recorded as manually stopped");
+        require(f.volumes.getFlowMeterSetting(doseKeys[1]) == 2 && testStoredDose(1) == 2,
+                "STOP saves the learned dose after the warning");
 
         // Flow that keeps arriving is never cut off, however long the shot runs.
         for (bool learning : {false, true})
@@ -1252,7 +1256,8 @@ void noPulseContracts(int number)
             control.update({scale::Link::Ready, 100, millis(), tare});
             f.step();
         }
-        require(f.observed.open() && control.owns(number), "a weight dose below its target runs on without pulses");
+        require(f.observed.open() && control.owns(number) && !f.group.snapshot().noFlow,
+                "a normal weight dose runs without a flow-meter warning");
         f.step(Event::CONTINUOUS);
         control.configure(volumetric, false, f.preferences);
     }
@@ -1389,20 +1394,21 @@ void calibrationOf(int number)
     start();
     for (unsigned elapsed = 500; elapsed < noPulseLimit; elapsed += 500)
         weigh(elapsed / 10, 500);
-    require(f.observed.open(), "calibration waits for its first pulse from water opening, not tare");
-    testMillis += 500;
+    require(f.observed.open() && !f.group.snapshot().noFlow, "calibration times from water opening, not tare");
+    weigh(1500, 500);
+    require(f.observed.open() && f.group.snapshot().noFlow, "a gap warns without stopping calibration");
     f.flow(400);
     weigh(2000, 0);
     weigh(2000, 1500);
     f.save();
-    require(!f.observed.open() && !control.owns(number) && state() == Calibration::Failed &&
-                testStorage.at(perLitreKey) == 1990 && perLitre() == 1990,
-            "a late first burst at cutoff cannot replace the calibration");
+    require(!f.observed.open() && !control.owns(number) && state() == Calibration::Saved &&
+                testStorage.at(perLitreKey) == 2000 && perLitre() == 2000,
+            "calibration can save valid measurements after the warning");
 
     start();
     f.flow(1);
     weigh(2000);
-    require(state() == Calibration::Failed && perLitre() == 1990, "one edge cannot calibrate a meter");
+    require(state() == Calibration::Failed && perLitre() == 2000, "one edge cannot calibrate a meter");
 
     for (int failure = 0; failure < 5; ++failure)
     {
@@ -1426,7 +1432,7 @@ void calibrationOf(int number)
         f.save();
         testFailWrite = false;
         require(!f.observed.open() && !control.owns(number) && state() == Calibration::Failed &&
-                    testStorage.at(perLitreKey) == 1990 && perLitre() == 1990,
+                    testStorage.at(perLitreKey) == 2000 && perLitre() == 2000,
                 "STOP, cancel, a removed bowl, an impossible count and a failed write keep the old calibration");
     }
 }
@@ -1445,8 +1451,8 @@ void calibration()
         m.handler.handleState();
         ++testMillis;
         m.handler.applyOutputs(m.actor);
-        require(m.volumes.scale.calibrationState() == doses::Calibration::Failed && !m.state.programming.busy(),
-                "a gap expiring in the closing frame must prevent calibration settlement");
+        require(m.volumes.scale.calibrationState() == doses::Calibration::Settling && m.state.programming.busy(),
+                "a gap expiring in the closing frame does not prevent calibration settlement");
         calibrationOf(group);
     }
 }

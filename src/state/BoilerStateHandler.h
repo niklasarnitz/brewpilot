@@ -18,6 +18,7 @@ private:
 
     uint32_t lastCheckTime = 0;
     uint32_t probePoweredAt = 0;
+    uint32_t fillStartedAt = 0;
 
     bool hasTurnedOnBoilerProbeVoltage = false;
     bool lastReadingFull = false;
@@ -34,6 +35,7 @@ public:
     void setup();
 
     void handleState(uint32_t now);
+    bool fillingTooLong(uint32_t now) const;
 
     // The latest probe reading said full and no fill or overfill runs.
     bool confirmedFull() const;

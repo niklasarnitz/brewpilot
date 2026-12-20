@@ -108,21 +108,24 @@ void boilerFillingHasNoDeadline()
         BoilerTest machine;
         testMillis = start;
         machine.sample(1001, 0);
-        uint32_t previous = 0;
+        const uint32_t began = testMillis;
         for (uint32_t elapsed : {119999u, 120000u, 120001u, 240000u})
         {
-            machine.step(elapsed - previous);
-            machine.step(50);
+            machine.step(began + elapsed - testMillis);
             require(machine.state.outputs().fill,
                     "dry boiler must keep filling beyond two minutes, including clock rollover");
-            previous = elapsed;
+            require(machine.boiler.fillingTooLong(millis()) == (elapsed >= 120000),
+                    "warn at two minutes without stopping the fill");
         }
+        machine.step(50); // Complete the pending dry probe conversion.
         machine.sample(1000);
         require(machine.state.outputs().fill, "full probe after prolonged filling still enters overfill");
         machine.sample(1000);
         require(!machine.state.outputs().fill, "full boiler stops after normal overfill without acknowledgement");
+        require(!machine.boiler.fillingTooLong(millis()), "warning clears when the fill ends");
         machine.sample(1001);
         require(machine.state.outputs().fill, "later dry probe starts a new fill without acknowledgement");
+        require(!machine.boiler.fillingTooLong(millis()), "a new fill starts a new warning timer");
     }
 }
 

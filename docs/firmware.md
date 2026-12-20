@@ -79,7 +79,7 @@ alle Zahlen ohne Vorzeichen, mehrbyteige Werte in Little-Endian.
 | 0 | u8 | Version 1 |
 | 1 | u8 | Bits 0–7: Kessel füllt, Pumpe angefordert, Tee läuft, Bezug Gruppe 1, Bezug Gruppe 2, Gruppe 1 vorhanden, Gruppe 2 vorhanden, Flowmeter vorhanden |
 | 2, 3 | je u8 | Aktive Taste Gruppe 1 bzw. 2: 0 links einfach, 1 links doppelt, 2 rechts einfach, 3 rechts doppelt, 4 Dauerbezug, 5 Dauerbezug gehalten, 6 Rückspülen (auch in Pausen), 7 keine |
-| 4 | u8 | Programmierziel: 0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee |
+| 4 | u8 | Bits 0–4: Programmierziel (0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee); Bits 5–7: kein Durchfluss Gruppe 1, kein Durchfluss Gruppe 2, Kesselfüllung dauert zu lange |
 | 5, 6 | je u8 | Rückspülzyklus Gruppe 1 bzw. 2: 1–10 einschließlich anschließender Pause, sonst 0 |
 | 7 | u8 | Modell: 1 S27, 2 M29 |
 | 8, 10 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 1 |
@@ -578,19 +578,13 @@ automatisch erreicht und neue Impulsdosen nicht gelernt werden. Ein Bezug über
 eine bereits gespeicherte Dosistaste muss ohne Impulse manuell gestoppt werden.
 
 
-**Dosis und Lernbezug, 15 s ohne Impuls:** Bei einem Impulsbezug (Dosistaste) und beim
-Lernbezug einer Dosis stoppt die Firmware, wenn 15 Sekunden lang kein
-Flowmeter-Impuls kommt. Die Firmware misst den Abstand am Interrupt. Ein Impuls
-nach genau 15 s oder später kann den Bezug nicht retten, auch wenn im selben
-Durchlauf STOP oder die Zielmenge erreicht wird. Ein Lernbezug speichert in
-diesem Fall nichts. Ursache ist meist ein ausgefallenes Flowmeter oder ein leerer
-Tank. Die Grenze gilt auch beim Programmieren nach Gewicht und beim Kalibrieren,
-jeweils vom Öffnen bis zum Schließen des Ventils. Für normale Gewichtsbezüge gilt
-nur die eigene Zeitgrenze von 90 s (siehe Waage). Continuous ohne Kalibrierung,
-Rückspülen und Tee benötigen keine Impulse. Bei
-`hasFlowMeters = false` gibt es diese Überwachung nicht. Die Grenze steht als
-`noPulseLimitMs` in der Maschinenkonfiguration (`src/config/machines/`), bei S27
-und M29 gleich.
+**Dosis und Lernbezug, 15 s ohne Impuls:** Die App und Home Assistant warnen pro
+Gruppe, wenn bei einem Impulsbezug, einem Lernbezug oder einer Kalibrierung
+15 Sekunden lang kein Flowmeter-Impuls kommt. Die Warnung beendet den Bezug nicht
+und verschwindet beim nächsten Impuls oder beim Ende des Bezugs. Normale
+Gewichtsbezüge, Continuous ohne Kalibrierung, Rückspülen und Tee benötigen keine
+Impulse. Bei `hasFlowMeters = false` gibt es diese Warnung nicht. Die Grenze steht
+als `noPulseLimitMs` in der Maschinenkonfiguration, bei S27 und M29 gleich.
 
 Sonst haben Gruppenbezüge keine maximale Laufzeit: Dosierungen enden beim Erreichen
 der gespeicherten Impulszahl oder durch Continuous; Continuous- und Lernbezüge
@@ -598,10 +592,10 @@ enden manuell, auch über zwei Minuten hinaus. Beim Rückspülen läuft die Pump
 Zyklus 10 s. Zwischen zwei Zyklen liegen 5 s Pause. Voreingestellt sind fünf Zyklen, einstellbar sind 1 bis 10.
 Normaler Tee behält seine gespeicherte Zeitdosierung.
 
-Die Boilerfüllung hat keine maximale Laufzeit und keine Fehlersperre oder
-Quittierung. Sie läuft, solange die Sonde „leer“ meldet, und endet nach einem
-„voll“-Sample und der bestehenden Nachfüllverzögerung. Eine dauerhaft „leer“
-meldende oder ausgefallene Sonde wird nicht durch einen Füllzeit-Timeout abgefangen.
+Nach 120 Sekunden ununterbrochener Boilerfüllung warnen die App und Home
+Assistant. Die Warnung endet mit der Füllung. Sie schaltet weder Pumpe noch Ventil
+ab und muss nicht quittiert werden. Die Füllung endet wie bisher nach einem
+„voll“-Sample und der Nachfüllverzögerung.
 
 ## Gruppendosis programmieren
 
@@ -610,7 +604,7 @@ meldende oder ausgefallene Sonde wird nicht durch einen Füllzeit-Timeout abgefa
    reserviert und wartet auf die Auswahl einer ihrer vier Dosistasten.
 2. Continuous loslassen und die gewünschte Dosistaste **derselben Gruppe** drücken.
    Dieser Bezug lernt die Impulszahl und ignoriert die bisher gespeicherte Dosis.
-   Kommt 15 Sekunden lang kein Impuls, bricht er ab und speichert nichts.
+   Kommt 15 Sekunden lang kein Impuls, melden App und Home Assistant eine Warnung.
 3. Mit Continuous **derselben Gruppe** stoppen und speichern. Die Programmierung
    endet damit. Vor der Dosisauswahl bricht diese Taste den Modus ohne Wasser ab.
 

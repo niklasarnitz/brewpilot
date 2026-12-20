@@ -12,6 +12,7 @@
 namespace
 {
 constexpr uint32_t BOILER_FILL_WAIT_TIME_MS = 2000;
+constexpr uint32_t BOILER_FILL_WARNING_MS = 120000;
 constexpr uint32_t PROBE_SETTLE_TIME_MS = 50;
 constexpr uint16_t BOILER_FILL_LEVEL = 1000; // Value for the LaCimbali M29 Select DT2 / R
 
@@ -79,6 +80,11 @@ bool BoilerStateHandler::confirmedFull() const
     return lastReadingFull && internalState == BoilerState::IDLE && !hasTurnedOnBoilerProbeVoltage;
 }
 
+bool BoilerStateHandler::fillingTooLong(uint32_t now) const
+{
+    return isFillingBoiler && now - fillStartedAt >= BOILER_FILL_WARNING_MS;
+}
+
 void BoilerStateHandler::handleState(uint32_t now)
 {
     if (uint32_t(now - lastCheckTime) > BOILER_FILL_WAIT_TIME_MS || lastCheckTime == 0)
@@ -103,6 +109,7 @@ void BoilerStateHandler::handleState(uint32_t now)
             {
                 appLog("BOILER", "Start filling");
                 isFillingBoiler = true;
+                fillStartedAt = now;
                 internalState = BoilerState::BOILER_BELOW_TARGET;
             }
             break;
