@@ -3,7 +3,6 @@
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import subprocess
 import sys
@@ -38,10 +37,11 @@ def analyze(entry, output):
     sys.stderr.write(result.stderr)
     passed = result.returncode == 0
     for line in result.stderr.splitlines():
-        warning = re.fullmatch(r'(.+?): warning: (.*) \[-Wanalyzer-([\w-]+)\]', line)
-        if not warning:
+        location, warning, detail = line.partition(': warning: ')
+        message, analyzer, suffix = detail.rpartition(' [-Wanalyzer-')
+        if not warning or not analyzer:
             continue
-        location, message, check = warning.groups()
+        check = suffix.removesuffix(']')
         if (location, check) in allowed and (location != 'cc1plus' or "'<unknown>'" in message):
             allowed.remove((location, check))
         else:
@@ -50,7 +50,13 @@ def analyze(entry, output):
     return passed
 
 
-def main(machine):
+def main(args):
+    if args == ['rancilio-s27']:
+        machine = 'rancilio-s27'
+    elif args == ['la-cimbali-m29-select']:
+        machine = 'la-cimbali-m29-select'
+    else:
+        sys.exit('Usage: analyze-xtensa.py {rancilio-s27|la-cimbali-m29-select}')
     os.chdir(Path(__file__).resolve().parents[1])
     os.environ['LC_ALL'] = 'C'
     database = Path('compile_commands.json')
@@ -74,4 +80,4 @@ def main(machine):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(sys.argv[1:]))
