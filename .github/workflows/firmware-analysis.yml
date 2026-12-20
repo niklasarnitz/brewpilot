@@ -1,0 +1,59 @@
+name: Firmware analysis
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  xtensa:
+    name: Xtensa GCC analyzer (${{ matrix.machine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [rancilio-s27, la-cimbali-m29-select]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+      - name: Install PlatformIO
+        run: |
+          python -m pip install --only-binary :all: --require-hashes -r .github/firmware-requirements.txt
+      - name: Analyze firmware with -fanalyzer
+        run: python tools/analyze-xtensa.py ${{ matrix.machine }}
+
+  host:
+    name: Host ${{ matrix.check }} (${{ matrix.machine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [RANCILIO_S27, LA_CIMBALI_M29_SELECT]
+        check: [tidy, tsan]
+    env:
+      CLANG_TIDY: clang-tidy-18
+      CXX: clang++-18
+      TSAN_OPTIONS: halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install host toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends clang-18 clang-tidy-18 libclang-rt-18-dev libmbedtls-dev
+      - run: python3 tools/analyze-host.py ${{ matrix.check }} ${{ matrix.machine }}

@@ -22,6 +22,7 @@ constexpr auto backflushId = "6E400006-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto scaleId = "6E400007-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto dosesId = "6E40000C-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto historyId = "6E40000D-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto scaleActivityId = "6E40000E-B5A3-F393-E0A9-E50E24DCCA9E";
 QueueHandle_t scaleRequests;
 QueueHandle_t doseRequests;
 QueueHandle_t snapshots;
@@ -110,6 +111,7 @@ QueueHandle_t lines;
 std::atomic<unsigned> subscription{0}; // Odd while subscribed, changes on disconnect.
 std::atomic<bool> statusSubscribed{false};
 std::atomic<bool> scaleSubscribed{false};
+std::atomic<bool> scaleActivitySubscribed{false};
 std::atomic<bool> dosesSubscribed{false};
 std::atomic<bool> historySubscribed{false};
 
@@ -118,8 +120,31 @@ class Subscription : public NimBLEServerCallbacks, public NimBLECharacteristicCa
 public:
     NimBLECharacteristic *status = nullptr;
     NimBLECharacteristic *scaleSetting = nullptr;
+    NimBLECharacteristic *scaleActivity = nullptr;
     NimBLECharacteristic *doseSetting = nullptr;
     NimBLECharacteristic *shotLog = nullptr;
+
+    // Only the NimBLE host task mutates readable values. Notifications use their own bytes.
+    void onRead(NimBLECharacteristic *characteristic, NimBLEConnInfo &) override
+    {
+        Published snapshot;
+        if (!latestSnapshot(snapshot))
+            return;
+        if (characteristic == status)
+        {
+            const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
+            status->setValue(bytes.data(), bytes.size());
+        }
+        else if (characteristic == scaleSetting)
+            scaleSetting->setValue(snapshot.scale.data(), snapshot.scale.size());
+        else if (characteristic == scaleActivity)
+        {
+            const auto activity = telemetry::encodeScale(snapshot.machine, snapshot.scale);
+            scaleActivity->setValue(activity.data(), activity.size());
+        }
+        else if (characteristic == doseSetting)
+            doseSetting->setValue(snapshot.doses.data(), snapshot.doses.size());
+    }
 
     void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &, uint16_t value) override
     {
@@ -127,6 +152,8 @@ public:
             statusSubscribed = value != 0;
         else if (characteristic == scaleSetting)
             scaleSubscribed = value != 0;
+        else if (characteristic == scaleActivity)
+            scaleActivitySubscribed = value != 0;
         else if (characteristic == doseSetting)
             dosesSubscribed = value != 0;
         else if (characteristic == shotLog)
@@ -144,6 +171,7 @@ public:
         xQueueReset(doseRequests);
         historyCursor = 0;
         scaleSubscribed = false;
+        scaleActivitySubscribed = false;
         dosesSubscribed = false;
         historySubscribed = false;
         statusSubscribed = false;
@@ -191,21 +219,28 @@ void runBle(void *)
     callbacks.shotLog = shotLog;
     shotLog->setCallbacks(&callbacks);
     service->addCharacteristic(shotLog);
-    auto refresh = [status, scaleSetting, doseSetting, shotLog]() {
+    auto *scaleActivity = service->createCharacteristic(scaleActivityId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+    callbacks.scaleActivity = scaleActivity;
+    scaleActivity->setCallbacks(&callbacks);
+    auto refresh = [status, scaleSetting, scaleActivity, doseSetting, shotLog]() {
         Published snapshot;
         static shots::Log log; // Too large for this task's stack.
         static uint32_t announced = UINT32_MAX;
         xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
-        auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
-        status->setValue(bytes.data(), bytes.size());
         if (statusSubscribed)
-            status->notify();
-        scaleSetting->setValue(snapshot.scale.data(), snapshot.scale.size());
+        {
+            const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
+            status->notify(bytes.data(), bytes.size());
+        }
         if (scaleSubscribed)
-            scaleSetting->notify();
-        doseSetting->setValue(snapshot.doses.data(), snapshot.doses.size());
+            scaleSetting->notify(snapshot.scale.data(), snapshot.scale.size());
+        if (scaleActivitySubscribed)
+        {
+            const auto activity = telemetry::encodeScale(snapshot.machine, snapshot.scale);
+            scaleActivity->notify(activity.data(), activity.size());
+        }
         if (dosesSubscribed)
-            doseSetting->notify();
+            doseSetting->notify(snapshot.doses.data(), snapshot.doses.size());
         // Announce a new shot with the bare header; the app then reads the records.
         latestHistory(log);
         if (const auto newest = shots::newest(log); newest != announced)
@@ -218,7 +253,7 @@ void runBle(void *)
                 shotLog->notify(header.data(), shots::headerSize);
         }
     };
-    refresh(); // A valid READ value before the first connection.
+    refresh(); // Wait for the first machine snapshot before advertising.
     firmwareUpdate::start(service);
     network::start(service, name.data());
     auto *advertising = NimBLEDevice::getAdvertising();

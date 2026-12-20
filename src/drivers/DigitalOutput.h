@@ -1,9 +1,10 @@
 #pragma once
 
+#include <atomic>
 #include <stdint.h>
 
 // A GPIO that drives one load, with configurable polarity and change logging.
-// It starts inactive as soon as it is constructed.
+// The constructor touches no hardware; call setup() once before setActive().
 class DigitalOutput
 {
 public:
@@ -16,7 +17,18 @@ public:
 
     DigitalOutput(uint8_t pin, const char *name, bool isInverted, Labels labels, bool logChanges = true);
 
-    void setActive(bool newState);
+    // Latches the inactive level, then enables the output driver.
+    void setup();
+
+    // Inhibition and a guarded edge share one GPIO critical section. The owner
+    // clears its inhibition only after driving the affected outputs inactive.
+    static void inhibit(std::atomic<unsigned> &inhibitors);
+    struct Permit
+    {
+        const std::atomic<unsigned> &inhibitors;
+        uint32_t issuedAt, lifetimeMs;
+    };
+    void setActive(bool newState, const Permit *permit = nullptr);
 
     bool isActive() const;
 
