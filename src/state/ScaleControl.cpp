@@ -413,12 +413,14 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         if (state == Plateau::Stable)
         {
             shotWeight = sample.tenths;
-            sessionResult = {dose, owner, calibration ? perLitre(pulses, sample.tenths) : estimatePulses()};
+            const auto learned = calibration ? perLitre(pulses, sample.tenths) : estimatePulses();
+            if (learned >= 2)
+                sessionResult = {dose, owner, learned};
         }
         return sessionResult.pulses ? Progress::Reached : Progress::Abort;
     }
     const auto elapsed = uint32_t(now - started);
-    if (link(now) != scale::Link::Ready || sample.low < -20 || (sessionShot && session == scale::Program::Failed))
+    if (link(now) != scale::Link::Ready || sample.low < scale::minimumTenths || (sessionShot && session == scale::Program::Failed))
         return Progress::Abort;
     if (taring)
     {
@@ -443,6 +445,8 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
     {
         if (sample.high < doses::calibrationTenths)
             return Progress::Running;
+        if (pulses < 2) // A single edge cannot establish a flow interval.
+            return Progress::Abort;
         cutoff = doses::calibrationTenths;
         closedAt = stableAt = now;
         stableWeight = sample.tenths;

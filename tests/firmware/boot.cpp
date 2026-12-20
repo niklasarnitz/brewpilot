@@ -401,9 +401,11 @@ void testFirmwareBoot()
         require(busyAtDequeue && !commandsBusy, "STOP blocks queued commands before reopening admission");
         const time_t clockAfter = time(nullptr);
         const unsigned shotCount = 1 + machineConfig.groupTwoActive;
-        require(shots::newest(publishedHistory) == shotCount && testStorage.count("SHOT01") &&
-                    testStorage.count("SHOT02") == machineConfig.groupTwoActive,
-                "once no valve is open the loop writes every finished shot to flash");
+        require(shots::newest(publishedHistory) == shotCount && testStorage.count("SHOT01") && !testStorage.count("SHOT02"),
+                "the last closure publishes all shots but writes only the oldest to flash");
+        loop();
+        require(testStorage.count("SHOT02") == machineConfig.groupTwoActive,
+                "the next idle pass persists the second group's shot");
         for (unsigned seq = 1; seq <= shotCount; ++seq)
         {
             const auto &shot = publishedHistory.records[seq % shots::capacity];

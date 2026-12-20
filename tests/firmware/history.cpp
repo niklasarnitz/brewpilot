@@ -150,7 +150,7 @@ void closureOrder()
             m.handler.handleState();
             ++scale::Sample::generation;
             m.handler.applyOutputs(m.actor);
-            m.save(m.state.groupValveOpen());
+            m.save();
             require(shots::newest(m.history.entries()) == 1, "a veto records the abort on the closure pass");
         }
         else
@@ -170,9 +170,125 @@ void closureOrder()
     }
 }
 
+namespace
+{
+void startupHistoryRecovery()
+{
+    StateMachineFixture m;
+    shots::Record shot;
+    shot.group = 1;
+    shot.flags = shots::ByWeight;
+    shot.seq = 21;
+    require(m.preferences.writeShot(1, shots::encode(shot)), "seed a previous boot's newest slot");
+    testStorage["BOOTS"] = 3;
+    testFailOpen = true;
+    m.history.load(m.preferences);
+    testFailOpen = false;
+    testMillis += 5000;
+    require(m.handler.persist(m.preferences) && !m.handler.persist(m.preferences) && shots::newest(m.history.entries()) == 21,
+            "recovery alone refreshes BLE history exactly once");
+
+    ShotHistory history;
+    testFailOpen = true;
+    history.load(m.preferences);
+    history.submit(shot, 1800000000);
+    require(!history.commit(181) && !shots::newest(history.entries()), "no provisional IDs before loading the log");
+    testMillis += 5000;
+    require(!history.save(m.preferences), "an unavailable log stays queued across a failed retry");
+    history.submit(shot);
+    history.commit(362);
+    testFailOpen = false;
+    testMillis += 4999;
+    require(!history.save(m.preferences) && stored(21).seq == 21 && testStorage.at("BOOTS") == 4,
+            "startup retries respect the flash backoff");
+    history.submit(shot); // Still settling when the startup read succeeds.
+    history.abortSettlement(2);
+    ++testMillis;
+    require(history.save(m.preferences) && shots::newest(history.entries()) == 23 && stored(21).seq == 21 &&
+                stored(22).seq == 22 && stored(22).boot == 5 && stored(22).unixTime == 1800000000 &&
+                stored(22).weight == 181 && history.entries().records[3].weight == 362,
+            "recover the original log before assigning IDs, retaining each settled weight and cutoff time");
+    require(history.commit(250) && !history.save(m.preferences) && stored(23).weight == 362 &&
+                !history.save(m.preferences) && stored(24).weight == 250 && stored(24).outcome == uint8_t(shots::Outcome::Target) &&
+                testStorage.at("BOOTS") == 5,
+            "recovery publishes once and leaves the unsettled shot for the next commit");
+
+    ShotHistory outage;
+    testFailOpen = true;
+    outage.load(m.preferences);
+    for (unsigned i = 0; i < shots::capacity + 2; ++i)
+    {
+        shot.pulses = i;
+        shot.flags = i >= shots::capacity ? shots::ByWeight : 0;
+        outage.submit(shot);
+        if (i >= shots::capacity)
+            outage.commit(200 + i);
+    }
+    testFailOpen = false;
+    testMillis += 5000;
+    const auto before = testBlobWrites;
+    require(outage.save(m.preferences) && shots::newest(outage.entries()) == 44 && stored(25).pulses == 2 &&
+                testBlobWrites == before + 1, "recovery retains twenty shots but writes only the oldest on this pass");
+    testFailWrite = true;
+    outage.save(m.preferences);
+    testFailWrite = false;
+    require(testBlobWrites == before + 2, "a failed attempt uses up the idle pass");
+    for (unsigned seq = 27; seq <= 44; ++seq)
+    {
+        outage.save(m.preferences);
+        require(testBlobWrites == before + seq - 24 && stored(seq).seq == seq,
+                "each idle pass drains one eligible shot in order across ring wrap");
+    }
+    testMillis += 5000;
+    outage.save(m.preferences);
+    outage.save(m.preferences);
+    require(testBlobWrites == before + 21 && stored(26).seq == 26 && stored(43).weight == 220 && stored(44).weight == 221,
+            "only the failed shot is retried and the final weight survives the backlog");
+}
+
+void repeatedClosuresDuringProgramming()
+{
+    if constexpr (!GROUP_TWO_ACTIVE)
+        return;
+    StateMachineFixture m;
+    auto &control = m.volumes.scale;
+    control.configure({2, 50, 1}, false, m.preferences);
+    control.configure({2, 52, 2, 181}, false, m.preferences);
+    control.update({scale::Link::Ready, 50, millis()});
+    m.tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
+    const auto tare = control.tareRequest();
+    const auto weigh = [&](int value, unsigned elapsed, Event other = Event::NONE) {
+        testMillis += elapsed;
+        control.update({scale::Link::Ready, value, millis(), tare});
+        m.tick(Event::NONE, other, false, 0);
+    };
+    weigh(0, 0);
+    weigh(0, 100);
+    for (int i = 0; i < 5; ++i)
+        weigh(100, 1000);
+    m.pulses(1, 9);
+    m.pulses(2, 12);
+    weigh(181, 100);
+    weigh(181, 100, Event::CONTINUOUS); // Close during settlement.
+    weigh(181, 100, Event::CONTINUOUS); // Reopen before the program can save.
+    weigh(181, 1500);
+    require(!control.settled() && m.state.groupTwo.open(), "the program waits for the second G2 drink");
+    m.pulses(2, 24);
+    weigh(181, 3500, Event::CONTINUOUS);
+    m.tick();
+    m.tick();
+    require(shots::newest(m.history.entries()) == 3 && stored(1).group == 1 && stored(1).weight == 181 &&
+                stored(2).group == 2 && stored(2).pulses == 12 && stored(2).weight == shots::unknownWeight &&
+                stored(3).group == 2 && stored(3).pulses == 24 && stored(3).weight == shots::unknownWeight,
+            "both G2 shots follow the program in cutoff order without borrowing its weight");
+}
+} // namespace
+
 void shotHistory()
 {
     closureOrder();
+    startupHistoryRecovery();
+    repeatedClosuresDuringProgramming();
     StateMachineFixture m;
     auto &history = m.history;
     m.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 7);
@@ -271,9 +387,10 @@ void shotHistory()
     m.save();
     require(testBlobWrites == attempts, "an idle pass before the retry deadline does not hammer flash");
     ++testMillis;
-    m.save(true);
-    require(testBlobWrites == attempts, "even an overdue retry waits for closed valves");
-    m.save();
+    m.volumes.writeTeaWaterSetting(3000);
+    m.tick(Event::NONE, Event::NONE, true);
+    require(m.state.outputs().tea && testBlobWrites == attempts, "even an overdue retry waits for tea to stop");
+    m.tick(Event::NONE, Event::NONE, true);
     require(stored(26).seq == 26 && testBlobWrites == attempts + 1, "an idle pass retries without a new shot");
 
     // So does a flash that cannot be opened at all.
@@ -317,14 +434,15 @@ void flashWritesWaitForClosedValves()
     shot.durationTenths = 100;
     shot.pulses = 5;
     m.history.submit(shot);
+    m.tick(Event::CONTINUOUS);
     for (int pass = 0; pass < 2; ++pass)
     {
-        m.save(true);
+        m.save();
         require(testStorage.empty() && testBlobs.empty(), "nothing is written to flash while a group valve is open");
     }
     require(shots::newest(m.history.entries()) == 1 && v.getTeaWaterSetting() == 0,
             "the shot is in the log and the competing tea result is rejected");
-    m.save();
+    m.tick(Event::CONTINUOUS);
     require(testStoredDose(1) == 33 && !testStorage.count("T_M") && testBlobs.count("SHOT01") &&
                 v.doseStatus()[1] == 0 && v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
             "all of it is written as soon as no valve is open");

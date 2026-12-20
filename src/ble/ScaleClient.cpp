@@ -25,7 +25,8 @@ std::atomic<uint32_t> requestedTare{0}, sentTare{0};
 
 void publish(Sample sample)
 {
-    if (sample.link != Link::Ready) invalidateScale();
+    // Cup removal revokes even a zero already consumed by the output loop.
+    if (sample.link != Link::Ready || sample.tenths < minimumTenths) invalidateScale();
     if (!xQueueSend(samples.load(), &sample, 0))
     {
         invalidateScale();

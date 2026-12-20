@@ -45,7 +45,7 @@ void concurrentScaleLoss()
 {
     static std::binary_semaphore disconnect{0};
     static int remaining;
-    static bool serialized;
+    static bool serialized, lateEdge, valve, pump;
     for (int group : activeGroups)
     for (bool beforeWrite : {false, true})
     for (int position = 1; position <= 3 + int(activeGroups.size()); ++position)
@@ -53,27 +53,42 @@ void concurrentScaleLoss()
         StateMachineFixture m;
         prepareCalibration(m, group);
         remaining = position;
+        testContended = lateEdge = valve = pump = false;
         std::thread radio([&] {
             disconnect.acquire();
             m.actor.scaleLost();
         });
-        auto &hook = beforeWrite ? testBeforeWriteHook : testGpioChangeHook;
-        hook = [] {
+        static const auto inject = [] {
             if (--remaining == 0)
             {
                 const auto before = scale::Sample::generation.load();
                 disconnect.release();
                 // Tea precedes the lock. Every water write, including its
                 // final authorization, must serialize with the cutoff.
-                while (!scale::Sample::pendingLosses.load() && scale::Sample::generation.load() == before)
+                while (!testContended && !scale::Sample::pendingLosses.load() && scale::Sample::generation.load() == before)
                     std::this_thread::yield();
                 serialized = scale::Sample::generation.load() == before;
             }
         };
+        // If a GPIO edge already owns the critical section, let the waiting
+        // radio publish its veto immediately after that edge, before the next.
+        testAfterCritical = [] {
+            while (testContended && !scale::Sample::pendingLosses.load())
+                std::this_thread::yield();
+        };
+        if (beforeWrite) testBeforeWriteHook = inject;
+        testGpioChangeHook = [] {
+            const bool open = testPins[4] || testPins[2];
+            lateEdge |= scale::Sample::pendingLosses && ((!valve && open) || (!pump && testPins[5]));
+            valve = open;
+            pump = testPins[5];
+            if (!testBeforeWriteHook) inject();
+        };
         const auto initial = scale::Sample::generation.load();
         m.handler.applyOutputs(m.actor);
         radio.join();
-        hook = nullptr;
+        testAfterCritical = testBeforeWriteHook = testGpioChangeHook = nullptr;
+        require(!lateEdge, "no valve or pump may rise after a published loss, even transiently");
         require(position == 1 || serialized, "radio must not change generation midway through a water write");
         require(scale::Sample::generation.load() == initial + 1, "loss must revoke exactly one generation");
         require(!testPins[4] && !testPins[2] && !testPins[5] && !m.state.groupValveOpen(),

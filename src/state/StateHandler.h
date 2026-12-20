@@ -15,6 +15,7 @@ class StateHandler
 private:
     State &state;
     VolumetricsHelper &volumes;
+    ShotHistory &history;
     BoilerStateHandler boilerStateHandler;
     GroupHeadStateHandler groupOneStateHandler;
     GroupHeadStateHandler groupTwoStateHandler;
@@ -28,7 +29,8 @@ public:
     void handleState();
     // Apply only after the last live safety check, before any persistence.
     void applyOutputs(StateActor &actor);
-    void saveLearnedSettings();
+    // After applying outputs. Returns true when the BLE history needs refreshing.
+    bool persist(PreferenceHelper &preferences);
     telemetry::Snapshot snapshot() const;
 
     // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.

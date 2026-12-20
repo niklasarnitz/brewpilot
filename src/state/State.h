@@ -60,7 +60,7 @@ public:
     bool updatingFirmware = false;
 
     Outputs outputs() const;
-    // A group valve of this machine is open. Flash writes wait while one is.
+    // A group valve of this machine is open.
     bool groupValveOpen() const;
     bool operationBusy() const;
     bool backflushSettingBusy() const;

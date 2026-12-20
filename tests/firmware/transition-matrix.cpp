@@ -146,7 +146,7 @@ struct Oracle
         else if (owner != 3 && now >= teaEnd)
             teaStart = 0;
 
-        if (pending && !groups[0].open() && !groups[1].open())
+        if (pending && !teaStart && !groups[0].open() && !groups[1].open())
         {
             if (learned != none && value) doses[unsigned(learned)] = value;
             learned = none;

@@ -144,13 +144,13 @@ Das Handy darf danach offline gehen.
 * **Program by weight:** In der App das Ziel für einen Bezug einstellen,
   Tasse aufstellen und Dosistaste drücken. Ein Dauerbezug übernimmt das Ziel
   nie, auch nicht bei Brew by weight. Nach dem Stopp die Tasse bis zur
-  Speicherbestätigung stehen lassen. Gespeichert wird erst, wenn kein
-  Gruppenventil offen ist. Bis dahin ignoriert die Gruppe dieses Bezugs jede
+  Speicherbestätigung stehen lassen. Gespeichert wird erst, wenn alle
+  Wasserventile geschlossen sind. Bis dahin ignoriert die Gruppe dieses Bezugs jede
   Taste, auch Continuous. Volumetrische Bezüge der anderen Gruppe und Tee
   laufen normal. Der ESP32 zieht das Mehrgewicht vom Gewicht beim Stopp ab
   und ermittelt die Impulszahl zwischen den benachbarten Messpunkten dieses
   Bezugs. Frühere Bezüge spielen keine Rolle. Fehlen
-  Messpunkte oder Impulse, liegt das Endgewicht mehr als 5 g über dem Ziel
+  Messpunkte, ergibt die Rechnung weniger als zwei Impulse, liegt das Endgewicht mehr als 5 g über dem Ziel
   oder wird es innerhalb von fünf Sekunden nicht stabil, bleibt die alte Dosis.
 
 Die Maschine startet auch ohne Waage. Sie wechselt nie automatisch den Modus.
@@ -264,14 +264,15 @@ aktualisiert wird. Der Kalibrierstart zusätzlich, solange ein Gewichtsbezug ode
 Programmierung nach Gewicht die Waage belegt.
 
 Kalibrieren: Waage verbinden, Tasse aufstellen, Befehl 1 senden und an der
-bereiten Gruppe **Continuous** drücken (die Waage tariert wie bei jedem Gewichtsbezug).
+bereiten Gruppe **Continuous** neu drücken (die Waage tariert wie bei jedem Gewichtsbezug).
+War die Taste schon gedrückt, zuerst vollständig loslassen.
 Bei 200 g schließt das Ventil. Nach stabilem Gewicht speichert die Firmware
 `Impulse × 10000 / Gewicht in 0,1 g` als Impulse pro Liter (1 g zählt als 1 ml); Zustand
 4 bestätigt das. Zustand 5 meldet den Fehler: kein Bezug innerhalb von 120 Sekunden,
-Verbindungsverlust der Waage, Befehl 0 während des Bezugs, ein Ergebnis über 65535
+Verbindungsverlust der Waage, Befehl 0 während des Bezugs, weniger als zwei Impulse bis zum Stopp, ein Ergebnis über 65535
 Impulse pro Liter. Befehl 0 vor dem Bezug setzt auf Zustand 0 zurück, nach dem
 Schließen bei 200 g lehnt die Firmware ihn mit Ergebnis 1 ab. Dosen und
-Kalibrierung speichert die Firmware erst, wenn kein Gruppenventil offen ist. Bis
+Kalibrierung speichert die Firmware erst, wenn alle Wasserventile geschlossen sind. Bis
 die Kalibrierung gespeichert ist, ignoriert die kalibrierte Gruppe jede Taste wie
 nach der Programmierung nach Gewicht.
 
@@ -312,8 +313,11 @@ und READ, bis `Anzahl` unter acht liegt. Das Paket besteht aus dem Kopf und `Anz
 
 Bei NOTIFY sendet die Firmware nur den Kopf (8 Bytes), sobald sich die Nummer des
 neuesten Bezugs ändert; die Datensätze liest die App danach. Ein Bezug erscheint erst,
-wenn die Waage mit ihm fertig ist, und kommt erst ins Flash, wenn kein
-Gruppenventil offen ist; bis dahin liegt er nur im RAM. Nach einem Schreibfehler
+wenn die Waage mit ihm fertig ist. Sobald alle Wasserventile geschlossen sind, schreibt
+die Firmware pro Schleifendurchlauf höchstens einen Bezug ins Flash. Bis dahin liegen
+die Bezüge nur im RAM. Kann die Firmware den Speicher beim Start nicht öffnen, puffert
+sie die letzten 20 Bezüge in Abschlussreihenfolge und vergibt erst nach erfolgreichem
+Einlesen neue Nummern. Nach einem Öffnungs- oder Schreibfehler
 versucht es die Firmware frühestens fünf Sekunden später erneut, solange der
 Eintrag noch zu den letzten 20 Bezügen gehört. Eine Nummer ohne Datensatz
 überspringt das Paket.
@@ -577,8 +581,10 @@ Flowmeter-Impuls kommt. Die Firmware misst den Abstand am Interrupt. Ein Impuls
 nach genau 15 s oder später kann den Bezug nicht retten, auch wenn im selben
 Durchlauf STOP oder die Zielmenge erreicht wird. Ein Lernbezug speichert in
 diesem Fall nichts. Ursache ist meist ein ausgefallenes Flowmeter oder ein leerer
-Tank. Continuous-Bezüge, Rückspülen und Gewichtsbezüge (die haben ihre eigene
-Grenze von 90 s, siehe Waage) gehören nicht dazu, ebenso wenig Tee. Bei
+Tank. Die Grenze gilt auch beim Programmieren nach Gewicht und beim Kalibrieren,
+jeweils vom Öffnen bis zum Schließen des Ventils. Für normale Gewichtsbezüge gilt
+nur die eigene Zeitgrenze von 90 s (siehe Waage). Continuous ohne Kalibrierung,
+Rückspülen und Tee benötigen keine Impulse. Bei
 `hasFlowMeters = false` gibt es diese Überwachung nicht. Die Grenze steht als
 `noPulseLimitMs` in der Maschinenkonfiguration (`src/config/machines/`), bei S27
 und M29 gleich.

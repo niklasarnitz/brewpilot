@@ -46,8 +46,7 @@ public:
     bool writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value);
     void queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses);
     void queueLearnedTea(uint32_t elapsed);
-    // Writes learned doses, tea durations and calibrations to flash. Call only while no group valve is open:
-    // until then they wait in RAM, because a flash write delays flow-meter pulses.
+    // Learned settings wait in RAM until all water outputs are off.
     void saveLearnedSettings();
 
     void configureDoses(const doses::Request &request, bool busy);

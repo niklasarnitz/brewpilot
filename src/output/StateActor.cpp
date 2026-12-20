@@ -26,8 +26,15 @@ void StateActor::setup()
 
 void StateActor::updatePump()
 {
-    const Outputs applied{boilerFillSolenoid.isOpen(), groupOneSolenoid.isOpen(), groupTwoSolenoid.isOpen(), false};
-    pumpRelay.setEnabled(applied.pump());
+    const auto independentDemand = [&](const Solenoid &valve) {
+        return valve.isOpen() && weighedValve != &valve;
+    };
+    const Outputs independent{boilerFillSolenoid.isOpen(), independentDemand(groupOneSolenoid),
+                              independentDemand(groupTwoSolenoid), false};
+    if (weighedValve && !independent.pump())
+        pumpRelay.setEnabled(true, &scale::Sample::pendingLosses);
+    else
+        pumpRelay.setEnabled(independent.pump());
 }
 
 void StateActor::closeWeighedValve()
@@ -41,7 +48,7 @@ void StateActor::scaleLost()
 {
     // Signal an in-flight commit, but serialize the generation change with
     // GPIO writes. No old-generation write can follow a completed cutoff.
-    ++scale::Sample::pendingLosses;
+    DigitalOutput::inhibit(scale::Sample::pendingLosses);
     std::lock_guard<std::mutex> lock(waterLock);
     if (weighedValve)
         closeWeighedValve();
@@ -65,7 +72,7 @@ int StateActor::applyWater(const State &state, const ScaleControl &scale)
         }
         if (open && scale.owns(group))
             weighedValve = &valve;
-        valve.setOpen(open);
+        valve.setOpen(open, weighedValve == &valve ? &scale::Sample::pendingLosses : nullptr);
     };
     if constexpr (GROUP_ONE_ACTIVE)
         apply(groupOneSolenoid, 1, frame.one);

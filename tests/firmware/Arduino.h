@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -14,6 +16,26 @@ inline constexpr int GPIO_INTR_NEGEDGE = 2, ESP_INTR_FLAG_IRAM = 1 << 10;
 using gpio_num_t = int;
 using gpio_isr_t = void (*)(void *);
 #define IRAM_ATTR
+
+using portMUX_TYPE = std::mutex;
+#define portMUX_INITIALIZER_UNLOCKED {}
+inline thread_local void (*testBeforeCritical)() = nullptr;
+inline thread_local void (*testAfterCritical)() = nullptr;
+inline std::atomic<bool> testContended{false};
+inline void portENTER_CRITICAL(portMUX_TYPE *mux)
+{
+    if (testBeforeCritical) testBeforeCritical();
+    if (!mux->try_lock())
+    {
+        testContended = true;
+        mux->lock();
+    }
+}
+inline void portEXIT_CRITICAL(portMUX_TYPE *mux)
+{
+    mux->unlock();
+    if (testAfterCritical) testAfterCritical();
+}
 
 inline uint32_t testMillis = 1;
 inline uint16_t testProbe = 0;

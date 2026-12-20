@@ -25,6 +25,7 @@ void InputHandler::readInputs(const State &state, CalibrationArm arm, uint32_t d
 {
     // A first contact on this scan belongs to the new intent if the panel was already clear.
     const bool wasReleased[] = {groupReleased[0], groupReleased[1]};
+    const bool continuousWasReleased[] = {continuousReleased[0], continuousReleased[1]};
     const uint32_t now = sampleKeys();
 
     // Require a full debounce interval with every raw key up. A bouncing contact, or an
@@ -60,14 +61,15 @@ void InputHandler::readInputs(const State &state, CalibrationArm arm, uint32_t d
                                  GroupHeadButtonEvent &event) {
         using Event = GroupHeadButtonEvent;
         const bool idle = head.acceptsStart();
-        // A press meant for a calibration that just disarmed must not start an ordinary pour.
-        // Leave an active group's Stop key alone.
-        if ((previousCalibrationGroup == group || arm.beforePoll == group) && arm.afterPoll != group && idle)
+        const int index = group - 1;
+        // BLE arms after the previous scan. Only a contact already in progress belongs to the old intent.
+        const bool armed = previousCalibrationGroup != group && arm.afterPoll == group;
+        const bool disarmed = (previousCalibrationGroup == group || arm.beforePoll == group) && arm.afterPoll != group;
+        if (idle && (disarmed || (armed && !continuousWasReleased[index])))
             handler.requireContinuousRelease();
 
         // Discard the whole gesture, including an S27 press pending replay on the release scan.
         // Keep tracking edges so an active group's Stop still works during the lockout.
-        const int index = group - 1;
         const bool discard = (doseIntent != previousDoseIntent && !wasReleased[index]) ||
                              (idle && blockedContact[index]) || waitForGroupRelease[index];
         blockedContact[index] = !idle && !groupReleased[index];

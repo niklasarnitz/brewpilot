@@ -7,6 +7,7 @@
 namespace scale
 {
 constexpr uint32_t staleAfterMs = 1000;
+constexpr int32_t minimumTenths = -20;
 enum class Link : uint8_t { Off, Scanning, Connecting, Ready, Stale };
 struct Sample
 {

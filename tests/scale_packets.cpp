@@ -171,7 +171,17 @@ int main()
     expectIgnored(bookoo);
     uint8_t zero[20] = {3, 0x0b, 0, 0, 0, 0, '+'};
     zero[19] = 0x23;
-    expectWeight(zero, 0);
+    const auto authorized = notify(zero);
+    uint8_t boundary[20] = {3, 0x0b, 0, 0, 0, 0, '-', 0, 0, 200};
+    boundary[19] = 0xed;
+    deliver(boundary);
+    assert(authorized.current()); // Exactly -2 g is allowed.
+    uint8_t removed[20] = {3, 0x0b, 0, 0, 0, 0, '-', 0, 0x27, 0x10};
+    removed[19] = 0x12;
+    deliver(removed);
+    assert(!authorized.current()); // -100 g must revoke before another poll.
+    deliver(zero);
+    assert(!authorized.current() && pollClient(true).low == -1000);
     uint8_t cup[20] = {3, 0x0b, 0, 0, 0, 0, '+', 0, 1, 244};
     cup[19] = 0xd6;
     // The Ultra reports its display unit in byte 5 (01 gram, 02 ounce). Bytes 7-9 stay grams * 100.

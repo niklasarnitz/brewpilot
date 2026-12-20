@@ -123,15 +123,8 @@ void loop()
     inputHandler.readInputs(state, {beforePoll, armedGroup()}, control.doseIntent());
     stateHandler.handleState();
     stateHandler.applyOutputs(stateActor);
-    // Apply stops before writing learned settings or finished shots to flash, and write nothing while a group
-    // valve is open: a flash write can stall the loop and delay valve closure.
-    const bool mayWrite = !state.groupValveOpen();
-    if (mayWrite)
-        stateHandler.saveLearnedSettings();
-    if (control.settled() && shotHistory.commit(control.lastShotWeight()))
+    if (stateHandler.persist(preferenceHelper))
         publishHistory(shotHistory.entries());
-    if (mayWrite)
-        shotHistory.save(preferenceHelper);
     const bool busy = wasBusy || state.backflushSettingBusy();
     network::pause(state.updatingFirmware);
     network::processSettings(busy);

@@ -11,7 +11,7 @@ public:
 
     void setup();
 
-    void setEnabled(bool newState);
+    void setEnabled(bool newState, const std::atomic<unsigned> *inhibitors = nullptr);
 
     bool isEnabled() const;
 

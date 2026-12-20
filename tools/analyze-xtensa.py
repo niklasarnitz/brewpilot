@@ -9,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 
-# Pinned Xtensa GCC loses track of vector bounds, unique_ptr and initializer_list.
+# Pinned Xtensa GCC loses track of vector bounds and unique_ptr.
 # Keep the traces visible and allow each diagnostic only at its known location.
 baseline = {
     'src/ble/scales/acaia.cpp': [
@@ -19,7 +19,6 @@ baseline = {
     'src/ble/scales/bookoo.cpp': [
         ('src/ble/scales/bookoo.cpp:122:9', 'use-of-uninitialized-value'),
     ],
-    'src/storage/ShotHistory.cpp': [('src/ble/Shots.h:84:20', 'out-of-bounds')],
     # These three diagnostics have no source location.
     'src/network/Network.cpp': [('cc1plus', 'use-of-uninitialized-value')] * 3,
 }

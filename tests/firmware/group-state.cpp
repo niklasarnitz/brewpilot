@@ -983,10 +983,52 @@ void learningStopBoundary(int number, uint32_t start)
     }
 }
 
+void weightedLearningGap(int number)
+{
+    for (uint32_t cutoff : {18000u, 15000u, 14999u, 10000u})
+    {
+        GroupFixture f(number);
+        require(f.volumes.writeFlowMeterSetting(doseKeys[0], 80), "seed previous weighted dose");
+        auto &control = f.volumes.scale;
+        control.configure(openProgram, false, f.preferences);
+        control.configure(armProgram(360), false, f.preferences);
+        control.update({scale::Link::Ready, 50, millis()});
+        f.step(doseKeys[0]);
+        const auto tare = f.tare();
+        const auto opened = testMillis;
+        f.flow(1);
+        const auto report = [&](int weight) {
+            control.update({scale::Link::Ready, weight, millis(), tare});
+            f.step();
+        };
+        for (uint32_t elapsed = 500; elapsed < cutoff; elapsed += 500)
+        {
+            testMillis = opened + elapsed;
+            report(elapsed / 50);
+            if (elapsed == noPulseLimit)
+                require(!f.observed.open(), "rising weight cannot keep teaching open after flow stalls");
+        }
+        testMillis = opened + cutoff;
+        if (cutoff == noPulseLimit || cutoff == noPulseLimit - 1)
+            f.flow(1); // The second interrupt and target arrive in the same pass.
+        report(360);
+        testMillis += 1500;
+        report(360);
+        const auto shot = lastShot(f);
+        const bool valid = cutoff == noPulseLimit - 1;
+        require(!control.owns(number) && !f.state.programming.busy() &&
+                    scale::Program(control.status()[5]) == (valid ? scale::Program::Saved : scale::Program::Failed) &&
+                    f.volumes.getFlowMeterSetting(doseKeys[0]) == (valid ? 2u : 80u) &&
+                    shot.outcome == uint8_t(valid ? shots::Outcome::Target : shots::Outcome::Aborted),
+                "teaching needs two edges before timeout; settling with water off does not count");
+    }
+}
+
 void noPulseContracts(int number)
 {
     require(machineConfig.hasFlowMeters && machineConfig.noPulseLimitMs == noPulseLimit,
             "machines with flow meters stop a shot after 15 s without a pulse");
+    weightedLearningGap(number);
     const auto idle = [](GroupFixture &f) { return f.group.snapshot().button == uint8_t(Event::NONE); };
     for (uint32_t start : {1u, 0xfffff000u})
     {
@@ -1277,6 +1319,24 @@ void calibrationOf(int number)
     require(state() == Calibration::Saved && perLitre() == 1990 &&
                 testStorage.at(perLitreKey) == 1990 && !shots::newest(f.history.entries()),
             "save pulses per litre, rounded, without recording a shot");
+
+    start();
+    for (unsigned elapsed = 500; elapsed < noPulseLimit; elapsed += 500)
+        weigh(elapsed / 10, 500);
+    require(f.observed.open(), "calibration waits for its first pulse from water opening, not tare");
+    testMillis += 500;
+    f.flow(400);
+    weigh(2000, 0);
+    weigh(2000, 1500);
+    f.save();
+    require(!f.observed.open() && !control.owns(number) && state() == Calibration::Failed &&
+                testStorage.at(perLitreKey) == 1990 && perLitre() == 1990,
+            "a late first burst at cutoff cannot replace the calibration");
+
+    start();
+    f.flow(1);
+    weigh(2000);
+    require(state() == Calibration::Failed && perLitre() == 1990, "one edge cannot calibrate a meter");
 
     for (int failure = 0; failure < 5; ++failure)
     {

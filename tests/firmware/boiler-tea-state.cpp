@@ -59,6 +59,14 @@ void boilerSamplingAndOverfill()
             "2001ms must prepare but not sample the dry probe");
     machine.step(50);
     require(machine.state.outputs().fill, "1001 is dry and must start filling");
+    machine.volumes.queueLearnedTea(2500);
+    shots::Record shot{};
+    shot.group = 1;
+    shot.durationTenths = 60;
+    machine.history.submit(shot);
+    machine.save();
+    require(testStorage.empty() && shots::newest(machine.history.entries()) == 1,
+            "fill allows history in RAM but neither history nor settings in flash");
     machine.sample(1001);
     require(machine.state.outputs().fill, "still-dry boiler must keep filling");
     machine.sample(1000);
@@ -69,6 +77,8 @@ void boilerSamplingAndOverfill()
     machine.sample(1001, 1);
     require(!machine.state.outputs().fill,
             "overfill must stop even when its sample is dry");
+    machine.save();
+    require(testStorage.at("T_M") == 2500 && testStorage.count("SHOT01"), "drain pending writes after fill stops");
     machine.sample(1001);
     require(machine.state.outputs().fill, "dry sample after overfill must restart filling");
 
@@ -291,7 +301,7 @@ struct TeaTest : StateMachineFixture
         tea.handleState(millis());
         require(testStorage == previous, "tea learning must wait for physical outputs");
         handler.applyOutputs(actor);
-        save(state.groupValveOpen());
+        save();
         require(testPins[pins::RELAY_TEA] ==
                     ((state.outputs().tea != machineConfig.relayConfig.teaInverted) ? HIGH : LOW),
                 "tea valve must reflect extraction state with configured polarity");
@@ -411,9 +421,10 @@ void teaProgramming()
         scale.release(1);
         testFailWrite = fail;
         machine.step(false, 1999);
-        testFailWrite = false;
+        require(machine.volumes.programming.busy(), "tea must keep its pending write until the valve closes");
         require(machine.state.outputs().tea, "deferred write cannot cut a pour short");
         machine.step(false, 1);
+        testFailWrite = false;
         require(!machine.state.outputs().tea, "failed commit cannot extend the current pour");
         require(machine.volumes.getTeaWaterSetting() == (fail ? 20000u : 2000u), "next pour uses committed duration");
     }

@@ -299,6 +299,11 @@ void standaloneDeviceDrivers()
         solenoid.setup();
         testGpioChangeHook = nullptr;
         const auto initialLogs = Serial.writes;
+        std::atomic<unsigned> veto{1};
+        relay.setEnabled(true, &veto);
+        solenoid.setOpen(false, &veto);
+        require(!relay.isEnabled() && testPins[relayPin] == off && testPins[solenoidPin] == off,
+                "inhibition respects both polarities and never blocks closure");
         require(!glitched, "drivers must never drive their active level while starting up");
         require(testPinModes[relayPin] == OUTPUT && testPinModes[solenoidPin] == OUTPUT &&
                     !relay.isEnabled() && !solenoid.isOpen() &&

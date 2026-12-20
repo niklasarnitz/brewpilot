@@ -5,7 +5,7 @@
 
 StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper,
                            ShotHistory &history)
-    : state(state), volumes(volumetricsHelper), boilerStateHandler(state),
+    : state(state), volumes(volumetricsHelper), history(history), boilerStateHandler(state),
       groupOneStateHandler(state.groupOne, buttonEvent.groupOne, volumetricsHelper, history, 1),
       groupTwoStateHandler(state.groupTwo, buttonEvent.groupTwo, volumetricsHelper, history, 2),
       teaStateHandler(buttonEvent.tea, state, volumetricsHelper) {}
@@ -55,12 +55,20 @@ void StateHandler::applyOutputs(StateActor &actor)
 #endif
 }
 
-void StateHandler::saveLearnedSettings()
+bool StateHandler::persist(PreferenceHelper &preferences)
 {
-    // Finish the blocked phase before the next scan, never midway through handling a key.
-    volumes.saveLearnedSettings();
-    groupOneStateHandler.saveCompleted();
-    groupTwoStateHandler.saveCompleted();
+    // Flash can stall the next STOP or probe sample. Only RAM may change while water flows.
+    const auto frame = state.outputs();
+    const bool idle = !frame.pump() && !frame.tea && !state.updatingFirmware;
+    if (idle)
+    {
+        volumes.saveLearnedSettings();
+        groupOneStateHandler.saveCompleted();
+        groupTwoStateHandler.saveCompleted();
+    }
+    const bool committed = volumes.scale.settled() && history.commit(volumes.scale.lastShotWeight());
+    const bool restored = idle && history.save(preferences);
+    return committed || restored;
 }
 
 bool StateHandler::readyForFirmwareUpdate() const

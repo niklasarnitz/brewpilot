@@ -8,9 +8,9 @@ void Relay::setup()
     output.setup();
 }
 
-void Relay::setEnabled(bool newState)
+void Relay::setEnabled(bool newState, const std::atomic<unsigned> *inhibitors)
 {
-    output.setActive(newState);
+    output.setActive(newState, inhibitors);
 }
 
 bool Relay::isEnabled() const

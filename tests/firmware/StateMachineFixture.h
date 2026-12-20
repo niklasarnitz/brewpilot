@@ -63,18 +63,12 @@ struct StateMachineFixture
         events = {one, teaEvent(tea, teaHeld), two};
         handler.handleState();
         handler.applyOutputs(actor);
-        save(state.groupValveOpen());
+        save();
     }
 
-    // Like loop() after the outputs: learned settings and finished shots go to flash while no group valve is open.
-    void save(bool groupValveOpen = false)
+    void save()
     {
-        if (!groupValveOpen)
-            handler.saveLearnedSettings();
-        if (volumes.scale.settled())
-            history.commit(volumes.scale.lastShotWeight());
-        if (!groupValveOpen)
-            history.save(preferences);
+        handler.persist(preferences);
     }
 
     void pulses(int group, unsigned count)

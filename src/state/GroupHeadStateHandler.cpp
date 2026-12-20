@@ -107,11 +107,16 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
 {
     using Progress = ScaleControl::Progress;
     auto &scale = volumetricsHelper.scale;
+    // Only learning needs pulses. Check before progress can accept a cutoff,
+    // using the baseline taken when tare finished and excluding settlement.
+    bool stalled = false;
+    if constexpr (FLOWMETERS_ACTIVE)
+        stalled = group.open() && (scale.programming() || scale.calibrating()) && FlowMeter::stalled(baseline, flow);
     const bool cancel = event == GroupHeadButtonEvent::CONTINUOUS && scale.phase() != scale::Phase::Settling;
-    if (const auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now);
+    if (const auto progress = stalled || cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now);
         progress == Progress::Abort)
     {
-        if (!cancel)
+        if (stalled || !cancel)
             outcome = shots::Outcome::Aborted;
         if (group.phase == Phase::Settling)
             history.abortSettlement(groupNumber);

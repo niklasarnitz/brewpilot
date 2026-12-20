@@ -11,7 +11,7 @@ public:
 
     void setup();
 
-    void setOpen(bool newState);
+    void setOpen(bool newState, const std::atomic<unsigned> *inhibitors = nullptr);
 
     bool isOpen() const;
 

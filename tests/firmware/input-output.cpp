@@ -156,13 +156,13 @@ struct GpioMachine : StateMachineFixture
         scanPanel();
     }
 
-    void scanPanel(uint32_t doseIntent = 0)
+    void scanPanel(uint32_t doseIntent = 0, InputHandler::CalibrationArm arm = {})
     {
-        decoder.input.readInputs(state, {}, doseIntent);
+        decoder.input.readInputs(state, arm, doseIntent);
         events = decoder.events;
         handler.handleState();
         handler.applyOutputs(actor);
-        save(state.groupValveOpen());
+        save();
     }
 
     void expectWater(bool one, bool two, bool tea, bool fill = false, int line = __builtin_LINE())
@@ -348,6 +348,32 @@ void scaleRelayInterlock()
     for (int group : activeGroups)
     {
         const int valve = group == 1 ? 4 : 2;
+        for (int edge : {1, 2})
+        {
+            StateMachineFixture m;
+            prepareCalibration(m, group);
+            static int untilEdge;
+            static bool valveRose, pumpRose;
+            untilEdge = edge;
+            valveRose = pumpRose = false;
+            // Revoke after the frame check but before the indivisible GPIO commit.
+            testBeforeCritical = [] {
+                if (--untilEdge == 0)
+                {
+                    testBeforeCritical = nullptr;
+                    DigitalOutput::inhibit(scale::Sample::pendingLosses);
+                }
+            };
+            testGpioChangeHook = [] {
+                valveRose |= testPins[4] || testPins[2];
+                pumpRose |= testPins[5];
+            };
+            m.handler.applyOutputs(m.actor);
+            testGpioChangeHook = nullptr;
+            require(!untilEdge && !pumpRose && valveRose == (edge == 2), "a veto must prevent the selected edge");
+            --scale::Sample::pendingLosses;
+            require(!testPins[valve] && !m.state.groupValveOpen(), "veto must close the valve and abort the frame");
+        }
         for (int position = 1; position <= 3 + int(panelGroups); ++position)
         {
             StateMachineFixture m;
@@ -465,6 +491,71 @@ void contactsAcrossSave()
         scan(20);
         scan(160);
         m.expectWater(number == 1, number == 2, false);
+    }
+}
+
+void contactsAcrossCalibrationArm()
+{
+    enum class Contact { Fresh, Debouncing, PendingRelease, Stop };
+    for (int group : activeGroups)
+    for (Contact contact : {Contact::Fresh, Contact::Debouncing, Contact::PendingRelease, Contact::Stop})
+    {
+        if (contact == Contact::PendingRelease && !chordWindow)
+            continue;
+        PanelDecoder decoder;
+        GpioMachine m(decoder);
+        auto &control = m.volumes.scale;
+        bool armed = false;
+        const auto scan = [&](int passes) {
+            while (passes--)
+            {
+                testMillis += 10;
+                control.update({scale::Link::Ready, 50, millis()});
+                const int target = armed ? group : 0;
+                m.scanPanel(control.doseIntent(), {target, target});
+            }
+        };
+        scan(3);
+        if (contact == Contact::Stop)
+            m.tick(group == 1 ? Event::CONTINUOUS : Event::NONE, group == 2 ? Event::CONTINUOUS : Event::NONE);
+        panelKeys[group - 1][stopKey] = true;
+        if (contact == Contact::PendingRelease)
+        {
+            scan(3);
+            releasePanel();
+            scan(2); // S27 would replay Continuous on the next scan.
+        }
+        else if (contact != Contact::Fresh)
+            scan(1);
+
+        armed = true; // BLE runs after the panel scan. Simulate the boundary even for a running group.
+        if (contact == Contact::Stop)
+        {
+            m.expectWater(group == 1, group == 2, false);
+            scan(2);
+            m.expectWater(false, false, false);
+            continue;
+        }
+        require(control.calibrate(1, group) == 0, "arm calibration between scans");
+        if (contact != Contact::Fresh)
+        {
+            scan(20);
+            if (contact == Contact::Debouncing)
+            {
+                releasePanel();
+                scan(2);
+                panelKeys[group - 1][stopKey] = true;
+                scan(20);
+                releasePanel();
+                scan(3);
+            }
+            m.expectWater(false, false, false);
+            require(control.calibrationState() == doses::Calibration::Armed && !control.tareRequest(),
+                    "pre-arm Continuous must not start calibration, even on replay or bounce");
+            panelKeys[group - 1][stopKey] = true;
+        }
+        scan(3 + chordWindow / 10);
+        require(control.calibrating() && control.tareRequest(), "a fresh armed Continuous must start tare");
     }
 }
 
@@ -989,6 +1080,7 @@ void runInputOutputTests()
     physicalDoseButtons();
     scaleRelayInterlock();
     contactsAcrossSave();
+    contactsAcrossCalibrationArm();
     physicalDoseIntentChanges();
     physicalTeaAndStopPriority();
     physicalLoopJitter();
