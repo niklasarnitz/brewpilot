@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -28,6 +29,8 @@ if args.check == 'tidy':
             'bugprone-suspicious-memset-usage']
     flags = ['-std=c++17', *profile, '-Itests/firmware', '-Isrc']
     prefix = os.environ.get('MBEDTLS_PREFIX')
+    if not prefix and not Path('/usr/include/mbedtls/ecdsa.h').exists() and shutil.which('brew'):
+        prefix = subprocess.check_output(['brew', '--prefix', 'mbedtls@3'], text=True).strip()
     mbedtls = ['-isystem', Path(prefix, 'include')] if prefix else []
     groups = [
         [*sorted(Path('src').glob('*.cpp')), *core, '--', *flags],
@@ -45,8 +48,8 @@ else:
         packets = Path(tmp, 'scale_packets')
         subprocess.run([*compiler, *scale_flags, *scales, 'tests/scale_packets.cpp',
                         '-o', packets], check=True)
-        subprocess.run([packets], check=True)
+        subprocess.run([packets], check=True, timeout=60)
         concurrency = Path(tmp, 'firmware_concurrency')
         subprocess.run([*compiler, '-std=c++20', '-pthread', *profile, '-Itests/firmware',
                         '-Isrc', *core, 'tests/firmware_concurrency.cpp', '-o', concurrency], check=True)
-        subprocess.run([concurrency], check=True)
+        subprocess.run([concurrency], check=True, timeout=60)

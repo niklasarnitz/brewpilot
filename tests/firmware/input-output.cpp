@@ -356,10 +356,10 @@ void scaleRelayInterlock()
             static bool latePump, lateValve;
             remaining = position;
             latePump = lateValve = false;
-            // The radio marks the reading invalid before waiting for the actuator lock.
+            // Model a cutoff waiting for the actuator lock.
             testGpioChangeHook = [] {
                 if (--remaining == 0)
-                    ++scale::Sample::generation;
+                    ++scale::Sample::pendingLosses;
                 if (remaining < 0)
                 {
                     latePump |= testPins[5];
@@ -368,6 +368,8 @@ void scaleRelayInterlock()
             };
             m.handler.applyOutputs(m.actor);
             testGpioChangeHook = nullptr;
+            require(remaining <= 0, "the fault must reach the selected relay write");
+            --scale::Sample::pendingLosses;
             require(!testPins[valve] && !testPins[5] && !m.state.groupValveOpen() && !m.volumes.scale.activeGroup(),
                     "loss during any relay write must abort within the same pass");
             require(position >= 2 + group || !lateValve, "loss before the valve must prevent even a transient open");

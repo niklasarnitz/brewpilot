@@ -39,12 +39,14 @@ void StateActor::closeWeighedValve()
 
 void StateActor::scaleLost()
 {
-    // Signal even an in-flight commit. If it already finished, cut water here
-    // rather than waiting for another machine pass or for the sample queue.
-    ++scale::Sample::generation;
+    // Signal an in-flight commit, but serialize the generation change with
+    // GPIO writes. No old-generation write can follow a completed cutoff.
+    ++scale::Sample::pendingLosses;
     std::lock_guard<std::mutex> lock(waterLock);
     if (weighedValve)
         closeWeighedValve();
+    ++scale::Sample::generation;
+    --scale::Sample::pendingLosses;
 }
 
 int StateActor::applyWater(const State &state, const ScaleControl &scale)

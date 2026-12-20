@@ -45,7 +45,9 @@ void concurrentScaleLoss()
 {
     static std::binary_semaphore disconnect{0};
     static int remaining;
+    static bool serialized;
     for (int group : activeGroups)
+    for (bool beforeWrite : {false, true})
     for (int position = 1; position <= 3 + int(activeGroups.size()); ++position)
     {
         StateMachineFixture m;
@@ -55,19 +57,25 @@ void concurrentScaleLoss()
             disconnect.acquire();
             m.actor.scaleLost();
         });
-        testGpioChangeHook = [] {
+        auto &hook = beforeWrite ? testBeforeWriteHook : testGpioChangeHook;
+        hook = [] {
             if (--remaining == 0)
             {
                 const auto before = scale::Sample::generation.load();
                 disconnect.release();
-                // Wait for revocation, not for the callback to acquire the water lock.
-                while (scale::Sample::generation.load() == before)
+                // Tea precedes the lock. Every water write, including its
+                // final authorization, must serialize with the cutoff.
+                while (!scale::Sample::pendingLosses.load() && scale::Sample::generation.load() == before)
                     std::this_thread::yield();
+                serialized = scale::Sample::generation.load() == before;
             }
         };
+        const auto initial = scale::Sample::generation.load();
         m.handler.applyOutputs(m.actor);
         radio.join();
-        testGpioChangeHook = nullptr;
+        hook = nullptr;
+        require(position == 1 || serialized, "radio must not change generation midway through a water write");
+        require(scale::Sample::generation.load() == initial + 1, "loss must revoke exactly one generation");
         require(!testPins[4] && !testPins[2] && !testPins[5] && !m.state.groupValveOpen(),
                 "a disconnect during commit must not leave water running");
     }

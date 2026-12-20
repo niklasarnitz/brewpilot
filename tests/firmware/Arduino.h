@@ -27,6 +27,7 @@ inline TestInterrupt testInterrupts[64]{};
 inline std::vector<int> testClaimOrder;
 // Optional physical keyboard model: reads depend on the actual scan outputs.
 inline int (*testDigitalReadHook)(int) = nullptr;
+inline void (*testBeforeWriteHook)() = nullptr;
 inline void (*testGpioChangeHook)() = nullptr;
 inline uint32_t millis() { return testMillis; }
 inline void pinMode(int pin, int mode)
@@ -42,6 +43,8 @@ inline void digitalWrite(int pin, int value)
 {
     if (!testPinIsGpio[pin])
         return;
+    if (testBeforeWriteHook)
+        testBeforeWriteHook();
     testPins[pin] = value;
     if (testGpioChangeHook)
         testGpioChangeHook();

@@ -16,12 +16,13 @@ struct Sample
     uint32_t tareId = 0;
     // Range of all notifications since the previous machine-loop poll.
     int32_t low = tenths, high = tenths;
-    // A disconnect can arrive after polling but before the group authorizes water.
+    // The host and scale worker can both request a cutoff during a relay commit.
+    inline static std::atomic<unsigned> pendingLosses{0};
     inline static std::atomic<uint32_t> generation{0};
     uint32_t receivedGeneration = generation.load();
     // A first reading and the subsequent disconnect can both arrive in one poll.
     bool interrupted = false;
-    bool current() const { return receivedGeneration == generation.load(); }
+    bool current() const { return !pendingLosses.load() && receivedGeneration == generation.load(); }
 };
 
 enum class Mode : uint8_t { Off, Brew };
