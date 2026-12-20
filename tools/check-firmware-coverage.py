@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -11,13 +12,27 @@ parser.add_argument('machine', choices=models)
 args = parser.parse_args()
 src = Path(__file__).resolve().parents[1] / 'src'
 data = json.load(sys.stdin)['data'][0]
-files = {Path(f['filename']).relative_to(src): f for f in data['files']}
 
 # The portable BLE protocol headers are executable units in both host builds.
 sources = {p.relative_to(src) for p in src.rglob('*')
            if p.suffix in {'.h', '.hpp', '.cpp', '.c', '.cc', '.ino'} and p.resolve().is_relative_to(src)}
 protocol = {Path('ble') / name for name in ('Backflush.h', 'FirmwareUpdateSession.h', 'Scale.h', 'Telemetry.h')}
 headers = {p for p in sources if p.suffix in {'.h', '.hpp'}} - protocol
+
+# Match LLVM's checkout aliases, but only use paths from the local source inventory for reads.
+source_paths = {str(src / path): path for path in sources}
+files = {}
+for record in data['files']:
+    path = source_paths.get(os.path.realpath(record['filename']))
+    if path is None:
+        raise SystemExit('Unexpected source in coverage report')
+    files[path] = record
+functions = {}
+for fn in data['functions']:
+    path = source_paths.get(os.path.realpath(fn['filenames'][0]))
+    if path is not None:
+        functions.setdefault(path, []).append(fn)
+
 inactive = ('LaCimbaliM29ButtonMatrixHandler.cpp' if args.machine == models[0]
             else 'RancilioS27ButtonMatrixHandler.cpp')
 # The host loop substitutes the ESP32 adapters at link time.
@@ -31,11 +46,12 @@ else:
     unused.add(Path('output/LedActor.cpp'))  # Only the S27 drives panel LEDs.
 expected = sources - headers - unused
 failures = [f'Missing coverage: {p}' for p in sorted(expected - files.keys())]
-failures.extend(f'Unexpected source: {p}' for p in files.keys() - sources)
 failures.extend(f'{p}: executable code in a header; move it to a .cpp file' for p in sorted(headers & files.keys())
                 if files[p]['summary']['functions']['count'])
 
-for path in sorted(sources & files.keys()):
+for path in sorted(sources):
+    if path not in files:
+        continue
     file = files[path]
     if path in unused:
         print(f'INACTIVE: {path}')
@@ -43,9 +59,7 @@ for path in sorted(sources & files.keys()):
     name = path.name
     source = (src / path).read_text().splitlines()
     allowed = {'lines': 0, 'functions': 0, 'regions': 0, 'branches': 0}
-    for fn in data['functions']:
-        if Path(fn['filenames'][0]) != src / path:
-            continue
+    for fn in functions.get(path, []):
         # Absent groups' interrupt handlers are compiled but never attached.
         absent = (args.machine == models[0] and (path, fn['name']) in {
             (Path('main.cpp'), '_Z24groupTwoFlowMeterHandlerv'),
