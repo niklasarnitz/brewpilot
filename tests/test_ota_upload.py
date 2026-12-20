@@ -1,5 +1,6 @@
 import asyncio
 import io
+import os
 from contextlib import redirect_stdout
 from pathlib import Path
 import runpy
@@ -21,6 +22,12 @@ def status(received=0, phase=2, result=0, size=len(IMAGE)):
 
 class UploadTests(unittest.TestCase):
     def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        work = Path(directory.name) / 'work'
+        work.mkdir()
+        os.chdir(work)
         self.client = MagicMock(mtu_size=517)
         self.client.write_gatt_char = AsyncMock()
         self.client.read_gatt_char = AsyncMock()
@@ -33,14 +40,31 @@ class UploadTests(unittest.TestCase):
 
     def upload(self, *statuses, image=IMAGE, signature=SIGNATURE):
         self.client.read_gatt_char.side_effect = statuses
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'firmware.bin'
-            path.write_bytes(image)
-            if signature is not None:
-                path.with_name('firmware.bin.sig').write_bytes(signature)
-            with patch.dict(sys.modules, {'bleak': self.bleak, 'bleak.exc': MagicMock(BleakError=ConnectionError)}), \
-                    patch.object(sys, 'argv', [str(SCRIPT), str(path), 'address']), redirect_stdout(self.output):
-                runpy.run_path(str(SCRIPT), run_name='__main__')
+        path = Path('firmware.bin')
+        path.write_bytes(image)
+        if signature is not None:
+            path.with_name('firmware.bin.sig').write_bytes(signature)
+        self.run_cli(path)
+
+    def run_cli(self, path):
+        with patch.dict(sys.modules, {'bleak': self.bleak, 'bleak.exc': MagicMock(BleakError=ConnectionError)}), \
+                patch.object(sys, 'argv', [str(SCRIPT), str(path), 'address']), redirect_stdout(self.output):
+            runpy.run_path(str(SCRIPT), run_name='__main__')
+
+    def test_rejects_image_and_signature_outside_working_directory(self):
+        outside = Path('../firmware.bin')
+        outside.write_bytes(IMAGE)
+        path = Path('firmware.bin')
+        path.symlink_to(outside)
+        for image in (outside, outside.resolve(), path):
+            with self.subTest(image=image), self.assertRaisesRegex(SystemExit, 'working directory'):
+                self.run_cli(image)
+        path.unlink()
+        path.write_bytes(IMAGE)
+        Path('firmware.bin.sig').symlink_to(outside)
+        with self.assertRaisesRegex(SystemExit, 'working directory'):
+            self.run_cli(path)
+        self.bleak.BleakScanner.find_device_by_address.assert_not_awaited()
 
     def test_reads_final_confirmation_without_notifications_and_resends_dropped_bytes(self):
         self.upload(status(phase=1), status(), status(4000), status(4096), status(len(IMAGE), 3, 10))
@@ -67,12 +91,14 @@ class UploadTests(unittest.TestCase):
         self.client.write_gatt_char.assert_not_awaited()
 
     def test_reports_a_refused_signature(self):
+        replies = [status(phase=1), status(phase=0, result=11)]
         with self.assertRaisesRegex(SystemExit, 'bad signature'):
-            self.upload(status(phase=1), status(phase=0, result=11))
+            self.upload(*replies)
 
     def test_invalid_image_and_mtu_never_start_an_update(self):
+        short_image = bytes(351)
         with self.assertRaisesRegex(SystemExit, 'image size'):
-            self.upload(image=bytes(351))
+            self.upload(image=short_image)
         self.bleak.BleakScanner.find_device_by_address.assert_not_awaited()
         self.client.mtu_size = 22
         with self.assertRaisesRegex(SystemExit, 'MTU'):

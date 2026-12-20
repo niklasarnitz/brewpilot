@@ -7,6 +7,7 @@
 Usage: ota-upload.py                         list BrewPilots in range
        ota-upload.py firmware.bin ADDRESS    install on the BrewPilot with this address
 
+Run from a directory containing both files, directly or in a subdirectory.
 The firmware accepts only a signed image. The signature is the file next to the image with .sig added
 (firmware.bin.sig, 64 bytes); every build writes it when a signing key is available (tools/sign-firmware.py).
 """
@@ -119,7 +120,15 @@ async def upload(image, signature, address):
     async with BleakClient(device) as client:
         print(f"Connected to {device.name}; requesting update mode for {len(image)} bytes…")
         await transfer(client, image, signature)
-        print("\r100%\nInstalled; the machine restarts. The new firmware is kept after 30 s without a crash.")
+        print("\r100%\nInstalled; the machine restarts. Leave it on for at least 30 s and until idle with a full boiler and Bluetooth available.")
+
+
+def local_file(path):
+    resolved = path.resolve()
+    root = Path.cwd()
+    if resolved == root or not resolved.is_relative_to(root):
+        sys.exit("The image and signature must be inside the working directory.")
+    return resolved
 
 
 if __name__ == "__main__":
@@ -128,8 +137,10 @@ if __name__ == "__main__":
     elif len(sys.argv) == 3:
         path = Path(sys.argv[1])
         try:
-            image = path.read_bytes()
-            signature = path.with_name(path.name + ".sig").read_bytes()
+            image_path = local_file(path)
+            signature_path = local_file(path.with_name(path.name + ".sig"))
+            image = image_path.read_bytes()
+            signature = signature_path.read_bytes()
         except OSError as error:
             sys.exit(f"{error}\nThe firmware accepts only signed images: build with a signing key "
                      "(FIRMWARE_SIGNING_KEY or ~/.brewpilot-keys/firmware-signing-key.pem) so that a .sig is written.")

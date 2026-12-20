@@ -79,6 +79,26 @@ constexpr uint32_t progressStep = 4096;
 // [version 1][phase][result][0][u32 received][u32 size], little-endian.
 using Status = std::array<uint8_t, 12>;
 
+// Loop only. Confirmation writes OTA metadata, so wait for an idle machine as well as working BLE.
+// A failed check leaves rollback armed and blocks new updates until reset.
+class Probation
+{
+public:
+    template <typename Confirm> bool poll(bool settled, bool reachable, uint32_t uptime, Confirm confirm)
+    {
+        if (!checked && settled && reachable && uptime >= 30000)
+        {
+            checked = true;
+            confirmed = confirm();
+        }
+        return confirmed;
+    }
+
+private:
+    bool checked = false;
+    bool confirmed = false;
+};
+
 class Session
 {
 public:
@@ -114,7 +134,7 @@ public:
         return true;
     }
 
-    bool data(const uint8_t *data, size_t length, uint16_t connection, uint32_t now)
+    template <typename Clock> bool data(const uint8_t *data, size_t length, uint16_t connection, Clock now)
     {
         if (phase != Phase::Receiving || connection != owner || length <= offsetSize)
             return false;
@@ -130,7 +150,7 @@ public:
         verifier.update(data + offsetSize, payload);
         const uint32_t before = received;
         received += payload;
-        lastProgress = now;
+        lastProgress = now();
         if (received < size)
             return received / progressStep != before / progressStep;
         // Only a signed image may be selected for boot, so this comes before flash.finish().
@@ -140,7 +160,8 @@ public:
             return stop(Result::FlashError);
         phase = Phase::Restarting;
         result = Result::Installed;
-        restartAt = now + restartDelayMs;
+        // Verification and boot selection can themselves take longer than the notification grace.
+        restartAt = now() + restartDelayMs;
         return true;
     }
 

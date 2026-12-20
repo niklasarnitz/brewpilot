@@ -37,11 +37,11 @@ public:
     virtual void writeEvent(const uint8_t *, uint16_t, NimBLEConnInfo &) {}
 
     void setValue(const uint8_t *data, size_t size) { value.assign(data, data + size); }
-    void notify() const
+    void notify(const uint8_t *data, size_t size) const
     {
         if (fake::bleHostBlocked)
             throw WouldBlock("notified while the NimBLE host was blocked");
-        fake::notified.push_back(value);
+        fake::notified.emplace_back(data, data + size);
     }
 
 private:

@@ -35,7 +35,6 @@ namespace
 {
 constexpr auto controlId = "6E400008-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto dataId = "6E400009-B5A3-F393-E0A9-E50E24DCCA9E";
-constexpr uint32_t CONFIRM_AFTER_MS = 30000;
 
 // Update erases sector by sector while writing and writes the image's first bytes only in end(),
 // after the signature check, so an interrupted or rejected image can never boot.
@@ -87,6 +86,15 @@ SemaphoreHandle_t publishing()
     return lock;
 }
 
+ota::Status currentStatus()
+{
+    [[maybe_unused]] const auto &[lock, verifier, session] = shared();
+    xSemaphoreTake(lock, portMAX_DELAY);
+    const auto status = session.status();
+    xSemaphoreGive(lock);
+    return status;
+}
+
 // Sends the current status. Reading it inside the publishing lock keeps notifications in order: a task
 // that changed the status earlier can never send an older status after a later one.
 void publish()
@@ -94,13 +102,9 @@ void publish()
     auto *characteristic = control.load();
     if (!characteristic)
         return;
-    [[maybe_unused]] const auto &[lock, verifier, session] = shared();
     xSemaphoreTake(publishing(), portMAX_DELAY);
-    xSemaphoreTake(lock, portMAX_DELAY);
-    const auto status = session.status();
-    xSemaphoreGive(lock);
-    characteristic->setValue(status.data(), status.size());
-    characteristic->notify();
+    const auto status = currentStatus();
+    characteristic->notify(status.data(), status.size());
     xSemaphoreGive(publishing());
 }
 
@@ -117,6 +121,12 @@ template <typename Fn> void changeSession(Fn fn)
 
 class Control : public NimBLECharacteristic
 {
+    void readEvent(NimBLEConnInfo &) override
+    {
+        const auto status = currentStatus();
+        setValue(status.data(), status.size());
+    }
+
     void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &connection) override
     {
         changeSession([data, size, &connection](ota::Session &session) {
@@ -135,7 +145,7 @@ class Data : public NimBLECharacteristic
     void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &connection) override
     {
         changeSession([data, size, &connection](ota::Session &session) {
-            return session.data(data, size, connection.getConnHandle(), millis());
+            return session.data(data, size, connection.getConnHandle(), millis);
         });
     }
 
@@ -166,8 +176,6 @@ void start(NimBLEService *service)
 {
     NimBLEDevice::setMTU(517); // Up to 508 firmware bytes per write.
     auto *characteristic = new Control();
-    const auto status = shared().session.status(); // Idle; no update can start before the service exists.
-    characteristic->setValue(status.data(), status.size());
     service->addCharacteristic(characteristic);
     service->addCharacteristic(new Data());
     control = characteristic;
@@ -191,14 +199,8 @@ void publishPending()
 
 bool loop(bool settled, bool boilerFilling)
 {
-    static bool checked = false, confirmed = false;
-    // An image that cannot advertise could never be replaced over BLE, so it stays on probation
-    // and the next reset rolls it back.
-    if (!checked && millis() >= CONFIRM_AFTER_MS && reachable)
-    {
-        checked = true;
-        confirmed = confirmRunningImage(); // On failure no update is accepted and the next reset rolls back.
-    }
+    static ota::Probation probation;
+    const bool confirmed = probation.poll(settled && !boilerFilling, reachable, millis(), confirmRunningImage);
 
     // The loop never waits on BLE: it only tries this lock, which the BLE side may hold while a flash
     // sector is erased, and leaves notifications, which wait for the NimBLE host, to the BLE task.

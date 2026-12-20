@@ -14,13 +14,16 @@ using ota::Result;
 
 struct FakeFlash final : ota::Flash
 {
-    bool began = false, aborted = false, finished = false, failWrite = false, failBegin = false, failFinish = false;
+    bool began = false, aborted = false, finishCalled = false, selectedForBoot = false;
+    bool failWrite = false, failBegin = false, failFinish = false;
+    uint32_t clock = 0, finishDuration = 0;
     uint32_t size = 0;
-    std::string written;
+    std::string written; // Bytes passed to the inactive slot, not necessarily flushed to physical flash.
 
     bool begin(uint32_t requested) override
     {
         began = true;
+        written.clear();
         size = requested;
         return !failBegin;
     }
@@ -35,8 +38,10 @@ struct FakeFlash final : ota::Flash
 
     bool finish() override
     {
-        finished = true;
-        return !failFinish;
+        finishCalled = true;
+        clock += finishDuration;
+        selectedForBoot = !failFinish;
+        return selectedForBoot;
     }
 
     void abort() override { aborted = true; }
@@ -123,7 +128,8 @@ struct Update
     {
         std::vector<uint8_t> bytes{uint8_t(offset), uint8_t(offset >> 8), uint8_t(offset >> 16), uint8_t(offset >> 24)};
         bytes.insert(bytes.end(), payload.begin(), payload.end());
-        return session.data(bytes.data(), bytes.size(), connection, now);
+        flash.clock = now;
+        return session.data(bytes.data(), bytes.size(), connection, [this] { return flash.clock; });
     }
 
     // Sends the image in pieces of `chunk` bytes, so the target field spans several writes.
@@ -152,6 +158,21 @@ struct Update
 
 void firmwareUpdateEntry()
 {
+    ota::Probation probation;
+    unsigned confirmations = 0;
+    bool success = true;
+    auto confirm = [&] { ++confirmations; return success; };
+    require(!probation.poll(true, true, 29999, confirm) && !probation.poll(true, false, 30000, confirm) &&
+                !probation.poll(false, true, 31000, confirm) && confirmations == 0,
+            "probation waits for 30 s, advertising and an idle machine before touching OTA metadata");
+    require(probation.poll(true, true, 32000, confirm) && probation.poll(true, true, 33000, confirm) && confirmations == 1,
+            "the first settled loop confirms the image exactly once");
+    ota::Probation failed;
+    success = false;
+    require(!failed.poll(true, true, 30000, confirm) && !failed.poll(true, true, 31000, confirm) &&
+                confirmations == 2,
+            "failed confirmation blocks replacement and leaves rollback armed until reset");
+
     Update update;
     require(!update.send(0, "data") && update.flash.written.empty(), "data before an accepted request is ignored");
 
@@ -232,15 +253,16 @@ void firmwareUpdateTransfer()
             "a packet that would run past a small image's end is ignored");
     require(!update.send(10, "") && update.received() == 10, "a packet without image bytes is ignored");
 
+    update.flash.finishDuration = 1500;
     for (size_t offset = 10; offset < bytes.size(); offset += 7)
         update.send(uint32_t(offset), bytes.substr(offset, 7), 5000);
-    require(update.flash.written == bytes && update.flash.finished, "the whole image is written once, in order");
+    require(update.flash.written == bytes && update.flash.selectedForBoot, "the whole image is written once, in order");
     require(update.verifier.hashed == bytes && update.verifier.verified == 1,
             "the signature is checked once, over exactly the bytes written");
     require(update.phase() == Phase::Restarting && update.result() == Result::Installed && update.session.active(),
             "an installed image keeps update mode until the restart");
-    require(!update.session.restartDue(5999) && update.session.restartDue(6000),
-            "the restart waits one second for the final status to reach the app");
+    require(!update.session.restartDue(7499) && update.session.restartDue(7500),
+            "the full second for the final status starts after slow boot selection completes");
     require(!update.control({ota::abortCommand}) && !update.session.disconnected(phone) &&
                 update.phase() == Phase::Restarting,
             "an installed image cannot be aborted any more");
@@ -251,6 +273,10 @@ void firmwareUpdateTransfer()
     for (uint32_t offset = 0; offset < 4500; offset += 500)
         require(progress.send(offset, std::string_view(large).substr(offset, 500)) == (offset == 4000),
                 "progress is reported when a 4096-byte step is crossed, not per write");
+    require(progress.session.disconnected(phone) && progress.flash.written == large.substr(0, 4500) &&
+                progress.flash.aborted && !progress.flash.finishCalled && !progress.flash.selectedForBoot &&
+                !progress.session.restartDue(60000),
+            "disconnect after a sector of inactive-slot data neither selects the partial image nor restarts");
 }
 
 void firmwareUpdateRejections()
@@ -260,8 +286,9 @@ void firmwareUpdateRejections()
         Update update;
         update.start();
         update.sendAll(image(field));
-        require(update.result() == Result::WrongImage && update.flash.aborted && !update.flash.finished &&
-                    update.flash.written.size() < ota::targetOffset + ota::targetSize && !update.session.active(),
+        require(update.result() == Result::WrongImage && update.flash.aborted && !update.flash.finishCalled &&
+                    !update.flash.written.empty() && update.flash.written.size() < ota::targetOffset + ota::targetSize &&
+                    !update.session.active(),
                 "an image for another target is refused as soon as its field arrives, before writing more");
     }
     {
@@ -291,7 +318,8 @@ void firmwareUpdateRejections()
             update.session.poll(true, 0);
             update.sendAll(sent.first);
             require(update.result() == Result::BadSignature && update.phase() == Phase::Idle && update.flash.aborted &&
-                        !update.flash.finished && !update.session.active() && update.verifier.verified == 1 &&
+                        update.flash.written == sent.first && !update.flash.finishCalled && !update.flash.selectedForBoot &&
+                        !update.session.active() && update.verifier.verified == 1 &&
                         update.session.status()[2] == 11,
                     name);
             // A new request after the refusal starts clean, hashes only its own image and installs.
@@ -299,7 +327,7 @@ void firmwareUpdateRejections()
             update.control(enter(imageSize));
             update.session.poll(true, 0);
             update.sendAll(image());
-            require(update.result() == Result::Installed && update.flash.finished &&
+            require(update.result() == Result::Installed && update.flash.selectedForBoot && update.flash.written == image() &&
                         update.verifier.hashed == image(),
                     "the next, correctly signed update is installed");
         }
@@ -309,7 +337,8 @@ void firmwareUpdateRejections()
         update.flash.failFinish = true;
         update.start();
         update.sendAll(image());
-        require(update.result() == Result::FlashError && update.flash.aborted && !update.session.active(),
+        require(update.result() == Result::FlashError && update.flash.finishCalled && !update.flash.selectedForBoot &&
+                    update.flash.aborted && !update.session.active() && !update.session.restartDue(60000),
                 "a flash finish error ends update mode without restarting");
     }
     {
