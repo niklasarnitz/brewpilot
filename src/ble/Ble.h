@@ -2,6 +2,7 @@
 
 #include "Backflush.h"
 #include "Doses.h"
+#include "Shots.h"
 #include "FirmwareUpdate.h"
 #include "ScaleClient.h"
 #include "Telemetry.h"
@@ -16,6 +17,10 @@ struct Published
     doses::Status doses;
 };
 bool latestSnapshot(Published &published);
+// The shot log, published at boot and after every new shot. Only the machine loop writes it; the BLE and
+// network tasks each read their own copy.
+void publishHistory(const shots::Log &log);
+bool latestHistory(shots::Log &log);
 bool takeScaleRequest(scale::Request &request);
 bool takeDoseRequest(doses::Request &request);
 void publishSnapshot(const Published &published);

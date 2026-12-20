@@ -20,25 +20,40 @@ private:
         bool level = false;
         uint32_t since = 0;
     };
-    Debounce debounce[11]{};
+    Debounce debounce[5 * groupCount + 1]{};
 
     ButtonMatrix buttonMatrix;
 
-    GroupHeadButtonHandler groupOneHandler;
-    GroupHeadButtonHandler groupTwoHandler;
+    GroupHeadButtonHandler handlers[groupCount];
 
     ButtonHandler teaButtonHandler;
 
     ButtonEvent &buttonEvent;
 
-    // Also set at boot, so a key held or stuck while the board starts never starts water.
+    // Boot and OTA require a debounced all-keys-up interval before accepting input.
     bool waitForRelease = true;
+    Debounce releaseDebounce{};
+    bool continuousReleased[2]{};
+    int previousCalibrationGroup = 0;
+    uint32_t previousDoseIntent = 0;
+    uint32_t previousDoseRevision = 0;
+    bool groupReleased[2]{};
+    bool blockedContact[2]{};
+    bool teaReleased = false;
+    bool pendingTeaStop = false;
+    bool waitForGroupRelease[2]{};
 
 public:
     explicit InputHandler(ButtonEvent &buttonEvent);
 
-    // Reads the panel and debounces every key. readInputs() does this itself.
-    void sampleKeys();
+    // Configures the panel pins. Call once from setup().
+    void setup();
 
-    void readInputs(const State &state);
+    // Reads the panel and debounces every key. readInputs() does this itself.
+    uint32_t sampleKeys();
+
+    // BLE can arm after the last scan and the scale can disarm before this one.
+    struct CalibrationArm { int beforePoll, afterPoll; };
+    // Both scale intent and stored pulse targets determine what a dose key means.
+    void readInputs(const State &state, CalibrationArm arm, uint32_t doseIntent, uint32_t doseRevision);
 };

@@ -3,6 +3,7 @@
 #include "ble/Doses.h"
 #include "ble/Scale.h"
 #include "input/ButtonEvents.h"
+#include "state/State.h"
 #include "storage/PreferenceHelper.h"
 
 class ScaleControl
@@ -13,11 +14,15 @@ public:
     struct Learned { GroupHeadButtonEvent dose; int group; uint32_t pulses; };
 
 private:
+    Programming &reservation;
     scale::Mode mode = scale::Mode::Off;
+    uint32_t settingsRevision = 0;
+    bool settingsFault = false;
     uint16_t targets[4] = {180, 360, 240, 480};
     uint8_t requestId = 0, result = 0;
     scale::Sample sample{};
     int owner = 0;
+    uint32_t shotGeneration = 0;
     uint32_t tareId = 0;
     bool taring = false, nearZero = false;
     uint32_t zeroAt = 0;
@@ -27,6 +32,7 @@ private:
     int *learning = nullptr;
     int cutoff = 0, stableWeight = 0;
     uint32_t closedAt = 0, stableAt = 0;
+    uint32_t closedPulses = 0;
     struct Point { int weight; uint32_t pulses; };
     // One point per rising tenth of a gram covers the full 5 g correction window.
     std::array<Point, 52> history{};
@@ -36,6 +42,7 @@ private:
     // pours a continuous shot into a bowl that stops at 200 g. Saving waits for the weight to settle and
     // the result to reach flash; a calibration has no Open state.
     bool calibration = false;
+    bool calibrationReady = false;
     scale::Program session = scale::Program::Idle;
     uint32_t sessionAt = 0;
     // The program's weight in tenths of a gram, or the calibrated group.
@@ -43,35 +50,60 @@ private:
     // The running weight shot belongs to the session.
     bool sessionShot = false;
     Learned sessionResult{};
+    // The latest shot's weight, its target and how early the valve closed, in tenths of a gram.
+    int shotWeight = 0, shotCorrection = 0;
+    uint16_t shotTarget = 0;
     enum class Plateau { Waiting, Stable, Invalid };
-    Plateau plateau();
+    Plateau plateau(uint32_t now);
 
-    scale::Link link() const;
-    uint8_t command(const scale::Request &request);
+    scale::Link link(uint32_t now) const;
+    uint8_t command(const scale::Request &request, bool blockSession);
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
     uint8_t change(bool calibrating, scale::Program state, uint16_t weightOrGroup);
+    // The mode and targets as the record kept in flash.
+    scale::Request settings() const;
     uint8_t save(const scale::Request &settings, bool busy, PreferenceHelper &preferences);
 
 public:
+    explicit ScaleControl(Programming &reservation);
+    uint32_t doseIntent() const;
     void load(PreferenceHelper &preferences);
-    void configure(const scale::Request &request, bool busy, PreferenceHelper &preferences);
+    void storageError();
+    bool dosingAllowed() const;
+    bool reservesProgramming() const;
+    uint8_t activeGroup() const;
+    scale::Phase phase() const;
+    void configure(const scale::Request &request, bool busy, PreferenceHelper &preferences, bool blockSession = false);
+    // Home Assistant changes one setting; these return the BLE result code and leave the app's request ID alone.
+    uint8_t setMode(scale::Mode value, bool busy, PreferenceHelper &preferences);
+    uint8_t setTarget(unsigned index, uint16_t tenths, bool busy, PreferenceHelper &preferences);
     scale::Status status() const;
     void update(scale::Sample reading);
     bool enabled() const;
     uint32_t tareRequest() const;
     bool required(GroupHeadButtonEvent dose, int group) const;
+    // A finished result for this group is waiting to be written to flash.
+    bool savingForGroup(int group) const;
     // command 0 cancels, 1 arms the group; returns the BLE result code.
     uint8_t calibrate(uint8_t command, int group);
     doses::Calibration calibrationState() const;
     int calibrationTarget() const;
     Learned learned() const;
     void finishSession(bool saved);
-    // Whether the running weight shot is the calibration's.
+    // Whether the running weight shot is the session's.
     bool calibrating() const;
-    bool begin(int group, GroupHeadButtonEvent dose);
+    bool programming() const;
+    // False until the weight after the latest shot settles or that wait ends.
+    bool settled() const;
+    int16_t lastShotWeight() const;
+    uint16_t lastShotTarget() const;
+    int16_t lastShotCorrection() const;
+    bool begin(int group, GroupHeadButtonEvent dose, uint32_t now);
     void release(int group);
     bool owns(int group) const;
     bool permitsWater(int group) const;
+    uint32_t sampleTime() const;
+    void confirmClosure(uint32_t now, uint32_t pulses);
     enum class Progress { Taring, Running, Settling, Reached, Abort };
-    Progress progress(GroupHeadButtonEvent dose, uint32_t pulses);
+    Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now);
 };

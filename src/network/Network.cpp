@@ -15,7 +15,18 @@ namespace
 {
 enum class Link : uint8_t { Off, Wifi, Broker, Online };
 std::atomic<Link> link{Link::Off};
-std::atomic<uint8_t> cycles{0};
+constexpr int commandDepth = 4;
+struct QueuedCommand
+{
+    Command command;
+    uint32_t epoch;
+    uint32_t generation;
+};
+// A save takes effect on the machine loop before the network task replaces the client.
+std::atomic<uint32_t> savedGeneration{0}, clientGeneration{0};
+// Odd epochs block admission. A transition also invalidates sends still in flight on the MQTT task.
+std::atomic<uint32_t> cycleEpoch{1}, settingEpoch{1};
+QueueHandle_t commands;
 std::atomic<bool> paused{false};
 std::atomic<QueueHandle_t> requests{nullptr};
 QueueHandle_t configurations;
@@ -69,7 +80,7 @@ public:
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
 };
 
-std::string device, commandTopic, availability;
+std::string device, commandPrefix, availability;
 std::atomic<bool> connected{false}, announce{false};
 
 void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
@@ -86,16 +97,26 @@ void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
         connected = false;
         appLog("MQTT", "Broker disconnected");
     }
-    else if (type == MQTT_EVENT_DATA && !message->retain && message->data_len == message->total_data_len &&
-             size_t(message->topic_len) == commandTopic.size() && !memcmp(message->topic, commandTopic.data(), commandTopic.size()))
+    else if (type == MQTT_EVENT_DATA && !message->retain && message->data_len == message->total_data_len)
     {
-        if (const auto count = command(message->data, message->data_len))
-            cycles = count;
+        const auto generation = clientGeneration.load();
+        if (generation != savedGeneration.load())
+            return;
+        const auto cycles = cycleEpoch.load(), settings = settingEpoch.load();
+        const auto key = homeAssistant::topicKey({message->topic, size_t(message->topic_len)}, commandPrefix);
+        if (key.empty())
+            return;
+        const auto setting = homeAssistant::command(key, message->data, size_t(message->data_len));
+        const QueuedCommand queued{setting, setting.kind == Command::Kind::Cycles ? cycles : settings, generation};
+        if (setting.kind != Command::Kind::None && !(queued.epoch & 1) && !xQueueSend(commands, &queued, 0))
+            appLog("MQTT", "Setting %s dropped; machine busy", key.c_str());
     }
 }
 
 esp_mqtt_client_handle_t startBroker(const Settings &settings)
 {
+    // The previous client and its callbacks have stopped. A newer save may already be pending.
+    clientGeneration = settings.generation;
     esp_mqtt_client_config_t config{};
     config.broker.address.hostname = settings.host;
     config.broker.address.port = settings.port;
@@ -126,7 +147,7 @@ struct Connection
     esp_mqtt_client_handle_t client = nullptr;
     Settings settings;
     uint32_t retry = 0, lastPublish = 0;
-    std::array<uint8_t, 8> previous{};
+    std::array<uint8_t, 10> previous{};
 
     bool publishRetained(const char *topic, const char *payload) const
     {
@@ -147,7 +168,7 @@ struct Connection
             esp_mqtt_client_destroy(client);
             client = nullptr;
             connected = false;
-            cycles = 0;
+            xQueueReset(commands);
         }
         WiFi.mode(WIFI_OFF);
         if (!settings.port || held)
@@ -161,7 +182,7 @@ struct Connection
         connectWifi();
     }
 
-    bool ready()
+    bool ready(const std::string &subscription)
     {
         if (!WiFi.isConnected())
         {
@@ -173,7 +194,11 @@ struct Connection
             return false;
         }
         if (link == Link::Wifi)
+        {
             appLog("WIFI", "Connected");
+            // Shot history records the wall clock once SNTP has set it.
+            configTime(0, 0, "pool.ntp.org", "time.google.com");
+        }
         if (!client)
             client = startBroker(settings);
         if (!connected)
@@ -184,7 +209,7 @@ struct Connection
         if (announce.exchange(false))
         {
             const auto publish = [this](const char *topic, const char *payload) { return publishRetained(topic, payload); };
-            if (esp_mqtt_client_subscribe(client, commandTopic.c_str(), 0) < 0 ||
+            if (esp_mqtt_client_subscribe(client, subscription.c_str(), 0) < 0 ||
                 !homeAssistant::discovery(device.c_str(), publish) || !publishRetained(availability.c_str(), "online"))
             {
                 announce = true;
@@ -199,19 +224,22 @@ struct Connection
     void publishState(const char *topic)
     {
         Published latest;
-        if (!latestSnapshot(latest))
+        static shots::Log history; // Too large for this task's stack.
+        if (!latestSnapshot(latest) || !latestHistory(history))
             return;
         const auto &machine = latest.machine;
         const auto &scaleStatus = latest.scale;
         // Send transitions promptly, but sample changing weights and pulse counters at 1 Hz.
         const auto count = backflushMailbox.read().count;
-        const std::array<uint8_t, 8> current{machine.flags, machine.programming, machine.one.button,
-            machine.two.button, machine.updatingFirmware, scaleStatus[3], scaleStatus[4], count};
+        const std::array<uint8_t, 10> current{machine.flags, machine.programming, machine.one.button,
+            machine.two.button, machine.updatingFirmware, scaleStatus[3], scaleStatus[4], count,
+            latest.doses[1], uint8_t(shots::newest(history))};
         if (current == previous && millis() - lastPublish < 1000)
             return;
         previous = current;
         lastPublish = millis();
-        const auto payload = homeAssistant::state(machine, scaleStatus, esp_timer_get_time() / 1000000, count);
+        const auto payload = homeAssistant::state(machine, scaleStatus, latest.doses, history,
+                                                  esp_timer_get_time() / 1000000, count);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
     }
 };
@@ -221,7 +249,8 @@ struct Connection
     WiFi.persistent(false); // Only our single NVS record owns the credentials.
     const auto base = "brewpilot/" + device;
     availability = base + "/availability";
-    commandTopic = base + "/backflush/set";
+    commandPrefix = base + "/";
+    const auto subscription = base + "/+/set";
     const auto stateTopic = base + "/state";
     Connection connection;
     TickType_t wait = portMAX_DELAY;
@@ -241,7 +270,7 @@ struct Connection
             wait = connection.settings.port ? pdMS_TO_TICKS(250) : portMAX_DELAY;
             continue;
         }
-        if (!connection.ready())
+        if (!connection.ready(subscription))
         {
             wait = pdMS_TO_TICKS(1000);
             continue;
@@ -256,8 +285,9 @@ void start(NimBLEService *service, const char *name)
 {
     device = name;
     configurations = xQueueCreate(1, sizeof(Settings));
+    commands = xQueueCreate(commandDepth, sizeof(QueuedCommand));
     auto queue = xQueueCreate(1, sizeof(Transfer));
-    if (!queue || !configurations || xTaskCreatePinnedToCore(run, "network", 6144, nullptr, 1, nullptr, 0) != pdPASS)
+    if (!queue || !configurations || !commands || xTaskCreatePinnedToCore(run, "network", 6144, nullptr, 1, nullptr, 0) != pdPASS)
         return;
     Settings settings;
     if (PreferenceHelper::readNetwork().decode(settings, {}) && settings.port)
@@ -269,7 +299,31 @@ void start(NimBLEService *service, const char *name)
 
 void disconnected() { transfer = {}; }
 void pause(bool value) { paused = value; }
-uint8_t takeCycles() { return cycles.exchange(0); }
+void setCommandBusy(bool busy, bool programming)
+{
+    if ((cycleEpoch.load() & 1) != busy)
+        ++cycleEpoch;
+    if ((settingEpoch.load() & 1) != (busy || programming))
+        ++settingEpoch;
+}
+
+bool takeCommand(Command &command)
+{
+    // start() publishes requests only after initializing both queues.
+    if (!requests.load())
+        return false;
+    QueuedCommand queued;
+    for (int i = 0; i < commandDepth && xQueueReceive(commands, &queued, 0) == pdTRUE; ++i)
+    {
+        const auto &epoch = queued.command.kind == Command::Kind::Cycles ? cycleEpoch : settingEpoch;
+        if (queued.generation == savedGeneration.load() && queued.epoch == epoch.load())
+        {
+            command = queued.command;
+            return true;
+        }
+    }
+    return false;
+}
 
 void processSettings(bool busy)
 {
@@ -279,15 +333,18 @@ void processSettings(bool busy)
     if (!queue || !xQueueReceive(queue, &request, 0))
         return;
     Settings saved, settings;
-    PreferenceHelper::readNetwork().decode(saved, {});
-    if (!request.packet.decode(settings, saved))
-        reply.store({request.id, Result::Invalid});
+    if (!PreferenceHelper::readNetwork().decode(saved, {}))
+        saved = {}; // Never merge passwords from a partially decoded record.
+    bool missingSaved;
+    if (!request.packet.decode(settings, saved, &missingSaved))
+        reply.store({request.id, missingSaved ? Result::StorageError : Result::Invalid});
     else if (busy)
         reply.store({request.id, Result::Busy});
     else if (!PreferenceHelper::writeNetwork(encode(settings)))
         reply.store({request.id, Result::StorageError});
     else
     {
+        settings.generation = ++savedGeneration;
         xQueueOverwrite(configurations, &settings);
         reply.store({request.id, Result::Saved});
     }

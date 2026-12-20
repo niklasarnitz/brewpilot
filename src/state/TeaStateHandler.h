@@ -11,7 +11,6 @@ class TeaStateHandler
 private:
     const ButtonEventType &event;
     bool &isExtractingTeaWater;
-    ProgrammingTarget &programmingTarget;
 
     VolumetricsHelper &volumetricsHelper;
 
@@ -19,8 +18,8 @@ private:
     uint32_t duration = 0;
 
 public:
-    TeaStateHandler(const ButtonEventType &event, bool &isExtractingTeaWater, VolumetricsHelper &volumetricsHelper,
-                    ProgrammingTarget &programmingTarget);
+    TeaStateHandler(const ButtonEventType &event, State &state, VolumetricsHelper &volumetricsHelper);
 
-    void handleState();
+    void stop();
+    void handleState(uint32_t now);
 };

@@ -12,7 +12,11 @@ import {
   saveCycles,
   decodeScale,
   capabilities,
+  compatibility,
+  networkSettings,
   scaleMonitor,
+  scaleActivity,
+  withScalePhase,
   scalePacket,
   programPacket,
 } from './protocol.ts';
@@ -159,6 +163,32 @@ test('scale: only notifications restore live weight after a monitor failure', as
   assert.equal(status.grams, 35.4);
 });
 
+test('scale: confirm Home Assistant changes with an unchanged ID including zero', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const id of [0, 42]) {
+    const initial = decodeScale(Uint8Array.of(1, id, 0, 0, 0, 0, 180, 0, 104, 1, 240, 0, 224, 1, 0, 0, 0, 0));
+    let device = { ...initial, mode: 1, link: 3, grams: 20 };
+    let current;
+    const read = t.mock.fn(async () => device);
+    const monitor = scaleMonitor(initial, (s) => { current = s; }, read);
+    await monitor.update({ ...device, grams: 15 });
+    assert.equal(current.grams, 20);
+    assert.equal(current.mode, 1);
+    const previous = device;
+    device = { ...device, targets: [180, 355, 240, 480] };
+    await monitor.update(device);
+    assert.deepEqual(current.targets, device.targets);
+    await monitor.update({ ...device, grams: 25 });
+    assert.equal(read.mock.callCount(), 2);
+    t.mock.timers.tick(1000);
+    assert.equal(await monitor.update(previous), undefined);
+    assert.equal(current.grams, 25);
+    t.mock.timers.tick(500);
+    assert.equal(current.monitorLost, true);
+    monitor.remove();
+  }
+});
+
 test('scale: delayed notifications cannot undo a save across ID rollover or extend freshness', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const ready = decodeScale(Uint8Array.of(1, 255, 0, 1, 3, 0, 180, 0, 104, 1, 240, 0, 224, 1, 98, 1, 0, 0));
@@ -302,11 +332,26 @@ test('a reserved dose or continuous button before water starts means taring', ()
   );
 });
 
+test('scale: optional activity identifies the owner and distinguishes settling from tare', () => {
+  const state = decode(Uint8Array.of(1, 96, 7, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+  const legacy = Uint8Array.of(1, 0, 0, 0, 3, 0, 180, 0, 104, 1, 240, 0, 224, 1, 0, 0, 0, 0);
+  const activity = (owner, phase) => decodeScale(Uint8Array.of(...legacy, owner, phase));
+  assert.equal(activity(0, 0).phase, 'idle');
+  assert.equal(activity(1, 2).phase, 'running');
+  assert.equal(withScalePhase(state, activity(2, 1)).groups[1].taring, true);
+  const result = withScalePhase(state, activity(2, 3));
+  assert.deepEqual(result.groups.map((g) => [g.taring, g.settling]), [[false, false], [false, true]]);
+  assert.equal(withScalePhase(state, decodeScale(legacy.with(5, 4))).groups[1].settling, true);
+  assert.equal(withScalePhase(state, decodeScale(legacy), { calibration: 'settling', group: 2 }).groups[1].settling, true);
+  for (const [owner, phase] of [[0, 2], [1, 0], [3, 1], [1, 4]]) assert.throws(() => activity(owner, phase));
+});
+
 test('v1: simultaneous extraction and paused cleaning, little-endian counts', () => {
   const frame = Uint8Array.of(1, 0xea, 3, 6, 1, 0, 4, 2, 1, 2, 2, 3, 0, 0, 0, 0, 5, 0, 1, 0);
   assert.deepEqual(decode(frame), {
     model: 'La Cimbali M29 Select',
     filling: false,
+    boilerFillWarning: false,
     pump: true,
     tea: false,
     meters: true,
@@ -316,7 +361,9 @@ test('v1: simultaneous extraction and paused cleaning, little-endian counts', ()
       {
         enabled: true,
         extracting: true,
+        noFlow: false,
         taring: false,
+        settling: false,
         button: 'Right double',
         cycle: 0,
         pulses: 513,
@@ -325,7 +372,9 @@ test('v1: simultaneous extraction and paused cleaning, little-endian counts', ()
       {
         enabled: true,
         extracting: false,
+        noFlow: false,
         taring: false,
+        settling: false,
         button: 'Backflush',
         cycle: 4,
         pulses: 0,
@@ -342,11 +391,27 @@ test('v1: simultaneous extraction and paused cleaning, little-endian counts', ()
   assert.ok(!machineName.test('BrewPilot-S27-000102ABCDE'));
 });
 
+test('status warning bits are independent of the programming target', () => {
+  const frame = Uint8Array.of(1, 0xf9, 0, 1, 0xc2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  const state = decode(frame);
+  assert.equal(state.programming, 'Group 2');
+  assert.equal(state.boilerFillWarning, true);
+  assert.deepEqual(state.groups.map((g) => g.noFlow), [false, true]);
+  assert.deepEqual(decode(frame.with(4, 0x22)).groups.map((g) => g.noFlow), [true, false]);
+  assert.throws(() => decode(frame.with(4, 0x84)));
+});
+
 test('UART fragments survive CRLF and split UTF-8 without leaking across sessions', () => {
   const read = logReader();
   assert.deepEqual(read(Uint8Array.of(65, 195)), []);
   assert.deepEqual(read(Uint8Array.of(169, 13, 10, 66, 10, 67)), ['Aé', 'B']);
   assert.deepEqual(logReader()(Uint8Array.of(68, 10)), ['D']);
+});
+
+test('compatibility: older machines can be updated, newer ones need a newer app', () => {
+  assert.equal(compatibility(1), 'machine-older');
+  assert.equal(compatibility(2), 'current');
+  assert.equal(compatibility(3), 'app-older');
 });
 
 test('program by weight is offered from protocol 2 on; older firmware keeps its scale settings', () => {
@@ -355,10 +420,29 @@ test('program by weight is offered from protocol 2 on; older firmware keeps its 
     isWritableWithoutResponse: false, isNotifiable: true,
   };
   const info = { ...scale, uuid: '6e400005-b5a3-f393-e0a9-e50e24dcca9e' };
+  assert.equal(capabilities([scale, info], 2).scaleFeed, scale.uuid);
+  assert.equal(capabilities([scale, info, { ...scale, uuid: scaleActivity }], 2).scaleFeed, scaleActivity);
   assert.equal(capabilities([scale, info], 2).program, true);
   assert.equal(capabilities([scale, info], 1).program, false);
   assert.equal(capabilities([scale, info], 1).scale, true);
   // Builds from before the info record are older still.
   assert.equal(capabilities([scale]).program, false);
   assert.equal(capabilities([info], 2).program, false);
+});
+
+test('network: untouched saved passwords become the keep marker, edited ones are sent', () => {
+  const draft = { ...network, username: 'u', wifiPassword: '', mqttPassword: '' };
+  const kept = { wifiPassword: true, mqttPassword: true };
+  assert.deepEqual(networkSettings(draft, kept).wifiPassword, null);
+  assert.deepEqual(networkSettings(draft, kept).mqttPassword, null);
+  assert.deepEqual(
+    [...networkPayload(networkSettings(draft, kept))],
+    [1, 91, 7, ...Buffer.from('Café\0'), 0xff, 0, ...Buffer.from('mqtt.local\0u\0'), 0xff, 0],
+  );
+  // Typed passwords win; a removed saved password is sent empty.
+  const typed = networkSettings({ ...draft, wifiPassword: 'longenough' }, kept);
+  assert.equal(typed.wifiPassword, 'longenough');
+  assert.equal(networkSettings(draft, { wifiPassword: false, mqttPassword: true }).wifiPassword, '');
+  // Without a username the MQTT password is dropped, not kept.
+  assert.equal(networkSettings({ ...draft, username: '' }, kept).mqttPassword, '');
 });

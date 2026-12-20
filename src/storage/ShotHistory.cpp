@@ -1,0 +1,114 @@
+#include "storage/ShotHistory.h"
+
+#include "Log.h"
+#include <algorithm>
+#include <esp_timer.h>
+#include <inttypes.h>
+
+namespace
+{
+constexpr int64_t retryMicros = 5000000;
+}
+
+void ShotHistory::load(PreferenceHelper &preferences)
+{
+    if (!preferences.open())
+    {
+        retryLoadAt = esp_timer_get_time() + retryMicros;
+        return;
+    }
+    retryLoadAt = 0;
+    for (unsigned slot = 0; slot < shots::capacity; ++slot)
+    {
+        shots::Bytes bytes{};
+        shots::Record record;
+        if (preferences.readShot(slot, bytes) && shots::decode(bytes, slot, record))
+            log.records[slot] = record;
+    }
+    log.boot = uint16_t(preferences.getULong(PreferenceKey::BootCount) + 1);
+    preferences.close();
+    preferences.setULong(PreferenceKey::BootCount, log.boot);
+    if (ready)
+        appendReady();
+}
+
+void ShotHistory::submit(shots::Record record, time_t now)
+{
+    record.uptime = uint32_t(esp_timer_get_time() / 1000000);
+    record.unixTime = now > 1700000000 ? uint32_t(now) : 0;
+    if (count == pending.size())
+    {
+        // A prolonged outage retains the same window as the flash log.
+        std::move(pending.begin() + 1, pending.end(), pending.begin());
+        --count;
+        if (ready)
+            --ready;
+    }
+    pending[count++] = record;
+}
+
+void ShotHistory::abortSettlement(unsigned group)
+{
+    for (unsigned i = ready; i < count; ++i)
+        if (pending[i].group == group)
+            pending[i].outcome = uint8_t(shots::Outcome::Aborted);
+}
+
+bool ShotHistory::commit(int16_t weight)
+{
+    // Freeze each batch's scale reading even when sequence allocation is blocked.
+    for (; ready < count; ++ready)
+        pending[ready].weight = pending[ready].flags & shots::ByWeight ? weight : shots::unknownWeight;
+    if (!ready || retryLoadAt)
+        return false;
+    appendReady();
+    return true;
+}
+
+void ShotHistory::appendReady()
+{
+    for (unsigned i = 0; i < ready; ++i)
+    {
+        auto &record = pending[i];
+        record.boot = log.boot;
+        record.seq = shots::newest(log) + 1;
+        log.records[record.seq % shots::capacity] = record;
+        saveAt[record.seq % shots::capacity] = -1;
+        appLog("SHOT", "Group %d: shot %" PRIu32 " recorded, %u.%u s, %u pulses", record.group, record.seq,
+               record.durationTenths / 10, record.durationTenths % 10, record.pulses);
+    }
+    std::move(pending.begin() + ready, pending.begin() + count, pending.begin());
+    count -= ready;
+    ready = 0;
+}
+
+bool ShotHistory::save(PreferenceHelper &preferences)
+{
+    const auto now = esp_timer_get_time();
+    const bool recovering = retryLoadAt != 0;
+    if (recovering)
+    {
+        if (now < retryLoadAt)
+            return false;
+        load(preferences);
+        if (retryLoadAt)
+            return false;
+    }
+    // Start at the oldest slot, including across ring wrap. Even a failed attempt
+    // consumes this pass's write budget, but its backoff won't block later shots.
+    const auto newest = shots::newest(log);
+    for (unsigned i = 1; i <= shots::capacity; ++i)
+    {
+        const unsigned slot = (newest % shots::capacity + i) % shots::capacity;
+        if (!saveAt[slot] || now < saveAt[slot])
+            continue;
+        const auto &record = log.records[slot];
+        const bool saved = preferences.writeShot(slot, shots::encode(record));
+        saveAt[slot] = saved ? 0 : now + retryMicros;
+        appLog("SHOT", "Shot %" PRIu32 " %s", record.seq, saved ? "saved" : "NOT saved");
+        break;
+    }
+    return recovering;
+}
+
+const shots::Log &ShotHistory::entries() const { return log; }

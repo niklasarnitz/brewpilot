@@ -8,36 +8,6 @@
 
 namespace
 {
-// Where a dose button's pulse target is kept, in RAM and in NVS.
-struct DoseSlot
-{
-    uint32_t VolumetricSettings::*setting;
-    PreferenceKey key;
-};
-
-// Only the four dose buttons have a slot; every other event gets {nullptr, INVALID}.
-DoseSlot doseSlot(GroupHeadButtonEvent event)
-{
-    switch (event)
-    {
-    case GroupHeadButtonEvent::LEFT_SINGLE_ESPRESSO:
-        return {&VolumetricSettings::leftSingleEspressoPulses, PreferenceKey::FlowMeterPulsesLeftSingleEspresso};
-    case GroupHeadButtonEvent::RIGHT_SINGLE_ESPRESSO:
-        return {&VolumetricSettings::rightSingleEspressoPulses, PreferenceKey::FlowMeterPulsesRightSingleEspresso};
-    case GroupHeadButtonEvent::LEFT_DOUBLE_ESPRESSO:
-        return {&VolumetricSettings::leftDoubleEspressoPulses, PreferenceKey::FlowMeterPulsesLeftDoubleEspresso};
-    case GroupHeadButtonEvent::RIGHT_DOUBLE_ESPRESSO:
-        return {&VolumetricSettings::rightDoubleEspressoPulses, PreferenceKey::FlowMeterPulsesRightDoubleEspresso};
-    case GroupHeadButtonEvent::CONTINUOUS:
-    case GroupHeadButtonEvent::CONTINUOUS_HELD:
-    case GroupHeadButtonEvent::AUTO_BACKFLUSH:
-    case GroupHeadButtonEvent::NONE:
-        break;
-    }
-
-    return {nullptr, PreferenceKey::INVALID};
-}
-
 constexpr PreferenceKey perLitreKeys[2] = {PreferenceKey::PulsesPerLitreGroupOne, PreferenceKey::PulsesPerLitreGroupTwo};
 
 // Flow-meter calibration needs a flow meter on that group. Group 0 and groups above 2 do not exist.
@@ -56,10 +26,10 @@ bool calibratable(unsigned group)
 void VolumetricsHelper::logVolumetricSettings() const
 {
     appLog("NVS", "Volumetric Settings:");
-    appLog("NVS", "Left Single Espresso: %" PRIu32 " pulses", volumetricSettings.leftSingleEspressoPulses);
-    appLog("NVS", "Left Double Espresso: %" PRIu32 " pulses", volumetricSettings.leftDoubleEspressoPulses);
-    appLog("NVS", "Right Single Espresso: %" PRIu32 " pulses", volumetricSettings.rightSingleEspressoPulses);
-    appLog("NVS", "Right Double Espresso: %" PRIu32 " pulses", volumetricSettings.rightDoubleEspressoPulses);
+    appLog("NVS", "Left Single Espresso: %" PRIu32 " pulses", volumetricSettings.pulses[0]);
+    appLog("NVS", "Left Double Espresso: %" PRIu32 " pulses", volumetricSettings.pulses[1]);
+    appLog("NVS", "Right Single Espresso: %" PRIu32 " pulses", volumetricSettings.pulses[2]);
+    appLog("NVS", "Right Double Espresso: %" PRIu32 " pulses", volumetricSettings.pulses[3]);
     appLog("NVS", "Tea Water: %" PRIu32 " ms", volumetricSettings.teaWaterMilliseconds);
 }
 
@@ -69,13 +39,14 @@ VolumetricsHelper::VolumetricsHelper(PreferenceHelper &preferenceHelper)
 void VolumetricsHelper::setup()
 {
     if (!preferenceHelper.open())
+    {
+        scale.storageError();
+        volumetricSettings.dosesReadable = false;
         return;
+    }
 
     scale.load(preferenceHelper);
-    volumetricSettings.leftSingleEspressoPulses = preferenceHelper.getULong(PreferenceKey::FlowMeterPulsesLeftSingleEspresso);
-    volumetricSettings.leftDoubleEspressoPulses = preferenceHelper.getULong(PreferenceKey::FlowMeterPulsesLeftDoubleEspresso);
-    volumetricSettings.rightSingleEspressoPulses = preferenceHelper.getULong(PreferenceKey::FlowMeterPulsesRightSingleEspresso);
-    volumetricSettings.rightDoubleEspressoPulses = preferenceHelper.getULong(PreferenceKey::FlowMeterPulsesRightDoubleEspresso);
+    volumetricSettings.dosesReadable = preferenceHelper.readDoses(volumetricSettings.pulses);
     volumetricSettings.teaWaterMilliseconds = preferenceHelper.getULong(PreferenceKey::TeaWaterMilliseconds);
     const auto stored = preferenceHelper.getULong(PreferenceKey::BackflushCycles);
     cyclesStored = backflush::valid(stored);
@@ -126,12 +97,14 @@ backflush::Result VolumetricsHelper::saveBackflushCycles(uint8_t count, bool bus
 
 void VolumetricsHelper::queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses)
 {
-    learnedDoses[unsigned(event)] = {true, pulses};
+    if (programming.claim(ProgrammingTarget::PENDING))
+        pendingDose = {event, pulses};
 }
 
 void VolumetricsHelper::queueLearnedTea(uint32_t elapsed)
 {
-    if (elapsed) pendingTeaMs = elapsed;
+    if (elapsed && programming.claim(ProgrammingTarget::PENDING))
+        pendingTeaMs = elapsed;
 }
 
 void VolumetricsHelper::saveLearnedSettings()
@@ -151,30 +124,43 @@ void VolumetricsHelper::saveLearnedSettings()
         appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
         scale.finishSession(saved);
     }
-    if (pendingTeaMs && !scale.owns(1) && !scale.owns(2))
+    if (pendingTeaMs && !scale.activeGroup())
     {
         const bool saved = writeTeaWaterSetting(pendingTeaMs);
         appLog("TEA", "Tea duration %ssaved; left programming", saved ? "" : "NOT ");
         pendingTeaMs = 0;
     }
-    for (unsigned slot = 0; slot < unsigned(GroupHeadButtonEvent::NONE); ++slot)
+    if (pendingDose.button != GroupHeadButtonEvent::NONE)
     {
-        const auto learned = std::exchange(learnedDoses[slot], {});
-        if (!learned.queued)
-            continue;
-        const bool saved = writeFlowMeterSetting(GroupHeadButtonEvent(slot), learned.pulses);
+        const auto learned = std::exchange(pendingDose, {});
+        const bool saved = writeFlowMeterSetting(learned.button, learned.pulses);
         appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
     }
+    if (!pendingTeaMs)
+        programming.release(ProgrammingTarget::PENDING);
 }
 
 bool VolumetricsHelper::writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value)
 {
-    const DoseSlot slot = doseSlot(event);
-    if (value == 0 || slot.setting == nullptr || !preferenceHelper.setULong(slot.key, value))
+    auto values = volumetricSettings.pulses;
+    // A partial update must never replace unreadable siblings with RAM defaults.
+    if (!volumetricSettings.dosesReadable || !value || unsigned(event) >= values.size())
         return false;
+    values[unsigned(event)] = value;
+    return commitDoses(values);
+}
 
-    volumetricSettings.*slot.setting = value;
+uint32_t VolumetricsHelper::pulseDoseRevision() const { return doseRevision; }
 
+bool VolumetricsHelper::commitDoses(const DoseValues &values)
+{
+    if (values == volumetricSettings.pulses && volumetricSettings.dosesReadable)
+        return true;
+    if (!preferenceHelper.writeDoses(values))
+        return false;
+    volumetricSettings.pulses = values;
+    volumetricSettings.dosesReadable = true;
+    ++doseRevision; // BLE, MQTT and learned doses all become live here.
     logVolumetricSettings();
     return true;
 }
@@ -192,8 +178,7 @@ bool VolumetricsHelper::writeTeaWaterSetting(uint32_t value)
 
 uint32_t VolumetricsHelper::getFlowMeterSetting(GroupHeadButtonEvent key) const
 {
-    const DoseSlot slot = doseSlot(key);
-    return slot.setting == nullptr ? 0 : volumetricSettings.*slot.setting;
+    return unsigned(key) < volumetricSettings.pulses.size() ? volumetricSettings.pulses[unsigned(key)] : 0;
 }
 
 uint32_t VolumetricsHelper::getTeaWaterSetting() const
@@ -203,7 +188,7 @@ uint32_t VolumetricsHelper::getTeaWaterSetting() const
 
 uint8_t VolumetricsHelper::saveDoses(const doses::Request &request, bool busy)
 {
-    uint16_t values[4];
+    DoseValues values{};
     for (unsigned i = 0; i < 4; ++i)
     {
         values[i] = request[2 + 2 * i] | (request[3 + 2 * i] << 8);
@@ -212,11 +197,16 @@ uint8_t VolumetricsHelper::saveDoses(const doses::Request &request, bool busy)
     }
     if (busy)
         return 1;
-    for (unsigned i = 0; i < 4; ++i)
-        if (values[i] != getFlowMeterSetting(GroupHeadButtonEvent(i)) &&
-            !writeFlowMeterSetting(GroupHeadButtonEvent(i), values[i]))
-            return 2;
-    return 0;
+    return commitDoses(values) ? 0 : 2;
+}
+
+uint8_t VolumetricsHelper::setDose(unsigned index, uint32_t pulses, bool busy)
+{
+    if (index >= 4 || pulses < doses::minPulses || pulses > doses::maxPulses)
+        return 3;
+    if (busy)
+        return 1;
+    return writeFlowMeterSetting(GroupHeadButtonEvent(index), pulses) ? 0 : 2;
 }
 
 void VolumetricsHelper::configureDoses(const doses::Request &request, bool busy)
