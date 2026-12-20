@@ -32,6 +32,11 @@ void doseSettings()
                 status()[1] == 0 && status()[2] == 0,
             "a Home Assistant dose is stored without the other doses and without a BLE request ID");
 
+    v.configureDoses({1, 5, 0, 0, 0, 0, 0x10, 0x27, 0, 0}, false);
+    require(status()[2] == 0 && doses::statusSize(status()) == 17 && testStoredDose(2) == 10000 &&
+                !testStoredDose(0) && !testStoredDose(1) && !testStoredDose(3), "BLE can leave unused buttons blank");
+    v.configureDoses({1, 6, 0, 0, 0, 0, 250, 0, 0, 0}, false);
+
     // Left single 10, left double 300, right single 9999, right double 0x1234.
     const doses::Request set{1, 7, 10, 0, 44, 1, 15, 39, 0x34, 0x12};
     const auto previous = testBlobs.at("DOSES");
@@ -51,20 +56,13 @@ void doseSettings()
     require(testBlobWrites == before + 2 && testStoredDose(0) == 10 && testStoredDose(1) == 300 &&
                 testStoredDose(2) == 9999 && testStoredDose(3) == 0x1234,
             "all four buttons commit in one write");
-    for (auto [low, high] : {std::pair<uint8_t, uint8_t>{0, 0}, {0x10, 0x27}})
-    {
-        auto invalid = set;
-        invalid[1] = 8;
-        invalid[6] = low;
-        invalid[7] = high;
-        v.configureDoses(invalid, false);
-        require(status()[2] == 3 && le16(status(), 9) == 9999, "reject 0 and 10000 pulses without touching the others");
-    }
+    v.configureDoses({1, 8, 10, 0, 44, 1, 0, 0, 0x34, 0x12}, false);
+    require(status()[2] == 3 && le16(status(), 9) == 9999, "a blank cannot erase a saved dose");
     testFailWrite = true;
     v.configureDoses({1, 9, 10, 0, 44, 1, 15, 39, 0x34, 0x12}, false);
     testFailWrite = false;
     require(status()[2] == 0, "unchanged doses need no write");
-    for (const doses::Request bad : {doses::Request{3, 10}, doses::Request{2, 11, 2, 1}, doses::Request{2, 12, 1, 0},
+    for (const doses::Request bad : {doses::Request{4, 10}, doses::Request{2, 11, 2, 1}, doses::Request{2, 12, 1, 0},
                                      doses::Request{2, 13, 1, 3}})
     {
         v.configureDoses(bad, false);
@@ -84,9 +82,9 @@ void doseSettings()
     require(status()[1] == 16 && le16(status(), 9) == 250 && le16(status(), 5) == 10 && testStoredDose(2) == 250,
             "a Home Assistant dose changes only its button");
     v.setDose(0, 20, true);
-    v.setDose(0, 10000, false);
     require(status()[1] == 16 && le16(status(), 5) == 10 && testStoredDose(0) == 10,
-            "Home Assistant cannot change doses on a busy machine or beyond 9999 pulses");
+            "Home Assistant cannot change doses on a busy machine");
+    require(v.setDose(0, 10000, false) == 0 && testStoredDose(0) == 10000, "accept five-digit doses");
     testFailWrite = true;
     require(v.setDose(4, 20, false) == 3 && v.setDose(0, 0, false) == 3 && v.setDose(2, 250, false) == 0,
             "an unknown button or zero pulses are invalid; an unchanged dose needs no flash write");
@@ -105,9 +103,10 @@ void doseSettings()
     require(v.scale.setTarget(4, 200, false, m.preferences) == 3 && v.scale.status() == scale,
             "an unknown target index changes nothing");
 
-    // A dose above 65535 pulses cannot be reported in 16 bits; it saturates.
-    require(v.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 70000) && le16(status(), 11) == 65535,
-            "an oversized dose is reported as 65535");
+    v.configureDoses({3, 17, 0xff, 0xff, 0xff, 0xff, 0, 0, 1, 0, 250, 0, 0, 0, 0x70, 0x11, 1, 0}, false);
+    require(status()[2] == 0 && doses::statusSize(status()) == 25 && doses::pulses(status(), 0) == UINT32_MAX &&
+                doses::pulses(status(), 1) == 65536 && doses::pulses(status(), 3) == 70000,
+            "extended doses preserve both words and button order");
     PreferenceHelper rebootPreferences;
     VolumetricsHelper reboot{rebootPreferences};
     testStorage["FM_PPL_1"] = 70000;

@@ -358,8 +358,7 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent dose, uint32_t now)
 {
     if (group < 1 || group > 2)
         return false;
-    // A write without response cannot prove tare when the scale already reads zero.
-    if (owner || session == scale::Program::Saving || link(now) != scale::Link::Ready || sample.low <= 1)
+    if (owner || session == scale::Program::Saving || link(now) != scale::Link::Ready || sample.low < -1)
         return false;
     owner = group;
     shotGeneration = sample.receivedGeneration;

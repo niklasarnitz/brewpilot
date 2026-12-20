@@ -3,11 +3,39 @@ import { ScrollView } from 'react-native';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { errorText } from '@/ble/protocol';
 import { ScaleStatus } from '@/components/machine/scale-status';
+import { ShotChart } from '@/components/shot-chart';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
+import type { Sample } from '@/lib/shots';
+
+// Keep the curve after the valve closes, when telemetry resets the pulse counter.
+function CalibrationChart({ group, running }: Readonly<{ group: number; running: boolean }>) {
+  const { snapshot, balance } = use(MachineContext)!;
+  const meter = snapshot?.groups[group - 1];
+  const [curve, setCurve] = useState<Sample[]>([]);
+  const start = useRef<number | null>(null);
+  const grams = balance?.monitorLost ? null : balance?.grams ?? null;
+  const pouring = running && meter?.extracting && !meter.cycle;
+  const pulses = meter?.pulses ?? 0;
+  useEffect(() => {
+    if (!pouring) return;
+    const now = Date.now();
+    start.current ??= now;
+    const point = { t: now - start.current, grams, pulses };
+    setCurve((previous) => [...previous, point]);
+  }, [pouring, grams, pulses]);
+
+  if (!curve.length) return null;
+  return (
+    <Card className="gap-3">
+      <Text className="font-medium">Flow meter · Group {group}</Text>
+      <ShotChart curve={curve} calibration />
+    </Card>
+  );
+}
 
 // One guided calibration run. Like program by weight, the app arms and the user starts the water.
 export default function Calibrate() {
@@ -65,10 +93,10 @@ export default function Calibrate() {
         <Card className="gap-3">
           <Text className="font-medium">Before you start</Text>
           <Text variant="detail" tone="muted">
-            {`1. Remove the portafilter from group ${group}.\n2. Put a bowl that holds at least 300 ml on the Bluetooth scale under the group. Do not tare the scale with the bowl on it: the machine tares it itself and does not start while the scale reads zero.\n3. Tap Start, then press Continuous on group ${group}.`}
+            {`1. Remove the portafilter from group ${group}.\n2. Place a bowl that holds at least 300 ml on the scale under the group.\n3. Tap Start, then press Continuous on group ${group}.`}
           </Text>
           <Text variant="detail" tone="muted">
-            The machine tares the scale, runs 200 ml of water and saves the result. Pressing
+            The machine runs 200 ml of water and saves the result. Pressing
             Continuous again stops it. The current calibration is{' '}
             {perLitre ? `${perLitre} pulses per litre` : 'not set'}.
           </Text>
@@ -80,8 +108,7 @@ export default function Calibrate() {
         <Card className="gap-3">
           <Text className="font-medium">Press Continuous on group {group}</Text>
           <Text variant="detail" tone="muted">
-            The portafilter is out and the empty bowl is on the scale. The machine waits two minutes
-            for the key.
+            You have two minutes to start the calibration.
           </Text>
           <Action label="Cancel" off={sending} run={() => void send('cancel')} />
         </Card>
@@ -92,11 +119,11 @@ export default function Calibrate() {
           <Text className="font-medium">
             {state === 'settling' ? 'Waiting for a steady weight…' : 'Running water to 200 g…'}
           </Text>
-          <Text variant="detail" tone="muted">
-            Do not touch the bowl. Press Continuous on the machine to stop.
-          </Text>
           {state === 'running' && (
-            <Action label="Cancel" off={sending} run={() => void send('cancel')} />
+            <>
+              <Text variant="detail" tone="muted">Press Continuous again to stop.</Text>
+              <Action label="Cancel" off={sending} run={() => void send('cancel')} />
+            </>
           )}
         </Card>
       )}
@@ -122,6 +149,10 @@ export default function Calibrate() {
             The group keeps its previous calibration.
           </Text>
         </Card>
+      )}
+
+      {state !== 'idle' && state !== 'armed' && (
+        <CalibrationChart key={group} group={group} running={state === 'running'} />
       )}
 
       {!!error && (

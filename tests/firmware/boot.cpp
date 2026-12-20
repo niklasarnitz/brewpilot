@@ -577,12 +577,12 @@ void testFirmwareBoot()
         }
 
         doseRequest = doses::Request{2, 25, 1, 1};
-        weigh(1250);
+        weigh(0);
         panelKeys[0][stopKey] = true;
         for (int i = 0; i < 20; ++i)
-            weigh(1250);
+            weigh(0);
         const auto calibrationTare = volumetricsHelper.scale.tareRequest();
-        require(calibrationTare && testPins[4] == outputOff, "a fresh armed calibration must tare before pouring");
+        require(calibrationTare && testPins[4] == outputOff, "even a pre-tared calibration needs a fresh tare before pouring");
         releasePanel();
         for (int i = 0; i < 12; ++i)
             weigh(0, calibrationTare);

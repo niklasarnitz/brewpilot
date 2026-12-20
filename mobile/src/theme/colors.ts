@@ -7,6 +7,7 @@ export function useColors() {
     card: c.surfaceContainer,
     text: c.onSurface,
     muted: c.onSurfaceVariant,
+    placeholder: c.outline,
     accent: c.primary,
     line: c.outlineVariant,
     error: c.error,

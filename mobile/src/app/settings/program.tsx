@@ -99,15 +99,9 @@ export default function ProgramByWeight() {
             {invalid
               ? 'Enter 1.0 to 100.0 g with at most one decimal.'
               : state === 'armed' && armed !== undefined
-                ? `Ready for ${(armed / 10).toFixed(1)} g. Place the cup on the scale without taring it, then press the dose key you want to program.`
+                ? `Ready for ${(armed / 10).toFixed(1)} g. Place the cup on the scale, then press the dose key you want to program.`
                 : 'BrewPilot stops the next dose key you press at this weight and saves its flow meter count.'}
           </Text>
-          {state === 'armed' && balance.grams !== null && balance.grams <= 0.1 && (
-            <Text variant="detail" tone="error">
-              The scale reads {balance.grams.toFixed(1)} g, so a dose key will not start. Take everything
-              off, zero the scale, then put the empty cup on without taring again.
-            </Text>
-          )}
           <Action
             primary
             label={state === 'armed' && armed === target ? 'Ready' : 'Use this weight'}

@@ -299,15 +299,17 @@ export const calibrationStates = ['idle', 'armed', 'running', 'settling', 'saved
 export function decodeDoses(bytes: Uint8Array) {
   const [version, id, result, calibration, group] = bytes;
   if (
-    bytes.length !== 17 ||
-    version !== 1 ||
+    !((version === 1 && bytes.length === 17) || (version === 2 && bytes.length === 25)) ||
     result > 3 ||
     calibration >= calibrationStates.length ||
     group > 2
   )
     throw new Error('Invalid doses status');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const pulses = Array.from({ length: 4 }, (_, i) => view.getUint16(5 + i * 2, true));
+  const pulses = Array.from({ length: 4 }, (_, i) => {
+    const high = version === 2 ? view.getUint16(17 + i * 2, true) : 0;
+    return high * 65536 + view.getUint16(5 + i * 2, true);
+  });
   return {
     id,
     result,
@@ -324,9 +326,12 @@ export function dosesPacket(id: number, pulses: number[]) {
     id < 1 ||
     id > 255 ||
     pulses.length !== 4 ||
-    pulses.some((p) => !Number.isInteger(p) || p < 1 || p > 9999)
+    !pulses.some(Boolean) ||
+    pulses.some((p) => !Number.isInteger(p) || p < 0 || p > 0xffffffff)
   )
     throw new Error('Invalid doses');
+  if (pulses.some((p) => p > 0xffff))
+    return Uint8Array.of(3, id, ...pulses.flatMap((p) => [p, p >>> 8, p >>> 16, p >>> 24]));
   return Uint8Array.of(1, id, ...pulses.flatMap((p) => [p & 255, p >> 8]));
 }
 

@@ -8,15 +8,16 @@ export function toPulses(ml: number, perLitre: number) {
 }
 
 export function formatDose(pulses: number, perLitre: number | null) {
-  return perLitre ? toMl(pulses, perLitre).toFixed(1) : String(pulses);
+  // Above ten pulses per ml, rounding to tenths can change a saved dose on re-entry.
+  return perLitre ? toMl(pulses, perLitre).toFixed(perLitre > 10000 ? 2 : 1) : String(pulses);
 }
 
-// Pulses for a typed dose, or 0 when it is not a valid 1-9999 pulse target.
+// Zero means the input cannot be stored as a positive flow-meter count.
 export function parseDose(text: string, perLitre: number | null) {
   const value = text.trim().replace(',', '.');
-  if (!(perLitre ? /^\d{1,4}(\.\d)?$/ : /^\d{1,4}$/).test(value)) return 0;
+  if (!(perLitre ? /^\d+(\.\d+)?$/ : /^\d+$/).test(value)) return 0;
   const pulses = perLitre ? toPulses(Number(value), perLitre) : Number(value);
-  return pulses >= 1 && pulses <= 9999 ? pulses : 0;
+  return pulses > 0 && pulses <= 0xffffffff ? pulses : 0;
 }
 
 // The text of each dose field: millilitres with a calibration, else pulses. Empty when unset.

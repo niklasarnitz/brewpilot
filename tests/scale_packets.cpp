@@ -223,9 +223,11 @@ int main()
     expectWeight(zero, 0);
     pollClient(true, 200);
     fake::step();
-    assert(client->service.command.lastWrite.empty());
+    assert(!client->service.command.lastWrite.empty());
+    assert(notify(zero, 200).tareId == 200);
+    client->service.command.lastWrite.clear();
     expectWeight(cup, 50);
-    pollClient(true, 200);
+    pollClient(true, 201);
     scale::cancelTare();
     fake::step();
     assert(client->service.command.lastWrite.empty());

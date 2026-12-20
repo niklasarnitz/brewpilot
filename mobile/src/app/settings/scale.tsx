@@ -3,6 +3,7 @@ import { ScrollView, View } from 'react-native';
 import { Host, Picker, TextInput } from '@expo/ui';
 import { router, Stack } from 'expo-router';
 import { buttons, errorText, scaleModes } from '@/ble/protocol';
+import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
@@ -60,6 +61,7 @@ export default function ScaleSettings() {
       contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
     >
       <Stack.Screen options={{ headerBackVisible: !saving, gestureEnabled: !saving }} />
+      <ScaleStatus balance={balance} />
       <Card className="gap-3">
         <View className="flex-row flex-wrap items-center justify-between">
           <Text className="font-medium">Dose mode</Text>
@@ -109,7 +111,7 @@ export default function ScaleSettings() {
           <Text variant="detail" tone={invalid ? 'error' : 'muted'}>
             {invalid
               ? 'Enter 1.0 to 100.0 g with at most one decimal.'
-              : 'Place the cup on the scale without taring it. BrewPilot waits for the weight to drop to zero and learns how much coffee flows after each dose stops.'}
+              : 'BrewPilot learns how much coffee flows after each dose stops.'}
           </Text>
         </Card>
       )}

@@ -3,6 +3,7 @@ import { ScrollView, View } from 'react-native';
 import { Host, TextInput } from '@expo/ui';
 import { router, Stack } from 'expo-router';
 import { buttons, errorText } from '@/ble/protocol';
+import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
@@ -46,7 +47,7 @@ function DoseForm({ onSaved }: Readonly<{ onSaved: () => void }>) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const pulses = values.map((v) => parseDose(v, perLitre));
-  const invalid = pulses.some((p) => !p);
+  const invalid = pulses.some((p, i) => !p && (dosing.pulses[i] !== 0 || values[i].trim() !== ''));
   const changed = pulses.some((p, i) => p !== dosing.pulses[i]);
   useLeaveGuard(changed, saving);
   const canCalibrate = !!session.snapshot?.meters && !!session.balance;
@@ -73,9 +74,10 @@ function DoseForm({ onSaved }: Readonly<{ onSaved: () => void }>) {
       contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
     >
       <Stack.Screen options={{ headerBackVisible: !saving, gestureEnabled: !saving }} />
+      {canCalibrate && <ScaleStatus balance={session.balance} />}
       <Text variant="detail" tone="muted">
         Program doses on the machine as usual: hold Continuous, then press the dose key. Use this
-        page to fine-tune the amounts.
+        page to fine-tune the amounts. Unused buttons can stay blank.
       </Text>
       <Card className="gap-3">
         <Text className="font-medium">
@@ -89,11 +91,9 @@ function DoseForm({ onSaved }: Readonly<{ onSaved: () => void }>) {
               <Text>{label}</Text>
               <Text variant="detail" tone="muted">
                 {!pulses[i]
-                  ? dosing.pulses[i] > 9999
-                    ? `${dosing.pulses[i]} pulses on the machine, above 9999`
-                    : dosing.pulses[i]
-                      ? ' '
-                      : 'Not programmed'
+                  ? dosing.pulses[i]
+                    ? ' '
+                    : 'Not programmed'
                   : [
                       perLitre && `${pulses[i]} pulses`,
                       other && `Group 2 · ${toMl(pulses[i], other).toFixed(1)} ml`,
@@ -102,7 +102,7 @@ function DoseForm({ onSaved }: Readonly<{ onSaved: () => void }>) {
                       .join(' · ') || ' '}
               </Text>
             </View>
-            <View className="min-h-12 w-28 justify-center rounded-xl bg-page">
+            <View className="min-h-12 w-32 justify-center rounded-xl bg-page">
               <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
                 <TextInput
                   textAlign="center"
@@ -122,8 +122,8 @@ function DoseForm({ onSaved }: Readonly<{ onSaved: () => void }>) {
         <Text variant="detail" tone={invalid ? 'error' : 'muted'}>
           {invalid
             ? perLitre
-              ? 'Enter every dose in ml with at most one decimal, up to 9999 pulses.'
-              : 'Enter 1 to 9999 pulses for every dose.'
+              ? 'Enter a volume in ml that rounds to at least one pulse.'
+              : 'Enter a positive whole number of pulses.'
             : perLitre
               ? 'Both groups use the same pulse counts. Group amounts differ when their flow meters do.'
               : 'Calibrate a flow meter to edit doses in ml.'}

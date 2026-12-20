@@ -9,6 +9,7 @@ import { Text } from '@/components/ui/text';
 import { MachineContext, type Session } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { isBusy } from '@/lib/activities';
+import { useColors } from '@/theme/colors';
 
 type Mqtt = NonNullable<Session['mqtt']>;
 const fields = [
@@ -31,6 +32,7 @@ export default function NetworkSettings() {
 
 function NetworkForm() {
   const session = use(MachineContext)!;
+  const colors = useColors();
   const mqtt: Mqtt = session.mqtt!;
   const { config, configFailed } = mqtt;
   const busy = isBusy(session);
@@ -148,6 +150,7 @@ function NetworkForm() {
                       inputs.current[i] = input;
                     }}
                     accessibilityLabel={label}
+                    placeholderTextColor={colors.placeholder}
                     placeholder={
                       saved
                         ? configFailed

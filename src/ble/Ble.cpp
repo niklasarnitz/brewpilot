@@ -34,7 +34,7 @@ class DoseSetting : public NimBLECharacteristic
 {
     void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &) override
     {
-        if (size < 2 || !data[1] || size != (data[0] == 2 ? 4 : doses::Request{}.size()))
+        if (size < 2 || !data[1] || size != doses::requestSize(data[0]))
             return;
         doses::Request request{};
         std::copy(data, data + size, request.begin());
@@ -143,7 +143,7 @@ public:
             scaleActivity->setValue(activity.data(), activity.size());
         }
         else if (characteristic == doseSetting)
-            doseSetting->setValue(snapshot.doses.data(), snapshot.doses.size());
+            doseSetting->setValue(snapshot.doses.data(), doses::statusSize(snapshot.doses));
     }
 
     void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &, uint16_t value) override
@@ -240,7 +240,7 @@ void runBle(void *)
             scaleActivity->notify(activity.data(), activity.size());
         }
         if (dosesSubscribed)
-            doseSetting->notify(snapshot.doses.data(), snapshot.doses.size());
+            doseSetting->notify(snapshot.doses.data(), doses::statusSize(snapshot.doses));
         // Announce a new shot with the bare header; the app then reads the records.
         latestHistory(log);
         if (const auto newest = shots::newest(log); newest != announced)

@@ -149,8 +149,9 @@ void weightDoses()
     auto weight = [&](int value) { control.update({scale::Link::Ready, value, millis(), id}); };
     weight(0);
     f.step(doseKeys[1]);
+    id = f.tare();
     f.step(Event::CONTINUOUS);
-    require(!control.tareRequest() && !f.observed.open(), "already zero cannot demonstrate an executed tare");
+    require(!control.owns(1) && !f.observed.open(), "a pre-tared shot can be stopped normally");
     weight(1250);
     require(!control.begin(0, doseKeys[0], millis()) && !control.begin(3, doseKeys[0], millis()),
             "only the two physical groups can own the scale");

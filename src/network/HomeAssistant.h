@@ -127,7 +127,7 @@ bool discovery(const char *device, Publish publish)
         if (entity.kind == Kind::Target)
             range(scale::minTarget / 10, scale::maxTarget / 10, R"(,"step":0.1,"mode":"box")");
         if (entity.kind == Kind::Dose)
-            range(doses::minPulses, doses::maxPulses, R"(,"step":1,"mode":"box")");
+            range(1, UINT32_MAX, R"(,"step":1,"mode":"box")");
         if (entity.kind == Kind::Mode)
             json += R"(,"options":["Volumetric","Brew by weight"])";
         json += '}';
@@ -160,31 +160,31 @@ inline network::Command command(const std::string &key, const char *data, size_t
         return {};
     }
     // Whole numbers without leading zeros; weights also take one decimal, as Home Assistant sends "36.5".
-    auto parse = [&](bool tenths, uint32_t low, uint32_t high) -> int32_t {
+    auto parse = [&](bool tenths, uint32_t low, uint32_t high) -> uint32_t {
         const auto whole = value.substr(0, value.find_first_not_of("0123456789"));
         const auto rest = value.substr(whole.size());
         const bool decimal = tenths && rest.size() == 2 && rest[0] == '.' && rest[1] >= '0' && rest[1] <= '9';
-        if (whole.empty() || whole.size() > 4 || (whole.size() > 1 && whole[0] == '0') || (!rest.empty() && !decimal))
-            return -1;
-        const uint32_t number = std::stoul(whole) * (tenths ? 10 : 1) + (decimal ? rest[1] - '0' : 0);
-        return number >= low && number <= high ? int32_t(number) : -1;
+        if (whole.empty() || whole.size() > 10 || (whole.size() > 1 && whole[0] == '0') || (!rest.empty() && !decimal))
+            return 0;
+        const uint64_t number = std::stoull(whole) * (tenths ? 10 : 1) + (decimal ? rest[1] - '0' : 0);
+        return number >= low && number <= high ? uint32_t(number) : 0;
     };
     if (key == "backflush")
     {
         const auto count = parse(false, backflush::minCount, backflush::maxCount);
-        return count < 0 ? network::Command{} : network::Command{Kind::Cycles, 0, uint16_t(count)};
+        return count ? network::Command{Kind::Cycles, 0, count} : network::Command{};
     }
     for (uint8_t i = 0; i < 4; ++i)
     {
         if (key == std::string("scale_") + suffixes[i])
         {
             const auto tenths = parse(true, scale::minTarget, scale::maxTarget);
-            return tenths < 0 ? network::Command{} : network::Command{Kind::Target, i, uint16_t(tenths)};
+            return tenths ? network::Command{Kind::Target, i, tenths} : network::Command{};
         }
         if (key == std::string("dose_") + suffixes[i])
         {
-            const auto pulses = parse(false, doses::minPulses, doses::maxPulses);
-            return pulses < 0 ? network::Command{} : network::Command{Kind::Dose, i, uint16_t(pulses)};
+            const auto pulses = parse(false, 1, UINT32_MAX);
+            return pulses ? network::Command{Kind::Dose, i, pulses} : network::Command{};
         }
     }
     return {};
@@ -260,7 +260,7 @@ struct StateWriter
         static constexpr const char *keys[] = {"dose_left_single", "dose_left_double",
                                                "dose_right_single", "dose_right_double"};
         for (unsigned i = 0; i < std::size(keys); ++i)
-            field(keys[i]) += std::to_string(status[5 + 2 * i] | (status[6 + 2 * i] << 8));
+            field(keys[i]) += std::to_string(doses::pulses(status, i));
     }
 
     void writeShots(const shots::Log &history)
