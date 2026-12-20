@@ -78,7 +78,7 @@ jobs:
 
           "$apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/apksigner.txt"
           signers="$(grep -c 'certificate SHA-256 digest:' "$RUNNER_TEMP/apksigner.txt")"
-          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apksigner.txt")"
+          actual="$(sed -En 's/^(Signer #1|V[0-9]+ Signer:) certificate SHA-256 digest: //p' "$RUNNER_TEMP/apksigner.txt")"
 
           if [ "$signers" -ne 1 ] || [ "$actual" != "$expected" ]; then
             echo "::error::APK is not signed with the BrewPilot release key (expected SHA-256 $expected, got $actual)"
