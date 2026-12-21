@@ -77,12 +77,16 @@ static_assert(sizeof(Log) <= 20 * 64 + 512);
 
 class Journal
 {
+    enum class LoadState { Ready, Retry, Blocked };
     Log log{};
     std::array<uint32_t, unsigned(Code::Count)> active{};
     int64_t nextWriteAt = 0;
     int64_t retryDelayUs = 0;
     bool dirty = false;
-    bool writeBlocked = false;
+    LoadState loadState = LoadState::Ready;
+
+    void load(PreferenceHelper &store, int64_t now);
+    void delayRetry(int64_t now);
 
 public:
     // Machine task only. Context is a group, Setting, history slot, or zero for a global condition.

@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <cassert>
 #include <deque>
+#include <set>
 #include <string>
 #include "network/Command.h"
 #include "network/Maintenance.h"
@@ -35,6 +36,7 @@ inline size_t commandSize, capacity;
 enum class QueueAllocation { None, Settings, Transfer, Commands, Maintenance };
 inline QueueAllocation failQueue;
 inline constexpr size_t maintenanceSize = sizeof(homeAssistant::Maintenance);
+inline std::set<QueueHandle_t> allocatedQueues;
 inline QueueHandle_t xQueueCreate(int count, size_t size)
 {
     static constexpr size_t settings = sizeof(network::Settings), transfer = sizeof(network::Transfer);
@@ -47,14 +49,17 @@ inline QueueHandle_t xQueueCreate(int count, size_t size)
         kind = QueueAllocation::Maintenance;
     if (failQueue == kind)
         return nullptr;
-    if (size == maintenanceSize)
-        return &maintenanceSize;
-    if (size == settings || size == transfer)
-        return size == settings ? &settings : &transfer;
-    commandSize = size;
-    capacity = count;
-    return &commandSize;
+    if (kind == QueueAllocation::Commands)
+    {
+        commandSize = size;
+        capacity = count;
+    }
+    auto queue = size == settings ? &settings : size == transfer ? &transfer :
+                 size == maintenanceSize ? &maintenanceSize : &commandSize;
+    allocatedQueues.insert(queue);
+    return queue;
 }
+inline void vQueueDelete(QueueHandle_t queue) { assert(allocatedQueues.erase(queue) == 1); }
 inline void (*networkTask)(void *);
 inline bool failNetworkTask;
 inline int xTaskCreatePinnedToCore(void (*task)(void *), const char *, int, void *, int, void *, int)
@@ -70,7 +75,7 @@ void xQueueOverwrite(QueueHandle_t, const network::Settings *);
 inline std::optional<homeAssistant::Maintenance> maintenanceSample;
 inline void xQueueOverwrite(QueueHandle_t queue, const homeAssistant::Maintenance *snapshot)
 {
-    assert(queue == &maintenanceSize);
+    assert(queue == &maintenanceSize && allocatedQueues.count(queue));
     maintenanceSample = *snapshot;
 }
 inline bool xQueueReceive(QueueHandle_t queue, homeAssistant::Maintenance *out, TickType_t wait)

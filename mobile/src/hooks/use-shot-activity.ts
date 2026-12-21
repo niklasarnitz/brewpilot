@@ -3,7 +3,7 @@ import type { LiveActivity } from 'expo-widgets';
 import { buttons } from '@/ble/protocol';
 import { shotActivity, type ShotActivityProps } from '@/lib/shot-activity';
 import { pulseCount } from '@/lib/shot-format';
-import type { LiveShot } from '@/lib/shot-recorder';
+import type { LiveShot } from '@/lib/shots';
 
 // Without a status notification for this long, iOS marks the activity stale.
 const staleAfterMs = 5000;

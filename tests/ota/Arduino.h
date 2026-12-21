@@ -58,7 +58,12 @@ inline void vTaskDelay(TickType_t ticks)
         fake::onDelay();
 }
 
-inline SemaphoreHandle_t xSemaphoreCreateMutex() { return new bool(false); }
+using StaticSemaphore_t = bool;
+inline SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *lock)
+{
+    *lock = false;
+    return lock;
+}
 
 inline int xSemaphoreTake(SemaphoreHandle_t lock, TickType_t wait)
 {

@@ -5,6 +5,7 @@
 
 namespace network
 {
+enum class SettingResult : uint8_t { Saved, Busy, StorageError, Invalid };
 struct Settings
 {
     uint16_t port = 0; // Zero disables MQTT. An empty SSID disables Wi-Fi.
@@ -18,7 +19,7 @@ struct Settings
 };
 
 constexpr uint8_t keep = 0xff;
-constexpr uint8_t legacyPacket = 1;
+constexpr uint8_t storedPlainPacket = 1;
 constexpr uint8_t plainPacket = 2;
 constexpr uint8_t tlsPacket = 0x82;
 
@@ -31,7 +32,7 @@ template <size_t N> inline bool keepPassword(char (&out)[N], const char (&saved)
     return true;
 }
 
-inline bool Packet::decode(Settings &settings, const Settings &saved, bool *missingSaved) const
+inline bool Packet::decode(Settings &settings, const Settings *saved, bool *missingSaved) const
 {
     settings = {};
     if (missingSaved)
@@ -41,13 +42,10 @@ inline bool Packet::decode(Settings &settings, const Settings &saved, bool *miss
     if (length < 3 || length > sizeof(bytes))
         return false;
     const auto type = bytes[0];
-    if (type != legacyPacket && type != plainPacket && type != tlsPacket)
+    if (type != (saved ? plainPacket : storedPlainPacket) && type != tlsPacket)
         return false;
     settings.tls = type == tlsPacket;
     settings.port = bytes[1] | (bytes[2] << 8);
-    // A client that cannot select TLS must not replace a TLS broker with plain MQTT.
-    if (type == legacyPacket && settings.port && saved.tls)
-        return false;
     size_t offset = 3;
     auto field = [&](auto &out) {
         const auto *start = bytes + offset;
@@ -70,17 +68,17 @@ inline bool Packet::decode(Settings &settings, const Settings &saved, bool *miss
     const auto isKeep = [](const char *value) { return uint8_t(value[0]) == keep && !value[1]; };
     const bool keepWifi = isKeep(settings.wifiPassword);
     const bool keepMqtt = isKeep(settings.password);
-    if ((keepWifi || keepMqtt) && !saved.ssid[0])
+    if ((keepWifi || keepMqtt) && (!saved || !saved->ssid[0]))
     {
         if (missingSaved)
             *missingSaved = true;
         return false;
     }
-    if (keepWifi && (strcmp(settings.ssid, saved.ssid) || !keepPassword(settings.wifiPassword, saved.wifiPassword)))
+    if (keepWifi && (strcmp(settings.ssid, saved->ssid) || !keepPassword(settings.wifiPassword, saved->wifiPassword)))
         return false;
-    if (keepMqtt && (settings.port != saved.port || strcmp(settings.host, saved.host) ||
-        strcmp(settings.username, saved.username) || (saved.tls && !settings.tls) ||
-        !keepPassword(settings.password, saved.password)))
+    if (keepMqtt && (settings.port != saved->port || strcmp(settings.host, saved->host) ||
+        strcmp(settings.username, saved->username) || (saved->tls && !settings.tls) ||
+        !keepPassword(settings.password, saved->password)))
         return false;
     return (settings.username[0] || !settings.password[0]) &&
            (!settings.wifiPassword[0] || strnlen(settings.wifiPassword, 8) == 8);
@@ -105,7 +103,7 @@ inline Packet encode(const Settings &settings)
         packet.length = 1;
         return packet;
     }
-    packet.bytes[0] = settings.tls ? tlsPacket : legacyPacket;
+    packet.bytes[0] = settings.tls ? tlsPacket : storedPlainPacket;
     packet.bytes[1] = settings.port & 0xff;
     packet.bytes[2] = settings.port >> 8;
     packet.length = 3;
@@ -121,8 +119,7 @@ inline Packet encode(const Settings &settings)
 inline Packet describe(const Settings &settings)
 {
     Packet packet;
-    // Use the saved packet type so an old client cannot display TLS as plain MQTT.
-    packet.bytes[0] = settings.tls ? tlsPacket : legacyPacket;
+    packet.bytes[0] = settings.tls ? tlsPacket : storedPlainPacket;
     packet.bytes[1] = (settings.wifiPassword[0] ? 1 : 0) | (settings.password[0] ? 2 : 0);
     packet.bytes[2] = settings.port & 0xff;
     packet.bytes[3] = settings.port >> 8;

@@ -1,34 +1,99 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  machineLanRequests, machineCommands as commandRouter, MachineCommandRejected, UncertainMachineWrite,
+  commandSession, machineLanRequests, machineCommands as commandRouter, MachineCommandRejected, UncertainMachineWrite,
 } from '../lib/machine-commands.ts';
 import {
   decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
-  machineCommands, parseScaleAddress, formatScaleAddress, parseTarget, readEvents, readDiagnosticTotals,
+  machineCommands, parseScaleAddress, formatScaleAddress, parseTarget, readEvents, readDiagnosticTotals, decodeScaleActivity,
+  selectScaleObservation,
 } from './machine-settings.ts';
 import { eventTitle, settingsFaults } from '../lib/diagnostic-events.ts';
 import { reconcileDoseFields } from '../lib/doses.ts';
 
 const hex = (value) => Buffer.from(value.replaceAll(' ', ''), 'hex');
 const text = (value) => [Buffer.byteLength(value), ...Buffer.from(value)];
-const settings = hex('78563412 0200 67452301 00000000 90010000 ffffffff 02c3a9 00 0178 00 10270000 00000000 ff000000 64000000 b0040000 01 563412efcdab 0102');
+const settings = hex('78563412 0200 67452301 00000000 90010000 ffffffff 02c3a9 00 0178 00 00 10270000 00000000 ff000000 64000000 b0040000 01 563412efcdab 0102');
+
+test('the firmware activity stream keeps each group’s phase and signed weight', () => {
+  const fixture = new URL('../../../tests/scale-activity.hex', import.meta.url);
+  const golden = hex(JSON.parse(readFileSync(fixture, 'utf8')));
+  const activity = decodeScaleActivity(golden);
+  assert.deepEqual(activity, {
+    programState: 'saved', calibration: 'idle', group: 0, perLitre: [0x1234, 0x5678],
+    groups: [{ link: 3, phase: 'taring', grams: -2.3 }, { link: 3, phase: 'settling', grams: 1690906 },],
+  });
+  const withheld = Uint8Array.from(golden);
+  new DataView(withheld.buffer).setInt32(10, -0x80000000, true);
+  assert.equal(decodeScaleActivity(withheld).groups[0].grams, null);
+  assert.throws(() => decodeScaleActivity(golden.subarray(0, -1)));
+});
+
+test('scale readout keeps the observation and group together when calibration ends', () => {
+  const taring = { link: 3, phase: 'taring', grams: -3.2 };
+  const settling = { link: 3, phase: 'settling', grams: 202.9 };
+  const idle = { link: 3, phase: 'idle', grams: 203.1 };
+  assert.deepEqual(selectScaleObservation({ calibration: 'settling', group: 2, groups: [taring, settling] }),
+    { ...settling, owner: 2 });
+  assert.deepEqual(selectScaleObservation({ calibration: 'armed', group: 2, groups: [taring, idle] }),
+    { ...idle, owner: 0 });
+  for (const calibration of ['saved', 'failed']) {
+    assert.deepEqual(selectScaleObservation({ calibration, group: 2, groups: [taring, idle] }),
+      { ...taring, owner: 1 });
+  }
+  assert.deepEqual(selectScaleObservation({ calibration: 'idle', group: 0, groups: [settling, taring] }),
+    { ...taring, owner: 2 });
+});
+
+test('workflow commands distinguish cancel from screen exit and encode the entire weight', async () => {
+  const calls = [];
+  const api = machineCommands(async (operation, bytes) => {
+    calls.push([operation, ...bytes]);
+    return new Uint8Array();
+  });
+  await api.teach('arm', 711);
+  await api.teach('cancel');
+  await api.teach('disarm');
+  await api.calibrate('disarm', 2);
+  await api.calibrate('cancel', 2);
+  assert.deepEqual(calls, [[19, 2, 199, 2], [19, 0, 0, 0], [19, 3, 0, 0], [20, 2, 2], [20, 0, 2]]);
+});
 
 test('settings decode named timed targets and one scale without losing zero or maximum targets', () => {
   assert.deepEqual(decodeSettings(settings), {
     revision: 0x12345678, mode: 2, doseState: 'loaded',
     targets: [0x01234567, 0, 400, 0xffffffff], names: ['é', '', 'x', ''],
-    cleaning: { pumpMs: 10000, pauseMs: 0, cycles: 255, reminderEvery: 100 }, teaMs: 1200,
+    cleaningState: 'ready', cleaning: { pumpMs: 10000, pauseMs: 0, cycles: 255, reminderEvery: 100 }, teaMs: 1200,
     scale: { address: [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab], addressType: 1, driver: 2 },
   });
   const noScale = settings.subarray(0, -8).with(settings.length - 9, 0);
   assert.equal(decodeSettings(noScale).scale, undefined);
   assert.equal(decodeSettings(noScale.with(5, 1)).doseState, 'unreadable');
   assert.equal(decodeSettings(noScale.with(5, 2)).doseState, 'unavailable');
+  assert.equal(decodeSettings(noScale.with(29, 1)).cleaningState, 'unreadable');
+  assert.equal(decodeSettings(noScale.with(29, 2)).cleaningState, 'unavailable');
+  assert.throws(() => decodeSettings(settings.with(29, 3)));
   assert.throws(() => decodeSettings(settings.subarray(0, -1)));
   assert.throws(() => decodeSettings(settings.with(5, 3)));
   assert.throws(() => decodeSettings(settings.with(24, 0xff)));
   assert.throws(() => decodeSettings(Uint8Array.of(...settings, 0)));
+});
+
+test('cleaning encodes a masked edit and a separate confirmed replacement', async () => {
+  const golden = hex(JSON.parse(readFileSync(new URL('../../../tests/cleaning-edit.hex', import.meta.url), 'utf8')));
+  const frames = [];
+  const request = commandSession(hex('0200 78563412 00000000 00'), async (frame) => {
+    frames.push(Buffer.from(frame));
+    return Uint8Array.of(...frame.slice(0, 10), 0);
+  });
+  const commands = machineCommands(request);
+  await commands.setCleaning({ cycles: 255 });
+  await commands.repairCleaning({ pumpMs: 7654, pauseMs: 28, cycles: 21, reminderEvery: 9 });
+  assert.deepEqual(frames, [golden, hex('0211 78563412 02000000 01 e61d0000 1c000000 15000000 09000000')]);
+  assert.throws(() => commands.setCleaning({}), MachineInputError);
+  assert.throws(() => commands.setCleaning({ cycles: 256 }), MachineInputError);
+  assert.throws(() => commands.repairCleaning({ pumpMs: 7654, cycles: 21, reminderEvery: 9 }), MachineInputError);
 });
 
 test('scale assignment reads preserve group order and reject malformed identities or flags', () => {
@@ -44,7 +109,7 @@ test('scale assignment reads preserve group order and reject malformed identitie
   }
 });
 
-test('op 11 omits the secondary flag for primary-only edits and sets it only for explicit group 2 changes', async () => {
+test('scale assignment writes send only the groups being edited unless replacing the pair', async () => {
   const calls = [];
   const assignments = hex('01 563412efcdab0102 01 0708090a0b0c0300');
   const commands = machineCommands(async (op, payload) => {
@@ -56,10 +121,12 @@ test('op 11 omits the secondary flag for primary-only edits and sets it only for
   await commands.setScale(updated);
   await commands.setScale(updated, secondary);
   await commands.setScale(updated, null);
+  await commands.setSecondaryScale(secondary);
+  await commands.setSecondaryScale(null);
   assert.throws(() => commands.setScale(updated, { ...secondary, address: [0, 0, 0, 0, 0, 0] }), MachineInputError);
   assert.deepEqual(calls, [
     [16, hex('')], [11, hex('563412efcdab0101')], [11, hex('563412efcdab0101 01 0708090a0b0c0300')],
-    [11, hex('563412efcdab0101 00')],
+    [11, hex('563412efcdab0101 00')], [21, hex('01 0708090a0b0c0300')], [21, hex('00')],
   ]);
 });
 
@@ -134,7 +201,7 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   await commands.setTea(984);
   assert.deepEqual(calls, [
     [7, hex('785634120201')], [8, hex('12345678 00000100 00000000 b80b0000 ffffffff')], [9, hex('03c3a9')], [9, hex('01')],
-    [10, hex('10270000 00000000 ff000000 00000000')], [11, hex('563412efcdab0102')],
+    [10, hex('0f 10270000 00000000 ff000000 00000000')], [11, hex('563412efcdab0102')],
     [12, hex('00020801')], [12, hex('01000401')], [12, hex('02020001')], [12, hex('03010001')], [12, hex('04000001')],
     [13, hex('01')], [14, hex('78563412 0101 ff000000 40010000 00000000 00000000 00 02c3a9 0178 00')], [15, hex('d8030000')],
   ]);
@@ -176,14 +243,14 @@ test('settings read back the current revision after rejection and the applied va
     },
   });
 
-  const before = await commands.settings();
+  const before = await commands.settingsForEdit();
   await assert.rejects(commands.setMode(before.revision, 0), { name: 'MachineCommandRejected', result: 4 });
-  const fresh = await commands.settings();
+  const fresh = await commands.settingsForEdit();
   assert.equal(fresh.revision, 0x12345679);
   assert.equal(fresh.mode, 2);
 
   await assert.rejects(commands.setMode(fresh.revision, 0), UncertainMachineWrite);
-  const recovered = await commands.settings();
+  const recovered = await commands.settingsForEdit();
   assert.equal(recovered.revision, 0x1234567a);
   assert.equal(recovered.mode, 0);
   assert.deepEqual(recovered.targets, [0, 0, 0, 0]);
@@ -194,26 +261,27 @@ test('settings read back the current revision after rejection and the applied va
   ]);
 });
 
-test('a payload-free LAN duplicate rejects the write and leaves the same session available for read-back', async () => {
+test('a payload-free LAN duplicate leaves a write uncertain and keeps its session for read-back', async () => {
   const router = commandRouter('A0123456789B');
   const commands = machineCommands(router.request);
   const frames = [];
   const routes = [];
   const link = machineLanRequests()(router.machineId, new AbortController().signal, async (route, frame) => {
     routes.push(route);
-    if (route === 'session') return hex('0100 78563412 00000000 00');
+    if (route === 'session') return hex('0200 78563412 00000000 00');
     frames.push(Buffer.from(frame));
     return frame[1] === 7 ? Uint8Array.of(...frame.slice(0, 10), 5)
       : Uint8Array.of(...frame.slice(0, 10), 0, ...settings.with(0, 0x79));
   });
-  router.attach('lan', router.machineId, { request: await link.commands(), failed: () => assert.fail('LAN was detached') });
+  router.attach('lan', router.machineId, { request: link.commands, failed: () => assert.fail('LAN was detached') });
+  router.attach('ble', router.machineId, { request: () => assert.fail('replayed over BLE'), failed: () => {} });
 
-  await assert.rejects(commands.setMode(0x12345678, 0), { name: 'MachineCommandRejected', result: 5 });
-  const current = await commands.settings();
+  await assert.rejects(commands.setMode(0x12345678, 0), UncertainMachineWrite);
+  const current = await commands.settingsForEdit();
   assert.equal(current.revision, 0x12345679);
   assert.equal(current.mode, 2);
   assert.deepEqual(routes, ['session', 'command', 'command']);
-  assert.deepEqual(frames, [hex('0107 78563412 01000000 78563412 0001'), hex('0101 78563412 02000000')]);
+  assert.deepEqual(frames, [hex('0207 78563412 01000000 78563412 0001'), hex('0201 78563412 02000000')]);
 });
 
 test('diagnostic totals keep later codes after a failed read and a latch with no occurrences', async () => {

@@ -14,7 +14,6 @@ namespace diagnostics
 namespace
 {
 constexpr uint32_t format = 2;
-constexpr size_t v1Size = 1672; // Same prefix, but only the first 15 aggregate slots.
 constexpr int64_t writeIntervalUs = 60'000'000;
 constexpr int64_t firstRetryUs = 5'000'000;
 constexpr int64_t maxRetryUs = 300'000'000;
@@ -55,32 +54,77 @@ time_t synchronizedTime() { return clockSynchronized ? time(nullptr) : 0; }
 void Journal::begin(PreferenceHelper &store, int resetReason, const char *firmware)
 {
     *this = {};
-    size_t length = 0;
-    const auto read = store.readDiagnostics(log, length);
-    const bool legacy = length == v1Size && log.format == 1;
-    const bool current = length == sizeof(log) && log.format == format;
-    writeBlocked = read != PreferenceHelper::Read::Missing &&
-                   ((!legacy && !current) || log.size > log.events.size());
-    if (writeBlocked)
-        log = {};
-    else
-    {
-        ++log.boot;
-        if (legacy)
-            std::for_each_n(log.events.begin(), log.size, [](Event &event) {
-                if (event.code == Code::ScaleAborted)
-                    event.measurement = int32_t(ScaleAbort::Unknown);
-            });
-    }
     log.format = format;
-    // A reset belongs to the image that was running, not necessarily this image after rollback.
+    // Record the reset once. Loading the baseline supplies the observing boot and the previous image.
     if (resetReason == ESP_RST_PANIC || resetReason == ESP_RST_INT_WDT || resetReason == ESP_RST_TASK_WDT ||
         resetReason == ESP_RST_WDT || resetReason == ESP_RST_BROWNOUT || resetReason == ESP_RST_PWR_GLITCH ||
         resetReason == ESP_RST_CPU_LOCKUP)
         record(Code::AbnormalReset, 0, resetReason);
     std::snprintf(log.firmware, sizeof(log.firmware), "%s", firmware);
-    condition(Code::JournalUnreadable, 0, writeBlocked);
+    load(store, esp_timer_get_time());
     dirty = true;
+}
+
+void Journal::load(PreferenceHelper &store, int64_t now)
+{
+    using Read = PreferenceHelper::Read;
+    Log stored{};
+    const auto read = store.readDiagnostics(stored);
+    if (read != Read::Missing &&
+        (read != Read::Loaded || stored.format != format || stored.size > stored.events.size()))
+    {
+        loadState = read == Read::Unavailable ? LoadState::Retry : LoadState::Blocked;
+        condition(Code::JournalUnreadable, 0, true);
+        if (loadState == LoadState::Retry)
+            delayRetry(now);
+        return;
+    }
+
+    loadState = LoadState::Ready;
+    retryDelayUs = 0;
+    condition(Code::JournalUnreadable, 0, false);
+    log.boot = stored.boot + 1;
+
+    // Rebase this boot's stamps before prepending the tail of the older window.
+    for (size_t i = 0; i < log.size; ++i)
+    {
+        auto &event = log.events[i];
+        event.at.boot = log.boot;
+        if (event.code == Code::AbnormalReset)
+        {
+            std::memcpy(event.firmware, stored.firmware, sizeof(event.firmware));
+            event.firmware[sizeof(event.firmware) - 1] = '\0';
+        }
+    }
+    const auto older = std::min<size_t>(stored.size, log.events.size() - log.size);
+    if (older)
+    {
+        std::move_backward(log.events.begin(), log.events.begin() + log.size, log.events.begin() + log.size + older);
+        std::copy_n(stored.events.begin() + stored.size - older, older, log.events.begin());
+        log.size += older;
+    }
+
+    // Merge the complete totals, including occurrences already evicted from either window.
+    for (size_t i = 0; i < log.totals.size(); ++i)
+    {
+        auto &total = log.totals[i];
+        const auto &previous = stored.totals[i];
+        if (!total.count)
+            total = previous;
+        else
+        {
+            total.first.boot = total.last.boot = log.boot;
+            if (previous.count)
+                total.first = previous.first;
+            total.count += previous.count;
+        }
+    }
+}
+
+void Journal::delayRetry(int64_t now)
+{
+    retryDelayUs = retryDelayUs ? std::min(retryDelayUs * 2, maxRetryUs) : firstRetryUs;
+    nextWriteAt = now + retryDelayUs;
 }
 
 void Journal::record(Code code, uint8_t context, int32_t measurement, time_t now)
@@ -123,18 +167,26 @@ void Journal::clear()
     log.size = 0;
     log.events = {};
     log.totals = {};
-    // An explicit reset may replace an unreadable journal. Do not clear the live condition latches.
-    writeBlocked = false;
+    // Explicit clear bypasses normal batching. A failed save still backs off.
+    // Allow replacement of an unreadable journal, without clearing live condition latches.
+    nextWriteAt = retryDelayUs = 0;
+    loadState = LoadState::Ready;
     dirty = true;
 }
 
 void Journal::persist(PreferenceHelper &store, bool idle)
 {
-    if (!idle || !dirty || writeBlocked)
+    if (!idle || !dirty || loadState == LoadState::Blocked)
         return;
     const auto now = esp_timer_get_time();
     if (now < nextWriteAt)
         return;
+    if (loadState == LoadState::Retry)
+    {
+        load(store, now);
+        if (loadState != LoadState::Ready)
+            return;
+    }
     const bool saved = store.writeDiagnostics(log);
     condition(Code::JournalWrite, 0, !saved);
     if (saved)
@@ -144,10 +196,7 @@ void Journal::persist(PreferenceHelper &store, bool idle)
         nextWriteAt = now + writeIntervalUs;
     }
     else
-    {
-        retryDelayUs = retryDelayUs ? std::min(retryDelayUs * 2, maxRetryUs) : firstRetryUs;
-        nextWriteAt = now + retryDelayUs;
-    }
+        delayRetry(now);
     dirty = !saved;
 }
 

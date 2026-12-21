@@ -12,13 +12,13 @@ inline uint32_t prepareScaleOpening(StateMachineFixture &m, int group, bool cali
     else
     {
         require(m.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "enable weight dosing");
-        require(m.volumes.dose.setWeightTarget(0, 100, false) == 0, "set the weight target");
+        require(m.volumes.dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == 0, "set the weight target");
     }
     control.update({scale::Link::Ready, 500, millis()});
     const auto key = calibration ? Event::CONTINUOUS : Event::LEFT_SINGLE_ESPRESSO;
     m.tick(group == 1 ? key : Event::NONE, group == 2 ? key : Event::NONE, false, 0);
-    const auto token = control.tareRequest();
-    require(token && control.calibrating() == calibration, "expected tare for the selected workflow");
+    const auto token = control.forGroup(group).tareRequest();
+    require(token && control.forGroup(group).calibrating() == calibration, "expected tare for the selected workflow");
     control.update({scale::Link::Ready, 0, millis(), token});
     m.tick(Event::NONE, Event::NONE, false, 0);
     testMillis += 100;

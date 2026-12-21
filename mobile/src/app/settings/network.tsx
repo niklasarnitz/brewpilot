@@ -36,7 +36,6 @@ const modeHelp: Record<NetworkMode, string> = {
   wifi: 'Wi-Fi only. The machine will not connect to a broker.',
   tls: 'Use a publicly trusted certificate that matches the broker hostname. Private CAs are not supported. TLS never falls back to plain MQTT.',
   plain: plainHelp,
-  legacy: plainHelp,
 };
 
 // The form remounts when the machine reports its saved settings, so they prefill it.
@@ -55,14 +54,11 @@ export default function NetworkSettings() {
 function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const session = use(MachineContext)!;
   const colors = useColors();
-  const { config, configFailed, networkModes } = mqtt;
+  const { config, configFailed } = mqtt;
   const busy = isBusy(session);
   const needsBluetooth = !session.available.includes('ble');
-  const supportsModes = networkModes || config?.tls || (!!config?.ssid && !config.port);
-  const legacyOff = !supportsModes && !config?.ssid && !configFailed && mqtt.link === 0;
   const brokerMode = config?.tls ? 'tls' : 'plain';
-  const configuredMode = config?.port ? brokerMode : 'wifi';
-  const initialMode = supportsModes ? configuredMode : 'legacy';
+  const initialMode = config?.port ? brokerMode : 'wifi';
   const [mode, setMode] = useState<NetworkMode>(initialMode);
   const [initial] = useState<Record<Key, string>>({
     ssid: config?.ssid ?? '',
@@ -169,43 +165,29 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
         </Card>
       ) : (
         <>
-          {supportsModes && (
-            <Card className="gap-3">
+          <Card className="gap-3">
+            <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
+              <Switch
+                label="Use MQTT"
+                value={mode !== 'wifi'}
+                disabled={saving}
+                onValueChange={(on) => changeMode(on ? 'tls' : 'wifi')}
+              />
+            </Host>
+            {mode !== 'wifi' && (
               <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
                 <Switch
-                  label="Use MQTT"
-                  value={mode !== 'wifi'}
+                  label="Require TLS"
+                  value={mode === 'tls'}
                   disabled={saving}
-                  onValueChange={(on) => changeMode(on ? 'tls' : 'wifi')}
+                  onValueChange={(on) => changeMode(on ? 'tls' : 'plain')}
                 />
               </Host>
-              {mode !== 'wifi' && (
-                <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
-                  <Switch
-                    label="Require TLS"
-                    value={mode === 'tls'}
-                    disabled={saving}
-                    onValueChange={(on) => changeMode(on ? 'tls' : 'plain')}
-                  />
-                </Host>
-              )}
-              <Text variant="detail" tone="muted">
-                {modeHelp[mode]}
-              </Text>
-            </Card>
-          )}
-          {!supportsModes && (
+            )}
             <Text variant="detail" tone="muted">
-              {plainHelp}
-              {!config && !legacyOff && ' Saving replaces all network settings on this firmware.'}
+              {modeHelp[mode]}
             </Text>
-          )}
-          {legacyOff && (
-            <Text variant="detail" tone="muted">
-              If Wi-Fi worked before a downgrade, this firmware may not be able to read the saved settings.
-              Reinstall compatible firmware to recover them before saving or forgetting the network here.
-            </Text>
-          )}
+          </Card>
           <Card className="gap-3">
             {visibleFields.map(([key, label, placeholder], i) => {
               const secret = key === 'wifiPassword' || key === 'mqttPassword';
@@ -272,7 +254,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
           Saving is available when the machine is idle.
         </Text>
       )}
-      {(configFailed || config?.ssid || mqtt.link !== 0 || legacyOff) && (
+      {(configFailed || config?.ssid || mqtt.link !== 0) && (
         <Action label="Forget network…" off={saving || busy || needsBluetooth} run={forget} />
       )}
     </ScrollView>

@@ -50,7 +50,7 @@ std::atomic<uint32_t> savedGeneration{0};
 std::atomic<uint32_t> clientGeneration{0};
 std::atomic<uint32_t> appliedGeneration{0};
 // Odd epochs block admission. A transition also invalidates sends still in flight on the MQTT task.
-std::atomic<uint32_t> cycleEpoch{1};
+std::atomic<uint32_t> cancelEpoch{1};
 std::atomic<uint32_t> settingEpoch{1};
 QueueHandle_t commands;
 std::atomic<bool> paused{false};
@@ -59,20 +59,25 @@ std::atomic configFault{false};
 std::atomic<QueueHandle_t> requests{nullptr};
 QueueHandle_t configurations;
 Transfer transfer;
+using Result = SettingResult;
+using Read = PreferenceHelper::Read;
 struct Reply
 {
     uint8_t id;
-    backflush::Result result;
+    Result result;
 };
 std::atomic<Reply> reply{Reply{}};
 
-bool loadSettings(Settings &settings)
+Read loadSettings(Settings &settings)
 {
-    PreferenceHelper::Read read;
+    Read read;
     const auto packet = PreferenceHelper::readNetwork(&read);
-    const bool decoded = packet.decode(settings, {});
-    configFault = !decoded && read != PreferenceHelper::Read::Missing;
-    return decoded;
+    if (read == Read::Loaded && !packet.decode(settings))
+        read = Read::Unreadable;
+    if (read != Read::Loaded)
+        settings = {}; // Never merge passwords from a partially decoded record.
+    configFault = read == Read::Unavailable || read == Read::Unreadable;
+    return read;
 }
 
 class NetworkSetting : public NimBLECharacteristic
@@ -83,9 +88,9 @@ class NetworkSetting : public NimBLECharacteristic
         if (chunk == Chunk::More)
             return;
         if (chunk == Chunk::Invalid)
-            reply.store({uint8_t(size >= 2 ? data[1] : 0), backflush::Result::Invalid});
+            reply.store({uint8_t(size >= 2 ? data[1] : 0), Result::Invalid});
         else if (!xQueueSend(requests.load(), &transfer, 0))
-            reply.store({transfer.id, backflush::Result::Busy});
+            reply.store({transfer.id, Result::Busy});
         transfer = {};
     }
 
@@ -112,9 +117,9 @@ class NetworkConfig : public NimBLECharacteristic
         Settings settings;
         PreferenceHelper::Read read;
         const auto stored = PreferenceHelper::readNetwork(&read);
-        if (!stored.decode(settings, {}) && read != PreferenceHelper::Read::Missing)
+        if (!stored.decode(settings) && read != PreferenceHelper::Read::Missing)
         {
-            // A corrupt record is not an empty network configuration.
+            // An inaccessible or corrupt record is not an empty network configuration.
             const uint8_t unavailable[]{0};
             setValue(unavailable, sizeof(unavailable));
             return;
@@ -213,7 +218,7 @@ void queueSetting(const esp_mqtt_event_handle_t message)
     const auto generation = clientGeneration.load();
     if (!(connection & 1) || paused.load() || generation != savedGeneration.load())
         return;
-    const auto cycles = cycleEpoch.load();
+    const auto cancel = cancelEpoch.load();
     const auto settings = settingEpoch.load();
     const auto key = homeAssistant::topicKey({message->topic, size_t(message->topic_len)}, commandPrefix);
     if (key.empty())
@@ -234,8 +239,7 @@ void queueSetting(const esp_mqtt_event_handle_t message)
         value.remove_prefix(size + 1);
     }
     const auto setting = homeAssistant::command(key, value.data(), value.size());
-    const QueuedCommand queued{setting, setting.kind == Command::Kind::Cycles || setting.kind == Command::Kind::CancelArm ?
-                               cycles : settings, generation, connection};
+    const QueuedCommand queued{setting, setting.kind == Command::Kind::CancelArm ? cancel : settings, generation, connection};
     if (setting.kind == Command::Kind::None)
         return;
     // MQTT invokes these callbacks serially. A valid press spends the ticket even if busy or the queue is full.
@@ -362,7 +366,7 @@ struct Connection
         std::string last;
         uint32_t sentAt = 0;
     } maintenanceState, diagnosticState;
-    std::array<uint8_t, 10> previous{};
+    std::array<uint8_t, 13> previous{};
     releaseService::Publication publishedFirmware;
 
     bool publishRetained(const char *topic, const char *payload) const
@@ -468,7 +472,7 @@ struct Connection
         fullDiscoveryPending |= nameChanged.exchange(false);
         const auto serial = actionSerial.load();
         Published latest;
-        const auto revision = latestSnapshot(latest) ? latest.doseRevision : announcedRevision;
+        const auto revision = latestSnapshot(latest) ? latest.doseFreshness : announcedRevision;
         if (reconnect || fullDiscoveryPending || serial != announcedSerial || revision != announcedRevision)
         {
             const bool full = reconnect || fullDiscoveryPending;
@@ -508,16 +512,18 @@ struct Connection
     void publishState(const char *topic)
     {
         Published latest;
-        static shots::Log history; // Too large for this task's stack.
-        if (!latestSnapshot(latest) || !latestHistory(history))
+        shots::Record shot;
+        if (!latestSnapshot(latest) || !latestShot(shot))
             return;
         const auto &machine = latest.machine;
-        const auto &scaleStatus = latest.scale;
+        const auto &activity = latest.activity;
         // Send transitions promptly, but sample changing weights and pulse counters at 1 Hz.
-        const auto count = backflushMailbox.read().count;
-        const std::array<uint8_t, 10> current{machine.flags, machine.programming, machine.one.button,
-            machine.two.button, machine.updatingFirmware, scaleStatus[3], scaleStatus[4], count,
-            latest.doses[1], uint8_t(shots::newest(history))};
+        const auto count = latest.cleaningCycles;
+        const std::array<uint8_t, 13> current{machine.flags, machine.programming, machine.one.button,
+            machine.two.button, machine.updatingFirmware, uint8_t(latest.mode), count,
+            uint8_t(activity.groups[0].link), uint8_t(activity.groups[1].link),
+            uint8_t(activity.groups[0].phase), uint8_t(activity.groups[1].phase),
+            uint8_t(latest.doseFreshness), uint8_t(shot.seq)};
         if (current == previous && millis() - lastPublish < 1000)
             return;
         previous = current;
@@ -529,7 +535,7 @@ struct Connection
             gettimeofday(&now, nullptr);
             boot = homeAssistant::bootTime(int64_t(now.tv_sec) * 1000000 + now.tv_usec, uptimeUs);
         }
-        const auto payload = homeAssistant::state(machine, scaleStatus, latest.doses, history,
+        const auto payload = homeAssistant::state(machine, latest.mode, latest.targets, activity, shot,
                                                   uptimeUs / 1000000, count, latest.names, boot);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
     }
@@ -615,11 +621,13 @@ struct Connection
 }
 } // namespace
 
-void start(NimBLEService *service, const char *name, const char *factoryId)
+std::array<NimBLECharacteristic *, 4> start(const char *name, const char *factoryId)
 {
     device = name;
     deviceId = factoryId;
-    PreferenceHelper::readMachineName(displayName);
+    const auto nameRead = PreferenceHelper::readMachineName(displayName);
+    if (nameRead == Read::Unavailable || nameRead == Read::Unreadable)
+        appLog("Network", "Could not load saved display name");
     if (displayName.empty())
         displayName = device;
     configurations = xQueueCreate(1, sizeof(Settings));
@@ -629,23 +637,26 @@ void start(NimBLEService *service, const char *name, const char *factoryId)
     if (!queue || !configurations || !commands || !maintenance ||
         xTaskCreatePinnedToCore(run, "network", 8192, nullptr, 1, nullptr, 0) != pdPASS)
     {
-        // Keep later GATT handles stable without advertising network operations or installing handlers.
-        for (const auto *id : {networkSettingId, networkConfigId, networkTlsIssueId, lanEnrollmentId})
-            service->addCharacteristic(new NimBLECharacteristic(id, 0));
-        return;
+        for (auto allocated : {queue, configurations, commands, maintenance})
+            if (allocated)
+                vQueueDelete(allocated);
+        configurations = commands = maintenance = nullptr;
+        appLog("Network", "Could not start network task");
+        return {};
     }
     Settings settings;
-    if (loadSettings(settings) && settings.ssid[0])
+    if (loadSettings(settings) == Read::Loaded && settings.ssid[0])
         xQueueOverwrite(configurations, &settings);
     requests = queue;
-    service->addCharacteristic(new NetworkSetting());
-    service->addCharacteristic(new NetworkConfig());
-    service->addCharacteristic(new NetworkTlsIssue());
-    service->addCharacteristic(new LanEnrollment());
+    return {new NetworkSetting(), new NetworkConfig(), new NetworkTlsIssue(), new LanEnrollment()};
 }
 
 bool maintenanceRequested() { return sampleMaintenance.exchange(false); }
-void publishMaintenance(const homeAssistant::Maintenance &snapshot) { xQueueOverwrite(maintenance, &snapshot); }
+void publishMaintenance(const homeAssistant::Maintenance &snapshot)
+{
+    if (requests.load())
+        xQueueOverwrite(maintenance, &snapshot);
+}
 
 void setDisplayName(std::string_view name)
 {
@@ -670,8 +681,8 @@ void pause(bool value) { paused = value; }
 bool settingsUnreadable() { return configFault.load(); }
 void setCommandBusy(bool busy, bool programming)
 {
-    if ((cycleEpoch.load() & 1) != busy)
-        ++cycleEpoch;
+    if ((cancelEpoch.load() & 1) != busy)
+        ++cancelEpoch;
     if ((settingEpoch.load() & 1) != (busy || programming))
         ++settingEpoch;
 }
@@ -685,7 +696,7 @@ bool takeCommand(Command &command)
     for (int i = 0; i < commandDepth && xQueueReceive(commands, &queued, 0) == pdTRUE; ++i)
     {
         const auto kind = queued.command.kind;
-        const auto &epoch = kind == Command::Kind::Cycles || kind == Command::Kind::CancelArm ? cycleEpoch : settingEpoch;
+        const auto &epoch = kind == Command::Kind::CancelArm ? cancelEpoch : settingEpoch;
         if (!paused.load() && queued.connection == connectionEpoch.load() &&
             queued.generation == savedGeneration.load() && queued.epoch == epoch.load())
         {
@@ -698,21 +709,19 @@ bool takeCommand(Command &command)
 
 void processSettings(bool busy)
 {
-    using backflush::Result;
     const auto queue = requests.load();
     Transfer received;
     if (!queue || !xQueueReceive(queue, &received, 0))
         return;
     Settings saved;
     Settings settings;
-    if (!loadSettings(saved))
-        saved = {}; // Never merge passwords from a partially decoded record.
+    const auto stored = loadSettings(saved);
     bool missingSaved;
-    if (!received.packet.decode(settings, saved, &missingSaved))
+    if (!received.packet.decode(settings, &saved, &missingSaved))
         reply.store({received.id, missingSaved ? Result::StorageError : Result::Invalid});
     else if (busy)
         reply.store({received.id, Result::Busy});
-    else if (!PreferenceHelper::writeNetwork(encode(settings)))
+    else if (stored == Read::Unavailable || !PreferenceHelper::writeNetwork(encode(settings)))
         reply.store({received.id, Result::StorageError});
     else
     {

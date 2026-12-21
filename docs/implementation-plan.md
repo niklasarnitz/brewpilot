@@ -2,6 +2,8 @@
 
 Each numbered slice delivers part of the [specification](specification.md). The [decision record](decisions.md) lists exclusions and superseded proposals. Keep these three repository documents together as the reference (Q140). These are planned changes, not completed work.
 
+The migration and rollback notes below are historical and superseded. See [Upgrade, repair, and rollback](machine-protocol.md#upgrade-repair-and-rollback) for current firmware and app behavior.
+
 ## Each branch builds on the previous one (Q129–139)
 
 Start from current `origin/master`. Open a stacked PR as each slice is ready, targeting its immediate predecessor. Keep every branch buildable. Split a slice if necessary, keeping preparatory refactors separate and behavior-preserving. Prefer deleting complexity over introducing new layers. Keep existing clients functional until their replacements land, but target the latest app and firmware together.
@@ -91,9 +93,9 @@ Save after ten closed beverages or five minutes since the last save, at the next
 
 Reuse the two physical-group slots in `USAGE` v1. A completed wash or explicit cleaning reset clears that group's reminder count and schedules an idle save. A canceled wash leaves the count alone. During a delayed load, add qualifying pours to the stored count unless the group completed a wash in the meantime. An unreadable `USAGE` record blocks writes and scoped resets until an explicit full usage reset authorizes replacement. That reset preserves new cleaning counts held in RAM and recovers the previous cleaning counts if the baseline was delayed and readable. Firmware marks counts as unreliable while a storage read or write fault remains unresolved. Ordinary write batching still applies.
 
-`CLEANING` v1 stores the shared pump milliseconds, pause milliseconds, cycles and reminder interval in one 20-byte record (three live NVS entries before page splits). Only a missing `CLEANING` record falls back to `BF_CYCLES`, which newer firmware leaves untouched for downgrade. An unreadable or unsupported `CLEANING` record stays on flash. Firmware can use defaults, but rejects legacy count-only writes with `StorageError`. Repair requires an explicit, validated replacement of all settings; legacy transports cannot perform it. An unavailable store at boot also reports `StorageError` until the idle retry loads settings.
+`CLEANING` v1 stores the shared pump milliseconds, pause milliseconds, cycles and reminder interval in one 20-byte record. A confirmed missing record uses defaults; firmware no longer reads or removes `BF_CYCLES`. A temporary read or uncertain write blocks all changes until idle recovery. A known unreadable record stays on flash until the user confirms a validated full replacement in the app. Ordinary edits transmit only the selected fields and leave the others intact.
 
-Each wash uses the pump time, pause and cycle limit active when it starts. Pump and pause times accept up to 4,294,967,295 ms; pumping requires a positive time, and a zero pause still applies a closed-valve frame. The firmware supports 1–255 cycles. Legacy BLE reads show at most 10 without modifying the stored count. An explicit legacy write of 10 really replaces a larger count and leaves the other settings alone. The concurrent-brewing warning requires water flowing on the other group and stays on during a wash pause if that group is still pouring. Full settings and warnings reach clients in the protocol and UI slices.
+Each wash uses the pump time, pause and cycle limit active when it starts. Pump and pause times accept up to 4,294,967,295 ms; pumping requires a positive time, and a zero pause still applies a closed-valve frame. All transports preserve the 1–255 cycle range. The concurrent-brewing warning requires water flowing on the other group and stays on during a wash pause if that group is still pouring.
 
 ## Slice 05 stores one active dose set
 
@@ -129,7 +131,7 @@ Each installed group keeps its active or most recent extraction's last 128 sampl
 
 ## Slice 15 needs a TLS polling check on hardware
 
-Slice 14 keeps one HTTPS socket. On each phone the app serializes status, session and command requests by factory ID, including across reconnects and address changes. The dashboard still reads the raw 20-byte status. A machine has one LAN command session across all phones; a second phone can replace the first phone's token and evict its socket. Use one phone at a time for LAN control. A stale reply warrants one automatic session renewal and retry only for reads 1–5. HTTP 503 does not say whether the machine applied a write, and a `Duplicate` reply contains no original result. Read back the affected state before deciding whether to issue a new write.
+Slice 14 keeps one HTTPS socket. On each phone the app serializes status, session and command requests by factory ID, including across reconnects and address changes. The dashboard still reads the raw 20-byte status. Status and passive command reads leave the editing session alone. A second phone can replace the first phone's token if it opens an editing session, or evict its idle socket. The app renews a stale session once when fetching a dose revision for editing. HTTP 503 does not say whether the machine applied a write, and a `Duplicate` reply contains no original result. Read back the affected state before deciding whether to issue a new write.
 
 For BLE enrollment, `[1, 2]` permits retry within the enrollment deadline. `[1, 3]` means the previously issued machine identity is missing or corrupt and stops enrollment with a service message. `[0]` or a GATT rejection for insufficient encryption or authorization means the link is unauthorized. An unreadable saved credential on the phone needs explicit re-enrollment; only a genuinely missing entry can enroll automatically.
 

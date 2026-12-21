@@ -32,6 +32,26 @@ void StateActor::setup()
 #endif
 }
 
+std::optional<FlowMeter::Sample> StateActor::setGroupValve(size_t i, bool open, const FlowMeter &meter,
+                                                          const DigitalOutput::Permit *permit)
+{
+    // Lock order is waterLock, GPIO guard (if any), then the meter's ISR lock.
+    struct Edge
+    {
+        const FlowMeter &meter;
+        std::optional<FlowMeter::Sample> sample;
+
+        static void read(void *context)
+        {
+            auto &edge = *static_cast<Edge *>(context);
+            edge.sample = edge.meter.sample();
+        }
+    } edge{meter, {}};
+    const DigitalOutput::EdgeCapture capture{&edge, Edge::read};
+    groupValves[i].setOpen(open, permit, &capture);
+    return edge.sample;
+}
+
 void StateActor::updatePump()
 {
     // Both the control loop and an asynchronous scale cutoff use this path under waterLock.
@@ -73,7 +93,9 @@ void StateActor::scaleLost(scale::ClientSlot slot)
     const std::scoped_lock lock(waterLock);
     const auto closeGuarded = [&](size_t i) {
         if (!guards[i] || guards[i]->slot != slot) return false;
-        groupValves[i].setOpen(false);
+        // Only an open valve keeps a guard after applyWater. Clearing it here
+        // prevents repeated losses from overwriting the unconsumed closure.
+        pendingClose[i] = setGroupValve(i, false, guards[i]->meter);
         guards[i].reset();
         return true;
     };
@@ -84,13 +106,28 @@ void StateActor::scaleLost(scale::ClientSlot slot)
     --validity.pendingLosses;
 }
 
-unsigned StateActor::applyWater(const State &state, const ScaleControl &control, uint32_t &pumpMs)
+unsigned StateActor::applyWater(const State &state, const ScaleControl &control,
+                                const FlowMeter *const (&meters)[groupCount], GroupWater (&water)[groupCount],
+                                uint32_t &pumpMs)
 {
     const auto frame = state.outputs();
     teaWaterSolenoid.setOpen(frame.tea);
     const std::scoped_lock lock(waterLock);
     boilerFillSolenoid.setOpen(frame.fill);
     unsigned denied = 0;
+    unsigned nextClose = 0;
+    const auto closed = [&](size_t i, FlowMeter::Sample sample) {
+        water[i].closed = sample;
+        water[i].closeOrder = nextClose++;
+    };
+    // Drain earlier edges before issuing any new group writes.
+    for (size_t i = 0; i < groupCount; ++i)
+        if (pendingClose[i])
+        {
+            closed(i, *pendingClose[i]);
+            water[i].cutOff = true;
+            pendingClose[i].reset();
+        }
     const bool demand[]{frame.one, frame.two};
     for (size_t i = 0; i < groupCount; ++i)
     {
@@ -99,21 +136,33 @@ unsigned StateActor::applyWater(const State &state, const ScaleControl &control,
         const auto &scale = control.forGroup(group);
         bool open = demand[group - 1];
         guards[i].reset();
+        if (water[i].cutOff)
+        {
+            // Reconcile the old pour before accepting another opening.
+            if (open) denied |= 1u << i;
+            continue;
+        }
         const bool guarded = open && scale.owns(group) && (!valve.isOpen() || scale.requiresLiveScale());
         if (guarded && !scale.permitsWater())
         {
             denied |= 1u << i;
             open = false;
         }
+        std::optional<FlowMeter::Sample> edge;
         if (open && guarded)
         {
             const auto slot = scale.clientSlot();
-            guards[i] = Guard{slot, scale.sampleTime()};
+            guards[i].emplace(Guard{slot, scale.sampleTime(), *meters[i]});
             const DigitalOutput::Permit permit{scale::readingValidity(slot).pendingLosses, scale.sampleTime(), scale::staleAfterMs};
-            valve.setOpen(true, &permit);
+            edge = setGroupValve(i, true, *meters[i], &permit);
         }
         else
-            valve.setOpen(open);
+            edge = setGroupValve(i, open, *meters[i]);
+        if (edge)
+        {
+            if (valve.isOpen()) water[i].wet = edge;
+            else closed(i, *edge);
+        }
     }
 
     // A loss during the valve write must not start the pump. Check again
@@ -124,7 +173,7 @@ unsigned StateActor::applyWater(const State &state, const ScaleControl &control,
             if (guards[i] && !control.forGroup(firstGroup + int(i)).permitsWater())
             {
                 denied |= 1u << i;
-                groupValves[i].setOpen(false);
+                if (const auto edge = setGroupValve(i, false, *meters[i])) closed(i, *edge);
                 guards[i].reset();
                 cut = true;
             }
@@ -135,7 +184,12 @@ unsigned StateActor::applyWater(const State &state, const ScaleControl &control,
     if (veto()) updatePump();
     // An ordinary shot only needs the interlock until its opening frame commits.
     for (size_t i = 0; i < groupCount; ++i)
+    {
         if (!control.forGroup(firstGroup + int(i)).requiresLiveScale()) guards[i].reset();
+        // Sample flowing valves under waterLock too, so a wet sample never
+        // includes pulses after an asynchronous closure.
+        if (groupValves[i].isOpen() && !water[i].wet) water[i].wet = meters[i]->sample();
+    }
     pumpMs = pendingPumpMs;
     pendingPumpMs = 0;
     return denied;

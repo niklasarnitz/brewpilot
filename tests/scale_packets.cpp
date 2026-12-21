@@ -345,8 +345,12 @@ static void scanAndSelection()
     failQueueCreate = true;
     scale::startClient();
     assert(!fake::taskCount);
-    assert(pollClient(false).link == Link::Off);
+    assert(pollClient(true).link == Link::Off && !deletedQueues);
     failQueueCreate = false;
+    failTaskCreate = true;
+    scale::startClient();
+    assert(!fake::taskCount && deletedQueues == 1 && pollClient(true).link == Link::Off);
+    failTaskCreate = false;
     // The assignment may be loaded before the worker starts.
     assert(selectClientScale(std::nullopt));
     scale::startClient(true);

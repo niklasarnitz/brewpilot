@@ -48,10 +48,12 @@ struct Identity
 };
 static_assert(sizeof(Identity) == 680);
 
-// Only the network task uses these. Keep key generation and an uncommitted candidate off its stack.
+// The network task owns the candidate except while the machine loop persists it.
 Identity credentials;
 Identity candidate;
 bool pendingSave = false;
+enum class Save { Idle, Pending, Saved, Failed };
+std::atomic identitySave{Save::Idle};
 std::atomic corrupt{false};
 enum class Stored { Missing, Unmarked, Ready, Retry, Corrupt };
 
@@ -262,11 +264,7 @@ esp_err_t status(httpd_req_t *request)
     Published snapshot;
     if (!latestSnapshot(snapshot))
         return unavailable(request);
-    char version[2]{};
-    const bool fullCycles = httpd_req_get_hdr_value_str(request, "X-BrewPilot-Status-Version", version, sizeof(version)) == ESP_OK &&
-                            std::string_view(version) == "2";
-    const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000,
-        fullCycles ? telemetry::StatusVersion::FullCycles : telemetry::StatusVersion::Legacy);
+    const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
     return sendBinary(request, bytes.data(), bytes.size());
 }
 
@@ -365,9 +363,28 @@ void advertise(const char *name, const char *factoryId)
 
 bool identityCorrupt() { return corrupt.load(); }
 
+void persistIdentity()
+{
+    if (identitySave == Save::Pending)
+        identitySave = save(candidate) ? Save::Saved : Save::Failed;
+}
+
 EnrollmentState enroll(Enrollment &out)
 {
     out = {};
+    const auto saved = identitySave.load();
+    if (saved == Save::Pending)
+        return EnrollmentState::Pending;
+    if (saved == Save::Failed)
+    {
+        identitySave = Save::Idle;
+        return EnrollmentState::Retry;
+    }
+    if (saved == Save::Saved)
+    {
+        identitySave = Save::Idle;
+        pendingSave = false;
+    }
     const auto status = load();
     if (status == Stored::Corrupt || (status == Stored::Missing && corrupt))
     {
@@ -392,10 +409,9 @@ EnrollmentState enroll(Enrollment &out)
         }
         if (pendingSave)
         {
-            ready = save(candidate);
-            if (ready)
-                credentials = candidate;
-            pendingSave = !ready;
+            mbedtls_platform_zeroize(&credentials, sizeof(credentials));
+            identitySave = Save::Pending;
+            return EnrollmentState::Pending;
         }
         else
             ready = status == Stored::Ready;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -63,6 +64,14 @@ inline QueueHandle_t xQueueCreate(size_t count, size_t size)
         return nullptr;
     const auto &queue = fake::queues.emplace_back(new fake::Queue{count, size, {}});
     return queue.get();
+}
+
+inline void vQueueDelete(QueueHandle_t queue)
+{
+    const auto owned = std::find_if(fake::queues.begin(), fake::queues.end(),
+                                    [queue](const auto &entry) { return entry.get() == queue; });
+    assert(owned != fake::queues.end());
+    fake::queues.erase(owned);
 }
 
 inline int xQueueSend(QueueHandle_t queue, const void *data, TickType_t wait)

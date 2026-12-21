@@ -29,7 +29,13 @@ public:
         uint32_t issuedAt, lifetimeMs;
         const Permit *alternate = nullptr; // Any valid demand may run the shared pump.
     };
-    void setActive(bool newState, const Permit *permit = nullptr);
+    struct EdgeCapture
+    {
+        void *context;
+        // Runs inside the guarded GPIO section. Only take the meter/time snapshot here.
+        void (*sample)(void *context);
+    };
+    void setActive(bool newState, const Permit *permit = nullptr, const EdgeCapture *capture = nullptr);
 
     bool isActive() const;
 

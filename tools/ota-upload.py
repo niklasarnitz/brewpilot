@@ -31,7 +31,8 @@ RESULTS = ["none", "machine not settled (boiler full, nothing running?)",
            "timeout", "disconnected", "aborted", "flash error", "image is for another machine or PCB revision",
            "checksum mismatch", "installed", "bad signature (the image is not signed by the BrewPilot firmware key)"]
 SIGNATURE_SIZE = 64
-STEP = 4096
+MAX_WINDOW_BYTES = 8192
+MAX_WINDOW_PACKETS = 48
 IO_TIMEOUT = 10  # Below the board's 30 s stall timeout.
 
 
@@ -63,7 +64,8 @@ async def list_boards():
 
 
 async def send_window(client, image, offset, chunk):
-    end = min(len(image), (offset // STEP + 1) * STEP)
+    # Keep payloads full until EOF, including when resuming from a partial acknowledgement.
+    end = min(len(image), offset + min(MAX_WINDOW_PACKETS, MAX_WINDOW_BYTES // chunk) * chunk)
     while offset < end:
         payload = image[offset:min(end, offset + chunk)]
         packet = struct.pack("<I", offset) + payload

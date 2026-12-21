@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
+#include "input/Preset.h"
 #include "output/StateActor.h"
 #include "state/StateHandler.h"
 
@@ -26,6 +27,13 @@ inline void require(bool condition, const char *message)
 {
     if (!condition)
         throw std::runtime_error(message);
+}
+
+inline uint32_t pulseTarget(const VolumetricsHelper &volumes, Event key)
+{
+    const auto &settings = volumes.dose.settings();
+    const auto preset = presetFor(key);
+    return settings.mode == DoseMode::Volumetric && isPreset(preset) ? settings.targets[unsigned(preset)] : 0;
 }
 
 // Only the hardware boundary is simulated; handlers and persistence are real.
@@ -49,7 +57,6 @@ struct StateMachineFixture
     {
         testStorage.clear();
         testBlobs.clear();
-        testScaleBytes.clear();
         testFailOpen = testFailWrite = false;
         testMillis = 1;
         testProbe = 0;
@@ -72,11 +79,10 @@ struct StateMachineFixture
         handler.persist(preferences);
     }
 
-    void enableWeight(const scale::Request &request)
+    void enableWeight(const DoseValues &targets)
     {
         require(volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm weight dosing");
-        volumes.configureScale(request, false);
-        require(volumes.scaleStatus()[2] == 0, "program the active weight targets");
+        require(volumes.dose.setTargets(DoseMode::BrewByWeight, targets) == 0, "program the active weight targets");
     }
 
     void pulses(int group, unsigned count)

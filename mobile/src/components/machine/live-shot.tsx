@@ -5,7 +5,7 @@ import { ShotChart } from '@/components/shot-chart';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { pulseCount } from '@/lib/shot-format';
-import type { LiveShot as Shot } from '@/lib/shot-recorder';
+import type { LiveShot as Shot } from '@/lib/shots';
 
 export function LiveShot({ shot, meters, doseName }: Readonly<{ shot: Shot; meters: boolean; doseName?: string }>) {
   const [now, setNow] = useState(Date.now);

@@ -1,6 +1,6 @@
 #include "network/ReleaseService.h"
 #include "ble/FirmwareUpdate.h"
-#include "ble/Telemetry.h"
+#include "config/BuildIdentity.h"
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_heap_caps.h>
@@ -34,6 +34,8 @@ unsigned downloads;
 bool failTask;
 bool progressLocked;
 bool busyWhenAssetCloses;
+bool samplingWhenAssetCloses;
+bool busyBeforePreparationWrite;
 bool reconnectWhenPageCloses;
 bool brokerRestartWhenAssetCloses;
 ota::Result result = ota::Result::Timeout;
@@ -41,7 +43,7 @@ ota::Progress progress{};
 constexpr auto root = "https://github.com/niklasarnitz/brewpilot/releases/download/fw-v1.1.0/";
 constexpr auto api = "https://api.github.com/repos/niklasarnitz/brewpilot/releases?per_page=1&page=";
 constexpr auto nextLink = R"(<https://api.github.com/repositories/885340920/releases?per_page=1&page=2>; rel="next", <https://api.github.com/repositories/885340920/releases?per_page=1&page=6>; rel="last")";
-const std::string image = std::string("BrewPilot-") + telemetry::machine + "-pcb-0.3-fw-v1.1.0.bin";
+const std::string image = std::string("BrewPilot-") + build::machine + "-pcb-0.3-fw-v1.1.0.bin";
 const std::string longUrl = "https://release-assets.githubusercontent.com/a?x=" + std::string(1100, 's');
 constexpr std::string_view wrongUrl = "https://release-assets.githubusercontent.com.example/firmware";
 
@@ -52,7 +54,7 @@ void testGitHub(const char *fixture)
     const auto first = std::string(api) + "1";
     const auto second = std::string(api) + "2";
     auto scan = [&] {
-        Selector selector("v1.0.0", telemetry::machine, "0.3");
+        Selector selector("v1.0.0", build::machine, "0.3");
         unsigned requests, nextPage = 1;
         const auto complete = scanGitHub(selector, nextPage, trust, requests, [] { return ScanResult::Complete; });
         assert(replies.empty() && !selector.latest());
@@ -145,7 +147,7 @@ void testGitHub(const char *fixture)
     assert(captured.size() > 13'000);
     for (const int64_t length : {int64_t(captured.size()), int64_t(0)})
     {
-        Selector selector("v0.1.3", telemetry::machine, "0.3");
+        Selector selector("v0.1.3", build::machine, "0.3");
         unsigned requests = 0, nextPage = 1;
         replies.push_back({first, 200, length, captured, {}, nextLink});
         replies.push_back({second, 200, 0, "[null]", {}, R"(<https://api.github.com/repositories/885340920/releases?per_page=1&page=1>; rel="prev")"});
@@ -203,7 +205,30 @@ void poll(bool online = true, uint64_t now = 1) { releaseService::poll(online, n
 void runWorker(bool online = true, uint64_t now = 1)
 {
     assert(task);
+    unsigned passes = 0;
+    fake::onDelay = [&] {
+        assert(++passes < 8);
+        const auto writes = testBlobWrites;
+        if (busyBeforePreparationWrite)
+            releaseService::setMachineReady(false, true);
+        releaseService::persist(false, false);
+        assert(testBlobWrites == writes); // Neither a live pour nor a safety fill can write the record.
+        if (samplingWhenAssetCloses && passes == 1)
+        {
+            releaseService::persist(true, true);
+            assert(testBlobWrites == writes); // Prepared also waits for a settled sample.
+            releaseService::setMachineReady(true, true);
+        }
+        if (result == ota::Result::Installed && testBlobs.at("OTA_ATTEMPT")[0] == 1)
+        {
+            assert(!releaseService::directRestartAllowed());
+            releaseService::persist(false, true); // OTA still owns controls; the water outputs are off.
+        }
+        else
+            releaseService::persist(true, true);
+    };
     std::exchange(task, nullptr)(argument);
+    fake::onDelay = nullptr;
     assert(replies.empty());
     poll(online, now);
 }
@@ -288,6 +313,7 @@ ota::Result firmwareUpdate::download(const char *url, uint32_t size,
 
 int main(int argc, char **argv)
 {
+    releaseService::persist(true, true); // Machine loop can precede any network or NVS access here.
     const std::string_view scenario = argc > 1 ? argv[1] : "";
     const bool pagination = scenario == "pagination";
     if (argc > 1 && !pagination && scenario != "lan-check")
@@ -319,6 +345,12 @@ int main(int argc, char **argv)
         assert(statusContains(R"("boot_confirmed":false)") && bootId() <= UINT32_MAX);
         assert(statusContains(R"("installed_version":")" BREWPILOT_FIRMWARE_VERSION "\""));
         assert(statusContains(R"("update_percentage":null)"));
+        if (recorded && argv[1][0] <= '2')
+        {
+            const auto writes = testBlobWrites;
+            releaseService::persist(true, true);
+            assert(testBlobWrites == writes && haContains(R"("boot_outcome":"pending")"));
+        }
         releaseService::setMachineReady(true, true);
         if (recorded)
         {
@@ -326,6 +358,14 @@ int main(int argc, char **argv)
                 assert(haContains(R"("boot_outcome":"pending")"));
             assert(!statusContains("boot_outcome")); // HA evidence does not change the mobile contract.
             poll(false);
+            if (argv[1][0] <= '2')
+            {
+                const auto writes = testBlobWrites;
+                releaseService::persist(false, false);
+                assert(testBlobWrites == writes && haContains(R"("boot_outcome":"pending")"));
+                releaseService::persist(true, true);
+                assert(testBlobWrites == writes + 1);
+            }
             assert(haContains(std::string(R"("boot_outcome":")") + argv[3] + '"'));
             assert(haContains(std::string(R"("boot_target":")") + argv[2] + '"'));
         }
@@ -366,6 +406,8 @@ int main(int argc, char **argv)
     fake::httpCleanup = [] {
         if (busyWhenAssetCloses && replies.front().location == longUrl)
             releaseService::setMachineReady(false, true);
+        if (samplingWhenAssetCloses && replies.front().location == longUrl)
+            releaseService::setMachineReady(true, true, true);
         if (brokerRestartWhenAssetCloses && replies.front().location == longUrl)
             releaseService::resetMqtt();
         if (reconnectWhenPageCloses)
@@ -616,6 +658,10 @@ int main(int argc, char **argv)
     releaseService::setMachineReady(false, true);
     assert(!releaseService::lanInstall(busy));
     releaseService::setMachineReady(true, true);
+    const auto beforeSample = ticket();
+    releaseService::setMachineReady(true, true, true);
+    assert(!releaseService::lanInstall(beforeSample)); // The ticket was issued before the probe began settling.
+    releaseService::setMachineReady(true, true);
     const auto previous = ticket();
     assert(previous == ticket());
     fake::now += 60000;
@@ -703,6 +749,15 @@ int main(int argc, char **argv)
     assert(!downloads && statusContains(R"("install_result":1)"));
     releaseService::setMachineReady(true, true);
 
+    assert(releaseService::lanInstall(ticket()));
+    poll();
+    prepare();
+    busyBeforePreparationWrite = true;
+    runWorker();
+    busyBeforePreparationWrite = false;
+    assert(!downloads && !testBlobs.count("OTA_ATTEMPT") && statusContains(R"("install_result":1)"));
+    releaseService::setMachineReady(true, true);
+
     for (const bool namespaceUnavailable : {false, true})
     {
         assert(releaseService::lanInstall(ticket()));
@@ -721,7 +776,11 @@ int main(int argc, char **argv)
     prepare();
     testBeforeFlashCommit = [](const char *key) {
         if (std::string_view(key) == "OTA_ATTEMPT")
+        {
+            std::thread contended([] { releaseService::persist(true, true); });
+            contended.join(); // A held service lock must never make the control loop wait.
             releaseService::setMachineReady(false, true);
+        }
     };
     runWorker();
     testBeforeFlashCommit = nullptr;
@@ -732,7 +791,9 @@ int main(int argc, char **argv)
     assert(releaseService::lanInstall(ticket()));
     poll();
     prepare();
+    samplingWhenAssetCloses = true;
     runWorker();
+    samplingWhenAssetCloses = false;
     assert(downloads == 1 && statusContains(R"("install_result":4)") && statusContains(R"("update_percentage":null)"));
     const auto lastLanTicket = ticket();
     assert(releaseService::lanInstall(lastLanTicket));
@@ -809,6 +870,7 @@ int main(int argc, char **argv)
     prepare();
     result = ota::Result::Installed;
     runWorker();
+    assert(releaseService::directRestartAllowed());
     assert(downloads == 2 && statusContains(R"("phase":"restarting")") && statusContains(R"("update_percentage":100)"));
     assert(statusContains(R"("installed_version":"v1.0.0")") && statusContains(R"("ticket":null)"));
     assert(statusContains(R"("install_result":10)") && haContains(R"("install_result":0)"));

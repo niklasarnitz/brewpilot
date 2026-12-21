@@ -18,7 +18,6 @@ static constexpr std::time_t syncedTime = 1767225600; // 2026-01-01 00:00:00 UTC
 static std::time_t wallClock = syncedTime;
 std::time_t diagnostics::synchronizedTime() { return wallClock; }
 
-backflush::Mailbox backflushMailbox;
 static std::string_view tlsLog;
 void appLog(const char *, const char *format, ...)
 {
@@ -73,16 +72,23 @@ void lan::stop()
 }
 static Published snapshot{};
 static bool snapshotReady;
-static bool historyReady;
+static shots::Record shot{};
+static bool shotReady;
 bool latestSnapshot(Published &out) { out = snapshot; return snapshotReady; }
-bool latestHistory(shots::Log &out) { out = {}; return historyReady; }
+bool latestShot(shots::Record &out) { out = shot; return shotReady; }
 static auto stored = network::encode({1883, "first", "password", "old", "u", "secret"});
 static bool failRead;
+static bool unavailableRead;
 static bool failWrite;
 static unsigned writes;
 static std::string savedName = "Saved Café";
 static bool failNameWrite;
-void PreferenceHelper::readMachineName(std::string &name) { name = savedName; }
+static auto nameRead = PreferenceHelper::Read::Loaded;
+PreferenceHelper::Read PreferenceHelper::readMachineName(std::string &name)
+{
+    name = nameRead == Read::Loaded ? savedName : "";
+    return nameRead;
+}
 bool PreferenceHelper::writeMachineName(std::string_view name)
 {
     if (failNameWrite)
@@ -95,10 +101,12 @@ network::Packet PreferenceHelper::readNetwork(Read *read)
     if (read)
     {
         *read = stored.length ? Read::Loaded : Read::Missing;
-        if (failRead)
+        if (unavailableRead)
+            *read = Read::Unavailable;
+        else if (failRead)
             *read = Read::Unreadable;
     }
-    return failRead ? network::Packet{} : stored;
+    return failRead || unavailableRead ? network::Packet{} : stored;
 }
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
 {
@@ -164,7 +172,8 @@ void submit(bool wifi, bool mqtt, uint8_t expected, bool sameEndpoint = false)
         next.wifiPassword[0] = '\xff';
     if (mqtt)
         next.password[0] = '\xff';
-    const auto packet = network::encode(next);
+    auto packet = network::encode(next);
+    packet.bytes[0] = network::plainPacket;
     submitPacket(packet.bytes, packet.length, expected);
 }
 
@@ -174,7 +183,7 @@ void testReconfiguration()
     Command command;
     constexpr uint8_t success = 0;
     constexpr uint8_t storageError = 2;
-    sendSetting("backflush", "8");
+    sendSetting("cleaning_cycles", "8");
     failRead = true;
     submit(true, true, storageError);
     submit(true, false, storageError);
@@ -184,20 +193,26 @@ void testReconfiguration()
     assert(service.characteristics[1]->read(peer) == std::vector<uint8_t>{0});
     assert(takeCommand(command) && command.value == 8);
     failRead = false;
+    unavailableRead = true;
+    submit(false, false, storageError); // A complete request would replace the known-good but inaccessible record.
+    const uint8_t off[]{0};
+    submitPacket(off, sizeof(off), storageError);
+    assert(!writes && network::settingsUnreadable() && service.characteristics[1]->read(peer) == std::vector<uint8_t>{0});
+    unavailableRead = false;
     submit(true, false, 3);
     submit(false, true, 3);
     assert(!writes && !strcmp(saved.ssid, "first") && !strcmp(saved.host, "old"));
     sendSetting("scale_mode", "Volumetric");
-    sendSetting("backflush", "7");
+    sendSetting("cleaning_cycles", "7");
     // Save while another command is halfway through enqueueing on the old client.
     beforeSend = [] { submit(true, true, success, true); };
-    sendSetting("backflush", "9");
+    sendSetting("cleaning_cycles", "9");
     beforeSend = nullptr;
     assert(writes == 1 && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
     setCommandBusy(false, false);
     assert(!takeCommand(command));
     sendSetting("scale_mode", "Volumetric");
-    sendSetting("backflush", "8");
+    sendSetting("cleaning_cycles", "8");
     assert(!takeCommand(command));
 }
 
@@ -207,10 +222,11 @@ void testCommandBurst()
     Command command;
     setCommandBusy(false, false);
     broker.event(nullptr, nullptr, MQTT_EVENT_ANY, nullptr);
-    sendCommandTopic("brewpilot/test/backflush/set", "8", true);
-    sendCommandTopic("brewpilot/test/backflush/set", "8", false, true);
-    sendCommandTopic("brewpilot/test/backflush/state", "8");
-    sendSetting("backflush", "11");
+    sendCommandTopic("brewpilot/test/cleaning_cycles/set", "255", true);
+    sendCommandTopic("brewpilot/test/cleaning_cycles/set", "255", false, true);
+    sendCommandTopic("brewpilot/test/cleaning_cycles/state", "255");
+    sendSetting("cleaning_cycles", "256");
+    sendSetting("backflush", "8"); // Retired command is ignored even when idle.
     for (auto key : {"reset_usage", "reset_usage_fills", "reset_usage_group1", "reset_usage_group1_pulses",
                      "reset_group1_cleaning", "clear_diagnostics"})
         sendCommandTopic(std::string("brewpilot/test/") + key + "/set", "PRESS", true);
@@ -236,20 +252,20 @@ void testCommandBurst()
         assert(!takeCommand(command));
     sendSetting("timed_right_double", "27435");
     assert(takeCommand(command) && command.kind == Command::Kind::TimedDose && command.index == 3 && command.value == 27435);
-    sendSetting("backflush", "8");
-    assert(takeCommand(command) && command.value == 8);
+    sendSetting("cleaning_cycles", "255");
+    assert(takeCommand(command) && command.kind == Command::Kind::Cleaning && command.index == 2 && command.value == 255);
     for (int i = 0; i < 4; ++i)
-        sendSetting("backflush", "9");
-    sendSetting("backflush", "10");
+        sendSetting("cleaning_cycles", "9");
+    sendSetting("cleaning_cycles", "10");
     assert(pending.size() == 4);
     setCommandBusy(true, false);
     setCommandBusy(false, false);
     assert(!takeCommand(command) && pending.empty());
     sendSetting("scale_mode", "Volumetric");
-    sendSetting("backflush", "7");
+    sendSetting("cleaning_cycles", "7");
     setCommandBusy(true, false);
     for (int i = 0; i < 8; ++i)
-        sendSetting("backflush", "6");
+        sendSetting("cleaning_cycles", "6");
     assert(!takeCommand(command));
     sendSetting("scale_mode", "Volumetric");
     setCommandBusy(false, false);
@@ -257,14 +273,16 @@ void testCommandBurst()
 
     // The MQTT task resumes an interrupted enqueue after STOP.
     beforeSend = [] { setCommandBusy(true, false); setCommandBusy(false, false); };
-    sendSetting("backflush", "7");
+    sendSetting("cleaning_cycles", "7");
     beforeSend = nullptr;
     assert(!takeCommand(command));
 
     sendSetting("scale_mode", "Volumetric");
     setCommandBusy(false, true);
-    sendSetting("backflush", "8");
-    assert(takeCommand(command) && command.kind == Command::Kind::Cycles && command.value == 8);
+    sendSetting("cleaning_cycles", "8");
+    assert(!takeCommand(command));
+    sendSetting("cancel_arm", "PRESS");
+    assert(takeCommand(command) && command.kind == Command::Kind::CancelArm);
     sendSetting("scale_mode", "Volumetric");
     sendSetting("clear_diagnostics", "PRESS");
     setCommandBusy(false, false);
@@ -281,7 +299,7 @@ void testCommandBurst()
 
 void testBleSettings()
 {
-    using backflush::Result;
+    using Result = network::SettingResult;
     auto &setting = *service.characteristics[0];
     auto &config = *service.characteristics[1];
     NimBLEConnInfo connection(1);
@@ -415,17 +433,17 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         return true;
     case 2:
         assert(broker.host == "old" && linkStatus() == 1); // A superseded connection is never reported online.
-        sendSetting("backflush", "9");
+        sendSetting("cleaning_cycles", "9");
         assert(!network::takeCommand(command));
         *settings = saved;
         return true;
     case 3:
         assert(broker.host == "ha");
         testCommandBurst();
-        sendSetting("backflush", "7");
+        sendSetting("cleaning_cycles", "7");
         network::pause(true);
         assert(!network::takeCommand(command));
-        sendSetting("backflush", "8");
+        sendSetting("cleaning_cycles", "8");
         assert(pending.empty());
         break;
     case 4:
@@ -527,17 +545,20 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(savedName.empty());
         network::setDisplayName("");
         network::setDisplayName("New Café");
-        snapshot.doseRevision = 1234;
+        snapshot.doseFreshness = 1234;
+        snapshot.cleaningCycles = 255;
         assert(network::maintenanceRequested() && !network::maintenanceRequested());
         {
             homeAssistant::Maintenance maintenance{};
             maintenance.usage.machine[size_t(usage::Machine::PumpMs)] = 9876543210;
             network::publishMaintenance(maintenance);
         }
-        historyReady = true;
+        shotReady = true;
         break;
     case 21:
         assert(wait == 100 && broker.states == 1 && broker.lastState.find(R"("pump":"OFF")") != std::string::npos);
+        assert(broker.lastState.find(R"("shots":0,"last_shot_group":null)") != std::string::npos);
+        assert(broker.lastState.find(R"("backflush_cycles":255)") != std::string::npos);
         assert(broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
         assert(broker.lastMaintenance.find(R"("usage_pump_ms":9876543210)") != std::string::npos);
         assert(broker.lastMaintenance.find(R"("machine_name":"New Café")") != std::string::npos);
@@ -576,16 +597,18 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
         network::publishMaintenance(changed);
         broker.failedTopic = "brewpilot/test/maintenance";
-        ++fake::now;
+        shot = {.seq = 260, .group = 1, .pulses = 731}; // A new shot publishes before the 1 Hz refresh.
         break;
     }
     case 23:
     {
         assert(wait == 100 && broker.states == 2 && broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
+        assert(broker.lastState.find(R"("shots":260,"last_shot_group":1)") != std::string::npos);
+        assert(broker.lastState.find(R"("last_shot_pulses":731)") != std::string::npos);
         assert(broker.maintenance == 1 && broker.diagnostics == 1);
         broker.failedTopic.clear();
         configsBefore = broker.configs;
-        snapshot.doseRevision = 4321;
+        snapshot.doseFreshness = 4321;
         homeAssistant::Maintenance changed{};
         changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
         network::publishMaintenance(changed);
@@ -611,10 +634,10 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(wait == 1000 && broker.states == 3 && !lanOnline);
         WiFi.available = true;
         const auto oldUnusedReset = actionPayload("reset_usage");
-        sendSetting("backflush", "9");
+        sendSetting("cleaning_cycles", "9");
         assert(pending.size() == 1);
         broker.event(nullptr, nullptr, MQTT_EVENT_DISCONNECTED, nullptr);
-        sendSetting("backflush", "9");
+        sendSetting("cleaning_cycles", "9");
         assert(pending.size() == 1);
         broker.connect();
         assert(!network::takeCommand(command));
@@ -634,7 +657,11 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(wait == 250 && broker.host.empty() && WiFi.ssid.empty() && broker.states == 3);
         plainClients = broker.plainClients;
         network::pause(false);
-        const uint8_t wifiOnly[]{1, 0, 0, 'C', 'a', 'f', 'e', 0, 'w', 'i', 'f', 'i', 'p', 'a', 's', 's', 0, 0, 0, 0};
+        uint8_t wifiOnly[]{1, 0, 0, 'C', 'a', 'f', 'e', 0, 'w', 'i', 'f', 'i', 'p', 'a', 's', 's', 0, 0, 0, 0};
+        const auto priorWrites = writes;
+        submitPacket(wifiOnly, sizeof(wifiOnly), 3);
+        assert(writes == priorWrites);
+        wifiOnly[0] = network::plainPacket;
         submitPacket(wifiOnly, sizeof(wifiOnly), 0);
         *settings = saved;
         return true;
@@ -662,7 +689,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert((configReadback() == std::vector<uint8_t>{0x82, 3, 0xb3, 0x22, 'C', 'a', 'f', 'e', 0,
                                                         'b', 'r', 'o', 'k', 'e', 'r', '.', 'n', 'e', 't', 0, 'u', 0}));
         const auto before = writes;
-        submit(true, true, 3); // A legacy client cannot replace TLS with plain MQTT.
+        submit(true, true, 3); // An explicit plain write still cannot retain TLS credentials.
         assert(writes == before && saved.tls);
         *settings = saved;
         return true;
@@ -779,18 +806,21 @@ int main()
     network::Command command;
     network::processSettings(false);
     assert(!network::takeCommand(command));
-    const auto assertUnavailableNetwork = [] {
+    const auto start = [](NimBLEService &service) {
+        for (auto *endpoint : network::start("test", factoryId))
+            if (endpoint)
+                service.addCharacteristic(endpoint);
+    };
+    const auto assertUnavailableNetwork = [&] {
         NimBLEService failed;
-        network::start(&failed, "test", factoryId);
-        assert(!networkTask);
-        const std::array expected{"6E40000A", "6E40000B", "6E400011", "6E400010"};
-        assert(failed.characteristics.size() == expected.size());
-        for (size_t i = 0; i < expected.size(); ++i)
-        {
-            const auto &slot = *failed.characteristics[i];
-            assert(slot.uuid == std::string(expected[i]) + "-B5A3-F393-E0A9-E50E24DCCA9E");
-            assert(slot.properties == 0);
-        }
+        start(failed);
+        assert(!networkTask && allocatedQueues.empty());
+        network::Command pending;
+        assert(!network::takeCommand(pending) && !network::maintenanceRequested());
+        network::processSettings(false);
+        network::publishMaintenance({});
+        assert(!maintenanceSample);
+        assert(failed.characteristics.empty());
     };
     for (auto allocation : {QueueAllocation::Transfer, QueueAllocation::Settings, QueueAllocation::Commands, QueueAllocation::Maintenance})
     {
@@ -805,31 +835,35 @@ int main()
     failNetworkTask = false;
 
     NimBLEService inactive;
-    failRead = true;
-    network::start(&inactive, "test", factoryId);
+    unavailableRead = true;
+    nameRead = PreferenceHelper::Read::Unavailable;
+    start(inactive);
     assert(networkTask && inactive.characteristics.size() == 4 && !saved.port && network::settingsUnreadable());
-    failRead = false;
+    unavailableRead = false;
+    nameRead = PreferenceHelper::Read::Loaded;
     const auto enabled = stored;
     stored = {};
     NimBLEService unconfigured;
-    network::start(&unconfigured, "test", factoryId);
+    start(unconfigured);
     assert(!network::settingsUnreadable() && !saved.port);
     NimBLEConnInfo peer(1);
     assert((unconfigured.characteristics[1]->read(peer) == std::vector<uint8_t>{1, 0, 0, 0, 0, 0, 0}));
     stored = {{99}, 1};
     NimBLEService corrupt;
-    network::start(&corrupt, "test", factoryId);
+    nameRead = PreferenceHelper::Read::Unreadable;
+    start(corrupt);
     assert(network::settingsUnreadable() && !saved.port && stored.bytes[0] == 99);
+    nameRead = PreferenceHelper::Read::Loaded;
     stored = network::encode({});
     NimBLEService disabled;
-    network::start(&disabled, "test", factoryId);
+    start(disabled);
     assert(networkTask && disabled.characteristics.size() == 4 && !saved.port && !network::settingsUnreadable());
     stored = network::encode({0, "wifi-only", "password"});
     NimBLEService wifiOnly;
-    network::start(&wifiOnly, "test", factoryId);
+    start(wifiOnly);
     assert(networkTask && !saved.port && !strcmp(saved.ssid, "wifi-only") && !network::settingsUnreadable());
     stored = enabled;
-    network::start(&service, "test", factoryId);
+    start(service);
     assert(networkTask && service.characteristics.size() == 4 && saved.port == 1883);
     try { networkTask(nullptr); }
     catch (const Finished &)

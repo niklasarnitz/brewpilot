@@ -27,10 +27,10 @@ void DigitalOutput::inhibit(std::atomic<unsigned> &inhibitors)
     portEXIT_CRITICAL(&edgeLock);
 }
 
-void DigitalOutput::setActive(bool newState, const Permit *permit)
+void DigitalOutput::setActive(bool newState, const Permit *permit, const EdgeCapture *capture)
 {
-    // Only the final veto and pin store are indivisible. Never log or wait
-    // for the frame mutex while holding the cross-core spinlock.
+    // Keep the final veto, edge sample and pin store together. Never log or
+    // wait for the frame mutex while holding the cross-core spinlock.
     if (permit)
     {
         portENTER_CRITICAL(&edgeLock);
@@ -39,11 +39,14 @@ void DigitalOutput::setActive(bool newState, const Permit *permit)
             permit = permit->alternate;
         newState = newState && !permit->inhibitors.load() && uint32_t(now - permit->issuedAt) < permit->lifetimeMs;
     }
+    const bool changed = newState != active;
+    // The last wet snapshot precedes the closing store, and the opening baseline follows its store.
+    if (capture && changed && !newState) capture->sample(capture->context);
     digitalWrite(pin, newState != isInverted ? HIGH : LOW);
+    if (capture && changed && newState) capture->sample(capture->context);
     if (permit)
         portEXIT_CRITICAL(&edgeLock);
 
-    const bool changed = newState != active;
     active = newState;
     if (logChanges && changed)
     {

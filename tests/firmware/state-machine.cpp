@@ -12,14 +12,14 @@ void bleTelemetry()
             "advertised name must preserve factory MAC order and leading zeros");
     const std::string info = telemetry::info(mac).data();
     require(info == (machineConfig.groupTwoActive
-                         ? R"({"protocol":3,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23","networkModes":true})"
-                         : R"({"protocol":3,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23","networkModes":true})"),
+                         ? R"({"protocol":4,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"
+                         : R"({"protocol":4,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"),
             "info exposes the factory ID and network modes without changing the model and update fields");
 
     StateMachineFixture machine;
     auto frame = [&] { return telemetry::encode(machine.handler.snapshot(), 0x12345678); };
-    machine.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 0x1234);
-    machine.volumes.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 70000);
+    machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 0x1234, false);
+    machine.volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 70000, false);
     machine.pulses(1, 4);
     machine.tick(Event::LEFT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO);
     machine.pulses(1, 0x102);
@@ -30,9 +30,9 @@ void bleTelemetry()
     machine.tick(Event::NONE, Event::NONE, true);
     using Frame = std::array<uint8_t, 20>;
     const Frame expected = machineConfig.groupTwoActive
-        ? Frame{1, 0xff, 0, 3, 0, 0, 0, 2, 2, 1, 0x34, 0x12, 0x45, 3, 255, 255, 0x78, 0x56, 0x34, 0x12}
-        : Frame{1, 0xaf, 0, 7, 0, 0, 0, 1, 2, 1, 0x34, 0x12, 0, 0, 0, 0, 0x78, 0x56, 0x34, 0x12};
-    require(frame() == expected, "BLE v1 frame layout changed");
+        ? Frame{2, 0xff, 0, 3, 0, 0, 0, 2, 2, 1, 0x34, 0x12, 0x45, 3, 255, 255, 0x78, 0x56, 0x34, 0x12}
+        : Frame{2, 0xaf, 0, 7, 0, 0, 0, 1, 2, 1, 0x34, 0x12, 0, 0, 0, 0, 0x78, 0x56, 0x34, 0x12};
+    require(frame() == expected, "full-cycle status frame layout changed");
     testProbe = 0;
     machine.tick(Event::CONTINUOUS, Event::CONTINUOUS, true);
     for (int sample = 0; sample < 2; ++sample) // Full reading, then end of overfill.
@@ -117,8 +117,8 @@ void simultaneousProgrammingHasOneOwner()
                 "both stops cancel the winner's selection and stop the non-owner normally");
     }
     StateMachineFixture machine;
-    machine.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 9);
-    machine.volumes.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 15);
+    machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 9, false);
+    machine.volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 15, false);
     machine.volumes.writeTeaWaterSetting(3000);
     machine.selectProgramming();
     machine.tick(Event::LEFT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO, true);
@@ -132,25 +132,25 @@ void simultaneousProgrammingHasOneOwner()
     machine.tick(Event::CONTINUOUS, Event::NONE, false, 3000);
     require(machine.state.programming.keypad() == ProgrammingTarget::NONE && !machine.state.outputs().tea,
             "owner stop must leave programming and unrelated tea must keep its timer");
-    require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 11 &&
-                machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 15 &&
+    require(pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 11 &&
+                pulseTarget(machine.volumes, Event::RIGHT_DOUBLE_ESPRESSO) == 15 &&
                 machine.volumes.getTeaWaterSetting() == 3000,
             "simultaneous drinks must not overwrite each other's settings");
 
     StateMachineFixture pending;
-    pending.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 9);
+    pending.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 9, false);
     pending.selectProgramming();
     pending.tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
     pending.pulses(1, 17);
     pending.tick(Event::CONTINUOUS);
     require(pending.state.programming.busy() && pending.state.programming.keypad() == ProgrammingTarget::NONE &&
-                pending.state.groupTwo.open() && pending.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 9,
+                pending.state.groupTwo.open() && pulseTarget(pending.volumes, Event::LEFT_SINGLE_ESPRESSO) == 9,
             "group one's learned dose waits for group two's manual water before saving");
     const auto &counts = pending.handler.usageCounters().values().groups;
     const auto extractions = size_t(usage::Group::Extractions);
     pending.tick(Event::NONE, Event::CONTINUOUS_HELD, false, 2000);
     require(!pending.state.groupTwo.open() && !pending.state.programming.busy() && counts[1][extractions] == 1 &&
-                pending.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 17,
+                pulseTarget(pending.volumes, Event::LEFT_SINGLE_ESPRESSO) == 17,
             "a failed programming claim stops and counts the manual pour, then allows the pending save");
     pending.selectProgramming(2);
     require(counts[1][extractions] == 1, "a successful programming entry excludes its flush from the beverage count");
@@ -161,8 +161,8 @@ void programmingIsGroupScoped()
     for (int group : {1, 2})
     {
         StateMachineFixture machine;
-        machine.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 9);
-        machine.volumes.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 15);
+        machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 9, false);
+        machine.volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 15, false);
         const auto owner = group == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO;
         machine.selectProgramming(group);
         require(machine.state.programming.keypad() == owner,
@@ -194,8 +194,8 @@ void programmingIsGroupScoped()
         machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE,
                      group == 2 ? Event::CONTINUOUS : Event::NONE);
         require(machine.state.programming.keypad() == ProgrammingTarget::NONE &&
-                    machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 17 &&
-                    machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 9,
+                    pulseTarget(machine.volumes, Event::RIGHT_DOUBLE_ESPRESSO) == 17 &&
+                    pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 9,
                 "only the owner's Continuous saves its selected shared dose");
         machine.tick(group == 2 ? Event::RIGHT_DOUBLE_ESPRESSO : Event::NONE,
                      group == 1 ? Event::RIGHT_DOUBLE_ESPRESSO : Event::NONE);
@@ -216,7 +216,7 @@ void teaAndGroupProgrammingAreExclusive()
         for (bool learning : {false, true})
         {
             StateMachineFixture machine;
-            machine.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 5);
+            machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 5, false);
             machine.volumes.writeTeaWaterSetting(3000);
             machine.selectProgramming(group);
             const auto owner = group == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO;
@@ -237,14 +237,14 @@ void teaAndGroupProgrammingAreExclusive()
             machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE,
                          group == 2 ? Event::CONTINUOUS : Event::NONE);
             require(machine.state.programming.keypad() == ProgrammingTarget::NONE &&
-                        machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == (learning ? 2 : 5),
+                        pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == (learning ? 2 : 5),
                     "only the group's stop cancels selection or saves its learning dose");
         }
 
     for (bool learning : {false, true})
     {
         StateMachineFixture machine;
-        machine.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 5);
+        machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 5, false);
         machine.volumes.writeTeaWaterSetting(3000);
         machine.tick(Event::NONE, Event::NONE, false, 2000, true);
         if (learning)
@@ -258,7 +258,7 @@ void teaAndGroupProgrammingAreExclusive()
                 "neither group hold can steal waiting or learning Tea programming");
         machine.tick(Event::CONTINUOUS, Event::CONTINUOUS);
         require(machine.state.programming.keypad() == ProgrammingTarget::TEA &&
-                    machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 5,
+                    pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 5,
                 "normal group stops cannot cancel Tea programming or save a dose");
         if (!learning)
             machine.tick(Event::NONE, Event::NONE, true);
@@ -320,12 +320,11 @@ int main(int argc, char **argv)
     SCENARIO(settingsInvalidAndLoadFailure);
     SCENARIO(persistencePowerCuts);
     SCENARIO(doseMarkerFaults);
-    SCENARIO(legacyDoseMigration);
+    SCENARIO(doseSnapshotValidation);
     SCENARIO(unconfirmedModeCommit);
     SCENARIO(doseRecoveryAndRepair);
     SCENARIO(teaAndCalibrationRecovery);
     SCENARIO(corruptStorageIsIsolated);
-    SCENARIO(backflushSetting);
     SCENARIO(cleaningSettings);
     SCENARIO(cleaningPausedRecovery);
     SCENARIO(cleaningTiming);
@@ -343,7 +342,6 @@ int main(int argc, char **argv)
         SCENARIO(normalDosesAndBoilerStillStop);
     SCENARIO(extractionNoPulseLimit);
     SCENARIO(backflushRemainsBoundedWithoutFlow);
-    SCENARIO(doseSettings);
     SCENARIO(shotHistory);
     SCENARIO(machineProtocol);
     SCENARIO(flashWritesWaitForClosedValves);
@@ -358,7 +356,6 @@ int main(int argc, char **argv)
     SCENARIO(confirmedDoseChanges);
     if constexpr (GROUP_TWO_ACTIVE) // Interaction between two groups.
         SCENARIO(weightSessionsAreGroupScoped);
-    SCENARIO(scaleSettings);
     SCENARIO(weightDoses);
     SCENARIO(weightProgramming);
     SCENARIO(timedWeightProgramming);

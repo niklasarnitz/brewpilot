@@ -53,9 +53,14 @@ void processCommands(protocol::Machine machine)
     if (!enabled || !slot.compare_exchange_strong(pending, Slot::Claimed))
         return;
     static protocol::Session session;
-    if (session.token != sessionToken)
-        session = {sessionToken, 0};
-    outbox = protocol::execute(machine, session, inbox);
+    if (protocol::token(inbox) == 0)
+        outbox = protocol::observe(machine, inbox);
+    else
+    {
+        if (session.token != sessionToken)
+            session = {sessionToken, 0};
+        outbox = protocol::execute(machine, session, inbox);
+    }
     slot = Slot::Ready; // Only now may the HTTP task read the reply or replace this slot.
 }
 }

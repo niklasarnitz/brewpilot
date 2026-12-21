@@ -2,12 +2,12 @@
 
 #include "FirmwareUpdateSession.h"
 
-class NimBLEService;
+class NimBLECharacteristic;
 
 namespace firmwareUpdate
 {
-// Adds the update characteristics to the BrewPilot service. Call from the BLE task before advertising.
-void start(NimBLEService *service);
+// Call from the BLE task before advertising.
+std::array<NimBLECharacteristic *, 2> characteristics();
 
 // Ends an update owned by this connection.
 void disconnected(uint16_t connection);
@@ -33,10 +33,13 @@ bool tryProgress(ota::Progress &snapshot);
 
 // Call from every loop() before the state handlers. settled: nothing runs and the boiler is confirmed full.
 // boilerFilling delays the restart after an installed update until a safety fill has finished.
+// probeSettling is a routine sample on an otherwise ready machine, so it excludes boilerFilling.
 // Returns true while the machine is in firmware update mode. Also confirms a newly installed image
 // once settled, advertising() was called and uptime reached 30 s; until then any reset, including
 // switching the machine off, rolls back to the previous one.
-bool loop(bool settled, bool boilerFilling);
+// A direct download may wait for a routine probe sample, but cannot flash before
+// the result. It cannot restart until the release service finishes its record.
+bool loop(bool settled, bool boilerFilling, bool probeSettling = false, bool directRestartAllowed = true);
 // Machine loop only, after loop(). Admission and status share the same probation result.
 bool bootConfirmed();
 // The size of the next OTA slot, or zero when none is available.

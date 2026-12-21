@@ -6,8 +6,12 @@ namespace releaseService
 {
 inline constexpr size_t ticketSize = 32;
 
-// Nonblocking loop handoff. A busy/idle transition invalidates installs still being prepared.
-void setMachineReady(bool ready, bool bootConfirmed);
+// Machine loop only. Actual busy transitions invalidate preparation, probe settling doesn't.
+void setMachineReady(bool safe, bool bootConfirmed, bool probeSettling = false);
+// Machine loop only, after applying outputs. A selected direct update can record
+// its outcome before reboot even though it still holds the machine in update mode.
+void persist(bool idle, bool waterOff);
+bool directRestartAllowed();
 
 // MQTT and LAN authorize the caller before dispatching. A broker reset revokes MQTT tickets and pending MQTT checks.
 void resetMqtt();

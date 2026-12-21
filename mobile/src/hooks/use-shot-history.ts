@@ -1,7 +1,6 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { buttons, type Snapshot } from '@/ble/protocol';
-import type { LiveShot } from '@/lib/shot-recorder';
-import type { Shot } from '@/lib/shots';
+import type { LiveShot, Shot } from '@/lib/shots';
 import { openShotHistory } from '@/lib/shot-store';
 import type { MachineRequest } from '@/lib/machine-commands';
 import { shotSync } from '@/lib/shot-sync';

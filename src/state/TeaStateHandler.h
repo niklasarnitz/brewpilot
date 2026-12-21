@@ -9,16 +9,20 @@
 class TeaStateHandler
 {
 private:
-    const ButtonEventType &event;
+    const ButtonEvent &buttons;
     bool &isExtractingTeaWater;
 
     VolumetricsHelper &volumetricsHelper;
 
-    uint32_t startTime = 0;
+    bool wasReleased = true;
+    bool stopOnly = false;
+    uint32_t previousSetting = 0;
+    uint32_t lastSample = 0;
     uint32_t duration = 0;
+    uint64_t elapsed = 0;
 
 public:
-    TeaStateHandler(const ButtonEventType &event, State &state, VolumetricsHelper &volumetricsHelper);
+    TeaStateHandler(const ButtonEvent &buttons, State &state, VolumetricsHelper &volumetricsHelper);
 
     void stop();
     void handleState(uint32_t now);

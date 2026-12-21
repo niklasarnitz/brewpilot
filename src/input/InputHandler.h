@@ -39,7 +39,6 @@ private:
     bool groupReleased[2]{};
     bool blockedContact[2]{};
     bool teaReleased = false;
-    bool pendingTeaStop = false;
     bool waitForGroupRelease[2]{};
 
 public:

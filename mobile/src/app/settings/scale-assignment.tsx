@@ -8,20 +8,13 @@ import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
-import { MachineCommandRejected } from '@/lib/machine-commands';
 import { supportsWeightLearning } from '@/lib/program-progress';
 
 const addressTypes = ['Public', 'Random', 'Resolved public', 'Resolved random'];
 
 async function loadAssignment(commands: MachineCommands) {
-  const settings = await commands.settings();
-  const assignments = await commands.scaleAssignments().catch((error: unknown) => {
-    // Older protocol 3 firmware rejects an unknown operation as Invalid.
-    if (error instanceof MachineCommandRejected && error.result === 3) return undefined;
-    throw error;
-  });
-  return { mode: settings.mode, doseState: settings.doseState, assignments,
-    primary: assignments ? assignments.primary : settings.scale };
+  const [settings, assignments] = await Promise.all([commands.settings(), commands.scaleAssignments()]);
+  return { mode: settings.mode, doseState: settings.doseState, ...assignments };
 }
 
 export default function ScaleAssignment() {
@@ -30,30 +23,27 @@ export default function ScaleAssignment() {
 
 function Assignment({ data, blocked, run }: CommandForm<Awaited<ReturnType<typeof loadAssignment>>>) {
   const { balance, snapshot, dosing } = use(MachineContext)!;
-  const { primary, assignments } = data;
-  const secondary = assignments?.secondary;
+  const { primary, secondary } = data;
   const dual = snapshot?.model === 'La Cimbali M29 Select';
   const calibrationGroups = dosing && balance && snapshot?.meters
     ? snapshot.groups.flatMap((group, i) => group.enabled ? [i + 1] : [])
     : [];
 
-  function removeSecondary(savedPrimary: ScaleIdentity) {
+  function removeSecondary() {
     confirmChange('Remove the group 2 scale?', 'Both groups will share the primary scale.', 'Remove scale',
-      () => run((commands) => commands.setScale(savedPrimary, null)));
+      () => run((commands) => commands.setSecondaryScale(null)));
   }
 
   return (
     <>
       {balance && <ScaleStatus balance={balance} />}
-      {dual && <Text variant="detail" tone="muted">{assignments
-        ? 'With one scale, both groups share it. With two, the primary serves group 1 and the second serves group 2.'
-        : 'This firmware only exposes the primary scale in the app.'}</Text>}
+      {dual && <Text variant="detail" tone="muted">With one scale, both groups share it. With two, the primary serves group 1 and the second serves group 2.</Text>}
       <IdentityForm key={`primary:${JSON.stringify(primary)}`} title={dual ? 'Primary scale' : 'Scale'}
         scale={primary} blocked={blocked} save={(value) => run((commands) => commands.setScale(value))} />
-      {dual && assignments && (primary ? (
+      {dual && (primary ? (
         <IdentityForm key={`secondary:${JSON.stringify(secondary)}`} title="Group 2 scale"
-          scale={secondary} blocked={blocked} save={(value) => run((commands) => commands.setScale(primary, value))}
-          remove={secondary ? () => removeSecondary(primary) : undefined} />
+          scale={secondary} blocked={blocked} save={(value) => run((commands) => commands.setSecondaryScale(value))}
+          remove={secondary ? removeSecondary : undefined} />
       ) : <Text variant="detail" tone="muted">Save a primary scale before assigning a scale to group 2.</Text>)}
       {supportsWeightLearning(data.mode, !!balance?.program, true) && (
         <Action label="Program by weight" off={blocked || data.doseState !== 'loaded' || !!balance?.monitorLost}

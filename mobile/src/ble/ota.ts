@@ -2,9 +2,10 @@ import { fromByteArray, toByteArray } from 'base64-js';
 import type { Device } from 'react-native-ble-plx';
 
 const service = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
-const control = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
-const data = '6e400009-b5a3-f393-e0a9-e50e24dcca9e';
-const step = 4096;
+export const firmwareControl = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
+export const firmwareData = '6e400009-b5a3-f393-e0a9-e50e24dcca9e';
+const maxWindowBytes = 8192;
+const maxWindowPackets = 48;
 const results = [
   'Update stopped',
   'Machine not ready. Wait for the boiler to fill and all operations to finish.',
@@ -74,26 +75,16 @@ export function transferProgress(received: number, size: number, elapsedMs: numb
   };
 }
 
-// Protocol 1 enters update mode with [1][u32 size][md5]; protocol 2 refuses that and wants
 // [3][u32 size][64-byte ECDSA signature of the image's SHA-256].
-export function updateRequest(
-  protocol: number,
-  size: number,
-  { md5, signature }: { md5?: Uint8Array; signature?: Uint8Array } = {},
-) {
+export function updateRequest(size: number, signature: Uint8Array) {
   if (!Number.isInteger(size) || size < 1 || size > 0xffffffff)
     throw new Error('Invalid firmware image');
-  const signed = protocol >= 2;
-  if (signed) {
-    if (signature?.length !== 64)
-      throw new Error('Firmware signature is missing or invalid. Nothing was installed.');
-  } else if (md5?.length !== 16) {
-    throw new Error('Invalid firmware image or MD5');
-  }
-  const request = new Uint8Array(signed ? 69 : 21);
-  request[0] = signed ? 3 : 1;
+  if (signature?.length !== 64)
+    throw new Error('Firmware signature is missing or invalid. Nothing was installed.');
+  const request = new Uint8Array(69);
+  request[0] = 3;
   new DataView(request.buffer).setUint32(1, size, true);
-  request.set(signed ? signature! : md5!, 5);
+  request.set(signature, 5);
   return request;
 }
 
@@ -102,23 +93,23 @@ export async function uploadFirmware(
   image: Uint8Array,
   progress: (update: UpdateProgress) => void,
   signal: AbortSignal,
-  { protocol, md5, signature }: { protocol: number; md5?: Uint8Array; signature?: Uint8Array } = {
-    protocol: 1,
-  },
+  signature: Uint8Array,
 ): Promise<void> {
   const chunk = Math.min(508, device.mtu - 3 - 4);
   if (!Number.isInteger(chunk) || chunk < 16) throw new Error('Invalid Bluetooth MTU');
-  const enter = updateRequest(protocol, image.length, { md5, signature });
+  const window = Math.min(maxWindowPackets, Math.floor(maxWindowBytes / chunk)) * chunk;
+  const enter = updateRequest(image.length, signature);
 
   function checkCancelled() {
     if (signal.aborted) throw new Error('Update cancelled');
   }
   function command(bytes: Uint8Array) {
-    return device.writeCharacteristicWithResponseForService(service, control, fromByteArray(bytes));
+    return device.writeCharacteristicWithResponseForService(service, firmwareControl, fromByteArray(bytes));
   }
 
   async function sendWindow(offset: number) {
-    const end = Math.min(image.length, (Math.floor(offset / step) + 1) * step);
+    // Keep payloads full until EOF, including when resuming from a partial acknowledgement.
+    const end = Math.min(image.length, offset + window);
     while (offset < end) {
       checkCancelled();
       const next = Math.min(offset + chunk, end);
@@ -126,7 +117,7 @@ export async function uploadFirmware(
       new DataView(packet.buffer).setUint32(0, offset, true);
       packet.set(image.subarray(offset, next), 4);
       await bounded(
-        device.writeCharacteristicWithoutResponseForService(service, data, fromByteArray(packet)),
+        device.writeCharacteristicWithoutResponseForService(service, firmwareData, fromByteArray(packet)),
         signal,
       );
       offset = next;
@@ -160,7 +151,7 @@ export async function uploadFirmware(
       // Read after each window, including the last: waiting for a missing notification
       // could outlast the one-second restart delay. Only the board's offset is durable.
       const { value } = await bounded(
-        device.readCharacteristicForService(service, control),
+        device.readCharacteristicForService(service, firmwareControl),
         signal,
       );
       const { phase, received } = status(value, image.length, sent);

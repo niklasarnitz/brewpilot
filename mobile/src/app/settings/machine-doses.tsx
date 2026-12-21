@@ -1,16 +1,18 @@
-import { useState } from 'react';
+import { use, useState } from 'react';
 import { router } from 'expo-router';
 import { buttons, doseModeLabels } from '@/ble/protocol';
-import { type MachineSettings, parseTarget, parseUnsigned, validDoseName } from '@/ble/machine-settings';
-import { Choice, CommandPage, type CommandForm, confirmChange, loadSettings, NumberField } from '@/components/machine/command-page';
+import { type MachineCommands, type MachineSettings, parseTarget, parseUnsigned, validDoseName } from '@/ble/machine-settings';
+import { Choice, CommandPage, type CommandForm, confirmChange, NumberField } from '@/components/machine/command-page';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
+import { MachineContext } from '@/context/machine';
 import { reconcileDoseFields } from '@/lib/doses';
 
 const unit = ['pulses', 'g', 'ms'];
 const labels = buttons.slice(0, 4);
+const loadSettings = (commands: MachineCommands) => commands.settingsForEdit();
 
 function targetDraft(value: number, mode: number) {
   if (!value) return '';
@@ -23,9 +25,13 @@ export default function MachineDoses() {
 
 function DoseContent(form: CommandForm<MachineSettings>) {
   const { mode, doseState, teaMs } = form.data;
+  const { snapshot, dosing } = use(MachineContext)!;
   return (
     <>
       <DoseEditor key={`${mode}:${doseState === 'unreadable'}`} {...form} />
+      {mode === 0 && doseState === 'loaded' && snapshot?.meters && dosing && (
+        <Action label="Edit volumes" run={() => router.push('/settings/doses')} />
+      )}
       <TeaEditor key={teaMs} {...form} />
       <Action label="Scale assignment" run={() => router.push('/settings/scale-assignment')} />
     </>

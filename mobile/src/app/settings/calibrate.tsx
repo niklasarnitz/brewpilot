@@ -41,9 +41,9 @@ function CalibrationChart({ group, running }: Readonly<{ group: number; running:
 export default function Calibrate() {
   const group = Number(useLocalSearchParams<{ group: string }>().group);
   const session = use(MachineContext)!;
-  const dosing = session.dosing!;
-  const mine = dosing.group === group;
-  const state = mine ? dosing.calibration : 'idle';
+  const dosing = session.dosing;
+  const state = dosing && dosing.group === group ? dosing.calibration : 'idle';
+  const monitorLost = !dosing || session.balance?.monitorLost !== false;
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const flowing = state === 'running' || state === 'settling';
@@ -57,11 +57,12 @@ export default function Calibrate() {
     setSending(true);
     setError('');
     try {
+      if (!latest.current) throw new Error('Machine activity unavailable');
       await latest.current.calibrate(command, group);
     } catch (e) {
       setError(command === 'cancel'
-        ? 'Cancel not confirmed. If water is still running, press Continuous on the machine.'
-        : errorText(e, 'Not confirmed. Check Bluetooth pairing.'));
+        ? 'Cancel not confirmed. If water is still running, press STOP on the machine.'
+        : errorText(e, 'Not confirmed. Check your connection to the machine.'));
     } finally {
       setSending(false);
     }
@@ -71,12 +72,12 @@ export default function Calibrate() {
   // end() queues behind a write still in flight and checks the machine's own state.
   useEffect(
     () => () => {
-      void latest.current.end(group).catch(() => {});
+      void latest.current?.end(group).catch(() => {});
     },
     [group],
   );
 
-  const perLitre = dosing.perLitre[group - 1];
+  const perLitre = dosing?.perLitre[group - 1];
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
@@ -91,11 +92,23 @@ export default function Calibrate() {
       />
       <ScaleStatus balance={session.balance} />
 
-      {state === 'idle' && (
+      {monitorLost && (
+        <Card className="gap-3">
+          <Text className="font-medium">Calibration status unavailable</Text>
+          <Text variant="detail" accessibilityRole="alert">
+            Do not press Continuous. If water is running, press STOP on the machine.
+          </Text>
+          {(state === 'armed' || state === 'running') && (
+            <Action label="Cancel" off={sending} run={() => void send('cancel')} />
+          )}
+        </Card>
+      )}
+
+      {!monitorLost && state === 'idle' && (
         <Card className="gap-3">
           <Text className="font-medium">Before you start</Text>
           <Text variant="detail" tone="muted">
-            {`1. Remove the portafilter from group ${group}.\n2. Place a bowl that holds at least 300 ml on the scale under the group.\n3. Tap Start, then press Continuous on group ${group}.`}
+            {`1. Remove the portafilter from group ${group}.\n2. Place a bowl that holds at least 300 ml on the scale under the group.\n3. Tap Start.`}
           </Text>
           <Text variant="detail" tone="muted">
             The machine runs 200 ml of water and saves the result. Pressing
@@ -106,7 +119,7 @@ export default function Calibrate() {
         </Card>
       )}
 
-      {state === 'armed' && (
+      {!monitorLost && state === 'armed' && (
         <Card className="gap-3">
           <Text className="font-medium">Press Continuous on group {group}</Text>
           <Text variant="detail" tone="muted">
@@ -116,7 +129,7 @@ export default function Calibrate() {
         </Card>
       )}
 
-      {flowing && (
+      {!monitorLost && flowing && (
         <Card className="gap-3">
           <Text className="font-medium">
             {state === 'settling' ? 'Waiting for a steady weight…' : 'Running water to 200 g…'}
@@ -130,7 +143,7 @@ export default function Calibrate() {
         </Card>
       )}
 
-      {state === 'saved' && (
+      {!monitorLost && state === 'saved' && (
         <Card className="gap-2">
           <Text className="font-medium">Calibration saved</Text>
           <Text variant="detail" tone="muted">
@@ -141,7 +154,7 @@ export default function Calibrate() {
         </Card>
       )}
 
-      {state === 'failed' && (
+      {!monitorLost && state === 'failed' && (
         <Card className="gap-2">
           <Text className="font-medium" tone="error">
             Not saved
@@ -163,7 +176,7 @@ export default function Calibrate() {
         </Text>
       )}
 
-      {(state === 'saved' || state === 'failed') && (
+      {!monitorLost && (state === 'saved' || state === 'failed') && (
         <>
           <Action primary label="Done" run={() => router.back()} />
           <Action label="Calibrate again" off={sending} run={() => void send('arm')} />

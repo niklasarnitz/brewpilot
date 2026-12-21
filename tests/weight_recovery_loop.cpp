@@ -10,15 +10,17 @@
 #include <esp_timer.h>
 
 // Only the peripheral BLE server, network and updater are out of scope here.
-backflush::Mailbox backflushMailbox;
 void queueBleLog(LogLine &) {}
 void startBle() { scale::startClient(); }
-bool firmwareUpdate::loop(bool, bool) { return false; }
+bool firmwareUpdate::loop(bool, bool, bool, bool) { return false; }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 bool firmwareUpdate::needsBleRadio() { return false; }
 bool firmwareUpdate::bootConfirmed() { return true; }
-void releaseService::setMachineReady(bool, bool) {}
+void releaseService::setMachineReady(bool, bool, bool) {}
+void releaseService::persist(bool, bool) {}
+bool releaseService::directRestartAllowed() { return true; }
 bool lan::identityCorrupt() { return false; }
+void lan::persistIdentity() {}
 void network::processSettings(bool) {}
 bool network::settingsUnreadable() { return false; }
 void network::setCommandBusy(bool, bool) {}
@@ -27,8 +29,6 @@ bool network::takeCommand(network::Command &) { return false; }
 bool network::maintenanceRequested() { return false; }
 void network::publishMaintenance(const homeAssistant::Maintenance &) {}
 void network::setDisplayName(std::string_view) {}
-bool takeScaleRequest(scale::Request &) { return false; }
-bool takeDoseRequest(doses::Request &) { return false; }
 uint32_t takeProtocolRequest(protocol::Request &) { return 0; }
 void publishProtocolReply(const protocol::Reply &) {}
 void publishSnapshot(const Published &) {}
@@ -259,7 +259,7 @@ void guardedWater(int group, unsigned button)
     notify(-30);
     require(!testPins[valve(group)] && !testPins[pump], "learning and calibration cut water in the radio callback");
     loop();
-    require(!control.activeGroup(), "a guarded workflow releases its reservation after the failure");
+    require(!control.anyActive(), "a guarded workflow releases its reservation after the failure");
 }
 }
 
@@ -271,7 +271,7 @@ int main() try
     auto &control = volumetricsHelper.scale;
     auto &dose = volumetricsHelper.dose;
     require(dose.setMode(DoseMode::BrewByWeight, true, false) == 0 &&
-            dose.setWeightTarget(0, 100, false) == 0, "enable the ordinary weight dose");
+            dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == 0, "enable the ordinary weight dose");
     loop(); // Hand off the stored assignment while radio polling is disabled.
     loop();
     connect();
@@ -283,15 +283,15 @@ int main() try
         notify(-21);
         require(scale::Sample::generation != generation, "post-tare cup removal revokes opening authorization before polling");
         report(0);
-        require(!testPins[valve(group)] && !testPins[pump] && !control.activeGroup(),
+        require(!testPins[valve(group)] && !testPins[pump] && !control.anyActive(),
                 "cup removal after tare vetoes opening even if a new zero is queued");
         recoveredCutoff(group);
         overflowingAndInterrupted(group);
         ordinaryStops(group);
     }
     require(dose.setMode(DoseMode::Volumetric, true, false) == 0, "switch to volumetric learning");
-    volumetricsHelper.configureScale({2, 41, 1}, false);
-    volumetricsHelper.configureScale({2, 42, 2, 180}, false);
+    volumetricsHelper.teach(scale::Program::Open, 0, false);
+    volumetricsHelper.teach(scale::Program::Armed, 180, false);
     guardedWater(activeGroups.front(), 0);
     require(control.calibrate(1, activeGroups.front()) == 0, "arm flow calibration");
     guardedWater(activeGroups.front(), stopKey);

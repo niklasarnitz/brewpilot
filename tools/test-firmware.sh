@@ -73,6 +73,12 @@ fi
     "$project_dir/src/ble/FirmwareSignature.cpp" "$project_dir/tests/ota_signature.cpp" \
     $mbedtls_ldflags -o "$build_dir/ota_signature"
 OTA_SIGNATURE_CHECK="$build_dir/ota_signature" python3 -m unittest discover -s "$project_dir/tests"
+# This decision target has only application headers: no Arduino, radio, or NVS doubles.
+# shellcheck disable=SC2086
+"$compiler" $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I "$project_dir/src" "$project_dir/tests/dose_decisions.cpp" "$project_dir/src/input/Preset.cpp" \
+    "$project_dir/src/storage/DoseDecisions.cpp" "$project_dir/src/state/RollingCorrection.cpp" -o "$build_dir/dose_decisions"
+"$build_dir/dose_decisions"
 scales="$project_dir/src/ble/scales"
 # shellcheck disable=SC2086
 "$compiler" $profile_flags -std=c++20 -pthread -fno-rtti -Wall -Wextra -Werror \
@@ -96,7 +102,7 @@ adapter() {
     test_name=$1
     shift
     # shellcheck disable=SC2086
-    "$compiler" $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    "$compiler" $profile_flags -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
         -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="v1.0.0"' \
         "$project_dir/tests/$test_name.cpp" "$@" -I "$project_dir/src" -o "$out/$test_name"
     "$out/$test_name" > "$out/$test_name.jsonl"
@@ -166,11 +172,11 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     "$out/weight_recovery_loop"
     # Measure network headers in the adapter binaries. LLVM can select the machine
     # binary's empty inline mappings over the covered network adapter mappings.
-    "$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    "$compiler" -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
         -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="9.8"' '-DBREWPILOT_FIRMWARE_VERSION="v7.6.5-test"' \
         -I "$project_dir/src" -c "$project_dir/tests/firmware/AcceptanceNetwork.cpp" -o "$out/acceptance_network.o"
     binary="$build_dir/$variant/tests"
-    set -- -std=c++17 -O2 -g -Wall -Wextra -Werror -Wundef -fsanitize=address,undefined -fno-sanitize-recover=all \
+    set -- -std=c++20 -O2 -g -Wall -Wextra -Werror -Wundef -fsanitize=address,undefined -fno-sanitize-recover=all \
         -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="9.8"' '-DBREWPILOT_FIRMWARE_VERSION="v7.6.5-test"' \
         -DUNITY_EXCLUDE_SETJMP_H -I "$unity" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
         "$build_dir/unity.o" "$out/acceptance_network.o" -o "$binary"
@@ -188,9 +194,9 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     LLVM_PROFILE_FILE="$out/acceptance.profraw" "$binary" --acceptance
     LLVM_PROFILE_FILE="$out/acceptance-weight.profraw" "$binary" --acceptance-weight
 
-    # Run the real OTA adapter through the machine loop and both protocol 3 command queues.
+    # Run the real OTA adapter through the machine loop and BLE/LAN protocol requests.
     # shellcheck disable=SC2086 # Compiler flags are lists.
-    set -- $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    set -- $profile_flags -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
         -DTEST_OTA_MACHINE_LOOP -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
         $mbedtls_cflags -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
         "$project_dir/tests/firmware/boot.cpp" "$project_dir/tests/firmware/PanelModel.cpp" \
@@ -212,7 +218,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
             "$project_dir/src" > "$report_dir/ota-machine-loop.txt"
         "$llvm_profdata" merge -sparse "$build_dir"/*.profraw "$out"/*.profraw -o "$out/coverage.profdata"
         set -- "$binary" -instr-profile "$out/coverage.profdata" -object "$build_dir/scale_packets" \
-            -object "$build_dir/ota_signature" -object "$out/firmware_update_loop" -object "$out/network_loop" \
+            -object "$build_dir/dose_decisions" -object "$build_dir/ota_signature" -object "$out/firmware_update_loop" -object "$out/network_loop" \
             -object "$out/network_settings" -object "$out/home_assistant" -object "$out/ble_loop" \
             -object "$out/lan_loop" -object "$out/release_update_loop" "$project_dir/src"
         "$llvm_cov" report "$@" > "$report_dir/summary.txt"

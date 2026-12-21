@@ -1,14 +1,16 @@
 #pragma once
 
 #include "Command.h"
+#include <array>
 #include <stdint.h>
 #include <string_view>
 
-class NimBLEService;
+class NimBLECharacteristic;
 namespace homeAssistant { struct Maintenance; }
 namespace network
 {
-void start(NimBLEService *service, const char *name, const char *factoryId);
+// Null entries mean network startup failed; the BLE service omits these endpoints.
+std::array<NimBLECharacteristic *, 4> start(const char *name, const char *factoryId);
 bool maintenanceRequested();
 void publishMaintenance(const homeAssistant::Maintenance &snapshot);
 void setDisplayName(std::string_view name);

@@ -4,6 +4,7 @@
 #include "ble/Scale.h"
 #include "drivers/Relay.h"
 #include "drivers/Solenoid.h"
+#include "state/FlowMeter.h"
 #include <mutex>
 #include <optional>
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
@@ -16,11 +17,22 @@ class StateActor
 {
 private:
     friend class StateHandler;
-    unsigned applyWater(const State &state, const ScaleControl &scale, uint32_t &pumpMs);
+    struct GroupWater
+    {
+        std::optional<FlowMeter::Sample> wet;
+        std::optional<FlowMeter::Sample> closed;
+        unsigned closeOrder = groupCount; // Open or idle groups sort last.
+        bool cutOff = false;
+    };
+    unsigned applyWater(const State &state, const ScaleControl &scale, const FlowMeter *const (&meters)[groupCount],
+                        GroupWater (&water)[groupCount], uint32_t &pumpMs);
+    std::optional<FlowMeter::Sample> setGroupValve(size_t i, bool open, const FlowMeter &meter,
+                                                  const DigitalOutput::Permit *permit = nullptr);
     void updatePump();
     std::mutex waterLock;
-    struct Guard { scale::ClientSlot slot; uint32_t sampleAt; };
+    struct Guard { scale::ClientSlot slot; uint32_t sampleAt; const FlowMeter &meter; };
     std::optional<Guard> guards[groupCount];
+    std::optional<FlowMeter::Sample> pendingClose[groupCount];
     uint32_t pumpSampledAt = 0;
     uint32_t pendingPumpMs = 0;
 

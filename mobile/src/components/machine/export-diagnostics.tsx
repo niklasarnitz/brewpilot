@@ -25,14 +25,13 @@ export function ExportDiagnostics({ off }: Readonly<{ off?: boolean }>) {
       const counters = await commands?.counters().catch(() => undefined);
       const events = commands && await readEvents(commands).catch(() => undefined);
       const totals = commands && await readDiagnosticTotals(commands);
-      const { machineId, board, snapshot, wash, dosing, balance, mqtt, lines, hasLogs } = latest.current;
+      const { machineId, board, snapshot, dosing, balance, mqtt, lines, hasLogs } = latest.current;
       if (active.current !== owner || machineId !== owner.machineId) return;
       await Share.share({
         title: 'BrewPilot diagnostic report',
         message: diagnosticReport({
-          board, snapshot, wash, dosing, balance, mqtt, settings, health, counters, events, totals,
+          board, snapshot, dosing, balance, mqtt, settings, health, counters, events, totals,
           lines: hasLogs || lines.length ? lines : undefined,
-          legacy: !!board && board.protocol < 3 && !commands,
         }),
       });
     } catch {

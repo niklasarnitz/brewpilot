@@ -10,8 +10,8 @@ struct Machine : StateMachineFixture
 {
     Machine()
     {
-        volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 7);
-        volumes.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 13);
+        volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 7, false);
+        volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 13, false);
         volumes.writeTeaWaterSetting(3000);
     }
 };
@@ -31,23 +31,23 @@ void failedStoragePreservesSettings()
     {
         testFailOpen = failOpen;
         testFailWrite = !failOpen;
-        require(!machine.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 19),
+        require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 19, false) != 0,
                 "dose write failure must be reported to its caller");
         require(!machine.volumes.writeTeaWaterSetting(7000), "tea write failure must be reported to its caller");
-        require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 7,
+        require(pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 7,
                 "failed NVS write must preserve the active dose");
         require(machine.volumes.getTeaWaterSetting() == 3000,
                 "failed NVS write must preserve the active tea duration");
     }
     testFailOpen = testFailWrite = false;
-    require(!machine.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 0), "zero pulses must not erase a dose");
+    require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 0, false) != 0, "zero pulses must not erase a dose");
     require(!machine.volumes.writeTeaWaterSetting(0), "zero duration must not erase tea setting");
-    require(machine.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 19), "valid dose must save");
+    require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 19, false) == 0, "valid dose must save");
     require(machine.volumes.writeTeaWaterSetting(7000), "valid tea duration must save");
     PreferenceHelper rebootPreferences;
     VolumetricsHelper rebootVolumes{rebootPreferences};
     rebootVolumes.setup();
-    require(rebootVolumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 19,
+    require(pulseTarget(rebootVolumes, Event::LEFT_SINGLE_ESPRESSO) == 19,
             "successful dose must survive reboot");
     require(rebootVolumes.getTeaWaterSetting() == 7000, "successful tea duration must survive reboot");
 
@@ -82,7 +82,7 @@ void programmingDoesNotCaptureOtherDrinks()
         machine.tick();
         require(machine.state.groupOne.open(), "stopping an existing drink must not cancel programming selection");
         machine.tick(Event::CONTINUOUS);
-        require(machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 17,
+        require(pulseTarget(machine.volumes, Event::RIGHT_DOUBLE_ESPRESSO) == 17,
                 "selection must survive an unrelated stop");
     }
     Machine machine;
@@ -97,13 +97,13 @@ void programmingDoesNotCaptureOtherDrinks()
     machine.pulses(1, 17);
     machine.pulses(2, 3);
     machine.tick(Event::NONE, Event::CONTINUOUS);
-    require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 7,
+    require(pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 7,
             "stopping another group must not overwrite its dose");
     machine.tick(Event::NONE, Event::NONE, false, 3000);
     require(machine.state.groupOne.open(), "learning group must stay active beyond its old pulse target");
     require(!machine.state.outputs().tea, "tea must retain its limit during group learning");
     machine.tick(Event::CONTINUOUS);
-    require(machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 17,
+    require(pulseTarget(machine.volumes, Event::RIGHT_DOUBLE_ESPRESSO) == 17,
             "only the selected dose must be learned");
 
     machine.selectProgramming(2);
@@ -112,7 +112,7 @@ void programmingDoesNotCaptureOtherDrinks()
     machine.tick();
     require(machine.state.groupTwo.open(), "group two can own a learning extraction");
     machine.tick(Event::NONE, Event::CONTINUOUS);
-    require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 11,
+    require(pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 11,
             "group two must save its own learned dose");
 
     machine.tick(Event::NONE, Event::NONE, false, 2000, true);
@@ -138,7 +138,7 @@ void programmingCancelPreservesLastDose()
     machine.tick(Event::CONTINUOUS);
     machine.pulses(1, 3);
     machine.tick(Event::CONTINUOUS);
-    require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 7,
+    require(pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 7,
             "canceling selection must not retain a stale programming target");
 }
 
@@ -237,7 +237,7 @@ void extractionNoPulseLimit()
             const auto expected = learning ? 3u : 7u;
             require(!machine.state.groupOne.open() && machine.state.programming.keypad() == ProgrammingTarget::NONE &&
                         !machine.handler.snapshot().one.noFlow &&
-                        machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == expected &&
+                        pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == expected &&
                         testStoredDose(0) == expected,
                     "STOP clears the warning and only learning saves the dose");
         }
@@ -257,7 +257,7 @@ void extractionNoPulseLimit()
                     (testPins[pins::RELAY_PUMP] == HIGH) == machineConfig.relayConfig.pumpInverted,
                 "learning STOP immediately closes the valve and pump and releases programming");
         const uint32_t expected = elapsed == 14999 ? 4 : 3;
-        require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == expected &&
+        require(pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == expected &&
                     testStoredDose(0) == expected,
                 "learning STOP saves the actual pulse count regardless of gaps");
     }

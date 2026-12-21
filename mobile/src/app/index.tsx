@@ -1,15 +1,14 @@
-import { use, useCallback, useState } from 'react';
+import { use } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
-import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
-import { buttons, compatibility, type Snapshot } from '@/ble/protocol';
+import type { MachineSettings } from '@/ble/machine-settings';
+import { buttons, type Snapshot } from '@/ble/protocol';
 import { LiveShot } from '@/components/machine/live-shot';
 import { Panel } from '@/components/machine/panel';
 import { ScaleCard } from '@/components/machine/scale-card';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
-import { MachineContext, supportsCommands } from '@/context/machine';
+import { MachineContext } from '@/context/machine';
 import { activitiesFor } from '@/lib/activities';
 import { pulseCount } from '@/lib/shot-format';
 
@@ -47,29 +46,11 @@ function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: Ma
 
 export default function Dashboard() {
   const session = use(MachineContext)!;
-  const { snapshot, wash, balance, reconnecting, live, board, transport, available, request, machineId } = session;
-  const modern = supportsCommands(session);
-  const [loaded, setLoaded] = useState<{ machineId: string; settings: MachineSettings }>();
-  useFocusEffect(useCallback(() => {
-    if (!modern || !machineId || !transport || reconnecting) return;
-    const commands = machineCommands(request);
-    let focused = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      const settings = await commands.settings().catch(() => undefined);
-      if (!focused) return;
-      if (settings) setLoaded({ machineId, settings });
-      timer = setTimeout(refresh, 8000);
-    };
-    void refresh();
-    return () => { focused = false; clearTimeout(timer); };
-  }, [modern, request, machineId, transport, reconnecting]));
-  const settings = loaded?.machineId === machineId ? loaded?.settings : undefined;
+  const { snapshot, balance, reconnecting, live, transport, available, settings } = session;
   const names = settings?.doseState === 'loaded' ? settings.names.map((name) => name.trim()) : undefined;
   const { fontScale } = useWindowDimensions();
   const state = snapshot!;
   const { groups, tea, filling, programming, pump, meters, uptime } = state;
-  const appOutdated = !!board && compatibility(board.protocol) === 'app-older';
   const activities = activitiesFor(state);
   const dual = groups.every((g) => g.enabled);
   const rows = [
@@ -104,15 +85,6 @@ export default function Dashboard() {
           {available.length > 1 ? ` · ${standbyLink} available` : ''}
         </Text>
       )}
-      {appOutdated && (
-        <Card className="gap-2">
-          <Text variant="headline">Update the app</Text>
-          <Text variant="detail" tone="muted">
-            This machine speaks a newer version of the BrewPilot protocol than this app. Settings
-            stay off until you update the app.
-          </Text>
-        </Card>
-      )}
       {!reconnecting && warnings.length > 0 && (
         <Card className="gap-2" accessibilityLiveRegion="polite">
           <Text variant="headline" tone="error">Machine warnings</Text>
@@ -134,7 +106,7 @@ export default function Dashboard() {
                 </Text>
                 <Panel group={g} dual={dual} />
                 <Text variant="headline" tone={g.extracting ? 'accent' : 'text'}>
-                  {groupStatus(g, settings?.cleaning.cycles ?? wash?.count)}
+                  {groupStatus(g, settings?.cleaningState === 'ready' ? settings.cleaning.cycles : undefined)}
                 </Text>
                 <Text variant="detail" tone="muted">
                   {groupDetail(g, names)}

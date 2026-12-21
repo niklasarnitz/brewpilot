@@ -9,6 +9,6 @@ export const MachineContext = createContext<(Session & {
   lanFirmware: ReturnType<typeof useLanFirmware>;
 }) | null>(null);
 
-export function supportsCommands({ board, available }: Session) {
-  return board?.protocol === 3 || available.includes('lan');
+export function supportsCommands({ available }: Session) {
+  return available.length > 0;
 }

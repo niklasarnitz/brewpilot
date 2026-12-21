@@ -1,4 +1,4 @@
-// Protocol 3 OK payloads only; the transport owns pairing, framing and request IDs.
+// Machine-command OK payloads only; the transport owns pairing, framing and request IDs.
 import type { MachineRequest } from '@/lib/machine-commands';
 
 export const groupCounters = [
@@ -45,6 +45,7 @@ class Reader {
   }
 
   flag() { return this.byte(1) === 1; }
+  u16() { return this.view.getUint16(this.take(2), true); }
   u32() { return this.view.getUint32(this.take(4), true); }
   u64() { return this.view.getBigUint64(this.take(8), true); }
   i32() { return this.view.getInt32(this.take(4), true); }
@@ -64,6 +65,7 @@ class Reader {
 export type ScaleIdentity = { address: number[]; addressType: number; driver: number };
 export type Cleaning = { pumpMs: number; pauseMs: number; cycles: number; reminderEvery: number };
 const doseStates = ['loaded', 'unreadable', 'unavailable'] as const;
+const cleaningStates = ['ready', 'unreadable', 'unavailable'] as const;
 
 function readIdentity(r: Reader): ScaleIdentity | undefined {
   if (!r.flag()) return;
@@ -87,10 +89,12 @@ export function decodeSettings(bytes: Uint8Array) {
   const doseState = doseStates[r.byte(doseStates.length - 1)];
   const targets = Array.from({ length: 4 }, () => r.u32());
   const names = Array.from({ length: 4 }, () => r.text(32));
+  const cleaningState = cleaningStates[r.byte(cleaningStates.length - 1)];
   const cleaning = { pumpMs: r.u32(), pauseMs: r.u32(), cycles: r.u32(), reminderEvery: r.u32() };
+  if (!cleaning.pumpMs || cleaning.cycles < 1 || cleaning.cycles > 255) invalid();
   const teaMs = r.u32();
   const scale = readIdentity(r);
-  return r.end({ revision, mode, doseState, targets, names, cleaning, teaMs, scale });
+  return r.end({ revision, mode, doseState, targets, names, cleaningState, cleaning, teaMs, scale });
 }
 
 export function decodeHealth(bytes: Uint8Array) {
@@ -138,6 +142,36 @@ export function decodeDiagnosticTotal(bytes: Uint8Array) {
 }
 
 export type MachineSettings = ReturnType<typeof decodeSettings>;
+export const programStates = ['idle', 'open', 'armed', 'running', 'saving', 'saved', 'failed'] as const;
+const calibrationStates = ['idle', 'armed', 'running', 'settling', 'saved', 'failed'] as const;
+const phases = ['idle', 'taring', 'running', 'settling'] as const;
+const teachingCommands = { cancel: 0, open: 1, arm: 2, disarm: 3 } as const;
+export type TeachingCommand = keyof typeof teachingCommands;
+
+export function decodeScaleActivity(bytes: Uint8Array) {
+  const r = new Reader(bytes);
+  if (r.byte() !== 1) invalid();
+  const programState = programStates[r.byte(6)];
+  const calibration = calibrationStates[r.byte(5)];
+  const group = r.byte(2);
+  if ((calibration === 'idle') !== (group === 0)) invalid();
+  const perLitre = [r.u16(), r.u16()];
+  const groups = [1, 2].map(() => {
+    const link = r.byte(4), phase = phases[r.byte(3)], tenths = r.i32();
+    return { link, phase, grams: link === 3 && tenths !== -0x80000000 ? tenths / 10 : null };
+  });
+  return r.end({ programState, calibration, group, perLitre, groups });
+}
+
+export function selectScaleObservation({ calibration, group, groups }: ReturnType<typeof decodeScaleActivity>) {
+  const calibrating = calibration === 'armed' || calibration === 'running' || calibration === 'settling';
+  let index = calibrating ? group - 1 : groups.findIndex(({ phase }) => phase === 'taring' || phase === 'running');
+  if (index < 0) index = groups.findIndex(({ phase }) => phase === 'settling');
+  if (index < 0) index = Math.max(0, groups.findIndex(({ link }) => link === 3));
+  const observation = groups[index];
+  return { ...observation, owner: observation.phase === 'idle' ? 0 : index + 1 };
+}
+
 export type MachineHealth = ReturnType<typeof decodeHealth>;
 export type MachineCounters = ReturnType<typeof decodeCounters>;
 export type DiagnosticEvent = NonNullable<ReturnType<typeof decodeEvent>['event']>;
@@ -224,6 +258,14 @@ function resetBytes(reset: CounterReset) {
   }
 }
 
+const cleaningFields = ['pumpMs', 'pauseMs', 'cycles', 'reminderEvery'] as const;
+
+function cleaningWords(values: Partial<Cleaning>) {
+  const { pumpMs, pauseMs, cycles, reminderEvery } = values;
+  return [...word(pumpMs === undefined ? 0 : ordinal(pumpMs, 1, 0xffffffff)), ...word(pauseMs ?? 0),
+    ...word(cycles === undefined ? 0 : ordinal(cycles, 1, 255)), ...word(reminderEvery ?? 0)];
+}
+
 export function machineCommands(request: MachineRequest) {
   const read = (op: number, bytes: number[] = []) => request(op, Uint8Array.from(bytes));
   const write = async (op: number, bytes: number[]) => {
@@ -231,16 +273,32 @@ export function machineCommands(request: MachineRequest) {
   };
   return {
     settings: async () => decodeSettings(await read(1)),
+    settingsForEdit: async () => decodeSettings(await request(1, new Uint8Array(0), true)),
     health: async () => decodeHealth(await read(2)),
     counters: async () => decodeCounters(await read(3)),
     event: async (index: number) => decodeEvent(await read(4, [0, ordinal(index, 0, 19)]), index),
     total: async (code: number) => decodeDiagnosticTotal(await read(4, [1, ordinal(code, 0, diagnosticCodes.length - 1)])),
     scaleAssignments: async () => decodeScaleAssignments(await read(16)),
+    scaleActivity: async () => decodeScaleActivity(await read(18)),
+    teach: (command: TeachingCommand, tenths = 0) => {
+      const target = command === 'arm' ? ordinal(tenths, 10, 1000) : 0;
+      return write(19, [teachingCommands[command], target & 255, target >>> 8]);
+    },
+    calibrate: (command: 'cancel' | 'arm' | 'disarm', group: number) =>
+      write(20, [{ cancel: 0, arm: 1, disarm: 2 }[command], ordinal(group, 1, 2)]),
     setMode: (revision: number, mode: number) => write(7, [...word(revision), modeByte(mode), 1]),
     setTargets: (revision: number, targets: readonly number[]) => write(8, [...word(revision), ...targetBytes(targets)]),
     setName: (button: number, name: string) => write(9, [ordinal(button, 0, 3), ...nameBytes(name)]),
-    setCleaning: ({ pumpMs, pauseMs, cycles, reminderEvery }: Cleaning) =>
-      write(10, [...word(ordinal(pumpMs, 1, 0xffffffff)), ...word(pauseMs), ...word(ordinal(cycles, 1, 255)), ...word(reminderEvery)]),
+    setCleaning: (values: Partial<Cleaning>) => {
+      const mask = cleaningFields.reduce((bits, key, index) => bits | (values[key] === undefined ? 0 : 1 << index), 0);
+      if (!mask) throw new MachineInputError('Change at least one cleaning setting.');
+      return write(10, [mask, ...cleaningWords(values)]);
+    },
+    repairCleaning: (values: Cleaning) => {
+      if (cleaningFields.some((key) => values[key] === undefined))
+        throw new MachineInputError('Enter all four cleaning settings.');
+      return write(17, [1, ...cleaningWords(values)]);
+    },
     setScale: (primary: ScaleIdentity, secondary?: ScaleIdentity | null) => {
       const bytes = identityBytes(primary);
       // Only an explicit null unassigns group 2. Omission preserves the firmware's current assignment.
@@ -248,6 +306,8 @@ export function machineCommands(request: MachineRequest) {
       else if (secondary) bytes.push(1, ...identityBytes(secondary));
       return write(11, bytes);
     },
+    setSecondaryScale: (secondary: ScaleIdentity | null) =>
+      write(21, secondary ? [1, ...identityBytes(secondary)] : [0]),
     reset: (reset: CounterReset) => write(12, resetBytes(reset)),
     clearDiagnostics: () => write(13, [1]),
     repairDoses: (revision: number, mode: number, targets: readonly number[], names: readonly string[]) => {

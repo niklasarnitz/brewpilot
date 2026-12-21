@@ -105,6 +105,15 @@ void diagnosticJournal()
     require(testBlobWrites == afterRecovery + 3 && data.totals[unsigned(Code::ProbeRead)].count == 90,
             "a probe flapping every two seconds counts every episode but commits only once per minute");
 
+    const auto beforeClear = testBlobWrites;
+    log.clear(); // Immediately after the last batched write.
+    log.persist(store, false);
+    require(testBlobWrites == beforeClear, "explicit clear still waits until water is off");
+    log.persist(store, true);
+    reboot.begin(store, ESP_RST_POWERON, "next-image");
+    require(testBlobWrites == beforeClear + 1 && !reboot.entries().size && !reboot.entries().totals[unsigned(Code::ProbeRead)].count,
+            "the first safe pass durably clears diagnostics before the minute deadline");
+
     testFailWriteKey = "DIAG";
     log.record(Code::ProbeRead);
     testMillis += 60000;
@@ -112,7 +121,7 @@ void diagnosticJournal()
     const unsigned failedAgain = testBlobWrites;
     testMillis += 5000;
     log.persist(store, true);
-    require(testBlobWrites == failedAgain + 1 && data.totals[unsigned(Code::JournalWrite)].count == 2,
+    require(testBlobWrites == failedAgain + 1 && data.totals[unsigned(Code::JournalWrite)].count == 1,
             "a new failure after recovery starts again at the five-second retry delay");
     testFailWriteKey.clear();
     watchClock();
@@ -140,7 +149,9 @@ void diagnosticJournalRecovery()
     auto invalidSize = good;
     futureFormat[0] = 3;
     invalidSize[4] = 21;
-    for (const auto &bad : {good.substr(1), futureFormat, invalidSize})
+    std::string legacy(1672, '\0');
+    legacy[0] = 1;
+    for (const auto &bad : {good.substr(1), good + 'x', futureFormat, invalidSize, legacy})
     {
         testBlobs["DIAG"] = bad;
         log.begin(store, ESP_RST_POWERON, "image");
@@ -150,39 +161,22 @@ void diagnosticJournalRecovery()
                 "wrong length, unsupported format and invalid ring cursor block automatic replacement");
     }
 
-    // Historical v1 byte offsets, independent of the v2 C++ structure.
-    std::string legacy(1672, '\0');
-    legacy[0] = 1;
-    legacy[4] = 2;
-    legacy[8] = 7;
-    legacy[12] = 'v';
-    legacy[68] = 'v';
-    legacy[64] = 17;  // First event's pulse measurement.
-    legacy[108] = 11; // NoFlow.
-    legacy[124] = 42; // Second event's legacy weight measurement.
-    legacy[168] = 13; // ScaleAborted.
-    legacy[1560] = 3; // NoFlow lifetime count.
-    legacy[1616] = 5; // ScaleAborted lifetime count.
-    testBlobs["DIAG"] = legacy;
-    log.begin(store, ESP_RST_POWERON, "new-image");
-    const auto &migrated = log.entries();
-    require(migrated.size == 2 && migrated.boot == 8 && migrated.events[0].code == Code::NoFlow &&
-                migrated.events[0].measurement == 17 && migrated.events[1].code == Code::ScaleAborted &&
-                migrated.events[1].measurement == int32_t(ScaleAbort::Unknown) &&
-                migrated.totals[11].count == 3 && migrated.totals[13].count == 5 && migrated.totals[17].count == 0,
-            "v1 ring and totals load into fixed v2 slots without interpreting a legacy weight as a cause");
-    log.persist(store, false);
-    require(testBlobs.at("DIAG") == legacy, "migration is buffered until idle");
-    log.persist(store, true);
-    require(testBlobs.at("DIAG").size() == 1756 && testBlobs.at("DIAG")[0] == 2,
-            "first idle write upgrades to the exact v2 layout");
-
-    legacy[0] = 2;
-    testBlobs["DIAG"] = legacy;
-    log.begin(store, ESP_RST_POWERON, "image");
-    log.persist(store, true);
-    require(log.activeContexts(Code::JournalUnreadable) == 1 && testBlobs.at("DIAG") == legacy,
-            "a current format header does not make a truncated blob safe to overwrite");
+    testBlobs.erase("DIAG");
+    testStorage["DIAG"] = 17;
+    for (const auto error : {ESP_ERR_NVS_NOT_FOUND, ESP_ERR_NVS_TYPE_MISMATCH})
+    {
+        if (error == ESP_ERR_NVS_TYPE_MISMATCH)
+        {
+            testFailReadKey = "DIAG";
+            testBlobReadError = error;
+        }
+        log.begin(store, ESP_RST_POWERON, "image");
+        log.persist(store, true);
+        require(log.activeContexts(Code::JournalUnreadable) == 1 && !testBlobs.count("DIAG") && testStorage.at("DIAG") == 17,
+                "a key holding a different NVS type is not missing");
+    }
+    testFailReadKey.clear();
+    testBlobReadError = -1;
 
     testBlobs["DIAG"] = good;
     log.begin(store, ESP_RST_POWERON, "image");
@@ -204,4 +198,99 @@ void diagnosticJournalRecovery()
                 "interrupted write leaves old or new ring and totals together");
     }
     testPowerCutKey.clear();
+
+    for (const int pending : {3, 23})
+    {
+        testBlobs["DIAG"] = good;
+        log.begin(store, ESP_RST_POWERON, "previous-image");
+        for (int i = 1; i <= 23; ++i)
+        {
+            testMillis = 1000 * i;
+            log.record(Code::NoFlow, 1, i, 1700000010 + i);
+        }
+        log.persist(store, true);
+        const auto saved = testBlobs.at("DIAG");
+
+        testMillis = 1000;
+        testFailReadKey = "DIAG";
+        // A typed miss with inaccessible key metadata cannot be treated as a fresh install.
+        testBlobReadError = pending == 3 ? ESP_ERR_NVS_NOT_FOUND : -1;
+        log.begin(store, ESP_RST_BROWNOUT, "next-image");
+        const auto &data = log.entries();
+        const auto &flow = data.totals[unsigned(Code::NoFlow)];
+        const auto &reset = data.totals[unsigned(Code::AbnormalReset)];
+        const auto &readFault = data.totals[unsigned(Code::JournalUnreadable)];
+        require(data.boot == 0 && reset.count == 1 && readFault.count == 1 && !data.events[0].firmware[0],
+                "an unavailable journal starts with an unknown boot and previous image");
+        testMillis = 6000;
+        log.persist(store, true); // First retry still cannot read the key.
+        require(testBlobs.at("DIAG") == saved && readFault.count == 1 && reset.count == 1 && !data.boot,
+                "another failed read does not write, advance the boot or repeat either event");
+        testFailReadKey.clear();
+        testBlobReadError = -1;
+        for (int i = 1; i <= pending; ++i)
+        {
+            testMillis = 6000 + 250 * i;
+            log.record(Code::NoFlow, 2, 100 + i, 1700000100 + i);
+        }
+        testMillis = 15999;
+        log.persist(store, true);
+        ++testMillis;
+        log.persist(store, false);
+        require(!data.boot && testBlobs.at("DIAG") == saved && flow.count == unsigned(pending),
+                "backoff and a busy pass both defer reading, not just writing");
+
+        testFailWriteKey = "DIAG";
+        log.persist(store, true);
+        require(data.boot == 2 && data.size == 20 && reset.count == 1 && reset.first.boot == 2 &&
+                    reset.first.uptimeSeconds == 1 && readFault.count == 1 && readFault.last.boot == 2 &&
+                    !log.activeContexts(Code::JournalUnreadable) && testBlobs.at("DIAG") == saved,
+                "recover the prior boot once even when the first replacement write fails");
+        require(flow.count == unsigned(23 + pending) && flow.first.boot == 1 && flow.first.uptimeSeconds == 1 &&
+                    flow.first.unixSeconds == 1700000011 && flow.last.boot == 2 &&
+                    flow.last.uptimeSeconds == (6000u + 250 * pending) / 1000 &&
+                    flow.last.unixSeconds == unsigned(1700000100 + pending),
+                "merge full aggregates and rebase only this boot's timestamps, even after event eviction");
+        if (pending == 3)
+        {
+            require(data.events[0].measurement == 10 && data.events[0].at.boot == 1 &&
+                        data.events[13].measurement == 23 && data.events[14].code == Code::AbnormalReset &&
+                        data.events[14].at.boot == 2 && data.events[14].measurement == ESP_RST_BROWNOUT &&
+                        std::string_view(data.events[14].firmware) == "previous-image" &&
+                        data.events[15].code == Code::JournalUnreadable && data.events[16].measurement == 101,
+                    "keep the newest stored suffix before provisional events and attribute the reset to the previous image");
+        }
+        else
+            require(data.events[0].measurement == 105 && data.events[0].at.boot == 2,
+                    "a full provisional window keeps no older events and drops only its own oldest entries");
+        require(data.events[18].measurement == 100 + pending && data.events[18].context == 2 &&
+                    std::string_view(data.events[18].firmware) == "next-image" && data.events[19].code == Code::JournalWrite,
+                "newest events retain their own image and a failed write records a separate fault");
+
+        testFailWriteKey.clear();
+        testMillis += 5000;
+        log.persist(store, true);
+        Journal reboot;
+        reboot.begin(store, ESP_RST_POWERON, "reboot");
+        require(reboot.entries().boot == 3 && reboot.entries().totals[unsigned(Code::NoFlow)].count == unsigned(23 + pending) &&
+                    reboot.entries().totals[unsigned(Code::AbnormalReset)].count == 1 &&
+                    reboot.entries().totals[unsigned(Code::JournalUnreadable)].count == 1,
+                "write retry persists the merged record without rereading it or recounting the reset");
+    }
+
+    testFailOpen = true;
+    log.begin(store, ESP_RST_POWERON, "image");
+    testFailOpen = false;
+    testBlobs["DIAG"] = futureFormat;
+    testMillis += 5000;
+    log.persist(store, true);
+    testMillis += 300000;
+    log.persist(store, true);
+    require(testBlobs.at("DIAG") == futureFormat && log.entries().size == 1 &&
+                log.activeContexts(Code::JournalUnreadable),
+            "discovering an unsupported snapshot during retry preserves it and leaves the fault active");
+    log.clear();
+    log.persist(store, true);
+    require(!log.activeContexts(Code::JournalUnreadable) && log.entries().size == 0 && testBlobs.at("DIAG")[0] == 2,
+            "an explicit idle clear may replace an unsupported snapshot discovered during retry");
 }

@@ -1,7 +1,7 @@
 #include "network/ReleaseService.h"
 #include "network/HomeAssistantUpdate.h"
 #include "ble/FirmwareUpdate.h"
-#include "ble/Telemetry.h"
+#include "config/BuildIdentity.h"
 
 #include <algorithm>
 #include <atomic>
@@ -23,8 +23,10 @@ using homeAssistant::firmware::Command;
 using firmware_releases::Selector;
 using firmware_releases::ScanResult;
 using firmware_releases::Update;
-std::atomic<uint32_t> readiness{1}; // Odd while busy. Only the machine loop writes it.
+constexpr uint32_t busy = 1, sampling = 2, epochStep = 4;
+std::atomic<uint32_t> readiness{busy}; // Epoch plus low state bits; only the machine loop writes it.
 std::atomic<bool> confirmedBoot{false};
+std::atomic<bool> directRestartBlocked{false};
 std::atomic<uint32_t> brokerEpoch{0};
 std::atomic<uint32_t> wifiEpoch{0};
 constexpr int64_t lanTicketLifetimeUs = 60000000;
@@ -64,7 +66,7 @@ struct Attempt
     {
         if (outcome != BootOutcome::Prepared && outcome != BootOutcome::Selected)
             return;
-        if (std::string_view(version.data()) != BREWPILOT_FIRMWARE_VERSION)
+        if (std::string_view(version.data()) != build::version)
             outcome = BootOutcome::Failed;
         else
             outcome = outcome == BootOutcome::Selected ? BootOutcome::Confirmed : BootOutcome::Unconfirmed;
@@ -89,7 +91,7 @@ struct Admission
     {
         if (wifiEpoch != wifi || (broker && brokerEpoch != *broker))
             return ota::Result::Disconnected;
-        if ((machine & 1) || readiness != machine || !releaseHeapAvailable())
+        if ((machine & busy) || (readiness.load() & ~sampling) != (machine & ~sampling) || !releaseHeapAvailable())
             return ota::Result::Busy;
         return ota::Result::None;
     }
@@ -106,8 +108,18 @@ struct Work
     ScanResult scanResult = ScanResult::Transport;
     ota::Result outcome = ota::Result::None;
     Attempt attempt;
+    ota::Result writeResult = ota::Result::None;
+    std::atomic<bool> writePending{false};
     std::atomic<bool> downloading{false};
     std::atomic<bool> done{false};
+
+    ota::Result saveAttempt()
+    {
+        writePending = true;
+        while (writePending)
+            vTaskDelay(1);
+        return writeResult;
+    }
 };
 
 ota::Result install(Work &work)
@@ -122,21 +134,25 @@ ota::Result install(Work &work)
 
     // Write before the OTA session can change flash. A reset before recording selection
     // must never be advertised as a confirmed install, even if the target boots.
-    Attempt attempt{BootOutcome::Prepared};
-    std::copy(work.install->tag.begin() + 3, work.install->tag.end(), attempt.version.begin());
-    if (!attempt.save())
-        return ota::Result::FlashError;
+    work.attempt = {BootOutcome::Prepared};
+    std::copy(work.install->tag.begin() + 3, work.install->tag.end(), work.attempt.version.begin());
+    if (const auto failure = work.saveAttempt(); failure != ota::Result::None)
+    {
+        work.attempt = {};
+        return failure;
+    }
     auto result = work.admission.refusal();
     if (result == ota::Result::None)
     {
+        directRestartBlocked = true;
         work.downloading = true;
         result = firmwareUpdate::download(download->url.c_str(), work.install->imageSize, download->signature);
         work.downloading = false;
     }
-    attempt.outcome = result == ota::Result::Installed ? BootOutcome::Selected : BootOutcome::Failed;
+    work.attempt.outcome = result == ota::Result::Installed ? BootOutcome::Selected : BootOutcome::Failed;
     // If writing selection fails, the durable Prepared record cannot confirm this boot.
-    attempt.save();
-    work.attempt = attempt;
+    work.saveAttempt();
+    directRestartBlocked = false;
     return result;
 }
 
@@ -173,7 +189,7 @@ std::string freshTicket()
 struct Service
 {
     std::mutex lock;
-    Controller controller{BREWPILOT_FIRMWARE_VERSION};
+    Controller controller{build::version};
     Work work;
     bool working = false;
     bool wifi = false;
@@ -214,7 +230,7 @@ struct Service
             return false;
         const auto ticket = std::exchange(expected, {});
         const Admission admission{readiness.load(), wifiEpoch.load(), mqtt ? std::optional{issuedBrokerEpoch} : std::nullopt};
-        auto install = controller.requestInstall(internet, admission.refusal() == ota::Result::None);
+        auto install = controller.requestInstall(internet, !(admission.machine & sampling) && admission.refusal() == ota::Result::None);
         if (!install)
             return false;
         requestId = mqtt ? std::string{} : ticket;
@@ -235,7 +251,7 @@ struct Service
 
     bool canCheck() const
     {
-        return wifi && !working && !work.install && !(readiness.load() & 1) && releaseHeapAvailable();
+        return wifi && !working && !work.install && !(readiness.load() & (busy | sampling)) && releaseHeapAvailable();
     }
 
     std::string_view requestCheck(bool &pending) const
@@ -319,6 +335,8 @@ struct Service
     }
 };
 
+std::atomic<Service *> persistenceService{nullptr};
+
 Service &service()
 {
     static Service updates;
@@ -335,12 +353,45 @@ void appendTicket(std::string &json, std::string_view key, const std::string &ti
 }
 } // namespace
 
-void setMachineReady(bool ready, bool bootConfirmed)
+void setMachineReady(bool safe, bool bootConfirmed, bool probeSettling)
 {
     confirmedBoot = bootConfirmed;
-    ready = ready && bootConfirmed;
-    if (bool(readiness.load() & 1) == ready)
-        ++readiness;
+    safe = safe && bootConfirmed;
+    const auto previous = readiness.load();
+    const bool changed = bool(previous & busy) == safe;
+    readiness = (previous & ~(busy | sampling)) + (changed ? epochStep : 0) +
+                (safe ? (probeSettling ? sampling : 0) : busy);
+}
+
+bool directRestartAllowed() { return !directRestartBlocked; }
+
+void persist(bool idle, bool waterOff)
+{
+    // Don't construct network state or wait on its initialization in the machine loop.
+    const auto updates = persistenceService.load();
+    if (!updates)
+        return;
+    std::unique_lock lock(updates->lock, std::try_to_lock);
+    if (!lock)
+        return;
+    if (idle && confirmedBoot)
+        updates->recovered->reconcile();
+    auto &work = updates->work;
+    if (!work.writePending)
+        return;
+    auto result = ota::Result::None;
+    if (work.attempt.outcome == BootOutcome::Prepared)
+    {
+        result = work.admission.refusal();
+        if (result == ota::Result::None && (!idle || (readiness.load() & sampling)))
+            return;
+    }
+    else if (!(work.attempt.outcome == BootOutcome::Selected ? waterOff : idle))
+        return;
+    if (result == ota::Result::None && !work.attempt.save())
+        result = ota::Result::FlashError;
+    work.writeResult = result;
+    work.writePending = false;
 }
 
 void resetMqtt() { ++brokerEpoch; }
@@ -380,7 +431,7 @@ std::string lanStatus()
 {
     auto &updates = service();
     std::lock_guard lock(updates.lock);
-    const bool settled = !(readiness.load() & 1) && releaseHeapAvailable();
+    const bool settled = !(readiness.load() & (busy | sampling)) && releaseHeapAvailable();
     const bool ready = updates.controller.ready(updates.internet, settled);
     updates.expireLanTicket();
     if (ready && updates.lanTicket.empty())
@@ -411,9 +462,10 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
     updates.syncBroker();
     updates.operatingSeconds = seconds;
     if (!updates.recovered)
+    {
         updates.recovered = Attempt::load();
-    if (confirmedBoot)
-        updates.recovered->reconcile();
+        persistenceService = &updates;
+    }
     const bool mqttCheck = std::exchange(updates.mqttCheckPending, false);
     const bool lanCheck = std::exchange(updates.lanCheckPending, false);
     if (mqttCheck)
@@ -462,7 +514,7 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
         {
             if (!continuing)
             {
-                updates.work.scan.emplace(BREWPILOT_FIRMWARE_VERSION, telemetry::machine, BREWPILOT_PCB_REV, firmwareUpdate::slotCapacity());
+                updates.work.scan.emplace(build::version, build::machine, BREWPILOT_PCB_REV, firmwareUpdate::slotCapacity());
                 updates.work.nextPage = 1;
                 updates.scanExpiresAt = seconds + maxScanSeconds;
             }
@@ -483,7 +535,7 @@ Publication mqttStatus()
     auto &updates = service();
     std::lock_guard lock(updates.lock);
     updates.syncBroker();
-    const bool settled = !(readiness.load() & 1) && releaseHeapAvailable();
+    const bool settled = !(readiness.load() & (busy | sampling)) && releaseHeapAvailable();
     if (updates.controller.ready(updates.internet, true) && updates.mqttTicket.empty())
         updates.mqttTicket = freshTicket();
 

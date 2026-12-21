@@ -11,7 +11,8 @@ public:
 
     void setup();
 
-    void setOpen(bool newState, const DigitalOutput::Permit *permit = nullptr);
+    void setOpen(bool newState, const DigitalOutput::Permit *permit = nullptr,
+                 const DigitalOutput::EdgeCapture *capture = nullptr);
 
     bool isOpen() const;
 

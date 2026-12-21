@@ -29,9 +29,9 @@ void usageDispensing()
     StateMachineFixture m;
     auto &c = m.handler.usageCounters();
     c.load(m.preferences);
-    m.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 5);
-    m.volumes.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 9);
-    m.volumes.saveBackflushCycles(2, false);
+    m.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 5, false);
+    m.volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 9, false);
+    m.volumes.editCleaning(4, {10000, 5000, 2, 100}, false);
     m.volumes.queueLearnedTea(500);
     m.save();
 
@@ -68,7 +68,7 @@ void usageDispensing()
                 count(c, 1, Group::RightDouble) == 1 && count(c, 1, Group::Extractions) == 4 &&
                 count(c, 1, Group::Interrupted) == 1 && count(c, 1, Group::Pulses) == 25 &&
                 count(c, 1, Group::ValveMs) == 2333 && count(c, Machine::PumpMs) == 2333 &&
-                m.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 13,
+                pulseTarget(m.volumes, Event::RIGHT_DOUBLE_ESPRESSO) == 13,
             "entry flush counts only wear; dose learning and ordinary Continuous stops count as successful pours");
 
     m.tick(Event::AUTO_BACKFLUSH);
@@ -263,16 +263,20 @@ void usageLoadRetry()
     constexpr std::array<uint64_t, 2> cleaningCounts{7, 19};
     const auto previousUptime = count(c, Machine::UptimeMs);
 
-    // Reboot the usage owner with the old snapshot intact but Preferences unavailable.
+    // Reboot with the old snapshot intact but the blob itself temporarily inaccessible.
+    const auto baseline = blob;
     testFailOpen = true;
     testMillis = 1;
     c.load(m.preferences);
+    testFailOpen = false;
+    testFailReadKey = "USAGE";
     for (unsigned i = 0; i < 10; ++i)
         shortPour(m);
     m.tick(Event::NONE, Event::NONE, false, 5000 - testMillis); // Retry while still unavailable.
-    require(!c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) && !c.resetGroup(1),
-            "partial totals do not accept scoped resets before their baseline is loaded");
-    testFailOpen = false;
+    require(!c.countsReliable() && !c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) &&
+                !c.resetGroup(1) && !c.resetCleaning(1) && testBlobs.at("USAGE") == baseline,
+            "another failed read keeps the original record and rejects every partial reset");
+    testFailReadKey.clear();
     m.tick(Event::CONTINUOUS, Event::NONE, false, 4999);
     m.tick(Event::NONE, Event::NONE, false, 1);
     usage::Counters reboot;
@@ -290,6 +294,72 @@ void usageLoadRetry()
     m.save();
     reboot.load(m.preferences);
     require(reboot.values().sinceCleaning == cleaningCounts, "usage writes and resets preserve both cleaning counters");
+
+    for (const bool resetAll : {false, true})
+    {
+        testBlobs["USAGE"] = baseline;
+        testFailReadKey = "USAGE";
+        c.load(m.preferences);
+        c.extraction(1, uint8_t(Group::Continuous), false, 5000);
+        if constexpr (GROUP_TWO_ACTIVE)
+            c.extraction(2, uint8_t(Group::Continuous), false, 5000);
+        if (resetAll)
+            c.resetAll();
+        c.backflush(1);
+        c.extraction(1, uint8_t(Group::Continuous), false, 5000);
+        c.sample(5000, false, false, 61);
+        c.persist(m.preferences, true);
+        require(!c.countsReliable() && testBlobs.at("USAGE") == baseline,
+                "a wash and even a full usage reset wait for the stored cleaning baseline while NVS is unavailable");
+        testFailReadKey.clear();
+        c.sample(10000, false, false, 37);
+        c.persist(m.preferences, true);
+        reboot.load(m.preferences);
+        require(c.countsReliable() && count(reboot, 1, Group::Extractions) == (resetAll ? 1u : 12u) &&
+                    count(reboot, 2, Group::Extractions) == (!resetAll && GROUP_TWO_ACTIVE ? 1u : 0u) &&
+                    count(reboot, 1, Group::Backflushes) == 1 && count(reboot, Machine::PumpMs) == (resetAll ? 98u : 408u) &&
+                    reboot.values().sinceCleaning == std::array<uint64_t, 2>{1, 19u + GROUP_TWO_ACTIVE},
+                "recover untouched cleaning and post-wash counts, and discard only pre-reset usage when requested");
+    }
+
+    auto unsupported = baseline;
+    unsupported[0] = 2;
+    testBlobs["USAGE"] = unsupported;
+    testFailReadKey = "USAGE";
+    c.load(m.preferences);
+    c.extraction(1, uint8_t(Group::Continuous), false, 5000);
+    c.sample(5000, false, true, 43);
+    testFailReadKey.clear();
+    c.persist(m.preferences, true);
+    c.sample(300000, false, false, 0);
+    c.persist(m.preferences, true);
+    require(!c.countsReliable() && !c.resetCleaning(1) && testBlobs.at("USAGE") == unsupported,
+            "a retry that uncovers an unsupported snapshot cannot replace it or accept a partial reset");
+    c.resetAll();
+    testFailWriteKey = "USAGE";
+    c.persist(m.preferences, true);
+    require(!c.countsReliable() && testBlobs.at("USAGE") == unsupported,
+            "authorizing a full repair does not make counts reliable until the replacement commits");
+    testFailWriteKey.clear();
+    c.sample(305000, false, false, 0);
+    c.persist(m.preferences, true);
+    reboot.load(m.preferences);
+    require(c.countsReliable() && count(reboot, 1, Group::Extractions) == 0 && count(reboot, Machine::Tea) == 0 &&
+                reboot.values().sinceCleaning == std::array<uint64_t, 2>{1, 0},
+            "repair drops invalid durable data and keeps the qualifying cleaning count collected in RAM");
+
+    testBlobs["USAGE"] = unsupported;
+    testFailReadKey = "USAGE";
+    c.load(m.preferences);
+    c.resetAll();
+    c.extraction(1, uint8_t(Group::Continuous), false, 5000);
+    testFailReadKey.clear();
+    c.sample(5000, false, false, 0);
+    c.persist(m.preferences, true);
+    reboot.load(m.preferences);
+    require(c.countsReliable() && count(reboot, 1, Group::Extractions) == 1 &&
+                reboot.values().sinceCleaning == std::array<uint64_t, 2>{1, 0},
+            "a full reset authorized before the retry repairs a corrupt baseline and keeps post-reset activity");
 }
 
 void usageWeightOutcomes()
@@ -307,13 +377,13 @@ void usageWeightOutcomes()
         require(count(c, group, Group::RightSingle) == beverages && count(c, group, Group::Extractions) == beverages &&
                     count(c, group, Group::Interrupted) == interrupted && !count(c, group, Group::Continuous), message);
     };
-    m.enableWeight({1, 42, 1, 10, 0, 105, 1, 240, 0, 232, 3});
+    m.enableWeight({10, 361, 240, 1000});
     uint32_t tare = 0;
     const auto reading = [&](int tenths) { control.update({scale::Link::Ready, tenths, millis(), tare}); };
     const auto startTare = [&] {
         reading(500);
         key(button);
-        tare = control.tareRequest();
+        tare = control.forGroup(group).tareRequest();
         require(tare && !head.open(), "a weight preset never dispenses during tare");
     };
     const auto readyToOpen = [&](bool alongsideWash = false) {
@@ -349,6 +419,9 @@ void usageWeightOutcomes()
     m.actor.scaleLost(); // Invalidate between state transition and relay application.
     m.handler.applyOutputs(m.actor);
     require(!head.open() && !count(c, Machine::PumpMs), "an interlock before opening must leave the pump off");
+    require(!count(c, group, Group::ValveMs) && !count(c, group, Group::Pulses) &&
+                !m.handler.liveShot(group).nextIndex(),
+            "same-pass opening denial creates neither a wet interval nor a closing curve sample");
     expect(0, 0, "an interlock before opening counts no beverage or interruption");
 
     if constexpr (GROUP_TWO_ACTIVE)
@@ -390,25 +463,25 @@ void usageWeightOutcomes()
 
     require(m.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "program a volumetric dose by weight");
     const auto learn = [&](unsigned pulses) {
-        m.volumes.configureScale({2, 50, 1}, false);
-        m.volumes.configureScale({2, 51, 2, 181}, false);
+        m.volumes.teach(scale::Program::Open, 0, false);
+        m.volumes.teach(scale::Program::Armed, 181, false);
         open();
         m.pulses(group, pulses);
         reading(181);
         m.tick();
-        require(!head.open() && control.phase() == scale::Phase::Settling, "program-by-weight closes at its own target");
+        require(!head.open() && control.forGroup(group).phase() == scale::Phase::Settling, "program-by-weight closes at its own target");
     };
     learn(13);
     expect(5, 3, "program-by-weight dispenses a beverage without an interruption");
     testMillis += 1500;
     reading(181);
     m.tick(Event::NONE, Event::NONE, false, 0);
-    require(m.volumes.getFlowMeterSetting(button) == 13, "learn the dispensed pulses after weight settles");
+    require(pulseTarget(m.volumes, button) == 13, "learn the dispensed pulses after weight settles");
     expect(5, 3, "saving learned pulses does not recount a beverage");
     learn(8);
     expect(6, 3, "the second learning pour counts before settlement");
     dropScale();
-    require(!control.owns(group) && m.volumes.getFlowMeterSetting(button) == 13, "a lost scale invalidates the pending result");
+    require(!control.owns(group) && pulseTarget(m.volumes, button) == 13, "a lost scale invalidates the pending result");
     expect(6, 3, "loss during program-by-weight settlement neither recounts nor interrupts the closed pour");
     if constexpr (GROUP_TWO_ACTIVE)
         require(!count(c, 1, Group::Extractions), "weight usage belongs only to the dispensing group");
@@ -423,7 +496,7 @@ void usageConcurrentOperations()
         const usage::Record baseline{1, {{}, {}, {8, 13}}};
         require(m.preferences.writeUsage(baseline), "seed different counters for overlapping washes");
         c.load(m.preferences);
-        m.volumes.saveBackflushCycles(1, false);
+        m.volumes.editCleaning(4, {10000, 5000, 1, 100}, false);
         m.tick(Event::AUTO_BACKFLUSH);
         require(!m.handler.cleaningStatus().concurrentBrewing, "washing alone is not concurrent brewing");
         m.tick(Event::NONE, Event::AUTO_BACKFLUSH, false, 200);

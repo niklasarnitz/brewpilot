@@ -1,14 +1,13 @@
 import type { Board } from '@/ble/firmware';
 import type { DiagnosticEvent, DiagnosticTotal, MachineCounters, MachineHealth, MachineSettings } from '@/ble/machine-settings';
-import type { decodeBackflush, decodeDoses, decodeNetwork, decodeScale, Snapshot } from '@/ble/protocol';
+import type { decodeNetwork, Snapshot } from '@/ble/protocol';
 import type { LogLine } from '@/hooks/use-machine';
 
 type DiagnosticInput = {
   board?: Board;
   snapshot?: Snapshot;
-  wash?: Pick<ReturnType<typeof decodeBackflush>, 'count'>;
-  dosing?: Pick<ReturnType<typeof decodeDoses>, 'pulses' | 'perLitre'>;
-  balance?: Pick<ReturnType<typeof decodeScale>, 'mode' | 'targets' | 'link'> & { monitorLost?: boolean };
+  dosing?: { perLitre: readonly number[] };
+  balance?: { link: number; monitorLost?: boolean };
   mqtt?: { link: ReturnType<typeof decodeNetwork>['link'] | 'applying' | null };
   lines?: readonly LogLine[];
   settings?: MachineSettings;
@@ -16,7 +15,6 @@ type DiagnosticInput = {
   counters?: MachineCounters;
   events?: readonly DiagnosticEvent[];
   totals?: readonly (DiagnosticTotal | undefined)[];
-  legacy?: boolean;
 };
 
 // Match whole messages emitted by current firmware (appLog calls in src/). A subsystem
@@ -37,7 +35,7 @@ const safeLogs = new Map<string, readonly RegExp[]>([
     /^Dose record missing after migration or marker unreadable$/,
     /^Unreadable record: (?:config|DIAG|USAGE|DOSE_CFG|DOSES|SCALE(?:_ID)?|CLEANING|SHOT[01]\d)$/,
     /^Unreadable setting: (?:DOSE_CFG_SEEN|DOSES_SEEN|SHOT_EPOCH(?:_SEEN)?|FM_P_[LR]_[SD])$/,
-    /^(?:Unreadable setting|Write not confirmed): (?:T_M|BF_CYCLES|FM_PPL_[12]|BOOTS)$/,
+    /^(?:Unreadable setting|Write not confirmed): (?:T_M|FM_PPL_[12]|BOOTS)$/,
   ]],
   ['SHOT', [
     /^Invalid or unreadable record in slot \d{1,2}$/,
@@ -116,8 +114,8 @@ function reportTotals(totals: NonNullable<DiagnosticInput['totals']>) {
   } : null);
 }
 
-function reportAvailability({ settings, health, counters, events, totals, lines, legacy }: DiagnosticInput) {
-  const missing = legacy ? 'unsupported' : 'unavailable';
+function reportAvailability({ settings, health, counters, events, totals, lines }: DiagnosticInput) {
+  const missing = 'unavailable';
   let totalStatus: string = missing;
   if (totals?.some(Boolean)) totalStatus = totals.every(Boolean) ? 'available' : 'partial';
   return {
@@ -133,7 +131,8 @@ function reportAvailability({ settings, health, counters, events, totals, lines,
 // A support snapshot, not a configuration backup. Do not spread session or decoded objects:
 // protocol additions and app state can carry credentials, identifiers, or user-entered text.
 export function diagnosticReport(input: DiagnosticInput) {
-  const { board, snapshot, wash, dosing, balance, mqtt, lines, settings, health, counters, events, totals } = input;
+  const { board, snapshot, dosing, balance, mqtt, lines, settings, health, counters, events, totals } = input;
+  const cleaning = settings?.cleaningState === 'ready' ? settings.cleaning : undefined;
   return JSON.stringify({
     availability: reportAvailability(input),
     build: board && {
@@ -147,18 +146,15 @@ export function diagnosticReport(input: DiagnosticInput) {
       doseState: settings.doseState,
       targets: settings.doseState === 'loaded' ? Array.from(settings.targets) : undefined,
       pulsesPerLitre: dosing && Array.from(dosing.perLitre),
-      backflushCycles: settings.cleaning.cycles,
-      pumpMs: settings.cleaning.pumpMs,
-      pauseMs: settings.cleaning.pauseMs,
-      reminderEvery: settings.cleaning.reminderEvery,
+      cleaningState: settings.cleaningState,
+      backflushCycles: cleaning?.cycles,
+      pumpMs: cleaning?.pumpMs,
+      pauseMs: cleaning?.pauseMs,
+      reminderEvery: cleaning?.reminderEvery,
       teaMs: settings.teaMs,
       scaleDriver: settings.scale?.driver,
     } : {
-      backflushCycles: wash?.count,
-      dosePulses: dosing && Array.from(dosing.pulses),
       pulsesPerLitre: dosing && Array.from(dosing.perLitre),
-      doseMode: balance?.mode,
-      weightTargetsDecigrams: balance?.mode === 1 ? Array.from(balance.targets) : undefined,
     },
     health: {
       model: snapshot?.model,

@@ -1,4 +1,4 @@
-const version = 1;
+const version = 2;
 const requestHeader = 10;
 const replyHeader = 11;
 const requestLimit = 172;
@@ -6,7 +6,9 @@ const replyLimit = 244;
 const scaleAssignments = 16;
 
 type Transport = 'lan' | 'ble';
-export type MachineRequest = (operation: number, payload: Uint8Array) => Promise<Uint8Array>;
+export type MachineRequest = (operation: number, payload: Uint8Array, forEdit?: boolean) => Promise<Uint8Array>;
+
+const isRead = (operation: number) => (operation >= 1 && operation <= 6) || operation === scaleAssignments || operation === 18;
 
 export class MachineCommandRejected extends Error {
   readonly result: number;
@@ -37,10 +39,14 @@ export function commandSession(hello: Uint8Array, exchange: (frame: Uint8Array) 
   const { operation, token, id, result } = readReply(hello);
   if (hello.length !== replyHeader || operation !== 0 || token === 0 || id !== 0 || result !== 0)
     throw new Error('Invalid machine session');
+  return commandFrames(token, exchange);
+}
+
+function commandFrames(token: number, exchange: (frame: Uint8Array) => Promise<Uint8Array>): MachineRequest {
   let nextId = 1;
   return async (operation, payload) => {
-    if (nextId > 0xffffffff) throw new Error('Machine session expired');
-    const id = nextId++;
+    if (token && nextId > 0xffffffff) throw new Error('Machine session expired');
+    const id = token ? nextId++ : 1; // Sessionless reads have no replay state.
     const frame = new Uint8Array(requestHeader + payload.length);
     frame[0] = version;
     frame[1] = operation;
@@ -56,23 +62,6 @@ export function commandSession(hello: Uint8Array, exchange: (frame: Uint8Array) 
     // Duplicate carries no original result. Surface it without dropping a link that can read back state.
     if (reply.result !== 0) throw new MachineCommandRejected(reply.result);
     return bytes.slice(replyHeader);
-  };
-}
-
-export async function lanCommands(open: () => Promise<MachineRequest>): Promise<MachineRequest> {
-  let send: MachineRequest | undefined = await open();
-  return async (operation, payload) => {
-    for (let attempt = 0; ; attempt++) {
-      send ??= await open();
-      try {
-        return await send(operation, payload);
-      } catch (error) {
-        if (!(error instanceof MachineCommandRejected) || error.result !== 4) throw error;
-        send = undefined;
-        // Unlike the other reads, operation 6 can have an application-level stale shot ID.
-        if (attempt || operation < 1 || (operation > 5 && operation !== scaleAssignments)) throw error;
-      }
-    }
   };
 }
 
@@ -100,10 +89,26 @@ export function machineLanRequests() {
       return run;
     }
 
-    const open = async () => commandSession(await exchange('session'), (frame) => exchange('command', frame));
+    const post = (frame: Uint8Array) => exchange('command', frame);
+    const observe = commandFrames(0, post);
+    let session: MachineRequest | undefined;
+    const commands: MachineRequest = async (operation, payload, forEdit) => {
+      const editingSettings = operation === 1 && forEdit;
+      if (isRead(operation) && !editingSettings) return observe(operation, payload);
+      for (let attempt = 0; ; attempt++) {
+        session ??= commandSession(await exchange('session'), post);
+        try {
+          return await session(operation, payload);
+        } catch (error) {
+          if (!(error instanceof MachineCommandRejected) || error.result !== 4) throw error;
+          session = undefined;
+          if (attempt || !editingSettings) throw error;
+        }
+      }
+    };
     return {
       status: () => exchange('status'),
-      commands: () => lanCommands(open),
+      commands,
       firmware: () => exchange('firmware'),
       installFirmware: (ticket: Uint8Array) => exchange('firmwareInstall', ticket.slice()),
       checkFirmware: () => exchange('firmware/check'),
@@ -146,21 +151,24 @@ export function machineCommands(machineId: string) {
       delete links.lan;
       delete links.ble;
     },
-    request(operation: number, payload: Uint8Array) {
+    request(operation: number, payload: Uint8Array, forEdit?: boolean) {
       if (!Number.isInteger(operation) || operation < 1 || operation > 255 || payload.length > requestLimit - requestHeader)
         return Promise.reject(new Error('Invalid machine command'));
       const bytes = payload.slice();
-      const readOnly = operation <= 6 || operation === scaleAssignments;
+      const readOnly = isRead(operation);
       const run = tail.then(async () => {
         for (const transport of ['lan', 'ble'] as const) {
           const link = links[transport];
           if (!link || closed) continue;
           try {
-            const reply = await link.request(operation, bytes);
+            const reply = await link.request(operation, bytes, forEdit);
             if (closed) throw new Error('Machine selection changed');
             return reply;
           } catch (error) {
-            if (error instanceof MachineCommandRejected) throw error;
+            if (error instanceof MachineCommandRejected) {
+              if (!readOnly && error.result === 5) throw new UncertainMachineWrite(error);
+              throw error;
+            }
             detach(transport, link)?.failed();
             if (!readOnly) throw new UncertainMachineWrite(error);
           }

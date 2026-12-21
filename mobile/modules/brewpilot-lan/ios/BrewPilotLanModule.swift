@@ -98,16 +98,15 @@ public class BrewPilotLanModule: Module {
       guard let url = components.url, url.host() == host else { throw LanFailure("Invalid LAN address") }
       var request = URLRequest(url: url)
       request.httpMethod = read ? "GET" : "POST"
-      if install {
+      if install || route == "command" {
         // A data task uses this stream once. The delegate refuses replacement streams.
         request.httpBodyStream = InputStream(data: body)
-        request.setValue("32", forHTTPHeaderField: "Content-Length")
+        request.setValue(String(body.count), forHTTPHeaderField: "Content-Length")
       } else if !read {
         request.httpBody = body
       }
       request.setValue(install ? "text/plain" : "application/octet-stream", forHTTPHeaderField: "Content-Type")
       request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
-      if route == "status" { request.setValue("2", forHTTPHeaderField: "X-BrewPilot-Status-Version") }
 
       let config = URLSessionConfiguration.ephemeral
       config.timeoutIntervalForRequest = 4

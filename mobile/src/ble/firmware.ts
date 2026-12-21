@@ -1,4 +1,3 @@
-import { md5 } from '@noble/hashes/legacy.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
@@ -9,7 +8,6 @@ export type Board = {
   pcb: string;
   firmware: string;
   protocol: number;
-  networkModes?: boolean;
   id?: string;
   name?: string;
 };
@@ -31,14 +29,13 @@ export function decodeInfo(bytes: Uint8Array): Board {
   return info;
 }
 
-// signatureUrl is set for boards that need a signed image (protocol 2 and newer).
 export type Release = {
   version: string;
   notes: string;
   url: string;
   digest: string;
   size: number;
-  signatureUrl?: string;
+  signatureUrl: string;
 };
 export const signatureSize = 64;
 type GithubRelease = {
@@ -67,22 +64,15 @@ export function availableRelease(board: Board, releases: GithubRelease[]): Relea
     const name = `BrewPilot-${board.machine}-pcb-${board.pcb}-${tag}.bin`;
     const asset = assets.find((item) => item.name === name && item.state === 'uploaded');
     if (!asset || !/^sha256:[0-9a-f]{64}$/.test(asset.digest) || asset.size < 0x160) continue;
-    // A raw ECDSA P-256 signature (r, s) next to the image. Protocol 1 boards do not check it.
-    const signed =
-      board.protocol >= 2 &&
-      assets.some(
-        (item) => item.name === `${name}.sig` && item.state === 'uploaded' && item.size === signatureSize,
-      );
-    if (board.protocol >= 2 && !signed) continue;
+    if (!assets.some((item) => item.name === `${name}.sig` && item.state === 'uploaded' && item.size === signatureSize))
+      continue;
     latest = {
       version,
       notes: body?.trim() || 'No release notes were provided.',
       url: `https://github.com/${repo}/releases/download/${tag}/${name}`,
       digest: asset.digest,
       size: asset.size,
-      ...(signed && {
-        signatureUrl: `https://github.com/${repo}/releases/download/${tag}/${name}.sig`,
-      }),
+      signatureUrl: `https://github.com/${repo}/releases/download/${tag}/${name}.sig`,
     };
   }
   return latest;
@@ -130,5 +120,4 @@ export function verifyImage(board: Board, release: Release, image: Uint8Array) {
     `sha256:${bytesToHex(sha256(image))}` !== release.digest
   )
     throw new Error('Firmware verification failed. Nothing was installed.');
-  return board.protocol < 2 ? md5(image) : undefined; // Protocol 1 still requires an MD5 checksum.
 }

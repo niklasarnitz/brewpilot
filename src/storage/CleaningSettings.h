@@ -9,9 +9,13 @@ struct Settings
 {
     uint32_t pumpMs = 10000;
     uint32_t pauseMs = 5000;
-    uint32_t cycles = 5; // Limited by the existing 8-bit cycle telemetry.
+    uint32_t cycles = 5; // The active cycle fits in one telemetry byte.
     uint32_t reminderEvery = 100; // Zero disables the warning, not counting.
 };
+
+inline constexpr std::array fields{&Settings::pumpMs, &Settings::pauseMs, &Settings::cycles, &Settings::reminderEvery};
+enum class Storage : uint8_t { Ready, Unreadable, Unavailable };
+enum class Result : uint8_t { Saved, Busy, StorageError, Invalid };
 
 struct Status
 {

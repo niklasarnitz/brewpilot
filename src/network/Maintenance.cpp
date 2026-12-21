@@ -1,6 +1,6 @@
 #include "Maintenance.h"
 #include "ble/Shots.h"
-#include "ble/Telemetry.h"
+#include "config/BuildIdentity.h"
 #include "config/SelectedMachine.h"
 #include <algorithm>
 #include <charconv>
@@ -200,9 +200,6 @@ void history(Json &fields, const diagnostics::Log &log)
 }
 } // namespace
 
-uint32_t cleaning::Settings::*const cleaningFields[4] = {
-    &cleaning::Settings::pumpMs, &cleaning::Settings::pauseMs, &cleaning::Settings::cycles, &cleaning::Settings::reminderEvery,
-};
 
 // MQTT numbers are whole unsigned values, or weights with one fractional digit.
 std::optional<uint32_t> number(std::string_view value, uint32_t low, uint32_t high, bool tenths)
@@ -238,8 +235,8 @@ std::string configJson(std::string_view id, std::string_view displayName, std::s
     json.append(R"(,"device":{"identifiers":[")").append(id).append(R"("],"name":)");
     quote(json, displayName);
     json += R"(,"manufacturer":"BrewPilot","model":)";
-    quote(json, telemetry::machine).append(R"(,"sw_version":)");
-    quote(json, BREWPILOT_FIRMWARE_VERSION).append(R"(,"hw_version":)");
+    quote(json, build::machine).append(R"(,"sw_version":)");
+    quote(json, build::version).append(R"(,"hw_version":)");
     quote(json, BREWPILOT_PCB_REV).append("}");
     if (!stateTopic.empty())
     {
@@ -346,6 +343,7 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
                     R"(,"entity_category":"config","min":0,"max":21)", true))
             return false;
     return config("binary_sensor", "cleaning_unreliable", "Usage and cleaning counts unreliable", problem) &&
+           config("binary_sensor", "cleaning_settings_unreliable", "Cleaning settings unreliable", problem) &&
            config("binary_sensor", "cleaning_concurrent", "Brewing during backflush", problem) &&
            config("sensor", "dose_mode", "Active dose mode", "") &&
            config("text", "machine_name", "Machine display name (empty restores factory name)",
@@ -431,7 +429,7 @@ network::Command maintenanceCommand(std::string_view key, std::string_view value
     }
     if (key == "program_weight")
     {
-        const auto weight = number(value, scale::minTarget, scale::maxTarget, true);
+        const auto weight = number(value, minDoseWeightTenths, maxDoseWeightTenths, true);
         return weight ? network::Command{Kind::ProgramWeight, 0, *weight} : network::Command{};
     }
     if (value != press)
@@ -477,8 +475,10 @@ void maintenanceState(const Maintenance &snapshot, std::string &json, std::strin
     Json fields{json};
     fields.text("machine_name", displayName);
     fields.available("tea_ms", snapshot.teaMs != 0, snapshot.teaMs);
+    const bool cleaningReady = snapshot.cleaningStorage == cleaning::Storage::Ready;
     for (size_t i = 0; i < std::size(cleaningControls); ++i)
-        fields.number(cleaningControls[i].label.key, snapshot.settings.*cleaningFields[i]);
+        fields.available(cleaningControls[i].label.key, cleaningReady, snapshot.settings.*cleaning::fields[i]);
+    fields.binary("cleaning_settings_unreliable", !cleaningReady);
     for (size_t i = 0; i < std::size(machineCounters); ++i)
     {
         const auto value = snapshot.usage.machine[i];

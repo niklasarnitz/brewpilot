@@ -13,10 +13,10 @@ import { FirmwareHttpError } from '@/lib/lan-firmware';
 
 export default function FirmwareSettings() {
   const session = use(MachineContext)!;
-  const { snapshot, updating, wash, firmware, lanFirmware, board } = session;
+  const { snapshot, updating, firmware, lanFirmware, board } = session;
   const { release, checking, error, setError, check } = firmware;
   const checkLabel = error ? 'Retry' : 'Check for updates';
-  const busy = isBusy(session) || !snapshot || snapshot.uptime < 30 || !!wash?.saving;
+  const busy = isBusy(session) || !snapshot || snapshot.uptime < 30;
   const lanWorking = lanFirmware.state?.phase === 'installing' || lanFirmware.state?.phase === 'restarting' ||
     lanFirmware.attempt?.stage === 'sending' || lanFirmware.attempt?.stage === 'accepted';
 

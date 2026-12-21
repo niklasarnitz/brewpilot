@@ -13,41 +13,23 @@ import { useColors } from '@/theme/colors';
 
 type Row = { title: string; value: string; href: Href; highlight?: boolean };
 
-function machineRows({ balance, dosing, wash }: Session, modern: boolean): Row[] {
-  if (modern) {
-    return [
-      { title: 'Doses & hot water', value: balance ? doseModeLabels[balance.mode] : '', href: '/settings/machine-doses' },
-      { title: 'Scale assignment', value: '', href: '/settings/scale-assignment' },
-      { title: 'Cleaning settings', value: '', href: '/settings/cleaning' },
-      { title: 'Maintenance', value: '', href: '/settings/maintenance' },
-      { title: 'Diagnostics', value: '', href: '/settings/diagnostics' },
-    ];
-  }
-  const rows: Row[] = [];
-  if (balance)
-    rows.push({ title: 'Scale & doses', value: doseModeLabels[balance.mode], href: '/settings/scale' });
-  if (dosing)
-    rows.push({
-      title: 'Doses',
-      value: `${dosing.pulses.filter(Boolean).length} of 4 programmed`,
-      href: '/settings/doses',
-    });
-  if (wash)
-    rows.push({
-      title: 'Auto backflush',
-      value: `${wash.count} ${wash.count === 1 ? 'cycle' : 'cycles'}`,
-      href: '/settings/backflush',
-    });
-  return rows;
+function machineRows({ balance }: Session): Row[] {
+  return [
+    { title: 'Doses & hot water', value: balance ? doseModeLabels[balance.mode] : '', href: '/settings/machine-doses' },
+    { title: 'Scale assignment', value: '', href: '/settings/scale-assignment' },
+    { title: 'Cleaning settings', value: '', href: '/settings/cleaning' },
+    { title: 'Maintenance', value: '', href: '/settings/maintenance' },
+    { title: 'Diagnostics', value: '', href: '/settings/diagnostics' },
+  ];
 }
 
 export default function Settings() {
   const session = use(MachineContext)!;
-  const { board, updating, firmware, lanFirmware, snapshot, machineId, wash, mqtt, connection, renewLan, setRequest } = session;
+  const { board, updating, firmware, lanFirmware, snapshot, machineId, mqtt, connection, renewLan, setRequest } = session;
   const c = useColors();
-  const locked = !!wash?.saving || !!updating;
+  const locked = !!updating;
   const modern = supportsCommands(session);
-  const rows = machineRows(session, modern);
+  const rows = modern ? machineRows(session) : [];
   if (mqtt)
     rows.push({
       title: 'Wi-Fi & MQTT',

@@ -65,7 +65,7 @@ void boilerSamplingAndOverfill()
     shots::Record shot{};
     shot.group = 1;
     shot.durationTenths = 60;
-    machine.history.submit(shot);
+    machine.history.submit(shot, false, millis());
     machine.save();
     require(testStorage == before && shots::newest(machine.history.entries()) == 1,
             "fill allows history in RAM but neither history nor settings in flash");
@@ -149,19 +149,20 @@ void firmwareUpdateNeedsSettledMachine()
 {
     StateMachineFixture machine;
     auto ready = [&] { return machine.handler.readyForFirmwareUpdate(); };
-    require(!ready(), "a boiler not yet measured is not confirmed full");
+    auto canPrepare = [&] { return machine.handler.readyForFirmwareUpdate(false); };
+    require(!ready() && !canPrepare(), "a boiler not yet measured is not confirmed full");
     machine.tick(); // Powers the probe; the fixture's probe reads full.
     require(!ready(), "a powered but unread probe is not confirmed full");
     machine.tick();
     require(ready(), "an idle machine with a boiler read as full is settled");
 
     auto &scale = machine.volumes.scale;
-    machine.volumes.configureScale({2, 1, 1}, false);
-    machine.volumes.configureScale({2, 2, 2, 180}, false);
+    machine.volumes.teach(scale::Program::Open, 0, false);
+    machine.volumes.teach(scale::Program::Armed, 180, false);
     require(scale.reservesProgramming() && !ready(), "an armed weight session blocks OTA");
-    machine.volumes.configureScale({2, 3, 0}, false);
+    machine.volumes.teach(scale::Program::Idle, 0, false);
     require(ready(), "canceling the program releases OTA admission");
-    machine.volumes.configureDoses({2, 4, 1, 1}, false);
+    machine.volumes.scale.calibrate(1, 1);
     require(!ready(), "calibration also blocks OTA");
     machine.state.updatingFirmware = true; // Force the interlock independently of admission.
     machine.tick();
@@ -170,10 +171,10 @@ void firmwareUpdateNeedsSettledMachine()
 
     testAdcFailure = AdcFailure::Read;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
-    require(!ready(), "OTA must not use the previous wet reading while a conversion is pending");
+    require(!ready() && canPrepare(), "a routine sample blocks flash admission without invalidating preparation");
     machine.tick();
-    require(!ready() && !machine.state.outputs().fill && testPins[pins::OUT_BOILER_VOLTAGE] == LOW,
-            "an ADC error invalidates prior full confirmation and blocks OTA");
+    require(!ready() && !canPrepare() && !machine.state.outputs().fill && testPins[pins::OUT_BOILER_VOLTAGE] == LOW,
+            "an ADC error invalidates prior full confirmation and blocks preparation as well as flash admission");
     testAdcFailure = AdcFailure::None;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
     require(!ready(), "a retry must settle and convert before accepting OTA");
@@ -195,7 +196,7 @@ void firmwareUpdateNeedsSettledMachine()
     testProbe = 1001;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
     machine.tick();
-    require(machine.state.outputs().fill && !ready(), "filling blocks an update");
+    require(machine.state.outputs().fill && !ready() && !canPrepare(), "filling blocks preparation and flash admission");
     testProbe = 0;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
     machine.tick();
@@ -249,7 +250,7 @@ void firmwareUpdateKeepsBoilerFilled()
     require(machine.handler.readyForFirmwareUpdate(), "the update starts on a settled machine");
 
     machine.state.updatingFirmware = true;
-    require(machine.state.backflushSettingBusy(), "settings changes over BLE are refused during the update");
+    require(machine.state.settingsBlockedByOperation(), "settings changes over BLE are refused during the update");
     auto [one, two] = onGroups(Event::CONTINUOUS);
     machine.tick(one, two, true);
     std::tie(one, two) = onGroups(Event::CONTINUOUS_HELD);
@@ -296,7 +297,7 @@ namespace
 {
 struct TeaTest : StateMachineFixture
 {
-    TeaStateHandler tea{events.tea, state, volumes};
+    TeaStateHandler tea{events, state, volumes};
 
     void step(bool pressed = false, uint32_t elapsed = 0, bool held = false)
     {
@@ -319,8 +320,8 @@ void teaNormalOperation()
     {
         StateMachineFixture m;
         auto &scale = m.volumes.scale;
-        m.volumes.configureScale({2, 1, 1}, false);
-        m.volumes.configureScale({2, 2, 2, 180}, false);
+        m.volumes.teach(scale::Program::Open, 0, false);
+        m.volumes.teach(scale::Program::Armed, 180, false);
         m.tick(Event::NONE, Event::NONE, true);
         m.tick(Event::NONE, Event::NONE, false, 2000, true);
         require(scale.reservesProgramming() && m.state.programming.keypad() == ProgrammingTarget::NONE,
@@ -344,8 +345,7 @@ void teaNormalOperation()
     require(!machine.state.outputs().tea && machine.volumes.getTeaWaterSetting() == 3000,
             "manual stop must not overwrite normal tea duration");
     machine.volumes.programming.claim(ProgrammingTarget::GROUP_ONE);
-    machine.volumes.configureScale({2, 1, 1}, false);
-    require(machine.volumes.scaleStatus()[2] == 1, "the scale cannot claim a keypad reservation");
+    require(machine.volumes.teach(scale::Program::Open, 0, false) == 1, "the scale cannot claim a keypad reservation");
     machine.step();
     require(machine.state.programming.keypad() == ProgrammingTarget::GROUP_ONE &&
                 !machine.state.outputs().tea,
@@ -367,6 +367,16 @@ void teaNormalRollover()
             throw std::runtime_error("tea rollover elapsed=" + std::to_string(elapsed) +
                                      " expected active=" + std::to_string(expected) +
                                      " actual=" + std::to_string(machine.state.outputs().tea));
+    }
+
+    for (uint32_t lastStep : {1u, 17u})
+    {
+        require(machine.volumes.writeTeaWaterSetting(UINT32_MAX), "seed the largest accepted Tea preset");
+        machine.step(true);
+        machine.step(false, UINT32_MAX - 1);
+        require(machine.state.outputs().tea, "the maximum preset stays open until its deadline");
+        machine.step(false, lastStep);
+        require(!machine.state.outputs().tea, "the maximum preset closes at or after its deadline");
     }
 }
 
@@ -404,6 +414,19 @@ void teaLearningRollover()
             throw std::runtime_error("tea learning rollover expected=" + std::to_string(duration) +
                                      " actual=" + std::to_string(actual) +
                                      " reload=" + std::to_string(reloaded));
+    }
+
+    for (const bool manualStop : {false, true})
+    {
+        TeaTest machine;
+        require(machine.volumes.writeTeaWaterSetting(3000), "seed the prior Tea preset");
+        machine.step(false, 0, true);
+        machine.step(true);
+        machine.step(false, UINT32_MAX - 1);
+        machine.step(manualStop, 17);
+        require(!machine.state.outputs().tea && !machine.state.programming.busy() &&
+                    machine.volumes.getTeaWaterSetting() == 3000,
+                "an unrepresentable learning duration stops Tea without overwriting its preset");
     }
 }
 

@@ -166,7 +166,7 @@ struct Oracle
             require(a.noFlow == (unsigned(g.button) < 4 && now >= g.deadline), "per-group no-flow warning");
         }
         for (unsigned i = 0; i < 4; ++i)
-            require(machine.volumes.getFlowMeterSetting(Event(i)) == doses[i], "shared dose");
+            require(pulseTarget(machine.volumes, Event(i)) == doses[i], "shared dose");
         require(machine.volumes.getTeaWaterSetting() == teaMs, "tea duration");
         const auto &r = machineConfig.relayConfig;
         require(testPins[pins::RELAY_GROUP_ONE] == (one != r.groupOneInverted), "group 1 relay");
@@ -182,9 +182,9 @@ void replay(std::initializer_list<Step> steps)
     StateMachineFixture machine;
     Oracle model;
     for (unsigned i = 0; i < 4; ++i)
-        if (model.doses[i]) machine.volumes.writeFlowMeterSetting(Event(i), model.doses[i]);
+        if (model.doses[i]) machine.volumes.dose.setTarget(Preset(unsigned(Event(i))), DoseMode::Volumetric, model.doses[i], false);
     machine.volumes.writeTeaWaterSetting(model.teaMs);
-    machine.volumes.saveBackflushCycles(2, false);
+    machine.volumes.editCleaning(4, {10000, 5000, 2, 100}, false);
     unsigned tick = 0;
     try
     {

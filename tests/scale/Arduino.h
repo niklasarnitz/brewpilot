@@ -82,8 +82,11 @@ inline void vTaskDelay(uint32_t ms)
 #ifndef BREWPILOT_TEST_RADIO_LOOP
 inline void delay(uint32_t ms) { vTaskDelay(ms); }
 #endif
+inline constexpr int pdPASS = 1;
+inline bool failTaskCreate = false;
 inline int xTaskCreatePinnedToCore(void (*task)(void *), const char *, int, void *arg, int, void *, int)
 {
+    if (failTaskCreate) return 0;
     auto &state = fake::workers.at(fake::taskCount++);
     state.thread = std::thread([=, &state] {
         fake::worker = &state;
@@ -98,6 +101,7 @@ inline int xTaskCreatePinnedToCore(void (*task)(void *), const char *, int, void
 using QueueHandle_t = std::deque<scale::Sample> *;
 inline size_t capacity;
 inline bool failQueueCreate = false;
+inline unsigned deletedQueues = 0;
 inline QueueHandle_t xQueueCreate(size_t count, size_t size)
 {
     assert(count > 1 && size == sizeof(scale::Sample));
@@ -107,6 +111,7 @@ inline QueueHandle_t xQueueCreate(size_t count, size_t size)
     return &queues.at(fake::taskCount);
 }
 inline void xQueueReset(QueueHandle_t queue) { queue->clear(); }
+inline void vQueueDelete(QueueHandle_t queue) { queue->clear(); ++deletedQueues; }
 inline bool xQueueSend(QueueHandle_t queue, const scale::Sample *sample, int timeout)
 {
     assert(timeout == 0);

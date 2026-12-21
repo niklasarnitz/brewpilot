@@ -19,7 +19,6 @@ enum class PreferenceKey
 {
     INVALID,
     TeaWaterMilliseconds,
-    BackflushCycles,
     PulsesPerLitreGroupOne,
     PulsesPerLitreGroupTwo,
     BootCount,
@@ -34,24 +33,26 @@ public:
 private:
     struct CheckedPreferences : Preferences
     {
-        Read readBytes(const char *key, uint8_t *bytes, size_t capacity, size_t *length = nullptr);
+        Read openRead(const char *name);
+        Read readFailure(const char *key, int error);
+        Read readSnapshot(const char *key, void *record, size_t size, size_t *actual = nullptr);
         Read readULong(const char *key, uint32_t &value);
         Read readDoseRecord(DoseSettings &settings);
+        Read readCleaningRecord(cleaning::Settings &settings);
+        Read readDoseMarker();
         bool putDoseRecord(const DoseSettings &settings);
         bool markDoseSettings(bool replaceUnreadable = false);
     } preferences;
 
     const char *toString(PreferenceKey key) const;
-    Read readDoseSnapshot(DoseSettings &settings);
-    bool readLegacyDoses(DoseValues &values);
 
 public:
     static network::Packet readNetwork(Read *result = nullptr);
     static bool writeNetwork(const network::Packet &packet);
-    static void readMachineName(std::string &name);
+    static Read readMachineName(std::string &name);
     static bool writeMachineName(std::string_view name);
 
-    Read readDiagnostics(diagnostics::Log &log, size_t &length);
+    Read readDiagnostics(diagnostics::Log &log);
     bool writeDiagnostics(const diagnostics::Log &log);
 
     Read readUsage(usage::Record &record);
@@ -64,14 +65,13 @@ public:
     DoseWrite writeDoseSettings(const DoseSettings &settings, const DoseSettings *previous = nullptr,
                                 bool repair = false);
     bool writeDoseCorrection(const DoseSettings &settings);
-    Read readScale(scale::Request &settings);
     Read readScaleIdentity(scale::Identity &identity, std::optional<scale::Identity> &secondary);
     bool writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary = std::nullopt);
 
     // Reads and epoch reservation need an open handle; a slot write opens its own.
     Read readShot(unsigned slot, shots::Record &record);
-    bool writeShot(unsigned slot, const uint8_t *bytes, size_t length);
-    Read reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredEpoch);
+    bool writeShot(unsigned slot, const shots::StoredBytes &bytes);
+    Read reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredEpoch, bool unreadableSlots);
     Read loadHistoryNamespace(uint64_t &value, bool epochReserved);
 
     bool setULong(PreferenceKey key, uint32_t value);

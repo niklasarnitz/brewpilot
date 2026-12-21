@@ -40,6 +40,7 @@ public:
     bool fillingTooLong(uint32_t now) const;
     diagnostics::Probe probe() const;
 
-    // The latest probe reading said full and no fill or overfill runs.
-    bool confirmedFull() const;
+    // The latest probe reading said full and no fill or overfill runs. Flash
+    // admission also requires that a new reading isn't already settling.
+    bool confirmedFull(bool requireSettledProbe = true) const;
 };

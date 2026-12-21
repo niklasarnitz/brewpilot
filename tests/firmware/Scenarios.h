@@ -12,7 +12,7 @@ void testWeightUpgradeAcceptance();
 
 // AcceptanceNetwork.cpp
 namespace network { struct Command; struct Packet; }
-network::Command acceptanceBackflushCommand();
+network::Command acceptanceCleaningCommand();
 bool acceptanceLegacyNetwork(const network::Packet &packet);
 
 // diagnostics.cpp
@@ -39,12 +39,11 @@ void settingsKeyMapping();
 void settingsInvalidAndLoadFailure();
 void persistencePowerCuts();
 void doseMarkerFaults();
-void legacyDoseMigration();
+void doseSnapshotValidation();
 void unconfirmedModeCommit();
 void doseRecoveryAndRepair();
 void teaAndCalibrationRecovery();
 void corruptStorageIsIsolated();
-void backflushSetting();
 void standaloneDeviceDrivers();
 
 // main.cpp
@@ -57,7 +56,6 @@ void extractionNoPulseLimit();
 void backflushRemainsBoundedWithoutFlow();
 
 // history.cpp
-void doseSettings();
 void shotHistory();
 void flashWritesWaitForClosedValves();
 
@@ -74,7 +72,6 @@ void calibration();
 void weightShotRecords();
 void confirmedDoseChanges();
 void weightSessionsAreGroupScoped();
-void scaleSettings();
 void weightDoses();
 void weightProgramming();
 void timedWeightProgramming();

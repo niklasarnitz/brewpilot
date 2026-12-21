@@ -65,6 +65,57 @@ Bytes words(std::initializer_list<uint32_t> fields)
     return bytes;
 }
 
+void wireCleaning()
+{
+    Client client;
+    auto &volumes = client.f.volumes;
+    const auto state = [&] { return client.call(Op::Settings)[26]; }; // Empty names, after the four length bytes.
+    constexpr char golden[] =
+#include "../cleaning-edit.hex"
+        ;
+    Request request;
+    request.size = (sizeof(golden) - 1) / 2;
+    for (size_t i = 0; i < request.size; ++i)
+        request.bytes[i] = std::stoi(std::string(golden + i * 2, 2), nullptr, 16);
+    require(client.send(request).bytes[headerSize] == uint8_t(Result::Ok) && volumes.cleaning().cycles == 255,
+            "app's masked cleaning command reaches firmware with the full cycle count");
+    client.id = 1;
+    auto edit = words({0, 321, 0, 0});
+    edit.insert(edit.begin(), 0);
+    client.call(Op::SetCleaning, edit, Result::Invalid);
+    edit[0] = 0x12;
+    client.call(Op::SetCleaning, edit, Result::Invalid);
+    edit[0] = 2;
+    client.call(Op::SetCleaning, edit);
+    require(state() == 0 && volumes.cleaning().pauseMs == 321 && volumes.cleaning().cycles == 255,
+            "a second partial edit preserves the first edit and ignores unselected values");
+
+    const auto saved = testBlobs.at("CLEANING");
+    auto repair = words({7654, 28, 21, 9});
+    repair.insert(repair.begin(), 1);
+    testFailReadKey = "CLEANING";
+    volumes.setup();
+    require(state() == 2, "inaccessible cleaning settings have a separate wire state");
+    client.call(Op::SetCleaning, edit, Result::Storage);
+    client.call(Op::RepairCleaning, repair, Result::Storage);
+    require(testBlobs.at("CLEANING") == saved, "commands cannot clobber unread siblings");
+
+    testFailReadKey.clear();
+    testBlobs.at("CLEANING")[0] = 91;
+    volumes.setup();
+    require(state() == 1, "a known-invalid cleaning record is visible to the app");
+    client.call(Op::SetCleaning, edit, Result::Storage);
+    repair[0] = 0;
+    client.call(Op::RepairCleaning, repair, Result::Invalid);
+    repair[0] = 1;
+    client.busy = true;
+    client.call(Op::RepairCleaning, repair, Result::Busy);
+    client.busy = false;
+    client.call(Op::RepairCleaning, repair);
+    require(state() == 0 && volumes.cleaning().pumpMs == 7654 && volumes.cleaning().reminderEvery == 9,
+            "confirmed replacement repairs the setting and restores reliable readback");
+}
+
 void wireSettings(Client &client)
 {
     auto &control = client.f.volumes.scale;
@@ -81,9 +132,10 @@ void wireSettings(Client &client)
     client.call(Op::SetMode, mode, Result::Stale);
     client.call(Op::SetTargets, words({client.revision(), 182, 0, 1001, 355}), Result::Invalid);
     client.call(Op::SetTargets, words({client.revision(), 182, 0, 71, 355}));
-    const auto weights = client.f.volumes.scaleStatus();
-    require(weights[0] == 2 && weights[3] == 1 && weights[6] == 182 && weights[8] == 0,
-            "v2 exposes real active weights with independently unset targets");
+    const auto weights = client.call(Op::Settings);
+    const auto *weightTargets = weights.data() + 6;
+    require(weights[4] == uint8_t(DoseMode::BrewByWeight) && shots::get<uint32_t>(weightTargets) == 182 && shots::get<uint32_t>(weightTargets) == 0,
+            "current Settings exposes real active weights with independently unset targets");
     require(client.f.volumes.programming.claim(ProgrammingTarget::TEA), "reserve keypad learning");
     client.call(Op::SetTargets, words({client.revision(), 180, 0, 0, 0}), Result::Busy);
     client.f.volumes.programming.release(ProgrammingTarget::TEA);
@@ -110,10 +162,8 @@ void wireSettings(Client &client)
                 latest[24] == name.size() - 1 && std::equal(name.begin() + 1, name.end(), latest.begin() + 25),
             "timed settings carry the milliseconds and preserve UTF-8 names across a mode change");
     client.call(Op::SetName, {2});
-    client.call(Op::SetCleaning, words({7888, 432, 13, 22}));
     client.call(Op::SetTea, words({1313}));
-    require(client.f.volumes.cleaning().cycles == 13 && client.f.volumes.getTeaWaterSetting() == 1313,
-            "full cleaning and tea settings reach the machine");
+    require(client.f.volumes.getTeaWaterSetting() == 1313, "tea settings reach the machine");
     client.busy = true;
     client.call(Op::SetTea, words({3000}), Result::Busy);
     client.call(Op::SetTargets, words({client.revision(), 2, 3, 4, 5}), Result::Busy);
@@ -127,9 +177,34 @@ void wireSettings(Client &client)
     require(Bytes(assigned.end() - 9, assigned.end()) == Bytes{1, 1, 2, 3, 44, 55, 66, 0, uint8_t(scale::Driver::Acaia)},
             "settings read back only the committed BLE scale identity");
 
+    client.call(Op::ScaleActivity, {0}, Result::Invalid);
+    for (const Bytes &invalid : {Bytes{1, 0}, Bytes{4, 0, 0}, Bytes{1, 181, 0}})
+        client.call(Op::Teach, invalid, Result::Invalid);
+    for (const Bytes &invalid : {Bytes{1}, Bytes{3, 1}, Bytes{1, 0}})
+        client.call(Op::Calibrate, invalid, Result::Invalid);
+    client.busy = true;
+    client.call(Op::Teach, {1, 0, 0}, Result::Busy);
+    client.call(Op::Calibrate, {1, 1}, Result::Busy);
+    client.busy = false;
+    require(client.call(Op::ScaleActivity).size() == 20, "workflow activity has a fixed shape");
+    client.call(Op::Teach, {1, 0, 0});
+    client.call(Op::Teach, {3, 0, 0});
+    require(client.call(Op::ScaleActivity)[1] == 0, "disarm releases an open teaching session");
+    client.call(Op::Calibrate, {1, 1});
+    require(client.call(Op::ScaleActivity)[2] == 1, "calibration arms independently of teaching");
+    control.disarmCalibration(2);
+    control.calibrate(0, 2);
+    require(client.call(Op::ScaleActivity)[2] == 1, "a different group's commands leave calibration armed");
+    client.call(Op::Calibrate, {2, 1});
+    require(client.call(Op::ScaleActivity)[2] == 0, "disarm releases an unused calibration");
+
     dose.storageUnavailable();
     require(client.call(Op::Settings)[5] == 2 && initial[5] == 0,
             "temporary loss and loaded settings have distinct wire states");
+    mode = words({client.revision()});
+    mode.insert(mode.end(), {0, 1});
+    client.call(Op::SetMode, mode, Result::Storage);
+    client.call(Op::Teach, {2, 181, 0}, Result::Storage);
     auto repair = words({client.revision()});
     repair.insert(repair.end(), {0, 1});
     const auto values = words({9, 0, 99, 0});
@@ -168,6 +243,12 @@ void wireSettings(Client &client)
     partial[24] = 0;
     client.call(Op::RepairDoses, partial, Result::Invalid);
     partial = repair;
+    partial.resize(22);
+    partial.push_back(33);
+    partial.insert(partial.end(), 33, 'X');
+    partial.insert(partial.end(), 3, 0);
+    client.call(Op::RepairDoses, partial, Result::Invalid);
+    partial = repair;
     partial.push_back(0);
     client.call(Op::RepairDoses, partial, Result::Invalid);
     client.call(Op::RepairDoses, repair);
@@ -183,12 +264,12 @@ void doseConfirmationsAfterReboot()
 {
     Client before;
     before.f.volumes.setup();
-    require(before.f.volumes.setDose(0, 57, false) == 0, "store the first non-default target");
+    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 57, false) == 0, "store the first non-default target");
     const auto oldRevision = before.revision();
     auto switchMode = words({oldRevision});
     switchMode.insert(switchMode.end(), {2, 1});
     const auto replaceTargets = words({oldRevision, 81, 0, 73, 0});
-    require(before.f.volumes.setDose(0, 92, false) == 0, "another writer changes the target before reboot");
+    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 92, false) == 0, "another writer changes the target before reboot");
     const auto savedStorage = testStorage;
     const auto savedBlobs = testBlobs;
     Client reboot;
@@ -214,6 +295,7 @@ void wireScaleAssignments(Client &client)
     dual.insert(dual.end(), secondary.begin(), secondary.end());
     auto single = primary;
     single.push_back(0);
+    Bytes secondaryEdit{1, 7, 8, 9, 11, 22, 33, 1, 1};
     auto readback = single;
     readback.insert(readback.begin(), 1);
     require(client.call(Op::ScaleAssignments) == readback, "read the primary and absent secondary");
@@ -226,8 +308,13 @@ void wireScaleAssignments(Client &client)
     auto duplicate = dual;
     std::copy(primary.begin(), primary.end(), duplicate.begin() + 9);
     client.call(Op::SetScale, duplicate, Result::Invalid);
+    client.call(Op::SetSecondaryScale, {1}, Result::Invalid);
+    client.call(Op::SetSecondaryScale, {1, 7}, Result::Invalid);
     if constexpr (groupCount == 2)
     {
+        secondaryEdit[0] = 0;
+        client.call(Op::SetSecondaryScale, secondaryEdit, Result::Invalid);
+        secondaryEdit[0] = 1;
         client.call(Op::SetScale, dual);
         auto changedPrimary = primary;
         changedPrimary[2] = 123;
@@ -239,9 +326,22 @@ void wireScaleAssignments(Client &client)
         reboot.loadSelection(client.f.preferences);
         require(reboot.secondaryIdentity() && reboot.secondaryIdentity()->address[0] == 7,
                 "dual assignment persists across restart");
+
+        secondaryEdit[1] = 6;
+        client.call(Op::SetSecondaryScale, secondaryEdit);
+        dual[10] = 6;
+        require(client.call(Op::ScaleAssignments) == dual, "group 2 edit preserves the newer primary");
+        client.call(Op::SetSecondaryScale, {0});
+        changedPrimary.insert(changedPrimary.begin(), 1);
+        changedPrimary.push_back(0);
+        require(client.call(Op::ScaleAssignments) == changedPrimary, "group 2 removal preserves the newer primary");
     }
     else
+    {
         client.call(Op::SetScale, dual, Result::Invalid);
+        client.call(Op::SetSecondaryScale, secondaryEdit, Result::Invalid);
+        client.call(Op::SetSecondaryScale, {0}, Result::Invalid);
+    }
     client.call(Op::SetScale, single);
     require(client.call(Op::ScaleAssignments) == readback, "explicit clear restores one shared scale");
 }
@@ -300,7 +400,9 @@ void wireQueries(Client &client)
     page = client.call(Op::History, {0});
     require(page.size() == 48 && page[9] == 1, "unreadable slots do not hide readable summaries");
 
-    client.call(Op::SetCleaning, words({7888, 432, 13, 1}));
+    auto reminder = words({0, 0, 0, 1});
+    reminder.insert(reminder.begin(), 8);
+    client.call(Op::SetCleaning, reminder);
     const auto stats = client.call(Op::Counters);
     require(stats.size() == 218 && stats[1 + 5 * 8] == 1 && stats.back() == 1,
             "completed extraction reaches the group counter and the cleaning warning mask");
@@ -391,24 +493,47 @@ void namespaceRecovery()
     require(!invalidMarker.historyNamespace() && testStorage.at(marker) == 2 && testBlobs.at(key) == savedNamespace,
             "an invalid marker must remain untouched and block publication");
     testStorage[marker] = 1;
+    testBlobs[marker] = "wrong type";
+    ShotHistory corruptMarker;
+    corruptMarker.load(f.preferences);
+    require(!corruptMarker.historyNamespace() && (journal.activeContexts(Code::SettingsUnreadable) & context) &&
+                testBlobs.at(marker) == "wrong type" && testBlobs.at(key) == savedNamespace,
+            "a marker stored with the wrong type is corrupt and must not be replaced");
+    testBlobs.erase(marker);
     testFailReadKey = marker;
     ShotHistory unreadableMarker;
     unreadableMarker.load(f.preferences);
-    require(!unreadableMarker.historyNamespace(), "a failed marker read must block publication");
+    require(!unreadableMarker.historyNamespace() && (journal.activeContexts(Code::SettingsWrite) & context) &&
+                testStorage.at(marker) == 1 && testBlobs.at(key) == savedNamespace,
+            "a failed marker read blocks publication without replacing the marker or namespace");
     testFailReadKey.clear();
     testBlobs[key] = std::string(8, '\0');
     ShotHistory invalidValue;
     invalidValue.load(f.preferences);
     require(!invalidValue.historyNamespace() && testBlobs.at(key) == std::string(8, '\0'),
             "a stored zero is damage and must not trigger a replacement");
+    testBlobs[key] = "short";
+    ShotHistory shortValue;
+    shortValue.load(f.preferences);
+    require(!shortValue.historyNamespace() && (journal.activeContexts(Code::SettingsUnreadable) & context) &&
+                testBlobs.at(key) == "short", "a truncated namespace is corrupt and must not be replaced");
     testBlobs[key] = savedNamespace;
     testFailReadKey = key;
     ShotHistory unreadable;
     unreadable.load(f.preferences);
     require(!unreadable.historyNamespace() && unreadable.storageFault() &&
-                (journal.activeContexts(Code::SettingsUnreadable) & context),
-            "namespace read failures surface in diagnostics without replacing the namespace");
+                (journal.activeContexts(Code::SettingsWrite) & context),
+            "namespace access failure is retryable, not evidence of corruption");
+    testMillis += 5100;
+    unreadable.save(f.preferences);
+    require(!unreadable.historyNamespace() && testStorage.at(marker) == 1 && testBlobs.at(key) == savedNamespace,
+            "a failed retry preserves the existing namespace and marker");
     testFailReadKey.clear();
+    testMillis += 5100;
+    unreadable.save(f.preferences);
+    require(unreadable.historyNamespace() == beforeErase && !unreadable.storageFault() &&
+                !(journal.activeContexts(Code::SettingsWrite) & context),
+            "the next idle retry republishes the original namespace and clears the access fault");
     testStorage.clear();
     testBlobs.clear();
     ShotHistory erased;
@@ -431,6 +556,18 @@ void partialShotMetadataLoss()
     f.tick(Event::CONTINUOUS, Event::NONE, false, 5200);
     const auto storage = testStorage;
     const auto blobs = testBlobs;
+    for (const auto *unavailable : {marker, key})
+    {
+        testStorage.clear();
+        testBlobs.clear();
+        testFailReadKey = unavailable;
+        ShotHistory reboot;
+        reboot.load(f.preferences);
+        require(!reboot.startShot() && reboot.storageFault() && !testStorage.count("SHOT_EPOCH") &&
+                    !testBlobs.count(key),
+                "an unavailable namespace read cannot establish that an empty-looking epoch is safe to reserve");
+        testFailReadKey.clear();
+    }
     // The live ID may already have been synced, whether or not a summary survived.
     for (unsigned evidence : {0u, 1u, 2u})
     {
@@ -506,19 +643,21 @@ void machineProtocol()
     for (auto size : {size_t{0}, requestLimit + 1, headerSize})
     {
         request.size = size;
-        request.bytes[0] = 2;
+        request.bytes[0] = 1;
         require(status(client.send(request)) == Result::Invalid, "malformed envelope rejected before dispatch");
     }
-    request.bytes[0] = 1;
+    request.bytes[0] = version;
     request.bytes[6] = 0;
     require(status(client.send(request)) == Result::Invalid, "zero request ID is reserved");
     for (auto op : {Op::Settings, Op::Health, Op::Counters, Op::Diagnostics, Op::History, Op::Live, Op::SetMode,
                     Op::SetTargets, Op::SetCleaning, Op::SetScale, Op::SetTea, Op::ResetCounters, Op::RepairDoses,
-                    Op::ClearDiagnostics, Op::ScaleAssignments, Op(255)})
+                    Op::ClearDiagnostics, Op::ScaleAssignments, Op::RepairCleaning, Op(255)})
         client.call(op, {1, 2, 3}, Result::Invalid);
+    client.call(Op::SetSecondaryScale, {0}, Result::Invalid); // No primary yet.
     wireSettings(client);
     wireScaleAssignments(client);
     wireQueries(client);
+    wireCleaning();
     doseConfirmationsAfterReboot();
     namespaceRecovery();
     partialShotMetadataLoss();

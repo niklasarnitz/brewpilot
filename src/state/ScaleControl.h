@@ -16,7 +16,7 @@ class ScaleControl
 public:
     // A settled session's pulse estimate until finishSession(), or pulses per litre for CONTINUOUS.
     // A nonzero group identifies the settled session even if no flow estimate was possible.
-    struct Learned { GroupHeadButtonEvent dose; int group; uint32_t pulses; };
+    struct Learned { Preset preset; int group; uint32_t pulses; };
     enum class Progress { Taring, Running, Settling, Reached, Abort };
 
     class Channel
@@ -39,7 +39,7 @@ public:
         int16_t liveWeight(uint32_t now) const;
         scale::ClientSlot clientSlot() const;
         void confirmClosure(uint32_t now, uint32_t pulses);
-        Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings);
+        Progress progress(Preset preset, uint32_t pulses, uint32_t now, DoseControl &settings);
 
     private:
         friend class ScaleControl;
@@ -57,7 +57,7 @@ public:
         {
             DoseControl &settings;
             unsigned group;
-            unsigned dose;
+            Preset preset;
         };
         std::optional<CorrectionSlot> learning;
         int cutoff = 0;
@@ -75,9 +75,9 @@ public:
         enum class Plateau { Waiting, Stable, Invalid };
         Plateau plateau(uint32_t now);
         Progress abortShot(diagnostics::ScaleAbort cause) const;
-        Progress settleSession(GroupHeadButtonEvent dose, uint32_t now);
-        Progress progressTare(GroupHeadButtonEvent dose, uint32_t now, const DoseControl &settings);
-        Progress progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings);
+        Progress settleSession(Preset preset, uint32_t now);
+        Progress progressTare(Preset preset, uint32_t now, const DoseControl &settings);
+        Progress progressPour(Preset preset, uint32_t pulses, uint32_t now, DoseControl &settings);
         uint32_t estimatePulses() const;
         bool saving() const;
         scale::Link link(uint32_t now) const;
@@ -95,7 +95,6 @@ private:
     uint32_t selectionLoadAttempt = 0;
     std::array<Channel, groupCount> channels;
     unsigned channelIndex(int group) const;
-    const Channel &reportedChannel() const;
     struct Point { int weight; uint32_t pulses; };
     // One point per rising tenth of a gram covers the full 5 g correction window.
     std::array<Point, 52> history{};
@@ -103,23 +102,23 @@ private:
     // One app session at a time: program by weight teaches a dose key from one weighed shot; a calibration
     // pours a continuous shot into a bowl that stops at 200 g. Saving waits for the weight to settle and
     // the result to reach flash; a calibration has no Open state.
-    bool calibration = false;
     bool calibrationReady = false;
     scale::Program session = scale::Program::Idle;
     uint32_t sessionAt = 0;
-    // The program's weight in tenths of a gram, or the calibrated group.
-    uint16_t sessionTarget = 0;
+    uint16_t teachingTarget = 0; // Tenths of a gram.
+    uint8_t calibrationGroup = 0;
     Learned sessionResult{};
+    std::array<uint16_t, 2> pulsesPerLitre{};
+    std::array<bool, 2> pendingCalibrationRead{};
 
     void updateSession(const Channel &channel, uint32_t now, uint32_t previousGeneration);
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
-    uint8_t change(bool calibrating, scale::Program state, uint16_t weightOrGroup);
+    uint8_t change(scale::Program state, uint16_t targetWeight, int targetGroup);
 
 public:
     explicit ScaleControl(Programming &reservation);
     void loadSelection(PreferenceHelper &preferences);
     // Loop task only. Pass busy for active operations, OTA and the pass that stops them.
-    uint8_t setScaleIdentity(const scale::Identity &identity, bool busy, PreferenceHelper &preferences);
     uint8_t setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
                                 bool busy, PreferenceHelper &preferences);
     const std::optional<scale::Identity> &scaleIdentity() const;
@@ -132,14 +131,19 @@ public:
     void invalidateCorrection(const std::array<bool, 4> &changed);
     void cancelCorrection();
     bool reservesProgramming() const;
-    uint8_t activeGroup() const;
-    scale::Phase phase() const;
+    bool anyActive() const;
+    void beginCalibrationRead();
+    bool calibrationReadPending() const;
+    void readCalibration(PreferenceHelper &preferences); // The caller has opened preferences.
+    void saveCalibration(PreferenceHelper &preferences, const Learned &learned);
+    const std::array<uint16_t, 2> &calibrationValues() const;
     uint8_t program(scale::Program command, uint16_t weight);
-    struct Reading { scale::Link link; scale::Program program; int32_t tenths; };
-    Reading reading(bool enabled, int group = 0) const;
+    scale::Program teachingState() const;
+    void disarmTeaching();
+    void disarmCalibration(int group);
+    scale::Observation observe(int group, uint32_t now, bool enabled) const;
     void update(scale::Sample reading);
     bool enabled() const;
-    uint32_t tareRequest() const;
     bool required(GroupHeadButtonEvent dose, int group) const;
     // A finished result for this group is waiting to be written to flash.
     bool savingForGroup(int group) const;
@@ -149,8 +153,6 @@ public:
     int calibrationTarget() const;
     Learned learned() const;
     void finishSession(bool saved);
-    // Whether the running weight shot is the session's.
-    bool calibrating() const;
     // False until the weight after the latest shot settles or that wait ends.
     bool settled() const;
     bool begin(int group, GroupHeadButtonEvent dose, uint32_t now, bool byWeight);

@@ -8,23 +8,12 @@
 
 namespace protocol
 {
-uint32_t doseRevision(const DoseControl &dose)
-{
-    return (dose.intent().settingsRevision << 2) | uint8_t(dose.storageState());
-}
-
-Result setMode(Machine machine, uint8_t mode, uint32_t expectedRevision)
-{
-    auto &dose = machine.settings.dose;
-    if (expectedRevision != doseRevision(dose))
-        return Result::Stale;
-    return Result(dose.setMode(DoseMode(mode), true, machine.busy));
-}
-
 namespace
 {
 constexpr size_t replyHeader = headerSize + 1;
 constexpr size_t textLimit = 48;
+static_assert(Result(DoseControl::Ok) == Result::Ok && Result(DoseControl::Busy) == Result::Busy &&
+              Result(DoseControl::StorageError) == Result::Storage && Result(DoseControl::Invalid) == Result::Invalid);
 
 struct Writer
 {
@@ -57,7 +46,7 @@ bool installed(unsigned group) { return group >= unsigned(firstGroup) && group <
 uint32_t doseRevision(const DoseControl &dose, uint32_t sessionToken)
 {
     // An ingress session has a fresh token, even when a reboot repeats the RAM revision.
-    return sessionToken ^ protocol::doseRevision(dose);
+    return sessionToken ^ dose.editRevision();
 }
 
 constexpr size_t identitySize = 8;
@@ -83,7 +72,7 @@ scale::Identity getIdentity(const uint8_t *data)
 
 void settings(const VolumetricsHelper &volumes, uint32_t revision, Writer out)
 {
-    static_assert(replyHeader + 6 + sizeof(DoseValues) + sizeof(DoseSettings::names) + 4 + 5 * 4 + 9 <= replyLimit);
+    static_assert(replyHeader + 6 + sizeof(DoseValues) + sizeof(DoseSettings::names) + 4 + 1 + 5 * 4 + 9 <= replyLimit);
     const auto &dose = volumes.dose;
     const auto &doses = dose.settings();
     out.put(revision);
@@ -93,10 +82,10 @@ void settings(const VolumetricsHelper &volumes, uint32_t revision, Writer out)
         out.put(value);
     for (const auto &name : doses.names)
         out.text({name.data(), size_t(std::find(name.begin(), name.end(), '\0') - name.begin())});
-    const auto &cleaning = volumes.cleaning();
-    for (const auto value : {cleaning.pumpMs, cleaning.pauseMs, cleaning.cycles, cleaning.reminderEvery,
-                             volumes.getTeaWaterSetting()})
-        out.put(value);
+    out.put(uint8_t(volumes.cleaningStorage()));
+    for (const auto field : cleaning::fields)
+        out.put(volumes.cleaning().*field);
+    out.put(volumes.getTeaWaterSetting());
     putIdentity(out, volumes.scale.scaleIdentity());
 }
 
@@ -257,17 +246,10 @@ Result setTargets(const Machine &machine, const uint8_t *in, size_t size, uint32
         return Result::Invalid;
     if (shots::get<uint32_t>(in) != revision)
         return Result::Stale;
-    if (machine.busy || machine.settings.scale.activeGroup() || machine.settings.programming.busy())
-        return Result::Busy;
     DoseValues values{};
     for (auto &value : values)
         value = shots::get<uint32_t>(in);
-    const auto mode = dose.settings().mode;
-    if (mode == DoseMode::BrewByWeight && std::any_of(values.begin(), values.end(), [](uint32_t value) {
-        return value && !validDoseWeight(value);
-    }))
-        return Result::Invalid;
-    return Result(dose.setTargets(mode, values));
+    return Result(dose.setTargets(dose.settings().mode, values, machine.busy));
 }
 
 Result setScale(const Machine &machine, const uint8_t *data, size_t size)
@@ -282,6 +264,25 @@ Result setScale(const Machine &machine, const uint8_t *data, size_t size)
     else if (size != identitySize)
         return Result::Invalid;
     return Result(scale.setScaleAssignments(getIdentity(data), secondary, machine.busy, machine.store));
+}
+
+Result setSecondaryScale(const Machine &machine, const uint8_t *data, size_t size)
+{
+    if constexpr (groupCount == 1)
+        return Result::Invalid;
+    else
+    {
+        auto &scale = machine.settings.scale;
+        const auto &primary = scale.scaleIdentity();
+        if (!primary)
+            return Result::Invalid;
+        std::optional<scale::Identity> secondary;
+        if (size == identitySize + 1 && data[0] == 1)
+            secondary = getIdentity(data + 1);
+        else if (size != 1 || data[0] != 0)
+            return Result::Invalid;
+        return Result(scale.setScaleAssignments(*primary, secondary, machine.busy, machine.store));
+    }
 }
 
 Result setTea(const Machine &machine, const uint8_t *in, size_t size)
@@ -316,7 +317,7 @@ Result repairDoses(const Machine &machine, const uint8_t *in, size_t size, uint3
         if (end - in < length)
             return Result::Invalid;
         const std::string_view text(reinterpret_cast<const char *>(in), length);
-        if (!DoseSettings::validName(text))
+        if (text.size() > name.size() || text.find('\0') != std::string_view::npos)
             return Result::Invalid;
         std::copy(text.begin(), text.end(), name.begin());
         in += length;
@@ -343,22 +344,26 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         if (!size)
             return Result::Invalid;
         const std::string_view name(reinterpret_cast<const char *>(data + 1), size - 1);
-        if (!DoseSettings::validName(name))
-            return Result::Invalid;
-        return Result(dose.setName(data[0], name, machine.busy));
+        return Result(dose.setName(Preset(data[0]), name, machine.busy));
     }
     case Operation::SetCleaning:
+    case Operation::RepairCleaning:
     {
-        if (size != 16)
+        const bool repair = operation == Operation::RepairCleaning;
+        if (size != 17 || (repair && data[0] != 1))
             return Result::Invalid;
+        ++in;
         const cleaning::Settings next{shots::get<uint32_t>(in), shots::get<uint32_t>(in),
                                       shots::get<uint32_t>(in), shots::get<uint32_t>(in)};
-        return Result(machine.settings.saveCleaningSettings(next, machine.busy));
+        return Result(repair ? machine.settings.repairCleaning(next, machine.busy) :
+                               machine.settings.editCleaning(data[0], next, machine.busy));
     }
     case Operation::SetTea:
         return setTea(machine, data, size);
     case Operation::SetScale:
         return setScale(machine, data, size);
+    case Operation::SetSecondaryScale:
+        return setSecondaryScale(machine, data, size);
     case Operation::ResetCounters:
         if (size != 4 || data[3] != 1)
             return Result::Invalid;
@@ -372,6 +377,38 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         return Result::Ok;
     case Operation::RepairDoses:
         return repairDoses(machine, data, size, revision);
+    case Operation::Teach:
+    {
+        using scale::Program;
+        if (size != 3 || data[0] > 3)
+            return Result::Invalid;
+        ++in;
+        const auto weight = shots::get<uint16_t>(in);
+        if (data[0] != 2 && weight)
+            return Result::Invalid;
+        if (data[0] == 3)
+        {
+            machine.settings.scale.disarmTeaching();
+            return Result::Ok;
+        }
+        constexpr Program commands[]{Program::Idle, Program::Open, Program::Armed};
+        return Result(machine.settings.teach(commands[data[0]], weight, machine.scaleStartBlocked));
+    }
+    case Operation::Calibrate:
+    {
+        if constexpr (!FLOWMETERS_ACTIVE)
+            return Result::Invalid;
+        if (size != 2 || data[0] > 2 || !installed(data[1]))
+            return Result::Invalid;
+        if (data[0] == 2)
+        {
+            machine.settings.scale.disarmCalibration(data[1]);
+            return Result::Ok;
+        }
+        if (data[0] && machine.scaleStartBlocked)
+            return Result::Busy;
+        return Result(machine.settings.scale.calibrate(data[0], data[1]));
+    }
     default:
         return Result::Invalid;
     }
@@ -387,7 +424,7 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
     {
     case Operation::Settings:
         if (size) return Result::Invalid;
-        settings(machine.settings, revision, out);
+        settings(machine.settings, sessionToken ? revision : 0, out);
         return Result::Ok;
     case Operation::Health:
         if (size) return Result::Invalid;
@@ -413,24 +450,42 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
         putIdentity(out, machine.settings.scale.scaleIdentity());
         putIdentity(out, machine.settings.scale.secondaryIdentity());
         return Result::Ok;
+    case Operation::ScaleActivity:
+        if (size) return Result::Invalid;
+        for (const auto byte : telemetry::encodeActivity(machine.settings.activity(machine.state.snapshot().updatingFirmware)))
+            out.put(byte);
+        return Result::Ok;
     default:
-        return write(machine, operation, data, size, revision);
+        return sessionToken ? write(machine, operation, data, size, revision) : Result::Invalid;
     }
+}
+
+Reply executeRequest(const Machine &machine, Session *session, const Request &request)
+{
+    const auto id = word(request, 6);
+    if (request.size < headerSize || request.size > request.bytes.size() || request.bytes[0] != version || !id)
+        return replyTo(request, Result::Invalid);
+    if (session)
+    {
+        if (!session->token || token(request) != session->token || id < session->last)
+            return replyTo(request, Result::Stale);
+        if (id == session->last)
+            return replyTo(request, Result::Duplicate);
+        session->last = id;
+    }
+    auto reply = replyTo(request, Result::Ok);
+    reply.bytes[headerSize] = uint8_t(dispatch(machine, request, session ? session->token : 0, Writer{reply}));
+    return reply;
 }
 } // namespace
 
 Reply execute(const Machine &machine, Session &session, const Request &request)
 {
-    const auto id = word(request, 6);
-    if (request.size < headerSize || request.size > request.bytes.size() || request.bytes[0] != version || !id)
-        return replyTo(request, Result::Invalid);
-    if (!session.token || token(request) != session.token || id < session.last)
-        return replyTo(request, Result::Stale);
-    if (id == session.last)
-        return replyTo(request, Result::Duplicate);
-    session.last = id;
-    auto reply = replyTo(request, Result::Ok);
-    reply.bytes[headerSize] = uint8_t(dispatch(machine, request, session.token, Writer{reply}));
-    return reply;
+    return executeRequest(machine, &session, request);
+}
+
+Reply observe(const Machine &machine, const Request &request)
+{
+    return executeRequest(machine, nullptr, request);
 }
 } // namespace protocol

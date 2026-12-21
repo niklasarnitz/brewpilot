@@ -1,38 +1,23 @@
 #pragma once
 
-#include "Backflush.h"
 #include "Scale.h"
+#include "config/BuildIdentity.h"
 #include <algorithm>
 #include <array>
 #include <stdint.h>
 #include <stdio.h>
-
-#if !defined(BREWPILOT_PCB_REV) || !defined(BREWPILOT_FIRMWARE_VERSION)
-#error "Build through PlatformIO, which sets BREWPILOT_PCB_REV and BREWPILOT_FIRMWARE_VERSION"
-#endif
 
 namespace telemetry
 {
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
 constexpr uint8_t model = 1;
 constexpr auto modelName = "S27";
-#define BREWPILOT_MACHINE_ID "rancilio-s27"
 #elif defined(BREWPILOT_MACHINE_LA_CIMBALI_M29_SELECT)
 constexpr uint8_t model = 2;
 constexpr auto modelName = "M29";
-#define BREWPILOT_MACHINE_ID "la-cimbali-m29-select"
 #endif
-constexpr auto machine = BREWPILOT_MACHINE_ID;
 
-// Every image carries this text in its target field (src/ble/FirmwareUpdate.cpp), and an update installs
-// only an image with the same field, so machine and PCB revision must match. Keep the format.
-#define BREWPILOT_IMAGE_TARGET "BrewPilot image: machine=" BREWPILOT_MACHINE_ID " pcb=" BREWPILOT_PCB_REV
-
-// Version of the BLE interface: status packet, info and firmware update.
-// 2: program by weight from the app (scale status byte 5, scale command version 2), the doses and history
-// characteristics, the signed update request (command 3) and update result 11.
-// Protocol 3 adds the authenticated machine command channel and scale status v2.
-constexpr unsigned protocol = 3;
+constexpr unsigned protocol = 4;
 
 inline auto factoryId(const uint8_t mac[6])
 {
@@ -47,8 +32,8 @@ inline auto info(const uint8_t mac[6])
 {
     std::array<char, 192> text{};
     snprintf(text.data(), text.size(),
-             R"({"protocol":%u,"machine":"%s","pcb":"%s","firmware":"%s","id":"%s","networkModes":true})",
-             protocol, machine, BREWPILOT_PCB_REV, BREWPILOT_FIRMWARE_VERSION, factoryId(mac).data());
+             R"({"protocol":%u,"machine":"%s","pcb":"%s","firmware":"%s","id":"%s"})",
+             protocol, build::machine, BREWPILOT_PCB_REV, build::version, factoryId(mac).data());
     return text;
 }
 
@@ -75,33 +60,34 @@ struct Snapshot
     Group one;
     Group two;
     bool updatingFirmware = false;
-    uint8_t scaleOwner = 0;
-    scale::Phase scalePhase = scale::Phase::Idle;
     bool boilerFillWarning = false;
 };
 
-// Optional 6E40000E: keep the original 18-byte characteristic intact for older apps.
-inline std::array<uint8_t, 20> encodeScale(const Snapshot &s, const scale::Status &status)
+inline std::array<uint8_t, 20> encodeActivity(const scale::Activity &activity)
 {
-    std::array<uint8_t, 20> bytes{};
-    for (unsigned i = 0; i < status.size(); ++i)
-        bytes[i] = status[i];
-    bytes[18] = s.scaleOwner;
-    bytes[19] = uint8_t(s.scalePhase);
+    std::array<uint8_t, 20> bytes{1, uint8_t(activity.teaching), activity.calibration, activity.calibrationGroup};
+    unsigned offset = 4;
+    for (auto value : activity.pulsesPerLitre)
+    {
+        bytes[offset++] = uint8_t(value);
+        bytes[offset++] = uint8_t(value >> 8);
+    }
+    for (const auto &group : activity.groups)
+    {
+        bytes[offset++] = uint8_t(group.link);
+        bytes[offset++] = uint8_t(group.phase);
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            bytes[offset++] = uint8_t(uint32_t(group.tenths) >> shift);
+    }
     return bytes;
 }
 
-enum class StatusVersion : uint8_t { Legacy = 1, FullCycles = 2 };
-
-inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime,
-                                      StatusVersion version = StatusVersion::Legacy)
+inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime)
 {
     const auto targetAndWarnings = uint8_t(s.programming | (unsigned(s.one.noFlow) << 5) |
                                           (unsigned(s.two.noFlow) << 6) | (unsigned(s.boilerFillWarning) << 7));
-    // V1 app decoders reject the whole frame if either cycle exceeds their setting range.
-    const auto cycleLimit = version == StatusVersion::Legacy ? backflush::maxCount : uint8_t{UINT8_MAX};
-    std::array<uint8_t, 20> bytes{uint8_t(version), s.flags, s.one.button, s.two.button, targetAndWarnings,
-                                  std::min(s.one.cycle, cycleLimit), std::min(s.two.cycle, cycleLimit), model};
+    std::array<uint8_t, 20> bytes{2, s.flags, s.one.button, s.two.button, targetAndWarnings,
+                                  s.one.cycle, s.two.cycle, model};
     unsigned offset = 8;
     for (uint32_t pulses : {s.one.current, s.one.target, s.two.current, s.two.target})
     {
