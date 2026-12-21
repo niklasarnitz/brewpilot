@@ -926,6 +926,7 @@ void continuousAndOwnership()
 
     for (ProgrammingTarget other : {ProgrammingTarget::GROUP_TWO, ProgrammingTarget::TEA})
     {
+        require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 3, false) == 0, "seed other-owner dose");
         require(f.volumes.programming.claim(other), "reserve other owner");
         f.step(Event::AUTO_BACKFLUSH);
         require(!f.observed.open(), "backflush cannot take another programming owner");
@@ -936,7 +937,6 @@ void continuousAndOwnership()
         f.group.stop();
         require(!f.observed.open() && f.state.programming.keypad() == other,
                 "public stop preserves another owner's programming");
-        require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 3, false) == 0, "seed other-owner dose");
         f.step(doseKeys[0]);
         f.flow(3);
         f.step();
