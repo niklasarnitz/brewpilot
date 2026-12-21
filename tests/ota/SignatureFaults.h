@@ -12,9 +12,13 @@ namespace signatureFaults
 enum Call { None, GroupLoad, HashSetup, HashStart, HashUpdate, HashFinish, ReadScalar };
 inline Call next = None;
 inline unsigned skip = 0;
+inline void (*onHashFinish)() = nullptr;
 
 template <Call call, auto real, typename... Args> int invoke(Args... args)
 {
+    if constexpr (call == HashFinish)
+        if (onHashFinish)
+            onHashFinish();
     if (next == call)
     {
         if (skip == 0)

@@ -234,18 +234,7 @@ public:
     bool isDownload() const { return owner == downloadOwner; }
     bool restartDue(uint32_t now) const { return phase == Phase::Restarting && int32_t(now - restartAt) >= 0; }
     Progress progress() const { return {phase, result, received, size, phase != Phase::Idle && isDownload()}; }
-    Result finishDownload(Result outcome)
-    {
-        if (phase == Phase::Waiting || phase == Phase::Receiving)
-            stop(outcome);
-        if (phase == Phase::Restarting)
-            return result;
-        const auto terminal = result;
-        result = Result::None;
-        owner = 0;
-        size = received = 0;
-        return terminal;
-    }
+    Result finishDownload(Result outcome);
 
     Status status() const
     {
