@@ -1236,11 +1236,9 @@ void testFirmwareBoot()
         interrupt = {};
     testPinModes[16] = testPinModes[35] = -1;
 
-    testStorage["FM_P_L_S"] = 3;
-    testStorage["FM_P_L_D"] = 4;
-    testStorage["FM_P_R_S"] = 5;
-    testStorage["FM_P_R_D"] = 6;
     PreferenceHelper bootStore;
+    require(bootStore.writeDoseSettings({DoseMode::Volumetric, {3, 4, 5, 6}}) == PreferenceHelper::DoseWrite::Saved,
+            "seed the stored presets for the next boot");
     constexpr scale::Identity original{{0x21, 0x9d, 0xe2, 0x67, 0xd3, 0x74}, 0, scale::Driver::Acaia};
     require(bootStore.writeScaleIdentity(original), "seed an assignment saved by the previous boot");
     diagnostics::Journal previous;
@@ -2041,16 +2039,6 @@ protocol::Request acceptanceRequest(protocol::Operation op, uint8_t token, uint8
     return {{protocol::version, uint8_t(op), token, 0, 0, 0, id}, protocol::headerSize};
 }
 
-void seedLegacyDoses(uint8_t mode)
-{
-    testBlobs["DOSES"] = std::string("\1\7\0\0\0\0\0\0\0\0\0\0\0\23\0\0\0", 17);
-    testStorage["DOSES"] = 17;
-    testStorage["DOSES_SEEN"] = 1;
-    const scale::Request scale{1, 98, mode, 104, 1, 0, 0, 0, 0, 221, 0};
-    testScaleBytes.assign(scale.begin(), scale.end());
-    testStorage["SCALE"] = scale.size();
-}
-
 void offlinePanelControls()
 {
     const auto key = [](unsigned button) {
@@ -2063,16 +2051,16 @@ void offlinePanelControls()
     key(1);
     require(!testPins[4] && !testPins[5] && bleLine.find("[NOTICE]") != std::string::npos &&
                 bleLine.find("dose 2 is unset") != std::string::npos,
-            "the migrated blank button emits a Notice without opening water offline");
+            "the unprogrammed button emits a Notice without opening water offline");
     key(0);
-    require(testPins[4] && testPins[5], "a migrated preset starts without a phone or network");
+    require(testPins[4] && testPins[5], "a saved preset starts without a phone or network");
     for (int i = 0; i < 6; ++i)
         testInterrupts[16].callback(testInterrupts[16].context);
     loop();
     require(testPins[4], "the preset is still open one pulse short");
     testInterrupts[16].callback(testInterrupts[16].context);
     loop();
-    require(!testPins[4] && !testPins[5], "the migrated preset reaches its target offline");
+    require(!testPins[4] && !testPins[5], "the saved preset reaches its target offline");
 
     panelTea = true;
     uint32_t teaOpened = 0;
@@ -2081,7 +2069,7 @@ void offlinePanelControls()
         teaOpened = testMillis;
         loop();
     }
-    require(testPins[15] && !testPins[5], "the migrated Tea preset opens only the tea valve offline");
+    require(testPins[15] && !testPins[5], "the saved Tea preset opens only the tea valve offline");
     releasePanel();
     scans(3);
     require(testPins[15], "releasing the Tea key does not stop the preset");
@@ -2220,13 +2208,13 @@ void testIntegratedAcceptance()
     RestoreReadHook restore;
     testDigitalReadHook = readPanelPin;
     testMillis = 1;
-    testStorage = {{"FM_P_L_S", 42}, {"FM_P_R_D", 23}, {"T_M", 617}, {"FM_PPL_1", 1234}};
-    PreferenceHelper cleaningStore;
-    require(cleaningStore.writeCleaning({10000, 5000, 3, 100}), "seed the current cleaning record");
+    testStorage = {{"T_M", 617}, {"FM_PPL_1", 1234}};
+    PreferenceHelper store;
+    require(store.writeCleaning({10000, 5000, 3, 100}), "seed the current cleaning record");
     const auto originalCleaning = testBlobs.at("CLEANING");
-    seedLegacyDoses(2);
-    const auto oldDoses = testBlobs.at("DOSES");
-    const auto oldScale = testScaleBytes;
+    require(store.writeDoseSettings({DoseMode::Volumetric, {7, 0, 0, 19}}) == PreferenceHelper::DoseWrite::Saved,
+            "seed the current volumetric snapshot");
+    const auto oldDoses = testBlobs.at("DOSE_CFG");
     if constexpr (GROUP_TWO_ACTIVE)
         testStorage["FM_PPL_2"] = 2234;
     constexpr char oldNetwork[] = "\1\x5b\7" "Cafe\0wifi-pass\0broker\0bar\0mqtt";
@@ -2236,20 +2224,23 @@ void testIntegratedAcceptance()
     old.group = 1;
     old.pulses = 13;
     old.durationTenths = 60;
-    const auto legacy = shots::encode(old);
-    PreferenceHelper store;
-    require(store.writeShot(7, legacy.data(), legacy.size()), "seed a legacy 30-byte history slot");
+    ShotHistory previous;
+    previous.load(store);
+    old.id = previous.startShot();
+    const auto historyNamespace = testBlobs.at("SHOT_NAMESPACE");
+    require(store.writeShot(7, shots::encodeStored(old)), "seed a shot with a previously reserved ID");
+    const auto oldShot = testBlobs.at("SHOT07");
 
     shotSlotsWritable = false; // The boot adapter reports an image still on probation.
     setup();
     scans(8);
-    const auto &migrated = volumetricsHelper.dose.settings();
-    const auto historyNamespace = testBlobs.at("SHOT_NAMESPACE");
+    const auto &loaded = volumetricsHelper.dose.settings();
     require(updateReady && diagnostics::health().wifiRssi == 0, "the machine reports full-boiler idle readiness to the OTA adapter offline");
-    require(migrated.mode == DoseMode::Volumetric && migrated.targets == DoseValues{7, 0, 0, 19} &&
-                historyNamespace.size() == 8 && shots::newest(publishedHistory) == 7 &&
+    require(loaded.mode == DoseMode::Volumetric && loaded.targets == DoseValues{7, 0, 0, 19} &&
+                testBlobs.at("SHOT_NAMESPACE") == historyNamespace && shots::newest(publishedHistory) == 7 &&
+                publishedHistory.records[7].id == old.id &&
                 stateHandler.usageCounters().values().sinceCleaning == std::array<uint64_t, 2>{},
-            "the real boot maps retired mode 2 to partial pulse doses, loads legacy history and starts cleaning counts at zero");
+            "the real boot loads partial pulse doses and preserves the history namespace and shot ID");
     require(published.doses[13] == 0xd2 && published.doses[14] == 4 &&
                 (uint16_t(published.doses[16]) << 8 | published.doses[15]) == (GROUP_TWO_ACTIVE ? 2234 : 0),
             "the firmware publishes the preserved calibration for each installed group");
@@ -2261,11 +2252,10 @@ void testIntegratedAcceptance()
     const auto packet = PreferenceHelper::readNetwork();
     require(acceptanceLegacyNetwork(packet),
             "the real decoder recognizes the preserved legacy Wi-Fi and MQTT configuration");
-    require(testStorage.at("FM_P_L_S") == 42 && testStorage.at("FM_P_R_D") == 23 &&
-                testBlobs.at("DOSES") == oldDoses && testScaleBytes == oldScale && !testBlobs.count("SCALE_ID") &&
+    require(testBlobs.at("DOSE_CFG") == oldDoses && !testBlobs.count("SCALE_ID") &&
                 testStorage.at("T_M") == 617 && testBlobs.at("CLEANING") == originalCleaning &&
                 packet.length == sizeof(oldNetwork) && !memcmp(packet.bytes, oldNetwork, sizeof(oldNetwork)) &&
-                testBlobs.at("SHOT07") == std::string_view(reinterpret_cast<const char *>(legacy.data()), legacy.size()) &&
+                testBlobs.at("SHOT07") == oldShot &&
                 !testBlobs.count("SHOT08") && !testBlobs.count("SHOT09") && shots::newest(publishedHistory) == 9,
             "probation keeps the old image's data intact while the new shot history advances in RAM");
     VolumetricsHelper reloaded{store};
@@ -2276,8 +2266,8 @@ void testIntegratedAcceptance()
     require(reloaded.dose.settings().targets == DoseValues{7, 0, 0, 19} &&
                 !reloaded.scale.scaleIdentity() &&
                 reloadedHistory.historyNamespace() == shots::get<uint64_t>(storedNamespace) &&
-                shots::newest(reloadedHistory.entries()) == 7,
-            "fresh readers load the migrated doses and durable history without importing unconfirmed RAM shots");
+                shots::newest(reloadedHistory.entries()) == 7 && reloadedHistory.entries().records[7].id == old.id,
+            "fresh readers load the current doses and durable history without seeing unconfirmed RAM shots");
     shotSlotsWritable = true;
     scans(3);
     require(store.open(), "reopen storage to check the stopped shots");
@@ -2298,17 +2288,19 @@ void testWeightUpgradeAcceptance()
 {
     RestoreReadHook restore;
     testDigitalReadHook = readPanelPin;
-    seedLegacyDoses(1);
+    PreferenceHelper store;
+    require(store.writeDoseSettings({DoseMode::BrewByWeight, {360, 0, 0, 221}}) == PreferenceHelper::DoseWrite::Saved,
+            "seed the current weight snapshot without assigning a scale");
     setup();
     scans(3);
     const auto &dose = volumetricsHelper.dose.settings();
     require(dose.mode == DoseMode::BrewByWeight && dose.targets == DoseValues{360, 0, 0, 221} &&
                 !volumetricsHelper.scale.scaleIdentity(),
-            "legacy Brew by Weight keeps targets but does not infer a scale assignment");
+            "loading Brew by Weight keeps targets but does not infer a scale assignment");
     ScaleRig rig{1};
     rig.key(0, true, 20);
     rig.key(0, false);
-    require(!testPins[4] && !testPins[5] && !requestedTare, "an unassigned scale blocks the migrated weight preset");
+    require(!testPins[4] && !testPins[5] && !requestedTare, "an unassigned scale blocks the stored weight preset");
     rig.key(stopKey, true, 20);
     rig.key(stopKey, false);
     require(testPins[4] && testPins[5], "Continuous remains available without an assigned scale");
@@ -2328,7 +2320,6 @@ void testWeightUpgradeAcceptance()
     }
     machineRequest = assign;
     scans(3);
-    PreferenceHelper store;
     VolumetricsHelper reloaded{store};
     reloaded.setup();
     require(machineReply.size == 11 && machineReply.bytes[10] == uint8_t(protocol::Result::Ok) &&

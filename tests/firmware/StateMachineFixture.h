@@ -49,7 +49,6 @@ struct StateMachineFixture
     {
         testStorage.clear();
         testBlobs.clear();
-        testScaleBytes.clear();
         testFailOpen = testFailWrite = false;
         testMillis = 1;
         testProbe = 0;

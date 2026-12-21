@@ -55,8 +55,8 @@ void ShotHistory::load(PreferenceHelper &preferences)
     journal.condition(Code::HistoryUnreadable, 0, unreadableSlots != 0, int32_t(unreadableSlots));
     if (unreadableSlots)
     {
-        // The hidden record may own the newest synced sequence. Don't allocate
-        // legacy sequences or overwrite slots until all records can be accounted for.
+        // The hidden record may own the newest sequence. Don't allocate sequences
+        // or overwrite slots until all records can be accounted for.
         retryLoadAt = esp_timer_get_time() + retryMicros;
         return;
     }
@@ -71,7 +71,7 @@ void ShotHistory::reserveIdentity(PreferenceHelper &preferences)
     for (const auto &record : log.records)
         highestStoredEpoch = std::max(highestStoredEpoch, uint32_t(record.id >> 32));
     using Read = PreferenceHelper::Read;
-    const auto status = preferences.reserveShotEpoch(epoch, highestStoredEpoch);
+    const auto status = preferences.reserveShotEpoch(epoch, highestStoredEpoch, unreadableSlots != 0);
     const bool saved = status == Read::Loaded;
     if (saved)
         serial = 0;
@@ -211,8 +211,7 @@ bool ShotHistory::save(PreferenceHelper &preferences, bool writeSlots)
         if (!saveAt[slot] || now < saveAt[slot])
             continue;
         const auto &record = log.records[slot];
-        const auto bytes = shots::encodeStored(record);
-        const bool saved = preferences.writeShot(slot, bytes.data(), bytes.size());
+        const bool saved = preferences.writeShot(slot, shots::encodeStored(record));
         journal.condition(Code::HistoryWrite, uint8_t(slot), !saved);
         saveAt[slot] = saved ? 0 : now + retryMicros;
         appLog("SHOT", "Shot %" PRIu32 " %s", record.seq, saved ? "saved" : "NOT saved");

@@ -39,7 +39,7 @@ void settingsKeyMapping();
 void settingsInvalidAndLoadFailure();
 void persistencePowerCuts();
 void doseMarkerFaults();
-void legacyDoseMigration();
+void doseSnapshotValidation();
 void unconfirmedModeCommit();
 void doseRecoveryAndRepair();
 void teaAndCalibrationRecovery();

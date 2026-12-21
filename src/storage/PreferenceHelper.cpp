@@ -6,7 +6,6 @@
 #include "storage/Diagnostics.h"
 #include "storage/UsageCounters.h"
 #include <algorithm>
-#include <cstring>
 #include <esp_random.h>
 #include <type_traits>
 #ifdef ESP_PLATFORM
@@ -31,12 +30,22 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readBytes(
     return Read::Unreadable;
 }
 
-PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readSnapshot(const char *key, void *record, size_t size)
+PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readSnapshot(
+    const char *key, void *record, size_t size, size_t *actual)
 {
     size_t length = size;
     const auto error = nvs_get_blob(_handle, key, record, &length);
-    if (error == ESP_OK && length == size)
-        return Read::Loaded;
+    if (error != ESP_OK)
+        return readFailure(key, error);
+    if (actual)
+        *actual = length;
+    else if (length != size)
+        return Read::Unreadable;
+    return Read::Loaded;
+}
+
+PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readFailure(const char *key, int error)
+{
     if (error == ESP_ERR_NVS_NOT_FOUND)
     {
         // NVS can report a typed lookup as missing when the key holds another type.
@@ -47,7 +56,7 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readSnapshot(const 
             return Read::Unavailable;
     }
     appLog("NVS", "Unreadable record: %s", key);
-    return error == ESP_OK || error == ESP_ERR_NVS_INVALID_LENGTH || error == ESP_ERR_NVS_TYPE_MISMATCH ||
+    return error == ESP_ERR_NVS_INVALID_LENGTH || error == ESP_ERR_NVS_TYPE_MISMATCH ||
                    error == ESP_ERR_NVS_NOT_FOUND ? Read::Unreadable : Read::Unavailable;
 }
 
@@ -208,19 +217,14 @@ namespace
 {
 constexpr char doseKey[] = "DOSE_CFG";
 constexpr char doseMarker[] = "DOSE_CFG_SEEN";
-struct DoseRecordV1
+struct DoseRecord
 {
     uint32_t version;
     uint32_t mode;
     DoseValues targets;
     decltype(DoseSettings::names) names;
-};
-struct DoseRecord
-{
-    DoseRecordV1 config;
     decltype(DoseSettings::corrections) corrections;
 };
-static_assert(sizeof(DoseRecordV1) == 152);
 static_assert(sizeof(DoseRecord) == 192 && std::has_unique_object_representations_v<DoseRecord>);
 
 bool validWeights(const DoseValues &weights)
@@ -233,53 +237,37 @@ bool validWeights(const DoseValues &weights)
 
 bool PreferenceHelper::CheckedPreferences::markDoseSettings(bool replaceUnreadable)
 {
-    uint32_t marker = 0;
-    const auto status = readULong(doseMarker, marker);
+    const auto status = readDoseMarker();
     if (status == Read::Loaded)
         return true;
-    if ((status == Read::Missing || replaceUnreadable) && putULong(doseMarker, 1) == sizeof(marker))
+    if ((status == Read::Missing || (status == Read::Unreadable && replaceUnreadable)) &&
+        putULong(doseMarker, 1) == sizeof(uint32_t))
         return true;
-    appLog("NVS", "Dose migration marker not confirmed");
+    appLog("NVS", "Dose publication marker not confirmed");
     return false;
+}
+
+PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseMarker()
+{
+    uint32_t marker = 0;
+    const auto error = nvs_get_u32(_handle, doseMarker, &marker);
+    if (error != ESP_OK)
+        return readFailure(doseMarker, error);
+    return marker == 1 ? Read::Loaded : Read::Unreadable;
 }
 
 PreferenceHelper::Read PreferenceHelper::readDoseSettings(DoseSettings &settings)
 {
-    if (const auto status = readDoseSnapshot(settings); status != Read::Missing)
-        return status;
-
-    scale::Request legacy{};
-    if (const auto status = readScale(legacy);
-        status == Read::Unreadable || (status == Read::Loaded && (legacy[0] != 1 || legacy[2] > 2)))
-        return Read::Unreadable;
-
-    DoseSettings next;
-    // Legacy mode 2 was a learning session for volumetric doses.
-    if (legacy[2] == uint8_t(DoseMode::BrewByWeight))
-    {
-        next.mode = DoseMode::BrewByWeight;
-        for (unsigned i = 0; i < next.targets.size(); ++i)
-            next.targets[i] = legacy[3 + 2 * i] | (legacy[4 + 2 * i] << 8);
-        if (!validWeights(next.targets))
-            return Read::Unreadable;
-    }
-    else if (!readLegacyDoses(next.targets))
-        return Read::Unreadable;
-
-    // An unsuccessful migration leaves the identical legacy settings available.
-    if (next.mode == DoseMode::BrewByWeight || next.targets != DoseValues{})
-        writeDoseSettings(next);
-    settings = next;
-    return Read::Loaded;
-}
-
-PreferenceHelper::Read PreferenceHelper::readDoseSnapshot(DoseSettings &settings)
-{
     const auto status = preferences.readDoseRecord(settings);
     if (status == Read::Missing)
     {
-        uint32_t marker = 0;
-        return preferences.readULong(doseMarker, marker) == Read::Missing ? Read::Missing : Read::Unreadable;
+        const auto seen = preferences.readDoseMarker();
+        if (seen == Read::Unavailable)
+            return seen;
+        if (seen != Read::Missing)
+            return Read::Unreadable;
+        settings = {};
+        return Read::Loaded; // Unprogrammed machine. Save only when explicitly configured.
     }
     if (status != Read::Loaded)
         return status;
@@ -291,31 +279,24 @@ PreferenceHelper::Read PreferenceHelper::readDoseSnapshot(DoseSettings &settings
 PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseRecord(DoseSettings &settings)
 {
     DoseRecord record{};
-    size_t length = 0;
-    if (const auto status = readBytes(doseKey, reinterpret_cast<uint8_t *>(&record), sizeof(record), &length);
-        status != Read::Loaded)
+    if (const auto status = readSnapshot(doseKey, &record, sizeof(record)); status != Read::Loaded)
         return status;
-    const auto &[version, mode, targets, names] = record.config;
-    const bool v1 = version == 1 && length == sizeof(record.config);
-    if (const bool v2 = version == 2 && length == sizeof(record); (!v1 && !v2) || mode > uint8_t(DoseMode::Timed))
+    const auto &[version, mode, targets, names, corrections] = record;
+    if (version != 2 || mode > uint8_t(DoseMode::Timed))
         return Read::Unreadable;
     if (mode == uint8_t(DoseMode::BrewByWeight) && !validWeights(targets))
         return Read::Unreadable;
-    for (const auto &group : record.corrections)
+    for (const auto &group : corrections)
         if (!std::all_of(group.begin(), group.end(), [](const RollingCorrection &window) { return window.valid(); }))
             return Read::Unreadable;
-    settings = {DoseMode(mode), targets, names, record.corrections};
+    settings = {DoseMode(mode), targets, names, corrections};
     return Read::Loaded;
 }
 
 bool PreferenceHelper::CheckedPreferences::putDoseRecord(const DoseSettings &settings)
 {
-    const bool learned = std::any_of(settings.corrections.begin(), settings.corrections.end(), [](const auto &group) {
-        return std::any_of(group.begin(), group.end(), [](const RollingCorrection &window) { return !window.empty(); });
-    });
-    const DoseRecord record{{learned ? 2u : 1u, uint8_t(settings.mode), settings.targets, settings.names}, settings.corrections};
-    const auto length = learned ? sizeof(record) : sizeof(record.config);
-    return putBytes(doseKey, &record, length) == length;
+    const DoseRecord record{2, uint8_t(settings.mode), settings.targets, settings.names, settings.corrections};
+    return putBytes(doseKey, &record, sizeof(record)) == sizeof(record);
 }
 
 bool PreferenceHelper::writeDoseCorrection(const DoseSettings &settings)
@@ -331,7 +312,6 @@ bool PreferenceHelper::writeDoseCorrection(const DoseSettings &settings)
 PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettings &settings,
                                                                 const DoseSettings *previous, bool repair)
 {
-    // Migration can save while the settings loader still holds its read handle.
     CheckedPreferences store;
     auto outcome = DoseWrite::Failed;
     if (store.begin("brewpilot", false))
@@ -360,42 +340,6 @@ PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettin
     return outcome;
 }
 
-bool PreferenceHelper::readLegacyDoses(DoseValues &values)
-{
-    // Legacy version 1 has four packed little-endian pulse targets.
-    std::array<uint8_t, 1 + sizeof(DoseValues)> bytes{};
-    const auto result = preferences.readBytes("DOSES", bytes.data(), bytes.size());
-    if (result == Read::Missing)
-    {
-        if (uint32_t marker = 0; preferences.readULong("DOSES_SEEN", marker) != Read::Missing)
-        {
-            appLog("NVS", "Dose record missing after migration or marker unreadable");
-            return false;
-        }
-        constexpr const char *keys[] = {"FM_P_L_S", "FM_P_L_D", "FM_P_R_S", "FM_P_R_D"};
-        for (unsigned i = 0; i < values.size(); ++i)
-        {
-            if (preferences.readULong(keys[i], values[i]) == Read::Unreadable)
-                return false;
-        }
-        return true;
-    }
-    if (result == Read::Unreadable)
-        return false;
-    if (bytes[0] != 1)
-    {
-        appLog("NVS", "Unsupported dose record version");
-        return false;
-    }
-    std::memcpy(values.data(), bytes.data() + 1, bytes.size() - 1);
-    return true;
-}
-
-PreferenceHelper::Read PreferenceHelper::readScale(scale::Request &settings)
-{
-    return preferences.readBytes("SCALE", settings.data(), settings.size());
-}
-
 namespace
 {
 constexpr char scaleIdentityKey[] = "SCALE_ID";
@@ -415,7 +359,7 @@ PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &iden
         return Read::Unavailable;
     ScaleIdentityRecord record{};
     size_t size = 0;
-    const auto result = preferences.readBytes(scaleIdentityKey, reinterpret_cast<uint8_t *>(&record), sizeof(record), &size);
+    const auto result = preferences.readSnapshot(scaleIdentityKey, &record, sizeof(record), &size);
     close();
     if (result != Read::Loaded)
         return result;
@@ -465,23 +409,22 @@ constexpr char shotNamespaceMarker[] = "SHOT_NS_SEEN";
 PreferenceHelper::Read PreferenceHelper::readShot(unsigned slot, shots::Record &record)
 {
     shots::StoredBytes bytes{};
-    size_t length = 0;
-    if (const auto status = preferences.readBytes(shotKey(slot).data(), bytes.data(), bytes.size(), &length);
+    if (const auto status = preferences.readSnapshot(shotKey(slot).data(), bytes.data(), bytes.size());
         status != Read::Loaded)
         return status;
-    return shots::decodeStored(bytes, length, slot, record) ? Read::Loaded : Read::Unreadable;
+    return shots::decodeStored(bytes, slot, record) ? Read::Loaded : Read::Unreadable;
 }
 
-bool PreferenceHelper::writeShot(unsigned slot, const uint8_t *bytes, size_t length)
+bool PreferenceHelper::writeShot(unsigned slot, const shots::StoredBytes &bytes)
 {
     if (!open())
         return false;
-    const bool saved = preferences.putBytes(shotKey(slot).data(), bytes, length) == length;
+    const bool saved = preferences.putBytes(shotKey(slot).data(), bytes.data(), bytes.size()) == bytes.size();
     close();
     return saved;
 }
 
-PreferenceHelper::Read PreferenceHelper::reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredEpoch)
+PreferenceHelper::Read PreferenceHelper::reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredEpoch, bool unreadableSlots)
 {
     constexpr char key[] = "SHOT_EPOCH";
     constexpr char markerKey[] = "SHOT_EPOCH_SEEN";
@@ -495,7 +438,7 @@ PreferenceHelper::Read PreferenceHelper::reserveShotEpoch(uint32_t &epoch, uint3
         return Read::Unreadable;
     if (!saved)
     {
-        if (status == Read::Loaded || seen == Read::Loaded)
+        if (status == Read::Loaded || seen == Read::Loaded || unreadableSlots)
             return Read::Unreadable;
         if (uint32_t namespaceSeen = 0; preferences.readULong(shotNamespaceMarker, namespaceSeen) != Read::Missing)
             return Read::Unreadable;

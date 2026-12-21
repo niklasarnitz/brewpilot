@@ -11,40 +11,33 @@ void settingsKeyMapping()
     testFailOpen = testFailWrite = false;
     const Event doses[] = {Event::LEFT_SINGLE_ESPRESSO, Event::LEFT_DOUBLE_ESPRESSO,
                            Event::RIGHT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO};
-    const char *keys[] = {"FM_P_L_S", "FM_P_L_D", "FM_P_R_S", "FM_P_R_D"};
-    const uint32_t values[] = {101, 202, 303, 404};
-    for (unsigned i = 0; i < 4; ++i)
-        testStorage[keys[i]] = values[i];
+    const DoseValues values{101, 202, 303, 404};
     testStorage["T_M"] = 5050;
 
     PreferenceHelper preferences;
+    require(preferences.writeDoseSettings({DoseMode::Volumetric, values}) == PreferenceHelper::DoseWrite::Saved,
+            "seed the active dose snapshot");
     VolumetricsHelper volumes{preferences};
-    testFailReadKey = keys[2];
     volumes.setup();
-    testFailReadKey.clear();
-    require(!testBlobs.count("DOSE_CFG") && !volumes.getFlowMeterSetting(doses[0]), "never migrate a partial read");
-    testFailWrite = true;
-    volumes.setup();
-    testFailWrite = false;
-    require(!testBlobs.count("DOSE_CFG"), "failed migration leaves only legacy keys");
     for (unsigned i = 0; i < 4; ++i)
-        require(volumes.getFlowMeterSetting(doses[i]) == values[i], "each stored dose key must load independently");
+        require(volumes.getFlowMeterSetting(doses[i]) == values[i], "load each stored preset into its own slot");
     require(volumes.getTeaWaterSetting() == 5050, "stored tea key must load independently");
 
-    volumes.setup();
-    require(testBlobs.at("DOSE_CFG").size() == 152 && testBlobs.at("DOSE_CFG")[0] == 1, "retry migration to the shared snapshot");
-    const auto migrated = testStorage;
+    require(testBlobs.at("DOSE_CFG").size() == 192 && testBlobs.at("DOSE_CFG")[0] == 2,
+            "even settings with no learned corrections use the complete v2 snapshot");
+    const auto keys = testStorage;
     for (unsigned i = 0; i < 4; ++i)
     {
         require(volumes.writeFlowMeterSetting(doses[i], values[i] + 10), "each dose must be writable");
-        require(testStorage == migrated, "dose writes leave the migration source alone");
+        require(testStorage == keys, "dose writes use the same record and leave other keys alone");
         for (unsigned j = 0; j < 4; ++j)
             require(testStoredDose(j) == values[j] + (j <= i ? 10 : 0), "only the requested target changes");
     }
     VolumetricsHelper reboot{preferences};
     reboot.setup();
     for (unsigned i = 0; i < 4; ++i)
-        require(reboot.getFlowMeterSetting(doses[i]) == values[i] + 10, "the record outranks stale legacy keys");
+        require(reboot.getFlowMeterSetting(doses[i]) == values[i] + 10, "the four distinct presets survive reboot");
+    require(reboot.dose.settings().corrections[0][0].empty(), "reading a full-width record does not invent learned samples");
 
     testFailReadKey = "DOSE_CFG";
     reboot.setup();
@@ -52,10 +45,10 @@ void settingsKeyMapping()
     require(reboot.setDose(0, 888, false) == 2, "never overwrite unreadable siblings");
     reboot.configureDoses({1, 2, 10, 0}, false);
     require(reboot.doseStatus()[2] == 3, "blank fields cannot clear known targets");
-    testBlobs.at("DOSE_CFG")[0] = 2;
+    testBlobs.at("DOSE_CFG")[0] = 3;
     VolumetricsHelper unknown{preferences};
     unknown.setup();
-    require(!unknown.getFlowMeterSetting(doses[0]), "an unknown version must not revive legacy settings");
+    require(!unknown.dose.ready() && !unknown.getFlowMeterSetting(doses[0]), "an unknown version cannot enable presets");
     testBlobs.at("DOSE_CFG").resize(8);
     reboot.setup();
     require(reboot.getFlowMeterSetting(doses[0]) == 111, "a truncated record preserves active doses");
@@ -90,25 +83,27 @@ void settingsKeyMapping()
 void settingsInvalidAndLoadFailure()
 {
     testStorage.clear();
+    testBlobs.clear();
     testFailOpen = testFailWrite = false;
     PreferenceHelper preferences;
     using Read = PreferenceHelper::Read;
-    scale::Request scaleBytes{};
-    require(preferences.readScale(scaleBytes) == Read::Unreadable, "a closed handle cannot establish absence");
-    require(preferences.open() && preferences.readScale(scaleBytes) == Read::Missing, "a missing scale key is confirmed by NVS");
-    testFailReadKey = "SCALE";
-    require(preferences.readScale(scaleBytes) == Read::Unreadable, "an NVS lookup error does not establish absence");
+    DoseSettings snapshot{DoseMode::Timed, {321, 0, 0, 0}};
+    require(preferences.readDoseSettings(snapshot) == Read::Unavailable && snapshot.targets[0] == 321,
+            "a closed handle cannot establish absence or replace the readback");
+    require(preferences.open() && preferences.readDoseSettings(snapshot) == Read::Loaded && snapshot == DoseSettings{} &&
+                !testBlobs.count("DOSE_CFG"), "confirmed absence enables setup without publishing defaults");
+    testFailReadKey = "DOSE_CFG";
+    require(preferences.readDoseSettings(snapshot) == Read::Unavailable, "an NVS lookup error does not establish absence");
     testFailReadKey.clear();
-    testStorage["SCALE"] = 0;
-    testScaleBytes.clear();
-    require(preferences.readScale(scaleBytes) == Read::Unreadable, "even a malformed key is present");
-    testStorage.erase("SCALE");
+    testStorage["DOSE_CFG"] = 0;
+    require(preferences.readDoseSettings(snapshot) == Read::Unreadable, "a wrong-type key is present and needs repair");
+    testStorage.erase("DOSE_CFG");
     preferences.close();
     {
         PreferenceHelper other;
         uint32_t untouched = 42;
         require(other.open() && preferences.readULong(PreferenceKey::TeaWaterMilliseconds, untouched) == Read::Unreadable &&
-                    untouched == 42 && preferences.readScale(scaleBytes) == Read::Unreadable,
+                    untouched == 42 && preferences.readDoseSettings(snapshot) == Read::Unavailable,
                 "opening another handle cannot revive a closed one");
     }
     VolumetricsHelper volumes{preferences};
@@ -160,8 +155,9 @@ void persistencePowerCuts()
     using Read = PreferenceHelper::Read;
     for (const auto cut : {PowerCut::BeforeCommit, PowerCut::AfterCommit})
     {
-        testStorage = {{"FM_P_L_S", 0x10023}, {"FM_P_R_D", 17}, {"T_M", 2300}};
+        testStorage = {{"T_M", 2300}};
         testBlobs.clear();
+        const DoseSettings first{DoseMode::Volumetric, {0x10023, 0, 0, 17}};
         const bool committed = cut == PowerCut::AfterCommit;
         auto interrupt = [&](auto write) {
             testPowerCut = cut;
@@ -178,19 +174,20 @@ void persistencePowerCuts()
             testPowerCut = PowerCut::None;
             require(false, "the save never reached its NVS write");
         };
-        interrupt([](PreferenceHelper &store) { VolumetricsHelper{store}.setup(); });
+        interrupt([&](PreferenceHelper &store) { store.writeDoseSettings(first); });
         require(bool(testBlobs.count("DOSE_CFG")) == committed && !testStorage.count("DOSE_CFG_SEEN"),
                 "the marker is never written before the first record is acknowledged");
         PreferenceHelper store;
-        VolumetricsHelper migrated{store};
-        migrated.setup();
-        require(testStoredDose(0) == 0x10023 && testStoredDose(1) == 0 && testStoredDose(2) == 0 &&
-                    testStoredDose(3) == 17 && testStorage.at("FM_P_L_S") == 0x10023 &&
-                    testStorage.at("FM_P_R_D") == 17 && migrated.getTeaWaterSetting() == 2300 && testStorage.count("DOSE_CFG_SEEN"),
-                "a reboot retries an interrupted migration and retains unprogrammed buttons and rollback keys");
+        VolumetricsHelper reloaded{store};
+        reloaded.setup();
+        require(reloaded.dose.settings() == (committed ? first : DoseSettings{}) && reloaded.getTeaWaterSetting() == 2300 &&
+                    bool(testStorage.count("DOSE_CFG_SEEN")) == committed,
+                "a reboot loads the committed snapshot and backfills its marker, or stays unprogrammed");
+        if (!committed)
+            require(reloaded.dose.setTargets(first.mode, first.targets) == 0, "program the presets again after a cut before commit");
 
-        require(migrated.dose.setName(3, "Long black", false) == 0, "name a physical button before the cut");
-        const auto names = migrated.dose.settings().names;
+        require(reloaded.dose.setName(3, "Long black", false) == 0, "name a physical button before the cut");
+        const auto names = reloaded.dose.settings().names;
         const network::Packet oldNetwork{{0}, 1};
         const network::Packet newNetwork{{1, 0x5b, 7, 'A', 0, 0, 'h', 'a', 0, 0, 0}, 11};
         shots::Record shot{};
@@ -198,18 +195,20 @@ void persistencePowerCuts()
         shot.boot = 41;
         shot.group = 1;
         shot.durationTenths = 81;
-        const auto oldShot = shots::encode(shot);
+        constexpr shots::Id oldId = 0x1234567700000019;
+        shot.id = oldId;
+        const auto oldShot = shots::encodeStored(shot);
         shot.seq += shots::capacity;
         shot.durationTenths = 72;
         shot.pulses = 67;
         shot.id = 0x123456780000002a;
         const auto newShot = shots::encodeStored(shot);
-        require(PreferenceHelper::writeNetwork(oldNetwork) && store.writeShot(9, oldShot.data(), oldShot.size()),
-                "seed independent settings and a legacy shot");
+        require(PreferenceHelper::writeNetwork(oldNetwork) && store.writeShot(9, oldShot),
+                "seed independent settings and a durable shot");
 
-        interrupt([&migrated](PreferenceHelper &) { migrated.dose.setMode(DoseMode::BrewByWeight, true, false); });
+        interrupt([&reloaded](PreferenceHelper &) { reloaded.dose.setMode(DoseMode::BrewByWeight, true, false); });
         interrupt([&newNetwork](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
-        interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot.data(), newShot.size()); });
+        interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot); });
         for (const auto key : {PreferenceKey::TeaWaterMilliseconds, PreferenceKey::PulsesPerLitreGroupOne,
                                PreferenceKey::PulsesPerLitreGroupTwo, PreferenceKey::BootCount})
         {
@@ -227,18 +226,14 @@ void persistencePowerCuts()
         require(reboot.open() && reboot.readDoseSettings(doses) == Read::Loaded &&
                     doses.targets == (committed ? DoseValues{} : DoseValues{0x10023, 0, 0, 17}) && doses.names == names &&
                     doses.mode == (committed ? DoseMode::BrewByWeight : DoseMode::Volumetric) &&
-                    reboot.readShot(9, record) == Read::Loaded && record.id == (committed ? shot.id : 9) &&
-                    shots::encode(record) == (committed ? shots::encode(shot) : oldShot),
+                    reboot.readShot(9, record) == Read::Loaded && record.id == (committed ? shot.id : oldId) &&
+                    shots::encodeStored(record) == (committed ? newShot : oldShot),
                 "each blob reloads as the entire old or new record");
         reboot.close();
         const auto network = PreferenceHelper::readNetwork();
         const auto &expected = committed ? newNetwork : oldNetwork;
         require(network.length == expected.length && !memcmp(network.bytes, expected.bytes, expected.length),
                 "network reloads as an entire packet including zero bytes");
-        require(testStorage.at("FM_P_L_S") == 0x10023 && testStorage.at("FM_P_R_D") == 17 &&
-                    !testStorage.count("FM_P_L_D") && !testStorage.count("FM_P_R_S"),
-                "firmware predating DOSES still sees its own pulse keys after edits to the new record");
-
         testStorage.erase("DOSE_CFG_SEEN"); // Simulate a cut after the snapshot was published.
         testPowerCutKey = "DOSE_CFG_SEEN";
         interrupt([](PreferenceHelper &p) { VolumetricsHelper{p}.setup(); });
@@ -248,7 +243,7 @@ void persistencePowerCuts()
         afterMarkerCut.setup();
         require(afterMarkerCut.dose.ready() && testStorage.count("DOSE_CFG_SEEN") &&
                     afterMarkerCut.dose.settings().targets == doses.targets,
-                "marker recovery never substitutes stale legacy doses");
+                "marker recovery keeps the committed preset snapshot");
     }
 }
 
@@ -256,11 +251,12 @@ void doseMarkerFaults()
 {
     StateMachineFixture machine;
     auto &store = machine.preferences;
-    testStorage["FM_P_L_S"] = 41;
     testFailWriteKey = "DOSE_CFG_SEEN";
+    require(store.writeDoseSettings({DoseMode::Volumetric, {41, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Uncertain,
+            "the snapshot can commit before its marker");
     machine.volumes.setup();
     require(machine.volumes.dose.ready() && testStoredDose(0) == 41 && !testStorage.count("DOSE_CFG_SEEN"),
-            "interrupted migration still serves the identical legacy dose");
+            "a committed snapshot stays readable while its publication marker cannot be backfilled");
     machine.volumes.configureDoses({1, 9, 62, 0, 88, 0, 11, 0, 43, 0}, false);
     require(machine.volumes.doseStatus()[2] == 2 && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 41 &&
                 testStoredDose(0) == 62 && !testStorage.count("DOSE_CFG_SEEN") && !machine.volumes.dose.ready(),
@@ -289,61 +285,38 @@ void doseMarkerFaults()
     testStorage.erase("DOSE_CFG");
     VolumetricsHelper cold{store};
     cold.setup();
-    require(!cold.dose.ready() && !cold.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) &&
-                testStorage.at("FM_P_L_S") == 41 && !testBlobs.count("DOSE_CFG"), "the surviving marker blocks stale fallback");
+    require(cold.dose.storageState() == DoseControl::StorageState::Unreadable && !testBlobs.count("DOSE_CFG"),
+            "a snapshot lost after publication cannot start from defaults");
     testFailReadKey = "DOSE_CFG_SEEN";
     cold.setup();
     testFailReadKey.clear();
-    require(!cold.dose.ready() && !testBlobs.count("DOSE_CFG"), "an unreadable marker is not permission to migrate");
+    require(cold.dose.storageState() == DoseControl::StorageState::Unavailable && !testBlobs.count("DOSE_CFG"),
+            "a temporarily inaccessible marker is not permission to publish defaults or repair");
+    testStorage["DOSE_CFG_SEEN"] = 7;
+    cold.setup();
+    require(cold.dose.storageState() == DoseControl::StorageState::Unreadable && !testBlobs.count("DOSE_CFG") &&
+                testStorage.at("DOSE_CFG_SEEN") == 7, "an unsupported publication marker stays untouched");
 }
 
-void legacyDoseMigration()
+void doseSnapshotValidation()
 {
-    for (uint8_t mode : {0, 1, 2})
-    {
-        StateMachineFixture m;
-        const scale::Request legacy{1, 98, mode, 143, 0, 0, 0, 17, 1, 221, 0};
-        testStorage["SCALE"] = legacy.size();
-        testScaleBytes.assign(legacy.begin(), legacy.end());
-        const std::string pulseBlob{"\x01\x12\x34\x56\x78\0\0\0\0\0\0\0\0\x97\0\0\0", 17};
-        testBlobs["DOSES"] = pulseBlob;
-        testStorage["DOSES"] = pulseBlob.size();
-        testStorage["DOSES_SEEN"] = 1;
-        testStorage["FM_P_L_S"] = 42;
-        m.volumes.setup();
-        const auto active = mode == 1 ? DoseMode::BrewByWeight : DoseMode::Volumetric;
-        const auto oldTargets = mode == 1 ? DoseValues{143, 0, 273, 221} : DoseValues{0x78563412, 0, 0, 151};
-        const auto &settings = m.volumes.dose.settings();
-        require(settings.mode == active && settings.targets == oldTargets && testBlobs.count("DOSE_CFG"),
-                "migrate only active targets, preserving partial programming and raw pulses");
-        const auto next = mode == 1 ? DoseMode::Volumetric : DoseMode::BrewByWeight;
-        const auto select = [&](DoseMode value) { return m.volumes.dose.setMode(value, true, false); };
-        require(select(next) == 0 && select(active) == 0 && settings.targets == DoseValues{}, "returning never restores a legacy set");
-        VolumetricsHelper reboot{m.preferences};
-        reboot.setup();
-        require(reboot.dose.settings().targets == DoseValues{} && testBlobs.at("DOSES") == pulseBlob &&
-                    testScaleBytes == std::string(legacy.begin(), legacy.end()) && testStorage.at("FM_P_L_S") == 42,
-                "reboot uses the cleared snapshot while rollback data stays intact");
-    }
-
     StateMachineFixture m;
-    testStorage["DOSES_SEEN"] = 1;
     testStorage["FM_P_L_S"] = 42;
+    testStorage["DOSES"] = testStorage["DOSES_SEEN"] = testStorage["SCALE"] = 1;
+    const auto keys = testStorage;
     m.volumes.setup();
-    require(!m.volumes.dose.ready(), "a lost legacy blob must not restore a stale scalar dose");
-    testStorage["DOSES"] = 17;
-    testBlobs["DOSES"] = std::string(17, '\x02');
-    m.volumes.setup();
-    require(!m.volumes.dose.ready() && !testBlobs.count("DOSE_CFG"), "an unsupported legacy version must stay untouched");
+    require(m.volumes.dose.ready() && m.volumes.dose.settings() == DoseSettings{} &&
+                !testBlobs.count("DOSE_CFG") && testStorage == keys,
+            "old storage keys are neither imported nor erased on an unprogrammed machine");
 
-    for (const auto invalid : {scale::Request{1, 0, 3}, scale::Request{1, 0, 1, 9}, scale::Request{1, 0, 1, 0xff, 0xff}})
-    {
-        testStorage["SCALE"] = invalid.size();
-        testScaleBytes.assign(invalid.begin(), invalid.end());
-        m.volumes.setup();
-        require(!m.volumes.dose.ready() && m.volumes.dose.setName(0, "Unsafe", false) == 2 &&
-                    !testBlobs.count("DOSE_CFG"), "unknown legacy modes or targets cannot create a new snapshot");
-    }
+    require(m.preferences.writeDoseSettings({DoseMode::Volumetric, {63, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Saved,
+            "seed valid settings to construct an obsolete-width snapshot");
+    auto obsolete = testBlobs.at("DOSE_CFG").substr(0, 152);
+    obsolete[0] = 1;
+    testBlobs["DOSE_CFG"] = obsolete;
+    m.volumes.setup();
+    require(!m.volumes.dose.ready() && m.volumes.dose.setName(0, "Unsafe", false) == 2 && testBlobs.at("DOSE_CFG") == obsolete,
+            "a v1 snapshot stays on flash until explicit full repair");
 
     for (const auto &corrupt : {DoseSettings{DoseMode(3), {}}, DoseSettings{DoseMode::BrewByWeight, {1001, 0, 0, 0}}})
     {
@@ -535,8 +508,7 @@ void corruptStorageIsIsolated()
             "seed independent settings");
     machine.volumes.setup();
     require(store.setULong(PreferenceKey::TeaWaterMilliseconds, 9000), "seed temporarily unavailable tea record");
-    testStorage["DOSES"] = 17; // Wrong NVS type, with a valid rollback key present.
-    testStorage["FM_P_L_S"] = 181;
+    testStorage["DOSE_CFG"] = 17; // Wrong NVS type.
     testFailReadKey = "T_M";
     machine.volumes.setup();
     require(machine.volumes.getTeaWaterSetting() == 3000 && machine.volumes.cleaning().cycles == 6,
@@ -560,8 +532,8 @@ void corruptStorageIsIsolated()
             "corrupt settings report their own error context without recording unrelated settings");
     machine.tick(Event::LEFT_SINGLE_ESPRESSO);
     require(!machine.state.groupOne.open() && !machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) &&
-                !testBlobs.count("DOSES") && testStorage.at("DOSES") == 17,
-            "a corrupt record stays on flash and never revives stale doses");
+                !testBlobs.count("DOSE_CFG") && testStorage.at("DOSE_CFG") == 17,
+            "a corrupt record stays on flash and does not enable automatic dosing");
     for (int group : activeGroups)
     {
         auto press = [&] { machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE,
@@ -576,8 +548,9 @@ void corruptStorageIsIsolated()
     shots::Record good{};
     good.seq = 9;
     good.boot = 67;
-    const auto bytes = shots::encode(good);
-    require(store.writeShot(9, bytes.data(), bytes.size()), "seed a history record");
+    good.id = 0x100000009;
+    testStorage["SHOT_EPOCH"] = 1;
+    require(store.writeShot(9, shots::encodeStored(good)), "seed a history record");
     testFailReadKey = "BOOTS";
     ShotHistory history;
     history.load(store);

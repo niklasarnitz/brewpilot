@@ -7,7 +7,6 @@
 
 // The external NVS boundary only: application helpers remain real in tests.
 inline std::map<std::string, uint32_t, std::less<>> testStorage;
-inline std::string testScaleBytes;
 // Every other byte record, such as the shot slots SHOT00 to SHOT19.
 inline std::map<std::string, std::string> testBlobs;
 inline std::string testNetworkBytes;
@@ -69,8 +68,8 @@ inline int nvs_get_u32(unsigned handle, const char *key, uint32_t *out)
     const auto result = nvs_find_key(handle, key, nullptr);
     if (result == 0)
     {
-        if (testNvsHandles.at(handle) || testBlobs.count(key) || (std::string(key) == "SCALE" && !testScaleBytes.empty()))
-            return -1; // NVS type mismatch.
+        if (testNvsHandles.at(handle) || testBlobs.count(key))
+            return ESP_ERR_NVS_TYPE_MISMATCH;
         *out = testStorage.at(key);
     }
     return result;
@@ -136,8 +135,6 @@ public:
         const std::string *bytes = nullptr;
         if (network)
             bytes = &testNetworkBytes;
-        else if (std::string(key) == "SCALE")
-            bytes = &testScaleBytes;
         else if (const auto blob = testBlobs.find(key); blob != testBlobs.end())
             bytes = &blob->second;
         if (!bytes || bytes->size() > size)
@@ -158,7 +155,7 @@ public:
             return 0;
         return commitToFlash(key, [key, data, size] {
             testStorage[key] = size;
-            (std::string(key) == "SCALE" ? testScaleBytes : testBlobs[key]).assign(static_cast<const char *>(data), size);
+            testBlobs[key].assign(static_cast<const char *>(data), size);
         }) ? size : 0;
     }
     size_t putULong(const char *key, uint32_t value) const

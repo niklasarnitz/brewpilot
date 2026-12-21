@@ -122,11 +122,10 @@ void scaleSettings()
     for (bool truncated : {false, true})
     {
         GroupFixture cold;
-        testStorage["FM_P_L_S"] = 250;
-        testStorage["SCALE"] = brew.size();
-        testScaleBytes.assign(brew.begin(), brew.end());
-        if (truncated) testScaleBytes.resize(4);
-        else testScaleBytes[0] = 9;
+        require(cold.preferences.writeDoseSettings({DoseMode::BrewByWeight, {181, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Saved,
+                "seed a current record before simulating corruption");
+        if (truncated) testBlobs.at("DOSE_CFG").resize(4);
+        else testBlobs.at("DOSE_CFG")[0] = 9;
         cold.volumes.setup();
         auto &scale = cold.volumes.scale;
         require(cold.volumes.scaleStatus()[2] == 2 && cold.volumes.dose.setWeightTarget(0, 200, false) == 2,
@@ -139,7 +138,7 @@ void scaleSettings()
         require(cold.volumes.scaleStatus()[2] == 2, "programming cannot bypass a storage fault");
         require(cold.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 2, "unknown settings cannot be replaced by a mode selection");
         cold.step(doseKeys[0]);
-        require(!cold.observed.open(), "a mode selection cannot revive a stale pulse value");
+        require(!cold.observed.open(), "a mode selection cannot bypass the corrupt preset record");
     }
 }
 

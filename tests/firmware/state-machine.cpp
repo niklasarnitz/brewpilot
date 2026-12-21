@@ -320,7 +320,7 @@ int main(int argc, char **argv)
     SCENARIO(settingsInvalidAndLoadFailure);
     SCENARIO(persistencePowerCuts);
     SCENARIO(doseMarkerFaults);
-    SCENARIO(legacyDoseMigration);
+    SCENARIO(doseSnapshotValidation);
     SCENARIO(unconfirmedModeCommit);
     SCENARIO(doseRecoveryAndRepair);
     SCENARIO(teaAndCalibrationRecovery);

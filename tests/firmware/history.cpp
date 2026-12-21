@@ -13,10 +13,10 @@ shots::Record stored(uint32_t seq)
 {
     const auto &blob = testBlobs.at(seq % 20 < 10 ? "SHOT0" + std::to_string(seq % 20) : "SHOT" + std::to_string(seq % 20));
     shots::StoredBytes bytes{};
-    require(blob.size() <= bytes.size(), "a shot record fits the stored format");
+    require(blob.size() == bytes.size(), "a shot record matches the complete stored format");
     std::copy(blob.begin(), blob.end(), bytes.begin());
     shots::Record record;
-    require(shots::decodeStored(bytes, blob.size(), seq % 20, record), "the flash slot holds its own shot");
+    require(shots::decodeStored(bytes, seq % 20, record), "the flash slot holds its own shot");
     return record;
 }
 } // namespace
@@ -195,8 +195,11 @@ void startupHistoryRecovery()
     shot.group = 1;
     shot.flags = shots::ByWeight;
     shot.seq = 21;
-    const auto legacy = shots::encode(shot);
-    require(m.preferences.writeShot(1, legacy.data(), legacy.size()), "seed a previous boot's newest slot");
+    constexpr shots::Id previousId = 0x100000015;
+    shot.id = previousId;
+    testStorage["SHOT_EPOCH"] = 1;
+    require(m.preferences.writeShot(1, shots::encodeStored(shot)), "seed a previous boot's newest slot");
+    shot.id = 0;
     testStorage["BOOTS"] = 3;
     testFailOpen = true;
     m.history.load(m.preferences);
@@ -206,7 +209,7 @@ void startupHistoryRecovery()
     testFailOpen = false;
     testMillis += 5000;
     require(m.handler.persist(m.preferences) && !m.handler.persist(m.preferences) &&
-                shots::newest(m.history.entries()) == 21 && m.history.entries().records[1].id == 21,
+                shots::newest(m.history.entries()) == 21 && m.history.entries().records[1].id == previousId,
             "recovery alone refreshes BLE history exactly once");
     require(journal.activeContexts(Code::HistoryUnreadable) == 0, "recovery clears the active error");
 
@@ -312,7 +315,7 @@ void startupHistoryRecovery()
     testMillis += 5000;
     require(!missingNewest.save(m.preferences) && missingNewest.storageFault() && !testBlobs.count("SHOT04"),
             "a previously unreadable slot becoming absent does not authorize reuse");
-    testStorage["SHOT04"] = shots::recordSize;
+    testStorage["SHOT04"] = beforeUnreadable.at("SHOT04").size();
     testBlobs["SHOT04"] = beforeUnreadable.at("SHOT04");
     testMillis += 5000;
     require(missingNewest.save(m.preferences) && !missingNewest.storageFault() && stored(44).weight == 221 &&
@@ -457,6 +460,23 @@ void shotEpochDamageWithoutHistory()
     reboot.load(m.preferences);
     require(!reboot.startShot() && !testStorage.count("SHOT_EPOCH"),
             "the marker by itself fences off IDs even when no shot was stored");
+
+    testStorage.erase("SHOT_EPOCH_SEEN");
+    shots::Record old{};
+    old.seq = 1;
+    old.group = 1;
+    const auto retired = shots::encode(old);
+    testStorage["SHOT01"] = retired.size();
+    testBlobs["SHOT01"].assign(retired.begin(), retired.end());
+    const auto before = testBlobs;
+    ShotHistory unsupported;
+    unsupported.load(m.preferences);
+    unsupported.submit(old);
+    unsupported.commit({});
+    testMillis += 5000;
+    require(!unsupported.save(m.preferences) && unsupported.storageFault() && !unsupported.startShot() &&
+                !shots::newest(unsupported.entries()) && testBlobs == before && !testStorage.count("SHOT_EPOCH"),
+            "a 30-byte slot is never assigned a synthetic ID, overwritten, or treated as evidence of a fresh ID space");
 }
 
 void shotHistoryOtaProbation()
@@ -466,8 +486,11 @@ void shotHistoryOtaProbation()
     shot.group = 1;
     shot.seq = 1;
     shot.pulses = 73;
-    const auto legacy = shots::encode(shot);
-    require(m.preferences.writeShot(1, legacy.data(), legacy.size()), "seed the slot the queued history will wrap onto");
+    shot.id = 0x100000001;
+    const auto durable = shots::encodeStored(shot);
+    testStorage["SHOT_EPOCH"] = 1;
+    require(m.preferences.writeShot(1, durable), "seed the slot the queued history will wrap onto");
+    shot.id = 0;
     m.history.load(m.preferences);
     for (unsigned i = 0; i < shots::capacity; ++i)
     {
@@ -476,10 +499,11 @@ void shotHistoryOtaProbation()
         require(m.handler.persist(m.preferences, false), "during OTA probation a finished shot is published in RAM");
     }
     const auto &slot = testBlobs.at("SHOT01");
-    require(slot == std::string_view(reinterpret_cast<const char *>(legacy.data()), legacy.size()) && stored(1).pulses == 73,
-            "before confirmation a rollback can still read the unchanged legacy record");
+    require(slot == std::string_view(reinterpret_cast<const char *>(durable.data()), durable.size()) &&
+                stored(1).id == 0x100000001 && stored(1).pulses == 73,
+            "before confirmation a rollback can still read the unchanged prior record and ID");
     require(!testBlobs.count("SHOT02") && !testBlobs.count("SHOT00") && shots::newest(m.history.entries()) == 21,
-            "new slots stay in RAM, even when they would not overwrite a legacy record");
+            "new slots stay in RAM, even when there was no prior record in the slot");
     for (unsigned i = 0; i < shots::capacity; ++i)
         m.handler.persist(m.preferences, true);
     require(testBlobs.at("SHOT01").size() == shots::StoredBytes{}.size() && stored(21).pulses == 119 &&
@@ -679,8 +703,8 @@ void shotHistory()
     // A reboot keeps readable records and leaves damaged or misplaced slots alone.
     testBlobs["SHOT07"] = testBlobs.at("SHOT08");
     testBlobs["SHOT09"].resize(12);
-    testBlobs["SHOT10"] = std::string(shots::recordSize, '\0'); // An empty slot is not a shot.
-    // Keep the legacy summary bytes valid, but damage the extension without touching another slot.
+    testBlobs["SHOT10"] = std::string(shots::StoredBytes{}.size(), '\0'); // A zero sequence is not a shot.
+    // Keep the summary bytes valid, but damage the ID without touching another slot.
     testBlobs["SHOT17"].resize(shots::recordSize + 1);
     std::fill_n(testBlobs["SHOT18"].begin() + shots::recordSize + 4, 4, '\0');
     std::fill_n(testBlobs["SHOT19"].begin() + shots::recordSize, 4, '\0');
