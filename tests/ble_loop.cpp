@@ -77,16 +77,18 @@ void bootFailures()
     doses::Request doseRequest;
     Published snapshot;
     shots::Log log;
-    for (unsigned allocation = 1; allocation <= 6; ++allocation)
+    for (unsigned allocation = 1; allocation <= 8; ++allocation)
     {
         resetBoot();
         fake::failAllocation = allocation;
-        fake::failTask = allocation == 6;
+        fake::failTask = allocation == 8;
         startBle();
-        assert(fake::taskCreates == (allocation == 6) && !fake::task);
+        assert(fake::taskCreates == (allocation == 8) && !fake::task);
         assert(logs == std::vector<std::string>{"BLE unavailable; continuing with USB only"});
         assert(!latestSnapshot(snapshot) && !latestHistory(log));
         assert(!takeScaleRequest(scaleRequest) && !takeDoseRequest(doseRequest));
+        protocol::Request request;
+        assert(!takeProtocolRequest(request));
         publishSnapshot({});
         publishHistory({});
         assert(latestSnapshot(snapshot) == (allocation != 2));
@@ -204,7 +206,7 @@ void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
     assert((started == std::vector<std::string>{"ota", "network", "advertising", "scale"}));
     assert(logs == std::vector<std::string>{std::string("Advertising as ") + name});
     const auto info = characteristic("6E400005").read(peer);
-    assert(std::string(info.begin(), info.end()) == std::string(R"({"protocol":2,"machine":")") + machineId +
+    assert(std::string(info.begin(), info.end()) == std::string(R"({"protocol":3,"machine":")") + machineId +
            R"(","pcb":")" BREWPILOT_PCB_REV R"(","firmware":")" BREWPILOT_FIRMWARE_VERSION R"("})");
 
     assert((status().read(peer) == Bytes{1, 0x5A, 2, 4, 0xA1, 3, 5, model,
@@ -215,6 +217,43 @@ void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
     assert(activity().read(peer) == scaleStatus);
     assert(doseSetting().read(peer) == Bytes(first.doses.begin(), first.doses.begin() + 17));
     settings(peer);
+}
+
+void machineCommands(NimBLEConnInfo &peer)
+{
+    NimBLEConnInfo stranger{0x235, false};
+    for (auto *stream : {&tx(), &status(), &scaleSetting(), &activity(), &doseSetting(), &history()})
+    {
+        if (stream != &tx()) assert(stream->read(stranger).empty());
+        stream->subscribe(stranger, 1);
+    }
+    auto &commands = characteristic("6E40000F");
+    assert(commands.read(stranger).empty());
+    commands.readEvent(stranger);
+    assert(commands.value == Bytes{0});
+    assert(!characteristic("6E400005").read(stranger).empty());
+    assert(commands.read(peer) == (Bytes{1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0}));
+    const Bytes settingsRequest{1, 1, 1, 0, 0, 0, 1, 0, 0, 0};
+    commands.write(stranger, settingsRequest);
+    commands.writeEvent(settingsRequest.data(), settingsRequest.size(), stranger);
+    commands.write(peer, {1, 1, 1});
+    assert(commands.read(peer).back() == uint8_t(protocol::Result::Invalid));
+    commands.write(peer, Bytes(protocol::requestLimit + 1, 1));
+    assert(commands.read(peer).back() == uint8_t(protocol::Result::Invalid));
+    commands.write(peer, settingsRequest);
+    assert(commands.read(peer).back() == uint8_t(protocol::Result::Pending));
+    stranger.encrypted = true;
+    assert(commands.read(stranger) == Bytes{0});
+    commands.write(stranger, settingsRequest);
+    commands.write(peer, {1, 1, 1, 0, 0, 0, 3, 0, 0, 0});
+    protocol::Request request;
+    assert(takeProtocolRequest(request) == 1 && request.size == settingsRequest.size());
+    assert(Bytes(request.bytes.begin(), request.bytes.begin() + request.size) == settingsRequest);
+    publishProtocolReply(protocol::hello(9)); // A result from a disconnected session arrived late.
+    assert(commands.read(peer).back() == uint8_t(protocol::Result::Pending));
+    publishProtocolReply(protocol::replyTo(request, protocol::Result::Ok));
+    assert(commands.read(peer).back() == uint8_t(protocol::Result::Ok));
+    commands.write(peer, settingsRequest); // Disconnect in liveConnection() discards it.
 }
 
 void checkLogFragments()
@@ -254,6 +293,7 @@ void liveConnection()
     });
     fake::at(20, [&peer, &first] {
         checkInitialConnection(peer, first);
+        machineCommands(peer);
         logLine("ignored before subscribe");
         for (auto *c : {&tx(), &status(), &scaleSetting(), &activity(), &doseSetting(), &history()})
             c->subscribe(peer, 1);
@@ -289,7 +329,7 @@ void liveConnection()
                                       std::pair{&history(), Bytes{1, 0x21, 0x43, 6, 3, 2, 0x81, 0}}})
         {
             assert(c->notifications.size() == 1 && c->notifications[0].at == 260);
-            assert(c->notifications[0].bytes == bytes && c->value != bytes);
+            assert(c->notifications[0].peer == peer.handle && c->notifications[0].bytes == bytes && c->value != bytes);
         }
         readFaults(peer, statusBytes);
         assert(doseSetting().read(peer) == doseBytes);
@@ -300,6 +340,12 @@ void liveConnection()
         doseSetting().write(peer, {2, 19, 4, 8});
         backflushSetting().write(peer, {1, 74, 8});
         NimBLEDevice::server.disconnect(peer);
+        protocol::Request request;
+        assert(!takeProtocolRequest(request));
+        auto &commands = characteristic("6E40000F");
+        assert(commands.read(peer) == (Bytes{1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0}));
+        commands.write(peer, {1, 1, 1, 0, 0, 0, 1, 0, 0, 0});
+        assert(commands.read(peer).back() == uint8_t(protocol::Result::Stale));
         scale::Request scaleRequest;
         doses::Request doseRequest;
         assert(!takeScaleRequest(scaleRequest) && !takeDoseRequest(doseRequest) && !backflushMailbox.take().pending);
@@ -327,8 +373,20 @@ void liveConnection()
             assert(c->notifications.size() == 2 && c->notifications.back().at == 760);
         tx().subscribe(peer, 0);
         NimBLEDevice::server.disconnect(peer); // No log subscription to advance on this disconnect.
+        NimBLEConnInfo other{0x235, true};
+        status().subscribe(peer, 1);
+        status().subscribe(other, 0); // An unrelated unsubscribe must leave the owner alone.
+        activity().subscribe(other, 1); // Link encryption drops before the periodic send.
+        assert(characteristic("6E40000F").read(peer).size() == 11);
     });
-    stop(771);
+    fake::at(1020, [&peer] {
+        assert(status().notifications.size() == 3 && status().notifications.back().peer == peer.handle);
+        assert(activity().notifications.size() == 2);
+        NimBLEConnInfo other{0x235, true};
+        NimBLEDevice::server.disconnect(other);
+        assert(characteristic("6E40000F").read(peer)[2] == 3);
+    });
+    stop(1021);
     runTask();
 }
 } // namespace

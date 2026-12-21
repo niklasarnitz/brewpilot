@@ -9,11 +9,12 @@ export const networkConfig = '6e40000b-b5a3-f393-e0a9-e50e24dcca9e';
 export const doses = '6e40000c-b5a3-f393-e0a9-e50e24dcca9e';
 export const history = '6e40000d-b5a3-f393-e0a9-e50e24dcca9e';
 export const scaleActivity = '6e40000e-b5a3-f393-e0a9-e50e24dcca9e';
+export const machineCommands = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkLinks = ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…', 'Online'];
 
-// Protocols 1 and 2 share every characteristic; 2 signs updates.
+// Protocol 2 signs updates; 3 requires pairing before telemetry and adds machine commands.
 export const oldestProtocol = 1;
-export const newestProtocol = 2;
+export const newestProtocol = 3;
 
 // What a machine's protocol means for this app: 'current' is the newest the app speaks,
 // 'machine-older' can still be used but should be updated, 'app-older' needs a newer app.
@@ -158,6 +159,7 @@ export async function saveNetwork(
 }
 
 export const scaleModes = ['Volumetric', 'Brew by weight'];
+export const doseModeLabels = [...scaleModes, 'Timed'];
 // Byte 5: the one-time program-by-weight session.
 export const programStates = ['idle', 'open', 'armed', 'running', 'saving', 'saved', 'failed'] as const;
 export const scaleLinks = ['Off', 'Searching…', 'Connecting…', 'Connected', 'Signal lost'];
@@ -171,7 +173,7 @@ export function decodeScale(bytes: Uint8Array) {
   if (
     (bytes.length !== 18 && !extended) ||
     (extended && (bytes[18] > 2 || !phase || (owner === 0) !== (phase === 'idle'))) ||
-    version !== 1 ||
+    (version !== 1 && version !== 2) ||
     result > 3 ||
     link > 4 ||
     program >= programStates.length ||
@@ -180,13 +182,18 @@ export function decodeScale(bytes: Uint8Array) {
     throw new Error('Invalid scale state');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const targets = Array.from({ length: 4 }, (_, i) => view.getUint16(6 + i * 2, true));
-  if (targets.some((t) => t < 10 || t > 1000)) throw new Error('Invalid scale target');
+  const validTarget = (target: number) => target >= 10 && target <= 1000;
+  const valid = version === 1 ? targets.every(validTarget)
+    : targets.every((target) => target === 0 || (mode === 1 && validTarget(target)));
+  if (!valid)
+    throw new Error('Invalid scale target');
   return {
+    version,
     id,
     result,
     // Firmware before protocol 2 had a mode 2, program by weight. Newer firmware loads it as
     // volumetric, so the app shows it that way.
-    mode: mode === 2 ? 0 : mode,
+    mode: version === 1 && mode === 2 ? 0 : mode,
     link,
     programState: programStates[program],
     owner,
@@ -269,7 +276,7 @@ export function scalePacket(id: number, mode: number, targets: number[]) {
     mode < 0 ||
     mode >= scaleModes.length ||
     targets.length !== 4 ||
-    targets.some((t) => !Number.isInteger(t) || t < 10 || t > 1000)
+    targets.some((t) => !Number.isInteger(t) || (t !== 0 && (t < 10 || t > 1000)))
   )
     throw new Error('Invalid scale setting');
   return Uint8Array.of(1, id, mode, ...targets.flatMap((t) => [t & 255, t >> 8]));

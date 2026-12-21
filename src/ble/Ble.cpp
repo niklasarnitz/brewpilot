@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <esp_mac.h>
+#include <esp_random.h>
 #include <esp_timer.h>
 #include <string_view>
 
@@ -31,10 +32,17 @@ constexpr auto scaleId = "6E400007-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto dosesId = "6E40000C-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto historyId = "6E40000D-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto scaleActivityId = "6E40000E-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto commandsId = "6E40000F-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr uint16_t noPeer = UINT16_MAX;
+constexpr auto secureRead = NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC;
+constexpr auto secureWrite = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC;
 QueueHandle_t scaleRequests;
 QueueHandle_t doseRequests;
 QueueHandle_t snapshots;
 QueueHandle_t histories;
+QueueHandle_t protocolRequests;
+QueueHandle_t protocolReplies;
+std::atomic<uint32_t> protocolToken{0};
 // The newest shot the app has already read; every connection starts at 0.
 std::atomic<uint32_t> historyCursor{0};
 
@@ -50,8 +58,7 @@ class DoseSetting : public NimBLECharacteristic
     }
 
 public:
-    DoseSetting() : NimBLECharacteristic(dosesId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY |
-                                                  NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC) {}
+    DoseSetting() : NimBLECharacteristic(dosesId, secureRead | secureWrite | NIMBLE_PROPERTY::NOTIFY) {}
 };
 
 class ShotLog : public NimBLECharacteristic
@@ -73,8 +80,7 @@ class ShotLog : public NimBLECharacteristic
     }
 
 public:
-    ShotLog() : NimBLECharacteristic(historyId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY |
-                                                NIMBLE_PROPERTY::WRITE) {}
+    ShotLog() : NimBLECharacteristic(historyId, secureRead | secureWrite | NIMBLE_PROPERTY::NOTIFY) {}
 };
 
 class ScaleSetting : public NimBLECharacteristic
@@ -86,8 +92,7 @@ class ScaleSetting : public NimBLECharacteristic
     }
 
 public:
-    ScaleSetting() : NimBLECharacteristic(scaleId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY |
-                                                    NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC) {}
+    ScaleSetting() : NimBLECharacteristic(scaleId, secureRead | secureWrite | NIMBLE_PROPERTY::NOTIFY) {}
 };
 
 class BackflushSetting : public NimBLECharacteristic
@@ -108,20 +113,96 @@ class BackflushSetting : public NimBLECharacteristic
     void readEvent(NimBLEConnInfo &) override { refresh(); }
 
 public:
-    BackflushSetting() : NimBLECharacteristic(backflushId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE |
-                                                          NIMBLE_PROPERTY::WRITE_ENC)
+    BackflushSetting() : NimBLECharacteristic(backflushId, secureRead | secureWrite)
     {
         refresh();
     }
 };
 
+// Host-task owned. The connection must read its nonce before submitting one request at a time.
+class MachineCommands final : public NimBLECharacteristic
+{
+    uint16_t peer = noPeer;
+    bool pending = false;
+    protocol::Reply current{};
+
+    void readEvent(NimBLEConnInfo &connection) override
+    {
+        if (!connection.isEncrypted() || (peer != noPeer && peer != connection.getConnHandle()))
+        {
+            const uint8_t unavailable = 0;
+            setValue(&unavailable, 1);
+            return;
+        }
+        if (peer == noPeer)
+        {
+            peer = connection.getConnHandle();
+            uint32_t nonce;
+            do { nonce = esp_random(); } while (!nonce);
+            protocolToken = nonce;
+            current = protocol::hello(nonce);
+        }
+        protocol::Reply ready;
+        if (pending && xQueueReceive(protocolReplies, &ready, 0) == pdTRUE &&
+            std::equal(current.bytes.begin(), current.bytes.begin() + protocol::headerSize, ready.bytes.begin()))
+        {
+            pending = false;
+            current = ready;
+        }
+        setValue(current.bytes.data(), current.size);
+    }
+
+    void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &connection) override
+    {
+        if (!connection.isEncrypted() || peer != connection.getConnHandle() || pending)
+            return;
+        protocol::Request request;
+        request.size = size;
+        std::copy_n(data, std::min<size_t>(size, request.bytes.size()), request.bytes.begin());
+        if (size < protocol::headerSize || size > request.bytes.size())
+        {
+            current = protocol::replyTo(request, protocol::Result::Invalid);
+            return;
+        }
+        if (protocol::token(request) != protocolToken.load())
+        {
+            current = protocol::replyTo(request, protocol::Result::Stale);
+            return;
+        }
+        xQueueOverwrite(protocolRequests, &request);
+        pending = true;
+        current = protocol::replyTo(request, protocol::Result::Pending);
+    }
+
+public:
+    MachineCommands() : NimBLECharacteristic(commandsId, secureRead | secureWrite) {}
+
+    void disconnect(uint16_t handle)
+    {
+        if (peer != handle)
+            return;
+        protocolToken = 0;
+        peer = noPeer;
+        pending = false;
+        xQueueReset(protocolRequests);
+        xQueueReset(protocolReplies);
+    }
+};
+
 QueueHandle_t lines;
-std::atomic subscription{0u}; // Odd while subscribed, changes on disconnect.
-std::atomic statusSubscribed{false};
-std::atomic scaleSubscribed{false};
-std::atomic scaleActivitySubscribed{false};
-std::atomic dosesSubscribed{false};
-std::atomic historySubscribed{false};
+std::atomic<unsigned> subscription{0}; // Odd while subscribed, changes on disconnect.
+std::atomic<uint16_t> logPeer{noPeer};
+std::atomic<uint16_t> statusPeer{noPeer};
+std::atomic<uint16_t> scalePeer{noPeer};
+std::atomic<uint16_t> activityPeer{noPeer};
+std::atomic<uint16_t> dosesPeer{noPeer};
+std::atomic<uint16_t> historyPeer{noPeer};
+
+void notify(NimBLEServer &server, NimBLECharacteristic &characteristic, uint16_t peer, const uint8_t *data, size_t size)
+{
+    if (peer != noPeer && server.getPeerInfoByHandle(peer).isEncrypted())
+        characteristic.notify(data, size, peer);
+}
 
 class Subscription : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks
 {
@@ -131,6 +212,7 @@ public:
     NimBLECharacteristic *scaleActivity = nullptr;
     NimBLECharacteristic *doseSetting = nullptr;
     NimBLECharacteristic *shotLog = nullptr;
+    MachineCommands *commands = nullptr;
 
     // Only the NimBLE host task mutates readable values. Notifications use their own bytes.
     void onRead(NimBLECharacteristic *characteristic, NimBLEConnInfo &) override
@@ -154,37 +236,54 @@ public:
             doseSetting->setValue(snapshot.doses.data(), doses::statusSize(snapshot.doses));
     }
 
-    void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &, uint16_t value) override
+    void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &connection, uint16_t value) override
     {
+        if (!connection.isEncrypted())
+            return;
+        auto *stream = &logPeer;
         if (characteristic == status)
-            statusSubscribed = value != 0;
+            stream = &statusPeer;
         else if (characteristic == scaleSetting)
-            scaleSubscribed = value != 0;
+            stream = &scalePeer;
         else if (characteristic == scaleActivity)
-            scaleActivitySubscribed = value != 0;
+            stream = &activityPeer;
         else if (characteristic == doseSetting)
-            dosesSubscribed = value != 0;
+            stream = &dosesPeer;
         else if (characteristic == shotLog)
-            historySubscribed = value != 0;
-        else if ((value != 0) != bool(subscription.load() & 1))
-            ++subscription;
+            stream = &historyPeer;
+        const auto peer = connection.getConnHandle();
+        const auto previous = stream->load();
+        if (value)
+            *stream = peer;
+        else if (previous == peer)
+            *stream = noPeer;
+        if (stream == &logPeer && previous != stream->load())
+        {
+            if (subscription.load() & 1)
+                ++subscription;
+            if (value)
+                ++subscription;
+        }
     }
 
     void onDisconnect(NimBLEServer *, NimBLEConnInfo &connection, int) override
     {
-        firmwareUpdate::disconnected(connection.getConnHandle());
+        const auto peer = connection.getConnHandle();
+        firmwareUpdate::disconnected(peer);
+        commands->disconnect(peer);
         network::disconnected();
         backflushMailbox.disconnect();
         xQueueReset(scaleRequests);
         xQueueReset(doseRequests);
         historyCursor = 0;
-        scaleSubscribed = false;
-        scaleActivitySubscribed = false;
-        dosesSubscribed = false;
-        historySubscribed = false;
-        statusSubscribed = false;
-        if (subscription.load() & 1)
+        for (auto *stream : {&scalePeer, &activityPeer, &dosesPeer, &historyPeer, &statusPeer})
+            if (stream->load() == peer)
+                *stream = noPeer;
+        if (logPeer.load() == peer)
+        {
+            logPeer = noPeer;
             ++subscription;
+        }
     }
 };
 
@@ -210,7 +309,7 @@ void runBle(void *)
     // NimBLE adds the 0x2902 descriptor to NOTIFY characteristics and reports writes through onSubscribe.
     auto *tx = service->createCharacteristic(txId, NIMBLE_PROPERTY::NOTIFY);
     tx->setCallbacks(&callbacks);
-    auto *status = service->createCharacteristic(statusId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+    auto *status = service->createCharacteristic(statusId, secureRead | NIMBLE_PROPERTY::NOTIFY);
     callbacks.status = status;
     status->setCallbacks(&callbacks);
     service->createCharacteristic(infoId, NIMBLE_PROPERTY::READ)->setValue(std::string_view(telemetry::info().data()));
@@ -227,28 +326,28 @@ void runBle(void *)
     callbacks.shotLog = shotLog;
     shotLog->setCallbacks(&callbacks);
     service->addCharacteristic(shotLog);
-    auto *scaleActivity = service->createCharacteristic(scaleActivityId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+    auto *scaleActivity = service->createCharacteristic(scaleActivityId, secureRead | NIMBLE_PROPERTY::NOTIFY);
     callbacks.scaleActivity = scaleActivity;
     scaleActivity->setCallbacks(&callbacks);
-    auto refresh = [status, scaleSetting, scaleActivity, doseSetting, shotLog]() {
+    callbacks.commands = new MachineCommands();
+    service->addCharacteristic(callbacks.commands);
+    auto refresh = [server, status, scaleSetting, scaleActivity, doseSetting, shotLog]() {
         Published snapshot;
         static shots::Log log; // Too large for this task's stack.
         static uint32_t announced = UINT32_MAX;
         xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
-        if (statusSubscribed)
+        if (const auto peer = statusPeer.load(); peer != noPeer)
         {
             const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
-            status->notify(bytes.data(), bytes.size());
+            notify(*server, *status, peer, bytes.data(), bytes.size());
         }
-        if (scaleSubscribed)
-            scaleSetting->notify(snapshot.scale.data(), snapshot.scale.size());
-        if (scaleActivitySubscribed)
+        notify(*server, *scaleSetting, scalePeer.load(), snapshot.scale.data(), snapshot.scale.size());
+        if (const auto peer = activityPeer.load(); peer != noPeer)
         {
             const auto activity = telemetry::encodeScale(snapshot.machine, snapshot.scale);
-            scaleActivity->notify(activity.data(), activity.size());
+            notify(*server, *scaleActivity, peer, activity.data(), activity.size());
         }
-        if (dosesSubscribed)
-            doseSetting->notify(snapshot.doses.data(), doses::statusSize(snapshot.doses));
+        notify(*server, *doseSetting, dosesPeer.load(), snapshot.doses.data(), doses::statusSize(snapshot.doses));
         // Announce a new shot with the bare header; the app then reads the records.
         latestHistory(log);
         if (const auto newest = shots::newest(log); newest != announced)
@@ -257,8 +356,7 @@ void runBle(void *)
             unsigned length = 0;
             const auto header = shots::page(log, newest, length);
             // Sent without setValue(): the host task writes this value in readEvent() for the page being read.
-            if (historySubscribed)
-                shotLog->notify(header.data(), shots::headerSize);
+            notify(*server, *shotLog, historyPeer.load(), header.data(), shots::headerSize);
         }
     };
     refresh(); // Wait for the first machine snapshot before advertising.
@@ -293,17 +391,23 @@ void runBle(void *)
             firmwareUpdate::publishPending(); // Update status changes made by the loop, at most 250 ms late.
             continue;
         }
-        if (offset >= line.length || subscription.load() != line.session)
+        if (offset >= line.length)
         {
             if (xQueueReceive(lines, &line, interval - elapsed) == pdTRUE)
                 offset = 0;
             continue;
         }
         // Check the status deadline between default-MTU log fragments.
-        tx->setValue(reinterpret_cast<const uint8_t *>(line.bytes + offset), std::min(size_t{20}, line.length - offset));
-        tx->notify();
-        offset += 20;
-        vTaskDelay(pdMS_TO_TICKS(15));
+        const auto peer = logPeer.load();
+        if (subscription.load() == line.session)
+        {
+            notify(*server, *tx, peer, reinterpret_cast<const uint8_t *>(line.bytes + offset),
+                   std::min(size_t{20}, line.length - offset));
+            offset += 20;
+            vTaskDelay(pdMS_TO_TICKS(15));
+        }
+        else
+            offset = line.length;
     }
 }
 } // namespace
@@ -330,6 +434,17 @@ bool takeDoseRequest(doses::Request &request)
     return doseRequests && xQueueReceive(doseRequests, &request, 0) == pdTRUE;
 }
 
+uint32_t takeProtocolRequest(protocol::Request &request)
+{
+    return protocolRequests && xQueueReceive(protocolRequests, &request, 0) == pdTRUE ? protocolToken.load() : 0;
+}
+
+void publishProtocolReply(const protocol::Reply &reply)
+{
+    // A disconnect may race a claimed request. The host ignores reply headers from the previous session.
+    xQueueOverwrite(protocolReplies, &reply);
+}
+
 void publishSnapshot(const Published &published)
 {
     if (snapshots)
@@ -354,6 +469,9 @@ void startBle()
     histories = xQueueCreate(1, sizeof(shots::Log));
     scaleRequests = xQueueCreate(1, sizeof(scale::Request));
     doseRequests = xQueueCreate(1, sizeof(doses::Request));
-    if (!lines || !snapshots || !histories || !scaleRequests || !doseRequests || xTaskCreatePinnedToCore(runBle, "ble", 8192, nullptr, 1, nullptr, 0) != pdPASS)
+    protocolRequests = xQueueCreate(1, sizeof(protocol::Request));
+    protocolReplies = xQueueCreate(1, sizeof(protocol::Reply));
+    if (!lines || !snapshots || !histories || !scaleRequests || !doseRequests || !protocolRequests || !protocolReplies ||
+        xTaskCreatePinnedToCore(runBle, "ble", 8192, nullptr, 1, nullptr, 0) != pdPASS)
         appLog("BLE", "BLE unavailable; continuing with USB only");
 }

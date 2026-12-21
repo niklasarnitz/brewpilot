@@ -71,7 +71,7 @@ class NetworkSetting : public NimBLECharacteristic
 
 public:
     NetworkSetting() : NimBLECharacteristic("6E40000A-B5A3-F393-E0A9-E50E24DCCA9E",
-        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC) {}
+        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC) {}
 };
 
 // Lets the app prefill the form. Passwords never leave the machine.

@@ -2,7 +2,7 @@ import { use } from 'react';
 import { Alert, Platform, Pressable, ScrollView } from 'react-native';
 import { Host, Icon } from '@expo/ui';
 import { router, type Href } from 'expo-router';
-import { networkLinks, scaleModes } from '@/ble/protocol';
+import { doseModeLabels, networkLinks } from '@/ble/protocol';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
@@ -16,7 +16,7 @@ export default function Settings() {
   const locked = !!wash?.saving || !!updating;
   const rows: { title: string; value: string; href: Href; highlight?: boolean }[] = [];
   if (balance)
-    rows.push({ title: 'Scale & doses', value: scaleModes[balance.mode], href: '/settings/scale' });
+    rows.push({ title: 'Scale & doses', value: doseModeLabels[balance.mode], href: '/settings/scale' });
   if (dosing)
     rows.push({
       title: 'Doses',

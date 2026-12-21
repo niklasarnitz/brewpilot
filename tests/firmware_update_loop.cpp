@@ -113,6 +113,14 @@ int main(int argc, char **argv)
     auto *control = service.characteristics.at(0).get();
     auto *data = service.characteristics.at(1).get();
     NimBLEConnInfo phone(7);
+    control->subscribe(phone, 1);
+    NimBLEConnInfo bystander(8);
+    bystander.encrypted = false;
+    control->subscribe(bystander, 1);
+    bystander.encrypted = true;
+    control->subscribe(bystander, 0);
+    control->subscribe(phone, 0);
+    control->subscribe(phone, 1);
     auto request = [&](std::array<uint8_t, 64> sent = {}) {
         uint8_t enter[ota::enterSize]{ota::enterCommand, uint8_t(imageSize), uint8_t(imageSize >> 8)};
         std::memcpy(enter + 5, sent.data(), sent.size());
@@ -203,7 +211,10 @@ int main(int argc, char **argv)
     firmwareUpdate::publishPending();
     check(fake::notified.size() == 1, "a status is sent once");
 
+    fake::linkEncrypted = false;
     request();
+    check(fake::notified.size() == 1, "a remembered subscriber receives nothing after losing encryption");
+    fake::linkEncrypted = true;
     fake::bleHostBlocked = true;
     check(firmwareUpdate::loop(true, false), "a settled machine enters update mode while the BLE host is blocked");
     fake::lockHeldByBle = true;
@@ -247,8 +258,11 @@ int main(int argc, char **argv)
           "an unrelated disconnection does not cancel the transfer or send a status");
     firmwareUpdate::disconnected(7);
     ++aborts;
-    check(lastResult() == disconnected && fake::updateAborted == aborts && !firmwareUpdate::loop(true, false),
-          "disconnecting the owner aborts flash, publishes the result and exits update mode");
+    check(fake::notified.size() == notifications && fake::updateAborted == aborts && !firmwareUpdate::loop(true, false),
+          "disconnecting the owner aborts flash without notifying the disconnected phone");
+    control->readEvent(phone);
+    check(control->getValue()[2] == disconnected, "the last result remains readable after reconnect");
+    control->subscribe(phone, 1);
 
     request();
     fake::failBegin = true;

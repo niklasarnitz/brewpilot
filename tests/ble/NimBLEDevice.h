@@ -10,13 +10,16 @@ constexpr uint32_t READ = 1;
 constexpr uint32_t WRITE = 2;
 constexpr uint32_t NOTIFY = 4;
 constexpr uint32_t WRITE_ENC = 8;
+constexpr uint32_t READ_ENC = 16;
 }
 
 using Bytes = std::vector<uint8_t>;
 struct NimBLEConnInfo
 {
     uint16_t handle = 0x234;
+    bool encrypted = true;
     uint16_t getConnHandle() const { return handle; }
+    bool isEncrypted() const { return encrypted; }
 };
 
 class NimBLECharacteristic;
@@ -41,7 +44,7 @@ public:
     const std::string uuid;
     const uint32_t properties;
     Bytes value;
-    struct Notification { uint64_t at; Bytes bytes; };
+    struct Notification { uint64_t at; Bytes bytes; uint16_t peer; };
     std::vector<Notification> notifications;
 
     NimBLECharacteristic(const char *uuid, uint32_t properties) : uuid(uuid), properties(properties) {}
@@ -52,22 +55,23 @@ public:
     void setCallbacks(NimBLECharacteristicCallbacks *cb) { callbacks = cb; }
     void setValue(const uint8_t *data, size_t size) { value.assign(data, data + size); }
     void setValue(std::string_view text) { value.assign(text.begin(), text.end()); }
-    bool notify(const uint8_t *data, size_t size)
+    bool notify(const uint8_t *data, size_t size, uint16_t peer)
     {
-        notifications.push_back({fake::now, Bytes(data, data + size)});
+        notifications.push_back({fake::now, Bytes(data, data + size), peer});
         return true;
     }
-    bool notify() { return notify(value.data(), value.size()); }
 
     Bytes read(NimBLEConnInfo &info)
     {
         assert(properties & NIMBLE_PROPERTY::READ);
+        if ((properties & NIMBLE_PROPERTY::READ_ENC) && !info.isEncrypted()) return {};
         readEvent(info);
         return value;
     }
     void write(NimBLEConnInfo &info, const Bytes &data)
     {
         assert(properties & NIMBLE_PROPERTY::WRITE);
+        if ((properties & NIMBLE_PROPERTY::WRITE_ENC) && !info.isEncrypted()) return;
         writeEvent(data.data(), uint16_t(data.size()), info);
     }
     void subscribe(NimBLEConnInfo &info, uint16_t flags)
@@ -100,6 +104,7 @@ public:
     void setCallbacks(NimBLEServerCallbacks *cb) { callbacks = cb; }
     void advertiseOnDisconnect(bool enabled) { readvertise = enabled; }
     NimBLEService *createService(const char *uuid) { service.uuid = uuid; return &service; }
+    NimBLEConnInfo getPeerInfoByHandle(uint16_t peer) { return {peer, peer == 0x234}; }
     void disconnect(NimBLEConnInfo &info) { callbacks->onDisconnect(this, info, 0); }
 };
 

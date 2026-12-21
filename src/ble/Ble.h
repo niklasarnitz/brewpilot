@@ -6,6 +6,7 @@
 #include "FirmwareUpdate.h"
 #include "ScaleClient.h"
 #include "Telemetry.h"
+#include "protocol/Machine.h"
 
 extern backflush::Mailbox backflushMailbox;
 void startBle();
@@ -23,4 +24,6 @@ void publishHistory(const shots::Log &log);
 bool latestHistory(shots::Log &log);
 bool takeScaleRequest(scale::Request &request);
 bool takeDoseRequest(doses::Request &request);
+uint32_t takeProtocolRequest(protocol::Request &request);
+void publishProtocolReply(const protocol::Reply &reply);
 void publishSnapshot(const Published &published);

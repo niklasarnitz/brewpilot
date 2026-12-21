@@ -2,7 +2,7 @@ import { use, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Host, Picker } from '@expo/ui';
 import { router, Stack } from 'expo-router';
-import { buttons, errorText, scaleModes } from '@/ble/protocol';
+import { buttons, doseModeLabels, errorText, scaleModes } from '@/ble/protocol';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
@@ -15,6 +15,7 @@ import { isBusy } from '@/lib/activities';
 const descriptions = [
   'The machine uses saved flow meter pulses. The scale stays off.',
   'Every shot requires a connected scale, including continuous shots. Dose buttons stop at the target weight.',
+  'Dose buttons stop after the saved duration. The scale stays off.',
 ];
 // Without flow meters there are no pulses to stop a volumetric dose.
 const noMeters = 'The scale stays off. Without flow meters, stop shots with STOP.';
@@ -26,17 +27,19 @@ export default function ScaleSettings() {
   // Keep untouched fields live when Home Assistant changes a setting on this screen.
   const [draftMode, setMode] = useState<number>();
   const [edits, setEdits] = useState<Record<number, string>>({});
+  const allowsUnset = balance.version === 2;
   const mode = draftMode ?? balance.mode;
-  const values = balance.targets.map((t, i) => edits[i] ?? (t / 10).toFixed(1));
+  const values = balance.targets.map((t, i) => edits[i] ?? (t || !allowsUnset ? (t / 10).toFixed(1) : ''));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const usesScale = mode === 1;
   const targets = !usesScale
     ? balance.targets
-    : values.map((v) =>
-        /^\d{1,3}([.,]\d)?$/.test(v) ? Math.round(Number(v.replace(',', '.')) * 10) : 0,
-      );
-  const invalid = targets.some((t) => t < 10 || t > 1000);
+    : values.map((v) => {
+        if (!v && allowsUnset) return 0;
+        return /^\d{1,3}([.,]\d)?$/.test(v) ? Math.round(Number(v.replace(',', '.')) * 10) : NaN;
+      });
+  const invalid = usesScale && targets.some((t) => !(t >= 10 && t <= 1000) && !(allowsUnset && t === 0));
   const changed = mode !== balance.mode || targets.some((t, i) => t !== balance.targets[i]);
   const leave = useLeaveGuard(changed, saving);
 
@@ -66,18 +69,22 @@ export default function ScaleSettings() {
       <Card className="gap-3">
         <View className="flex-row flex-wrap items-center justify-between">
           <Text className="font-medium">Dose mode</Text>
-          <Host matchContents>
-            <Picker
-              accessibilityLabel="Dose mode"
-              selectedValue={mode}
-              enabled={!saving}
-              onValueChange={setMode}
-            >
-              {scaleModes.map((label, i) => (
-                <Picker.Item key={label} label={label} value={i} />
-              ))}
-            </Picker>
-          </Host>
+          {balance.version === 2 ? (
+            <Text>{doseModeLabels[mode]}</Text>
+          ) : (
+            <Host matchContents>
+              <Picker
+                accessibilityLabel="Dose mode"
+                selectedValue={mode}
+                enabled={!saving}
+                onValueChange={setMode}
+              >
+                {scaleModes.map((label, i) => (
+                  <Picker.Item key={label} label={label} value={i} />
+                ))}
+              </Picker>
+            </Host>
+          )}
         </View>
         <Text variant="detail" tone="muted">
           {mode === 0 && !session.snapshot?.meters ? noMeters : descriptions[mode]}
@@ -109,13 +116,14 @@ export default function ScaleSettings() {
             {invalid
               ? 'Enter 1.0 to 100.0 g with at most one decimal.'
               : 'BrewPilot learns how much coffee flows after each dose stops.'}
+            {allowsUnset && ' Leave a target blank to unset it.'}
           </Text>
         </Card>
       )}
       <Text variant="detail" tone="muted">
         Brew by weight connects automatically to a nearby Acaia, Bookoo or Felicita Arc.
       </Text>
-      {!!session.snapshot?.meters && !!balance.program && (
+      {mode !== 2 && !!session.snapshot?.meters && !!balance.program && (
         <Card className="gap-3">
           <Text className="font-medium">Program by weight</Text>
           <Text variant="detail" tone="muted">

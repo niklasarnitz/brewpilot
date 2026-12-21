@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -10,6 +11,7 @@
 namespace fake
 {
 inline bool bleHostBlocked = false; // notify() would wait for the NimBLE host lock.
+inline bool linkEncrypted = true;
 inline std::vector<std::vector<uint8_t>> notified;
 } // namespace fake
 
@@ -23,9 +25,18 @@ class NimBLEConnInfo
 public:
     explicit NimBLEConnInfo(uint16_t handle) : handle(handle) {}
     uint16_t getConnHandle() const { return handle; }
+    bool encrypted = true;
+    bool isEncrypted() const { return encrypted; }
 
 private:
     uint16_t handle;
+};
+
+class NimBLECharacteristic;
+struct NimBLECharacteristicCallbacks
+{
+    virtual ~NimBLECharacteristicCallbacks() = default;
+    virtual void onSubscribe(NimBLECharacteristic *, NimBLEConnInfo &, uint16_t) {}
 };
 
 class NimBLECharacteristic
@@ -38,14 +49,18 @@ public:
 
     const std::vector<uint8_t> &getValue() const { return value; }
     void setValue(const uint8_t *data, size_t size) { value.assign(data, data + size); }
-    void notify(const uint8_t *data, size_t size) const
+    void setCallbacks(NimBLECharacteristicCallbacks *next) { callbacks = next; }
+    void subscribe(NimBLEConnInfo &peer, uint16_t flags) { callbacks->onSubscribe(this, peer, flags); }
+    void notify(const uint8_t *data, size_t size, uint16_t peer) const
     {
+        assert(peer == 7);
         if (fake::bleHostBlocked)
             throw WouldBlock("notified while the NimBLE host was blocked");
         fake::notified.emplace_back(data, data + size);
     }
 
 private:
+    NimBLECharacteristicCallbacks *callbacks = nullptr;
     std::vector<uint8_t> value;
 };
 
@@ -64,5 +79,15 @@ public:
 
 struct NimBLEDevice
 {
+    struct Server
+    {
+        NimBLEConnInfo getPeerInfoByHandle(uint16_t peer)
+        {
+            NimBLEConnInfo info(peer);
+            info.encrypted = fake::linkEncrypted;
+            return info;
+        }
+    };
+    static Server *getServer() { static Server server; return &server; }
     static void setMTU(uint16_t) {}
 };
