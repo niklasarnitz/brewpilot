@@ -76,7 +76,7 @@ Shared &shared()
 
 std::atomic<NimBLECharacteristic *> control{nullptr};
 constexpr uint16_t noPeer = UINT16_MAX;
-std::atomic<uint16_t> statusPeer{noPeer};
+std::atomic statusPeer{noPeer};
 std::atomic<bool> statusPending{false}; // The loop changed the status; the BLE task sends it.
 bool updateMode = false;                // Only the loop uses it.
 std::atomic<bool> reachable{false};     // BLE advertises; an image without that must not be kept.
@@ -127,13 +127,14 @@ template <typename Fn> void changeSession(Fn fn)
 
 class Control : public NimBLECharacteristic, public NimBLECharacteristicCallbacks
 {
-    void onSubscribe(NimBLECharacteristic *, NimBLEConnInfo &connection, uint16_t value) override
+    void onSubscribe(NimBLECharacteristic *, NimBLEConnInfo &connection, uint16_t flags) override
     {
-        if (!connection.isEncrypted())
-            return;
         const auto peer = connection.getConnHandle();
-        if (value)
-            statusPeer = peer;
+        if (flags)
+        {
+            if (statusPeer == noPeer || connection.isEncrypted())
+                statusPeer = peer;
+        }
         else if (statusPeer == peer)
             statusPeer = noPeer;
     }
@@ -173,19 +174,31 @@ public:
     Data() : NimBLECharacteristic(dataId, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC) {}
 };
 
-bool confirmRunningImage()
+enum class BootImage { Unchecked, Unreadable, Pending, Confirmed };
+BootImage bootImage = BootImage::Unchecked; // Machine task only.
+
+BootImage readRunningImage()
 {
     esp_ota_img_states_t state;
     const esp_err_t read = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state);
-    if (read == ESP_ERR_NOT_FOUND || (read == ESP_OK && state != ESP_OTA_IMG_PENDING_VERIFY))
-        return true; // Flashed over USB (no OTA state yet) or already confirmed.
-    if (read != ESP_OK)
-    {
-        appLog("OTA", "Reading the image state FAILED (0x%x)", unsigned(read));
-        return false;
-    }
+    if (read == ESP_ERR_NOT_FOUND || read == ESP_ERR_NOT_SUPPORTED)
+        return BootImage::Confirmed; // No OTA state yet or running from a non-OTA partition.
+    if (read == ESP_OK)
+        return state == ESP_OTA_IMG_PENDING_VERIFY ? BootImage::Pending : BootImage::Confirmed;
+    appLog("OTA", "Reading the image state FAILED (0x%x)", unsigned(read));
+    return BootImage::Unreadable;
+}
+
+bool confirmRunningImage()
+{
+    if (bootImage == BootImage::Unreadable)
+        bootImage = readRunningImage();
+    if (bootImage != BootImage::Pending)
+        return bootImage == BootImage::Confirmed;
     const esp_err_t marked = esp_ota_mark_app_valid_cancel_rollback();
     appLog("OTA", "Confirming new image %s (0x%x)", marked == ESP_OK ? "succeeded" : "FAILED", unsigned(marked));
+    if (marked == ESP_OK)
+        bootImage = BootImage::Confirmed;
     return marked == ESP_OK;
 }
 } // namespace
@@ -219,8 +232,12 @@ void publishPending()
         publish();
 }
 
+bool canWriteNewShotSlots() { return bootImage == BootImage::Confirmed; }
+
 bool loop(bool settled, bool boilerFilling)
 {
+    if (bootImage == BootImage::Unchecked)
+        bootImage = readRunningImage();
     static ota::Probation probation;
     const bool confirmed = probation.poll(settled && !boilerFilling, reachable, millis(), confirmRunningImage);
 

@@ -38,6 +38,7 @@ bool firmwareUpdate::loop(bool settled, bool)
     testMillis += updateWorkMs;
     return updating;
 }
+bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 void network::processSettings(bool) {}
 static bool networkFault;
 bool network::settingsUnreadable() { return networkFault; }
@@ -776,6 +777,15 @@ void DualScaleRig::timedLearning()
     releasePanel();
     weigh(1100, 0, 3);
     require(testPins[4] && testPins[2], "manual water can overlap secondary Timed learning");
+    const auto &manual = stateHandler.liveShot(1);
+    require(manual.at(0).weight == 1100, "a dedicated primary scale can sample a manual pour without owning the dose");
+    for (const int invalid : {-32769, 32768})
+    {
+        testMillis += shots::LiveShot::intervalMs;
+        weigh(invalid, 0);
+        require(manual.at(manual.nextIndex() - 1).weight == shots::unknownWeight,
+                "a dedicated scale's out-of-range reading cannot wrap into a live weight");
+    }
     testMillis += 1234;
     const auto cutoffAt = millis();
     weigh(1100, 200);
@@ -812,8 +822,14 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     rig.primaryOpeningVeto();
     rig.calibrationCutoff();
 
+    rig.weigh(143, 257);
+    require(control.forGroup(1).liveWeight(millis()) == 143 && control.forGroup(2).liveWeight(millis()) == 257,
+            "both channels have distinct fresh readings immediately before the swap");
     scaleClosingPolls = 1;
     require(control.setScaleAssignments(right, left, false, store) == 0, "swap assignments as a pair");
+    require(control.forGroup(1).liveWeight(millis()) == shots::unknownWeight &&
+                control.forGroup(2).liveWeight(millis()) == shots::unknownWeight,
+            "live sampling cannot use the old peer readings during a scale handoff");
     loop();
     require(!scaleWanted && !secondScaleWanted && matches(radioIdentity, left) && matches(secondRadioIdentity, right),
             "both slots stay paused while either old worker closes");
@@ -848,7 +864,8 @@ void sharedScaleLiveWeights()
         return live.at(live.nextIndex() - 1).weight;
     };
     continuous(true);
-    require(state.groupOne.open() && latest(1) == 42, "a lone manual pour can sample the unowned scale");
+    require(state.groupOne.open() && latest(1) == (groupCount == 2 ? shots::unknownWeight : 42),
+            "a lone manual pour cannot attribute a shared M29 scale to its group; S27 can");
     for (const int reading : {-32769, 32768})
     {
         testMillis += 250;

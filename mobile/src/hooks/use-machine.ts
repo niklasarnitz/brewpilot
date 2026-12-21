@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { PermissionsAndroid, Platform } from 'react-native';
-import { BleManager, Device, State, Subscription } from 'react-native-ble-plx';
+import { BleATTErrorCode, BleError, BleManager, Device, State, Subscription } from 'react-native-ble-plx';
 import { fromByteArray, toByteArray } from 'base64-js';
 import * as storage from 'expo-secure-store';
 import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
@@ -681,9 +681,19 @@ export function useMachine() {
             if (active) setNotice('Machine information unavailable. Reconnect to retry.');
           }
         }
-        // A protected read triggers OS pairing before any notification subscriptions.
-        if (active && info && info.protocol >= 3)
-          await device.readCharacteristicForService(service, telemetry);
+        // The discovered characteristic can trigger OS pairing even if public Info could not be decoded.
+        if (active && characteristics.some((item) => item.uuid.toLowerCase() === telemetry && item.isReadable)) {
+          try {
+            await device.readCharacteristicForService(service, telemetry);
+          } catch (error) {
+            if (error instanceof BleError && (
+              error.attErrorCode === BleATTErrorCode.InsufficientAuthentication ||
+              error.attErrorCode === BleATTErrorCode.InsufficientEncryption ||
+              error.attErrorCode === BleATTErrorCode.InsufficientEncryptionKeySize
+            )) return fail('Bluetooth pairing did not complete. Reconnect and accept the pairing prompt.');
+            throw error;
+          }
+        }
         if (!active) return;
         const features = capabilities(characteristics, info?.protocol);
         setHasLogs(features.logs);

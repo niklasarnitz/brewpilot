@@ -67,7 +67,7 @@ public:
     // Reads and epoch reservation need an open handle; a slot write opens its own.
     Read readShot(unsigned slot, shots::Record &record);
     bool writeShot(unsigned slot, const uint8_t *bytes, size_t length);
-    bool reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredEpoch);
+    Read reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredEpoch);
     Read loadHistoryNamespace(uint64_t &value, bool epochReserved);
 
     bool setULong(PreferenceKey key, uint32_t value);

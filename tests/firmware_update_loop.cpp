@@ -83,7 +83,7 @@ int main(int argc, char **argv)
     // Probation and update-slot capacity are initialized once per boot. Each mode runs in a fresh process.
     check(argc <= 2, "pass at most one boot scenario");
     const std::string_view boot = argc == 2 ? argv[1] : "pending";
-    check(boot == "pending" || boot == "usb" || boot == "valid" || boot == "read-error" ||
+    check(boot == "pending" || boot == "usb" || boot == "factory" || boot == "valid" || boot == "read-error" ||
               boot == "mark-error" || boot == "no-slot", "unknown boot scenario");
     fake::haveUpdateSlot = boot != "no-slot";
     check(verifyRollbackLater(), "Arduino must leave rollback confirmation to the loop");
@@ -113,14 +113,28 @@ int main(int argc, char **argv)
     auto *control = service.characteristics.at(0).get();
     auto *data = service.characteristics.at(1).get();
     NimBLEConnInfo phone(7);
+    phone.encrypted = false;
     control->subscribe(phone, 1);
+    const uint8_t invalid = 0xff;
+    fake::linkEncrypted = false;
+    const uint8_t oversizedEnter[ota::enterSize]{ota::enterCommand, 0xff, 0xff, 0xff, 0xff};
+    control->writeEvent(oversizedEnter, sizeof(oversizedEnter), phone);
+    check(fake::notified.empty(), "an early subscriber receives nothing before encryption");
+    fake::linkEncrypted = true;
+    phone.encrypted = true;
     NimBLEConnInfo bystander(8);
     bystander.encrypted = false;
     control->subscribe(bystander, 1);
     bystander.encrypted = true;
     control->subscribe(bystander, 0);
+    control->writeEvent(&invalid, 1, phone);
+    check(fake::notified.size() == 1, "the early subscription works once encrypted and another peer cannot steal it unencrypted");
     control->subscribe(phone, 0);
+    bystander.encrypted = false;
+    control->subscribe(bystander, 1);
     control->subscribe(phone, 1);
+    control->writeEvent(&invalid, 1, phone);
+    check(fake::notified.size() == 2, "an encrypted peer can take the stream from an early subscriber");
     auto request = [&](std::array<uint8_t, 64> sent = {}) {
         uint8_t enter[ota::enterSize]{ota::enterCommand, uint8_t(imageSize), uint8_t(imageSize >> 8)};
         std::memcpy(enter + 5, sent.data(), sent.size());
@@ -141,6 +155,8 @@ int main(int argc, char **argv)
         fake::readImageState = ESP_OK;
         if (boot == "usb")
             fake::readImageState = ESP_ERR_NOT_FOUND;
+        else if (boot == "factory")
+            fake::readImageState = ESP_ERR_NOT_SUPPORTED;
         else if (boot == "read-error")
             fake::readImageState = ESP_FAIL;
         const bool failedProbation = boot == "read-error" || boot == "mark-error";
@@ -150,10 +166,14 @@ int main(int argc, char **argv)
             fake::markImageValid = ESP_FAIL;
         firmwareUpdate::advertising();
         fake::now = 29999;
-        check(!firmwareUpdate::loop(true, false) && fake::stateReads == 0, "probation waits a full 30 seconds");
+        check(!firmwareUpdate::loop(true, false) && fake::stateReads == 1 && fake::confirmations == 0,
+              "read state before the first history write without short-circuiting admission probation");
+        check(firmwareUpdate::canWriteNewShotSlots() == !failedProbation,
+              "USB, factory and confirmed boots need not defer shot writes");
         ++fake::now;
-        check(!firmwareUpdate::loop(true, true) && fake::stateReads == 0, "probation waits for safety fill");
-        check(!firmwareUpdate::loop(true, false) && fake::stateReads == 1, "probation reads the running image state");
+        check(!firmwareUpdate::loop(true, true) && fake::confirmations == 0, "probation waits for safety fill");
+        check(!firmwareUpdate::loop(true, false), "confirmation alone does not start a transfer");
+        check(firmwareUpdate::canWriteNewShotSlots() == !failedProbation, "unknown or failed confirmation keeps the write fence");
         request(signature);
         if (boot == "no-slot")
             check(lastResult() == tooLarge && !firmwareUpdate::loop(true, false) && fake::updateBegun == 0,
@@ -170,8 +190,8 @@ int main(int argc, char **argv)
             check(firmwareUpdate::loop(true, false) && fake::updateBegun == 1,
                   "USB-flashed and already valid images permit updates without rewriting metadata");
         firmwareUpdate::loop(true, false);
-        check(fake::stateReads == 1 && fake::confirmations == (boot == "mark-error" ? 1 : 0),
-              "each boot checks image state once and only tries marking a pending image");
+        check(fake::stateReads == (boot == "read-error" ? 2 : 1) && fake::confirmations == (boot == "mark-error" ? 1 : 0),
+              "probation only retries unreadable state and only marks a pending image");
         return 0;
     }
 
@@ -180,6 +200,7 @@ int main(int argc, char **argv)
     request();
     check(!firmwareUpdate::loop(true, false) && lastResult() != busy,
           "the busy status waits for the BLE task");
+    check(!firmwareUpdate::canWriteNewShotSlots(), "a pending image cannot write incompatible slots");
     firmwareUpdate::publishPending();
     check(lastResult() == busy && fake::confirmations == 0, "an image on probation refuses updates");
     fake::now = 30000;
@@ -192,6 +213,7 @@ int main(int argc, char **argv)
     firmwareUpdate::advertising();
     check(!firmwareUpdate::loop(true, false) && fake::confirmations == 1 && fake::imageState == ESP_OTA_IMG_VALID,
           "the loop confirms the image after 30 s once it advertises");
+    check(firmwareUpdate::canWriteNewShotSlots(), "successful confirmation releases the shot write fence");
 
     request();
     control->readEvent(phone);

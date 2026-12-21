@@ -142,8 +142,7 @@ class MachineCommands final : public NimBLECharacteristic
             protocolToken = nonce;
             current = protocol::hello(nonce);
         }
-        protocol::Reply ready;
-        if (pending && xQueueReceive(protocolReplies, &ready, 0) == pdTRUE &&
+        if (protocol::Reply ready; pending && xQueueReceive(protocolReplies, &ready, 0) == pdTRUE &&
             std::equal(current.bytes.begin(), current.bytes.begin() + protocol::headerSize, ready.bytes.begin()))
         {
             pending = false;
@@ -191,12 +190,12 @@ public:
 
 QueueHandle_t lines;
 std::atomic<unsigned> subscription{0}; // Odd while subscribed, changes on disconnect.
-std::atomic<uint16_t> logPeer{noPeer};
-std::atomic<uint16_t> statusPeer{noPeer};
-std::atomic<uint16_t> scalePeer{noPeer};
-std::atomic<uint16_t> activityPeer{noPeer};
-std::atomic<uint16_t> dosesPeer{noPeer};
-std::atomic<uint16_t> historyPeer{noPeer};
+std::atomic logPeer{noPeer};
+std::atomic statusPeer{noPeer};
+std::atomic scalePeer{noPeer};
+std::atomic activityPeer{noPeer};
+std::atomic dosesPeer{noPeer};
+std::atomic historyPeer{noPeer};
 
 void notify(NimBLEServer &server, NimBLECharacteristic &characteristic, uint16_t peer, const uint8_t *data, size_t size)
 {
@@ -289,6 +288,36 @@ public:
     }
 };
 
+void publishTelemetry(NimBLEServer &server, const Subscription &streams)
+{
+    Published snapshot;
+    static shots::Log log; // Too large for this task's stack.
+    static uint32_t announced = UINT32_MAX;
+    xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
+    if (const auto peer = statusPeer.load(); peer != noPeer)
+    {
+        const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
+        notify(server, *streams.status, peer, bytes.data(), bytes.size());
+    }
+    notify(server, *streams.scaleSetting, scalePeer.load(), snapshot.scale.data(), snapshot.scale.size());
+    if (const auto peer = activityPeer.load(); peer != noPeer)
+    {
+        const auto activity = telemetry::encodeScale(snapshot.machine, snapshot.scale);
+        notify(server, *streams.scaleActivity, peer, activity.data(), activity.size());
+    }
+    notify(server, *streams.doseSetting, dosesPeer.load(), snapshot.doses.data(), doses::statusSize(snapshot.doses));
+    // Announce a new shot with the bare header; the app then reads the records.
+    latestHistory(log);
+    if (const auto newest = shots::newest(log); newest != announced)
+    {
+        announced = newest;
+        unsigned length = 0;
+        const auto header = shots::page(log, newest, length);
+        // Sent without setValue(): the host task writes this value in readEvent() for the page being read.
+        notify(server, *streams.shotLog, historyPeer.load(), header.data(), shots::headerSize);
+    }
+}
+
 void runBle(void *)
 {
     static Subscription callbacks;
@@ -333,35 +362,7 @@ void runBle(void *)
     scaleActivity->setCallbacks(&callbacks);
     callbacks.commands = new MachineCommands();
     service->addCharacteristic(callbacks.commands);
-    auto refresh = [server, status, scaleSetting, scaleActivity, doseSetting, shotLog]() {
-        Published snapshot;
-        static shots::Log log; // Too large for this task's stack.
-        static uint32_t announced = UINT32_MAX;
-        xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
-        if (const auto peer = statusPeer.load(); peer != noPeer)
-        {
-            const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
-            notify(*server, *status, peer, bytes.data(), bytes.size());
-        }
-        notify(*server, *scaleSetting, scalePeer.load(), snapshot.scale.data(), snapshot.scale.size());
-        if (const auto peer = activityPeer.load(); peer != noPeer)
-        {
-            const auto activity = telemetry::encodeScale(snapshot.machine, snapshot.scale);
-            notify(*server, *scaleActivity, peer, activity.data(), activity.size());
-        }
-        notify(*server, *doseSetting, dosesPeer.load(), snapshot.doses.data(), doses::statusSize(snapshot.doses));
-        // Announce a new shot with the bare header; the app then reads the records.
-        latestHistory(log);
-        if (const auto newest = shots::newest(log); newest != announced)
-        {
-            announced = newest;
-            unsigned length = 0;
-            const auto header = shots::page(log, newest, length);
-            // Sent without setValue(): the host task writes this value in readEvent() for the page being read.
-            notify(*server, *shotLog, historyPeer.load(), header.data(), shots::headerSize);
-        }
-    };
-    refresh(); // Wait for the first machine snapshot before advertising.
+    publishTelemetry(*server, callbacks); // Wait for the first machine snapshot before advertising.
     firmwareUpdate::start(service);
     network::start(service, name.data());
     auto *advertising = NimBLEDevice::getAdvertising();
@@ -389,7 +390,7 @@ void runBle(void *)
         if (elapsed >= interval)
         {
             last += interval;
-            refresh();
+            publishTelemetry(*server, callbacks);
             firmwareUpdate::publishPending(); // Update status changes made by the loop, at most 250 ms late.
             continue;
         }

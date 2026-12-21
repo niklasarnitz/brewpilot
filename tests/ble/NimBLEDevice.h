@@ -105,7 +105,7 @@ public:
     void setCallbacks(NimBLEServerCallbacks *cb) { callbacks = cb; }
     void advertiseOnDisconnect(bool enabled) { readvertise = enabled; }
     NimBLEService *createService(const char *uuid) { service.uuid = uuid; return &service; }
-    NimBLEConnInfo getPeerInfoByHandle(uint16_t peer) { return {peer, peer == 0x234 && firstPeerEncrypted}; }
+    NimBLEConnInfo getPeerInfoByHandle(uint16_t peer) const { return {peer, peer == 0x234 && firstPeerEncrypted}; }
     void disconnect(NimBLEConnInfo &info) { callbacks->onDisconnect(this, info, 0); }
 };
 

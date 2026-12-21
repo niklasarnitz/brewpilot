@@ -29,18 +29,17 @@ GroupHeadStateHandler::Input GroupHeadStateHandler::sample() const
     return {meter.sample(), weightDosing || volumetricsHelper.scale.required(event, groupNumber)};
 }
 
-int16_t GroupHeadStateHandler::liveWeight(const ScaleControl::Channel &scale, bool otherGroupOpen) const
+int16_t GroupHeadStateHandler::liveWeight(const ScaleControl::Channel &scale) const
 {
     if constexpr (groupCount == 2)
     {
-        if (!scale.owns(groupNumber) &&
-            (scale.activeGroup() || (otherGroupOpen && !volumetricsHelper.scale.secondaryIdentity())))
+        if (!volumetricsHelper.scale.secondaryIdentity() && !scale.owns(groupNumber))
             return shots::unknownWeight;
     }
     return scale.liveWeight(millis());
 }
 
-void GroupHeadStateHandler::openShot(const ScaleControl::Channel &scale, bool otherGroupOpen)
+void GroupHeadStateHandler::openShot(const ScaleControl::Channel &scale)
 {
     valveOpenedAt = valveTimeMs();
     // Exclude interrupts during tare and while the opening frame was pending.
@@ -67,17 +66,17 @@ void GroupHeadStateHandler::openShot(const ScaleControl::Channel &scale, bool ot
     if (recording)
     {
         shot.id = history.startShot();
-        live.begin(shot.id, liveWeight(scale, otherGroupOpen));
+        live.begin(shot.id, liveWeight(scale));
     }
 }
 
-void GroupHeadStateHandler::outputsApplied(bool otherGroupOpen)
+void GroupHeadStateHandler::outputsApplied()
 {
     auto &scale = volumetricsHelper.scale.forGroup(groupNumber);
     if (!shot.group)
     {
         if (group.open())
-            openShot(scale, otherGroupOpen);
+            openShot(scale);
         return;
     }
     const auto flow = meter.sample();
@@ -85,7 +84,7 @@ void GroupHeadStateHandler::outputsApplied(bool otherGroupOpen)
     counters.groupWear(groupNumber, flow.at - wearSample.at, flow.count - wearSample.count);
     wearSample = flow;
     if (recording)
-        live.sample({valveTimeMs() - valveOpenedAt, pulses, liveWeight(scale, otherGroupOpen)}, !group.open());
+        live.sample({valveTimeMs() - valveOpenedAt, pulses, liveWeight(scale)}, !group.open());
     if (!group.open())
         finishAppliedPour(scale);
 }
