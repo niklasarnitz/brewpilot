@@ -743,21 +743,27 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 42:
         assert(wait == 1000);
         broker.failedTopic.clear();
+        broker.discovery.erase("homeassistant/button/test/firmware_check/config");
+        broker.reconnectAfterTopic = "homeassistant/update/test/firmware/config";
         break;
     case 43:
+        assert(wait == 1000 && !broker.discovery.count("homeassistant/button/test/firmware_check/config"));
+        break;
+    case 44:
         assert(wait == 100);
+        assert(broker.discovery.count("homeassistant/button/test/firmware_check/config") == 1);
         firmware = {R"({"update_percentage":10})", R"({"ready":false})", "next"};
         broker.failedTopic = "homeassistant/update/test/firmware/config";
         break;
-    case 44:
+    case 45:
         assert(broker.firmwareState == "{}" && broker.firmwareStatus == "{}");
         broker.failedTopic = "brewpilot/test/firmware/state";
         break;
-    case 45:
+    case 46:
         assert(broker.firmwareState == "{}" && broker.firmwareStatus == "{}");
         broker.failedTopic = "brewpilot/test/firmware/status";
         break;
-    case 46:
+    case 47:
         assert(broker.firmwareState == firmware.state && broker.firmwareStatus == "{}");
         broker.failedTopic.clear();
         break;
