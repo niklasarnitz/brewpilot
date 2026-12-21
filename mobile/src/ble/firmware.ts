@@ -14,12 +14,10 @@ export type Board = {
   name?: string;
 };
 
-export function decodeInfo(bytes: Uint8Array, name: string): Board {
+export function decodeInfo(bytes: Uint8Array): Board {
   const info = JSON.parse(new TextDecoder().decode(bytes));
-  const model = /^BrewPilot-(S27|M29)-/i.exec(name)?.[1].toUpperCase();
   if (
     (info?.machine !== 'rancilio-s27' && info?.machine !== 'la-cimbali-m29-select') ||
-    (model && (model === 'S27') !== (info.machine === 'rancilio-s27')) ||
     (info.id !== undefined && typeof info.id !== 'string') ||
     (info.name !== undefined && typeof info.name !== 'string') ||
     typeof info.pcb !== 'string' ||

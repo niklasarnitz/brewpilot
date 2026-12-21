@@ -30,10 +30,12 @@ function release(version, { machine, pcb } = board) {
   };
 }
 
-test('board information must agree with the scanned model', () => {
-  assert.deepEqual(decodeInfo(info, 'BrewPilot-S27-AABBCCDDEEFF'), board);
-  assert.throws(() => decodeInfo(info, 'BrewPilot-M29-AABBCCDDEEFF'));
-  assert.throws(() => decodeInfo(Buffer.from('{'), 'BrewPilot-S27-AABBCCDDEEFF'));
+test('board info keeps the factory ID and machine model independent of the display name', () => {
+  assert.deepEqual(decodeInfo(info), board);
+  const renamed = { ...board, protocol: 3, id: '0001ABCDEF23', name: 'BrewPilot-M29-ABCDEFAABBCC' };
+  assert.deepEqual(decodeInfo(Buffer.from(JSON.stringify(renamed))), renamed);
+  assert.throws(() => decodeInfo(Buffer.from(JSON.stringify({ ...renamed, id: 123 }))));
+  assert.throws(() => decodeInfo(Buffer.from('{')));
 });
 
 test('show only controls available on the connected board and protocol', () => {

@@ -1,5 +1,10 @@
 export function hardwareId(identity?: string | null) {
-  return /^(?:BrewPilot-(?:S27|M29)-)?([0-9a-f]{12})$/i.exec(identity ?? '')?.[1].toUpperCase();
+  return /^[0-9a-f]{12}$/i.test(identity ?? '') ? identity?.toUpperCase() : undefined;
+}
+
+// Firmware advertises this fixed locator before the app can read BLE Info.
+export function bleAdvertisedId(localName?: string | null) {
+  return /^BrewPilot-(?:S27|M29)-([0-9a-f]{12})$/i.exec(localName ?? '')?.[1].toUpperCase();
 }
 
 export function lanIPv4(value: string) {

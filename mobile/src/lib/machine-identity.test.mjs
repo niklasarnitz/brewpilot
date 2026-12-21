@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeEnrollment, hardwareId, lanIPv4 } from './machine-identity.ts';
+import { bleAdvertisedId, decodeEnrollment, hardwareId, lanIPv4 } from './machine-identity.ts';
 
-test('factory ID normalizes BLE and mDNS forms and never derives from an arbitrary display name', () => {
-  assert.equal(hardwareId('BrewPilot-M29-00a12Fcd3456'), '00A12FCD3456');
-  assert.equal(hardwareId('00A12FCD3456'), '00A12FCD3456');
+test('factory ID preserves leading zeros and keeps the BLE scan locator out of Info and mDNS IDs', () => {
+  const locator = 'BrewPilot-M29-00a12Fcd3456';
+  assert.equal(bleAdvertisedId(locator), '00A12FCD3456');
+  assert.equal(hardwareId('00a12Fcd3456'), '00A12FCD3456');
+  assert.equal(hardwareId(locator), undefined);
   assert.equal(hardwareId('Kitchen-00A12FCD3456'), undefined);
+  assert.equal(bleAdvertisedId('00A12FCD3456'), undefined);
 });
 
 test('manual IPv4 does not accept a URL, a port or ambiguous numeric address', () => {

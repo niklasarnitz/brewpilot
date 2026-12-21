@@ -36,7 +36,7 @@ export async function discoverLan() {
     const id = hardwareId(identity);
     const address = locator.toLowerCase();
     if (!id || !(lanIPv4(address) || /^[a-z0-9-]+\.local\.?$/.test(address))) return [];
-    return [{ id, name: identity === id ? undefined : identity, address }];
+    return [{ id, address }];
   });
 }
 

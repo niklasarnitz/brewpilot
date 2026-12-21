@@ -43,7 +43,7 @@ import {
 } from '@/ble/protocol';
 import { machineCommands, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
-import { hardwareId, lanIPv4 } from '@/lib/machine-identity';
+import { bleAdvertisedId, hardwareId, lanIPv4 } from '@/lib/machine-identity';
 import { allowLan, discoverLan, lanConnection, loadEnrollment, saveEnrollment, type LanCredential } from '@/lib/machine-lan';
 import { loadShots, saveShots } from '@/lib/shot-store';
 import { shotRecorder, type LiveShot } from '@/lib/shot-recorder';
@@ -168,7 +168,7 @@ export function useMachine() {
         const raw = await storage.getItemAsync(savedKey);
         const legacy = raw ? null : await storage.getItemAsync('last-machine');
         if (!active) return;
-        const id = hardwareId(legacy);
+        const id = bleAdvertisedId(legacy);
         const remembered: ReturnType<Discovery['remember']> = raw ? JSON.parse(raw) : {
           machines: id ? [{ id, name: legacy ?? undefined }] : [], lastSelectedId: id,
         };
@@ -388,7 +388,7 @@ export function useMachine() {
       const found = await discoverLan();
       if (!open()) return;
       for (const item of found)
-        registry.observe({ ...item, name: savedMachines.current.get(item.id)?.name ?? item.name, transport: 'lan', observedAt: now, expiresAt: now + 12000 });
+        registry.observe({ ...item, name: savedMachines.current.get(item.id)?.name, transport: 'lan', observedAt: now, expiresAt: now + 12000 });
       publishNearby();
     }
 
@@ -911,13 +911,15 @@ export function useMachine() {
         if (characteristics.some((item) => item.uuid.toLowerCase() === infoId && item.isReadable)) {
           try {
             const value = await device.readCharacteristicForService(service, infoId);
-            info = decodeInfo(toByteArray(value.value ?? ''), advertisedName);
+            info = decodeInfo(toByteArray(value.value ?? ''));
           } catch {
-            if (active) setNotice('Machine information unavailable. Reconnect to retry.');
+            if (active) fail('Machine information unavailable. Reconnect to retry.', true);
+            return;
           }
         }
-        // Candidate firmware uses its factory identity as the uneditable BLE local name.
-        const peerId = hardwareId(info?.id ?? advertisedName);
+        if (!active) return;
+        // Older Info has no ID. Only those boards use the fixed BLE locator as the ID.
+        const peerId = info?.id === undefined ? id : hardwareId(info.id);
         if (peerId !== id) return fail('Bluetooth identity changed. Scan for the machine again.');
         const name = info?.name || savedMachines.current.get(id)?.name || advertisedName;
         const observedAt = performance.now();
@@ -1066,7 +1068,7 @@ export function useMachine() {
               if (!active || !scanning) return;
               if (error) return fail('Scan failed. Check Bluetooth permissions and try again.');
               const name = device?.localName ?? device?.name;
-              const id = hardwareId(name);
+              const id = bleAdvertisedId(name);
               if (!device || !name || !id) return;
               const observedAt = performance.now();
               registry.observe({ id, name: savedMachines.current.get(id)?.name ?? name, transport: 'ble', address: device.id, observedAt, expiresAt: observedAt + 30000 });
