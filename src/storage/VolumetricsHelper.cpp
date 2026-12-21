@@ -43,8 +43,7 @@ bool calibratable(unsigned group)
 
 void VolumetricsHelper::logDoseSettings() const
 {
-    const auto &settings = scale.doseSettings();
-    if (settings.mode != scale::Mode::Brew)
+    if (const auto &settings = scale.doseSettings(); settings.mode != scale::Mode::Brew)
     {
         constexpr const char *labels[]{"Left Single Espresso", "Left Double Espresso", "Right Single Espresso", "Right Double Espresso"};
         const bool timed = settings.mode == scale::Mode::Timed;
@@ -219,6 +218,29 @@ void VolumetricsHelper::queueLearnedTea(uint32_t elapsed)
         pendingTeaMs = elapsed;
 }
 
+void VolumetricsHelper::saveLearnedKeypadDose()
+{
+    if (pendingDose.button == GroupHeadButtonEvent::NONE)
+        return;
+
+    const auto learned = std::exchange(pendingDose, {});
+    if (!learned.value || learned.value > UINT32_MAX)
+    {
+        appLog("NOTICE", "Learned dose is zero or out of range; previous dose kept");
+        return;
+    }
+
+    // The pending result owns programming, so mode changes cannot invalidate its unit.
+    const auto &settings = scale.doseSettings();
+    auto values = settings.targets;
+    const auto value = uint32_t(learned.value);
+    values[unsigned(learned.button)] = value;
+    const bool timed = settings.mode == scale::Mode::Timed;
+    const auto result = timed ? scale.setKeypadTargets(values, true, preferenceHelper) : commitPulseDoses(values);
+    appLog("BREW", "Dose %u: %" PRIu32 " %s; %s", unsigned(learned.button) + 1, value,
+           timed ? "ms" : "pulses", result == 0 ? "saved" : "save not confirmed");
+}
+
 void VolumetricsHelper::saveLearnedSettings()
 {
     if (const auto learned = scale.learned(); learned.pulses && learned.dose == GroupHeadButtonEvent::CONTINUOUS)
@@ -242,24 +264,7 @@ void VolumetricsHelper::saveLearnedSettings()
         appLog("TEA", "Tea duration %ssaved; left programming", saved ? "" : "NOT ");
         pendingTeaMs = 0;
     }
-    if (pendingDose.button != GroupHeadButtonEvent::NONE)
-    {
-        const auto learned = std::exchange(pendingDose, {});
-        // The pending result owns programming, so mode changes cannot invalidate its unit.
-        const auto &settings = scale.doseSettings();
-        if (!learned.value || learned.value > UINT32_MAX)
-            appLog("NOTICE", "Learned dose is zero or out of range; previous dose kept");
-        else
-        {
-            auto values = settings.targets;
-            const auto value = uint32_t(learned.value);
-            values[unsigned(learned.button)] = value;
-            const bool timed = settings.mode == scale::Mode::Timed;
-            const auto result = timed ? scale.setKeypadTargets(values, true, preferenceHelper) : commitPulseDoses(values);
-            appLog("BREW", "Dose %u: %" PRIu32 " %s; %s", unsigned(learned.button) + 1, value,
-                   timed ? "ms" : "pulses", result == 0 ? "saved" : "save not confirmed");
-        }
-    }
+    saveLearnedKeypadDose();
     if (!pendingTeaMs)
         programming.release(ProgrammingTarget::PENDING);
 }

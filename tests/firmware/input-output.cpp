@@ -1336,8 +1336,8 @@ void failedTimedSaveKeepsPreviousDose()
     m.selectProgramming();
     m.tick(dose);
     m.tick(Event::CONTINUOUS, Event::NONE, false, 3217);
-    const auto previous = control.doseSettings();
-    require(previous.targets == DoseValues{3217, 0, 0, 0}, "save the original duration");
+    const DoseSettings previous{scale::Mode::Timed, {3217, 0, 0, 0}};
+    require(control.doseSettings() == previous, "save the original duration");
 
     m.selectProgramming();
     m.tick(dose);
