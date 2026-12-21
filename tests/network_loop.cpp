@@ -301,7 +301,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         break;
     case 17:
         assert(wait == 1000 && broker.availability == "offline");
-        broker.failedTopic = "homeassistant/sensor/test/scale_mode/config";
+        broker.failedTopic = "homeassistant/sensor/test/programming/config";
         break;
     case 18:
         assert(wait == 1000 && broker.availability == "offline");
