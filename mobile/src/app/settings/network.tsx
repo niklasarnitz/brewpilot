@@ -42,17 +42,22 @@ const modeHelp: Record<NetworkMode, string> = {
 // The form remounts when the machine reports its saved settings, so they prefill it.
 export default function NetworkSettings() {
   const { mqtt } = use(MachineContext)!;
-  const { config, configFailed } = mqtt!;
+  if (!mqtt) return (
+    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="px-4 py-4 ios:px-5">
+      <Text tone="muted">Connect over Bluetooth to view network settings.</Text>
+    </ScrollView>
+  );
+  const { config, configFailed } = mqtt;
   const emptyKey = configFailed ? 'failed' : 'blank';
-  return <NetworkForm key={config ? JSON.stringify(config) : emptyKey} />;
+  return <NetworkForm key={config ? JSON.stringify(config) : emptyKey} mqtt={mqtt} />;
 }
 
-function NetworkForm() {
+function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const session = use(MachineContext)!;
   const colors = useColors();
-  const mqtt: Mqtt = session.mqtt!;
   const { config, configFailed, networkModes } = mqtt;
   const busy = isBusy(session);
+  const needsBluetooth = !session.available.includes('ble');
   const supportsModes = networkModes || config?.tls || (!!config?.ssid && !config.port);
   const legacyOff = !supportsModes && !config?.ssid && !configFailed && mqtt.link === 0;
   const brokerMode = config?.tls ? 'tls' : 'plain';
@@ -147,6 +152,7 @@ function NetworkForm() {
           </Text>
         )}
       </Card>
+      {needsBluetooth && <Text tone="muted">Reconnect over Bluetooth to save network settings.</Text>}
       {configFailed ? (
         <Card className="gap-2">
           <Text accessibilityRole="alert" tone="error">
@@ -157,7 +163,7 @@ function NetworkForm() {
           </Text>
           <Action
             label={retrying ? 'Reading…' : 'Retry'}
-            off={retrying || saving}
+            off={retrying || saving || needsBluetooth}
             run={() => void retry()}
           />
         </Card>
@@ -251,7 +257,7 @@ function NetworkForm() {
           <Action
             primary
             label={saving ? 'Saving…' : 'Save'}
-            off={saving || busy || !draft.ssid || !dirty}
+            off={saving || busy || needsBluetooth || !draft.ssid || !dirty}
             run={() => void send(networkSettings(settings, kept))}
           />
         </>
@@ -267,7 +273,7 @@ function NetworkForm() {
         </Text>
       )}
       {(configFailed || config?.ssid || mqtt.link !== 0 || legacyOff) && (
-        <Action label="Forget network…" off={saving || busy} run={forget} />
+        <Action label="Forget network…" off={saving || busy || needsBluetooth} run={forget} />
       )}
     </ScrollView>
   );
