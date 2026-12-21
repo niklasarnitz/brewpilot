@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { availableRelease, checkReleases, decodeInfo, verifyImage } from './firmware.ts';
+import { availableRelease, checkAndroidUpdate, checkReleases, decodeInfo, verifyImage } from './firmware.ts';
 import {
   backflush,
   capabilities,
@@ -94,6 +94,26 @@ test('pick the highest compatible stable version and its own changelog', () => {
   assert.ok(update.url.endsWith('/fw-v1.10.0/BrewPilot-rancilio-s27-pcb-0.3-fw-v1.10.0.bin'));
   for (const firmware of ['v1.10.0', 'v1.11.0', 'v1.10.0-2-gabc123-dirty'])
     assert.equal(availableRelease({ ...board, firmware }, releases), undefined);
+});
+
+test('Android updates use the newest published APK version, independent of firmware versions', async (t) => {
+  const apk = (version) => ({ ...asset, name: `brewpilot-${version}-ef90c3d.apk` });
+  const releases = [
+    release('9.0.0'),
+    { ...release('8.0.0'), assets: [apk('2.0.0')], draft: true },
+    { ...release('7.0.0'), assets: [apk('2.0.0')], prerelease: true },
+    { ...release('6.0.0'), assets: [{ ...apk('2.0.0'), state: 'starter' }, apk('3.0.0-beta')] },
+    { ...release('5.0.0'), assets: [apk('0.10.0')] },
+    { ...release('4.0.0'), assets: [apk('0.9.9')] },
+  ];
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => releases }));
+  const signal = new AbortController().signal;
+  assert.deepEqual(await checkAndroidUpdate('0.9.0', signal), {
+    version: '0.10.0',
+    url: 'https://github.com/niklasarnitz/brewpilot/releases/download/fw-v5.0.0/brewpilot-0.10.0-ef90c3d.apk',
+  });
+  assert.equal(await checkAndroidUpdate('0.10.0', signal), undefined);
+  assert.equal(await checkAndroidUpdate('1.0.0', signal), undefined);
 });
 
 test('look beyond the first page and distinguish offline from no match', async (t) => {

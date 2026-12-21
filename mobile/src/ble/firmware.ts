@@ -84,7 +84,26 @@ export function availableRelease(board: Board, releases: GithubRelease[]): Relea
   return latest;
 }
 
+export async function checkAndroidUpdate(installed: string, signal: AbortSignal) {
+  let latest;
+  for (const { tag_name: tag, draft, prerelease, assets } of await githubReleases(signal)) {
+    if (draft || prerelease || !/^fw-v\d+\.\d+\.\d+$/.test(tag)) continue;
+    for (const { name, state, size } of assets) {
+      const version = name.match(/^brewpilot-(\d+\.\d+\.\d+)-[0-9a-f]{7}\.apk$/)?.[1];
+      if (!version || state !== 'uploaded' || !(size > 0)) continue;
+      if (compare(`v${version}`, `v${latest?.version ?? installed}`) > 0) {
+        latest = { version, url: `https://github.com/${repo}/releases/download/${tag}/${name}` };
+      }
+    }
+  }
+  return latest;
+}
+
 export async function checkReleases(board: Board, signal: AbortSignal) {
+  return availableRelease(board, await githubReleases(signal));
+}
+
+async function githubReleases(signal: AbortSignal) {
   const releases: GithubRelease[] = [];
   for (let page = 1; ; page++) {
     const response = await fetch(
@@ -94,7 +113,7 @@ export async function checkReleases(board: Board, signal: AbortSignal) {
     if (!response.ok) throw new Error('Could not check GitHub releases.');
     const batch: GithubRelease[] = await response.json();
     releases.push(...batch);
-    if (batch.length < 100) return availableRelease(board, releases);
+    if (batch.length < 100) return releases;
   }
 }
 

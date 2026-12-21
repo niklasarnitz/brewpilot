@@ -1,13 +1,14 @@
 import '@/global.css';
 import { use, useEffect, useRef, useState } from 'react';
 import * as storage from 'expo-secure-store';
-import { ScrollView, View } from 'react-native';
+import { Platform, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { DarkTheme, ThemeProvider } from 'expo-router/react-navigation';
 import Animated, { FadeIn, FadeOutUp, useReducedMotion } from 'react-native-reanimated';
 import { StatusBar } from 'expo-status-bar';
+import { AppUpdate } from '@/components/app-update';
 import { Connect } from '@/components/connect';
 import { Steam } from '@/components/steam';
 import { Action } from '@/components/ui/action';
@@ -118,6 +119,9 @@ function MachineApp() {
         className={session.snapshot ? 'flex-1 bg-page' : 'flex-1 bg-black'}
       >
         <StatusBar style="light" />
+        {Platform.OS === 'android' && (
+          <AppUpdate hidden={!!session.snapshot && (isBusy(session) || !!session.notice)} />
+        )}
         {session.snapshot ? (
           <Animated.View key="monitor" entering={FadeIn.duration(260)} style={{ flex: 1 }}>
             <MachineContext value={{ ...session, firmware }}>
