@@ -1,0 +1,85 @@
+#pragma once
+
+#include "esp_crt_bundle.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <string>
+
+struct TestTransport { std::string headers; };
+using esp_transport_handle_t = TestTransport *;
+constexpr int ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT = 0;
+
+namespace fake
+{
+inline int httpClients = 0, httpOpens = 0, httpCleanups = 0;
+inline bool httpInitFails = false;
+inline int connectResult = 1, connectTimeout = 0;
+inline esp_err_t (*attachBundle)(void *) = nullptr;
+inline std::string httpRequest, httpHost;
+inline int httpPort = 0;
+inline int64_t httpLength = 0;
+inline int httpStatus = 200;
+inline std::string extraHeaders, bufferedBody;
+inline std::function<void()> httpHeaders;
+inline std::function<int(char *, int)> httpRead;
+inline std::function<void()> httpCleanup;
+} // namespace fake
+
+inline esp_transport_handle_t esp_transport_ssl_init()
+{
+    ++fake::httpClients;
+    return fake::httpInitFails ? nullptr : new TestTransport;
+}
+
+inline void esp_transport_ssl_crt_bundle_attach(esp_transport_handle_t, esp_err_t (*attach)(void *))
+{
+    fake::attachBundle = attach;
+}
+
+inline int esp_transport_connect_async(esp_transport_handle_t, const char *host, int port, int timeout)
+{
+    ++fake::httpOpens;
+    fake::httpHost = host;
+    fake::httpPort = port;
+    fake::connectTimeout = timeout;
+    fake::httpRequest.clear();
+    return fake::connectResult;
+}
+
+inline int esp_transport_get_socket(esp_transport_handle_t) { return 17; }
+
+inline int esp_transport_write(esp_transport_handle_t transport, const char *data, int bytes, int)
+{
+    const int written = std::min(bytes, 333); // A long signed request spans several TLS writes.
+    fake::httpRequest.append(data, written);
+    if (fake::httpRequest.find("\r\n\r\n") != std::string::npos)
+        transport->headers = "HTTP/1.1 " + std::to_string(fake::httpStatus) + " Test\r\ncOnTeNt-LeNgTh:\t" +
+                             std::to_string(fake::httpLength) + " \r\n" + fake::extraHeaders + "\r\n" + fake::bufferedBody;
+    return written;
+}
+
+inline int esp_transport_read(esp_transport_handle_t transport, char *buffer, int size, int)
+{
+    if (transport->headers.empty())
+        return fake::httpRead(buffer, size);
+    if (fake::httpHeaders)
+        fake::httpHeaders();
+    if (fake::httpLength < 0)
+        return fake::httpLength == -2 ? ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT : -1;
+    // Split the header terminator unless the test supplies body bytes in the same TLS read.
+    const int bytes = std::min(fake::bufferedBody.empty() ? std::min(size, 3) : size, int(transport->headers.size()));
+    std::memcpy(buffer, transport->headers.data(), bytes);
+    transport->headers.erase(0, bytes);
+    return bytes;
+}
+
+inline esp_err_t esp_transport_destroy(esp_transport_handle_t transport)
+{
+    delete transport;
+    ++fake::httpCleanups;
+    if (fake::httpCleanup)
+        fake::httpCleanup();
+    return ESP_OK;
+}

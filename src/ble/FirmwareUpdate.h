@@ -19,7 +19,8 @@ void advertising();
 void publishPending();
 
 // One explicit HTTPS GET, with a known image size and detached signature. No redirects or retries.
-// The caller authorizes the install and selects the release before passing a NUL-terminated final URL.
+// The caller authorizes the install and selects the release before passing a NUL-terminated final URL
+// (DNS name or IPv4 address, optional port, at most 4096 bytes).
 // Call from a dedicated OTA worker, never the machine loop, BLE host, HTTPS listener or MQTT task.
 ota::Result download(const char *url, uint32_t size,
                      const std::array<uint8_t, ota::Verifier::signatureSize> &signature);
