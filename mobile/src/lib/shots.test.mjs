@@ -80,12 +80,19 @@ test('doses: ml and pulses round to the nearest pulse and back to 0.1 ml', () =>
   assert.equal(formatDose(71, 1950), '36.4');
   assert.equal(formatDose(71, null), '71');
   assert.equal(parseDose('36,3', 1950), 71);
-  assert.equal(parseDose('36.35', 1950), 0);
+  assert.equal(parseDose('36.35', 1950), 71);
   assert.equal(parseDose('0.2', 1950), 0); // rounds to 0 pulses
   assert.equal(parseDose('9999', null), 9999);
-  assert.equal(parseDose('10000', null), 0);
+  assert.equal(parseDose('10000', null), 10000);
+  assert.equal(parseDose('4294967295', null), 4294967295);
+  assert.equal(parseDose('4294967296', null), 0);
+  assert.equal(parseDose('0', null), 0);
+  assert.equal(parseDose('-1', null), 0);
   assert.equal(parseDose('12.5', null), 0);
-  assert.equal(parseDose('6000', 1950), 0); // 11700 pulses
+  assert.equal(parseDose('6000', 1950), 11700);
+  assert.equal(parseDose('10000,5', 2000), 20001);
+  for (const p of [1, 10000, 65536, 4294967295])
+    assert.equal(parseDose(formatDose(p, 65535), 65535), p);
   // Typing back the shown value keeps the saved pulses.
   for (let p = 1; p < 2000; p++) assert.equal(parseDose(formatDose(p, 1950), 1950), p);
 });

@@ -19,6 +19,8 @@ module.exports = {
         line: color('opaqueSeparator', 'line'),
         error: color('systemRed', 'error'),
         live: color('systemGreen', 'live'),
+        'chart-weight': '#0A84FF',
+        'chart-flow': '#30D158',
       },
       // Type scale of the app. Use them through <Text variant> (src/components/ui/text.tsx).
       fontSize: {

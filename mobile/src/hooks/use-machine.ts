@@ -511,7 +511,7 @@ export function useMachine() {
             '',
             'Wait until the machine is idle and no dose is being programmed.',
             'Machine could not save.',
-            'Enter 1 to 9999 pulses for every dose.',
+            'Machine rejected the doses. Check for a firmware update.',
           ],
         );
       const calibration = (command: 'cancel' | 'arm') => [

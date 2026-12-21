@@ -189,12 +189,17 @@ uint32_t VolumetricsHelper::getTeaWaterSetting() const
 uint8_t VolumetricsHelper::saveDoses(const doses::Request &request, bool busy)
 {
     DoseValues values{};
+    const unsigned width = request[0] == 3 ? 4 : 2;
     for (unsigned i = 0; i < 4; ++i)
     {
-        values[i] = request[2 + 2 * i] | (request[3 + 2 * i] << 8);
-        if (values[i] < doses::minPulses || values[i] > doses::maxPulses)
+        for (unsigned byte = 0; byte < width; ++byte)
+            values[i] |= uint32_t(request[2 + width * i + byte]) << (8 * byte);
+        // A blank slot may stay blank, but never clear a saved or unreadable dose.
+        if (!values[i] && (!volumetricSettings.dosesReadable || volumetricSettings.pulses[i]))
             return 3;
     }
+    if (values == DoseValues{})
+        return 3;
     if (busy)
         return 1;
     return commitDoses(values) ? 0 : 2;
@@ -202,7 +207,7 @@ uint8_t VolumetricsHelper::saveDoses(const doses::Request &request, bool busy)
 
 uint8_t VolumetricsHelper::setDose(unsigned index, uint32_t pulses, bool busy)
 {
-    if (index >= 4 || pulses < doses::minPulses || pulses > doses::maxPulses)
+    if (index >= 4 || !pulses)
         return 3;
     if (busy)
         return 1;
@@ -215,7 +220,7 @@ void VolumetricsHelper::configureDoses(const doses::Request &request, bool busy)
         return;
     doseRequestId = request[1];
     const int group = request[3];
-    if (request[0] == 1)
+    if (request[0] == 1 || request[0] == 3)
         doseResult = saveDoses(request, busy);
     else if (request[0] != 2 || request[2] > 1 ||
              (request[2] && !calibratable(group)))
@@ -232,9 +237,14 @@ doses::Status VolumetricsHelper::doseStatus() const
     for (unsigned i = 0; i < 6; ++i)
     {
         const uint32_t value = i < 4 ? getFlowMeterSetting(GroupHeadButtonEvent(i)) : pulsesPerLitre[i - 4];
-        const uint16_t clamped = value > UINT16_MAX ? UINT16_MAX : uint16_t(value);
-        bytes[5 + 2 * i] = uint8_t(clamped);
-        bytes[6 + 2 * i] = uint8_t(clamped >> 8);
+        bytes[5 + 2 * i] = uint8_t(value);
+        bytes[6 + 2 * i] = uint8_t(value >> 8);
+        if (i < 4 && value > UINT16_MAX)
+        {
+            bytes[0] = 2;
+            bytes[17 + 2 * i] = uint8_t(value >> 16);
+            bytes[18 + 2 * i] = uint8_t(value >> 24);
+        }
     }
     return bytes;
 }

@@ -168,6 +168,8 @@ void settingsKeyMapping()
     reboot.setup();
     testFailReadKey.clear();
     require(reboot.setDose(0, 888, false) == 2, "never overwrite unreadable siblings");
+    reboot.configureDoses({1, 2, 10, 0}, false);
+    require(reboot.doseStatus()[2] == 3, "blank fields cannot replace unreadable siblings");
     testBlobs.at("DOSES")[0] = 2;
     VolumetricsHelper unknown{preferences};
     unknown.setup();

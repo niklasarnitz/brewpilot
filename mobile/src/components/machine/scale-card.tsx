@@ -16,7 +16,7 @@ export function ScaleCard({ balance }: Readonly<{ balance: NonNullable<Session['
           </Text>
           <Text>{scaleModes[balance.mode]}</Text>
         </View>
-        {balance.grams !== null && (
+        {!lost && balance.link === 3 && balance.grams !== null && (
           <Text variant="title" className="font-semibold tabular-nums">
             {balance.grams.toFixed(1)} g
           </Text>

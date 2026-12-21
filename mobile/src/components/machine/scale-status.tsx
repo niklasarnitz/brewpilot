@@ -20,7 +20,7 @@ export function ScaleStatus({
           {unavailable ? 'Updates unavailable' : starting ? 'Starting…' : scaleLinks[balance.link]}
         </Text>
       </View>
-      {balance?.grams != null && (
+      {!unavailable && balance.link === 3 && balance.grams != null && (
         <Text variant="title" className="font-semibold tabular-nums">
           {balance.grams.toFixed(1)} g
         </Text>

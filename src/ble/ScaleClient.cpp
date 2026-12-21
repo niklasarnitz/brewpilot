@@ -18,7 +18,8 @@ namespace
 std::atomic<bool> wanted{false};
 constexpr unsigned capacity = 16;
 std::atomic<QueueHandle_t> samples{nullptr};
-std::atomic<bool> overflow{false}, loaded{false};
+std::atomic<bool> overflow{false};
+std::atomic<int32_t> lastWeight{-2};
 std::atomic<uint32_t> loadLosses{0};
 std::atomic<uint32_t> lastReport{0};
 std::atomic<uint32_t> requestedTare{0}, sentTare{0};
@@ -68,15 +69,16 @@ void reportWeight(float grams)
     if (!wanted) return;
     if (!std::isfinite(grams))
     {
-        loaded = false;
+        lastWeight = -2;
         ++loadLosses;
         publish({Link::Stale, 0, 0});
         return;
     }
     const int32_t tenths = std::lround(grams * 10);
     const uint32_t now = millis();
-    loaded = tenths > 1;
-    if (tenths <= 1) ++loadLosses;
+    // Repeated zero readings are normal when the operator already tared the scale.
+    const bool loaded = lastWeight.exchange(tenths) > 1;
+    if (tenths < -1 || (loaded && tenths <= 1)) ++loadLosses;
     lastReport = now;
     publish({Link::Ready, tenths, now, tareId});
 }
@@ -87,12 +89,11 @@ TareResult handleTare(RemoteScales &driver, uint32_t age)
 {
     const uint32_t request = requestedTare.load();
     const auto before = loadLosses.load();
-    if (!request || request == sentTare || !loaded || age >= staleAfterMs)
+    if (!request || request == sentTare || lastWeight < -1 || age >= staleAfterMs)
         return TareResult::Proceed;
     if (requestedTare != request)
         return TareResult::Retry;
-    // A zero during the write precedes confirmed dispatch, even
-    // if another positive notification has already followed it.
+    // Losing a previously positive load during dispatch still cancels the tare.
     if (!driver.tare() || loadLosses.load() != before)
         return TareResult::Disconnect;
     sentTare = request;
@@ -102,7 +103,7 @@ TareResult handleTare(RemoteScales &driver, uint32_t age)
 void stream(RemoteScales &driver)
 {
     sentTare = 0;
-    loaded = false;
+    lastWeight = -2;
     publish({Link::Connecting, 0, 0});
     driver.setDisconnectCallback([] { publish({Link::Scanning, 0, 0}); });
     // Unchanged readings are also proof that the scale is still reporting.
@@ -200,7 +201,8 @@ Sample pollClient(bool enabled, uint32_t tareId)
     // removed cup, or an excursion during the zero/settling interval.
     for (unsigned i = 0; queue && i < capacity && xQueueReceive(queue, &next, 0); ++i)
     {
-        if (tareId && next.tareId != tareId && next.link == Link::Ready && next.tenths <= 1)
+        if (tareId && next.tareId != tareId && next.link == Link::Ready &&
+            (next.tenths < -1 || (latest.tenths > 1 && next.tenths <= 1)))
             interrupted = true;
         if (latest.link == Link::Ready &&
             (next.link != Link::Ready || uint32_t(next.at - latest.at) >= staleAfterMs))

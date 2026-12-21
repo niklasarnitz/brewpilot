@@ -160,10 +160,10 @@ ungültig oder nicht lesbar, bleiben die Dosistasten gesperrt. Den Modus dann
 in der App erneut speichern oder in Home Assistant ausdrücklich wählen.
 Eine Änderung des Zielgewichts allein hebt die Sperre nicht auf.
 
-**Die Tasse aufstellen, nicht selbst tarieren.** Bei bereits genullter Waage
-startet kein Bezug. Der ESP32 sendet bei positivem Gewicht über 0,1 g den
-Tara-Befehl. Da der Versand allein die Ausführung nicht bestätigt, öffnet das
-Ventil erst nach einem Wechsel auf −0,1 bis +0,1 g für mindestens 100 ms.
+Der ESP32 sendet den Tara-Befehl auch bei bereits genullter Waage. Das Ventil
+öffnet erst, wenn neue Messwerte nach dem Befehl für mindestens 100 ms
+zwischen −0,1 und +0,1 g liegen. Eine leere Waage lässt sich dabei nicht
+von einer bereits tarierten Tasse unterscheiden.
 Ohne stabile Null bricht der Versuch nach spätestens drei Sekunden ab.
 STOP funktioniert schon während der Tara.
 
@@ -236,20 +236,24 @@ und speichert die neue Dosis.
 Flowmeter-Kalibrierung. Die Dosen sind für beide Gruppen gemeinsam. Alle Zahlen
 sind Little-Endian.
 
-READ und NOTIFY liefern 17 Bytes:
+READ und NOTIFY liefern 17 Bytes, bei Dosen über 65535 Impulsen 25 Bytes:
 
 | Offset | Typ | Inhalt |
 | --- | --- | --- |
-| 0 | u8 | Version 1 |
+| 0 | u8 | Version 1 (17 Bytes) oder 2 (25 Bytes) |
 | 1, 2 | je u8 | ID der letzten Anfrage (beim Start 0) und Ergebnis: 0 gespeichert, 1 belegt, 2 Speicherfehler, 3 ungültige Anfrage. Nur eine Anfrage der App ändert beide |
 | 3 | u8 | Kalibrierung: 0 aus, 1 bereit, 2 läuft, 3 wartet auf stabiles Gewicht, 4 gespeichert, 5 fehlgeschlagen |
 | 4 | u8 | Gruppe (1 oder 2), die kalibriert wird; 0 im Zustand „aus“ |
-| 5–12 | 4 × u16 | Dosen in Impulsen in der Reihenfolge der Tastencodes 0–3 (links einfach, links doppelt, rechts einfach, rechts doppelt). An der Maschine eingelernte Dosen können über 9999 liegen; Werte über 65535 meldet die Firmware als 65535 |
+| 5–12 | 4 × u16 | Untere 16 Bit der Dosen in Impulsen in der Reihenfolge der Tastencodes 0–3 (links einfach, links doppelt, rechts einfach, rechts doppelt) |
 | 13–16 | 2 × u16 | Impulse pro Liter von Gruppe 1 und Gruppe 2, 0 ohne Kalibrierung |
+| 17–24 | 4 × u16 | Nur Version 2: obere 16 Bit der Dosen in derselben Reihenfolge |
 
 WRITE mit Antwort, nur mit ID von 1 bis 255 (ID 0 und Pakete falscher Länge ignoriert die Firmware):
 
-* `[1, ID, 4 × u16]` (10 Bytes) setzt alle vier Dosen, je 1 bis 9999 Impulse.
+* `[1, ID, 4 × u16]` (10 Bytes) oder `[3, ID, 4 × u32]` (18 Bytes) setzt die
+  Dosen als positive Impulszahlen. Eine 0 lässt eine unbelegte Taste frei.
+  Sie darf keine gespeicherte oder unlesbare Dosis ersetzen. Mindestens eine
+  Taste muss belegt sein.
   Bei einer Änderung speichert die Firmware alle vier Werte zusammen in
   `brewpilot/DOSES`. Beim ersten Start übernimmt sie die bisherigen Einzelwerte.
   Nach einem Rollback auf ältere Firmware gelten wieder diese alten Werte.
@@ -354,7 +358,7 @@ Befehle gehen an `brewpilot/<Gerätename>/<Schlüssel>/set`, ohne Retain:
 | Schlüssel | Inhalt |
 | --- | --- |
 | `backflush` | Rückspülzyklen, ganze Zahl 1–10 |
-| `dose_left_single`, `dose_left_double`, `dose_right_single`, `dose_right_double` | Dosis in Impulsen, ganze Zahl 1–9999 |
+| `dose_left_single`, `dose_left_double`, `dose_right_single`, `dose_right_double` | Dosis in Impulsen, positive ganze Zahl (u32) |
 | `scale_left_single`, `scale_left_double`, `scale_right_single`, `scale_right_double` | Zielgewicht in g, 1–100, ganze Zahl oder eine Nachkommastelle wie `36.5` |
 | `scale_mode` | Text `Volumetric` oder `Brew by weight` |
 

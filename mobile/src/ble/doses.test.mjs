@@ -27,7 +27,10 @@ test('doses: little-endian targets in button order and per-group calibration', (
   assert.throws(() => decodeDoses(status.with(2, 4)));
   assert.throws(() => decodeDoses(status.with(3, 6)));
   assert.throws(() => decodeDoses(status.with(4, 3)));
-  // A dose learned on the machine can exceed what the app may write.
+  const extended = Uint8Array.of(2, ...status.slice(1), ...u16(1), ...u16(0x8000), ...u16(0), ...u16(5));
+  assert.deepEqual(decodeDoses(extended).pulses, [65796, 2147484161, 9999, 327680]);
+  assert.deepEqual(decodeDoses(extended).perLitre, [1950, 0]);
+  assert.throws(() => decodeDoses(extended.slice(0, 20)));
   assert.deepEqual(
     decodeDoses(Uint8Array.of(...status.slice(0, 5), ...u16(10000), ...u16(65535), ...status.slice(9))).pulses,
     [10000, 65535, 9999, 0],
@@ -36,7 +39,9 @@ test('doses: little-endian targets in button order and per-group calibration', (
 
 test('doses: set-all write and calibration commands', () => {
   assert.deepEqual([...dosesPacket(255, [1, 256, 4660, 9999])], [1, 255, 1, 0, 0, 1, 0x34, 0x12, 0x0f, 0x27]);
-  for (const bad of [[0, 1, 1, 1], [1, 1, 1, 10000], [1, 1, 1], [1.5, 1, 1, 1]])
+  assert.deepEqual([...dosesPacket(1, [0, 10000, 65535, 0])], [1, 1, 0, 0, 16, 39, 255, 255, 0, 0]);
+  assert.deepEqual([...dosesPacket(2, [0, 1, 65536, 4294967295])], [3, 2, ...u32(0), ...u32(1), ...u32(65536), ...u32(4294967295)]);
+  for (const bad of [[0, 0, 0, 0], [-1, 1, 1, 1], [1, 1, 1, 4294967296], [1, 1, 1], [1.5, 1, 1, 1]])
     assert.throws(() => dosesPacket(1, bad));
   assert.throws(() => dosesPacket(0, [1, 1, 1, 1]));
   assert.throws(() => dosesPacket(256, [1, 1, 1, 1]));
