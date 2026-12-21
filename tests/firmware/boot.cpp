@@ -1017,7 +1017,7 @@ void DualScaleRig::ordinaryShots()
     openBoth();
     weigh(100, 100);
     require(!control.anyActive() && !state.groupValveOpen(), "ordinary shots release both groups at cutoff");
-    panelKeys[1][0] = true;
+    panelKeys[panelGroups - 1][0] = true;
     weigh(105, 113, 3);
     const auto &activity = published.activity;
     require(!control.owns(1) && control.owns(2) &&
