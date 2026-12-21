@@ -90,7 +90,7 @@ static bool updatePolled = false;
 static bool updateReady = false;
 static bool shotSlotsWritable = true;
 static uint32_t updateWorkMs = 0;
-bool firmwareUpdate::loop(bool settled, bool)
+bool firmwareUpdate::loop(bool settled, bool, bool, bool)
 {
     updatePolled = true;
     updateReady = settled;
@@ -102,11 +102,15 @@ bool firmwareUpdate::needsBleRadio() { return updating && bleUpdate; }
 bool firmwareUpdate::bootConfirmed() { return true; }
 #endif
 void network::processSettings(bool) {}
-void releaseService::setMachineReady(bool, bool) {}
+void releaseService::setMachineReady(bool, bool, bool) {}
+void releaseService::persist(bool, bool) {}
+bool releaseService::directRestartAllowed() { return true; }
 static bool networkFault;
 bool network::settingsUnreadable() { return networkFault; }
 static bool lanFault;
+static bool lanIdentityPending;
 bool lan::identityCorrupt() { return lanFault; }
+void lan::persistIdentity() { lanIdentityPending = false; }
 static bool commandsBusy;
 static bool dosesBusy;
 static bool busyAtDequeue;
@@ -2260,15 +2264,17 @@ void trafficDuringStop()
     panelKeys[panelGroups - 1][stopKey] = true;
     scans(2);
     require(testPins[5], "the last group still demands the pump before STOP debounces");
+    lanIdentityPending = true;
     queueWrites(3);
     loop();
-    require(!testPins[4] && !testPins[2] && !testPins[5], "the last demand releases the shared pump");
+    require(!testPins[4] && !testPins[2] && !testPins[5] && lanIdentityPending,
+            "STOP releases the shared pump before a pending identity write can run");
     writesRejected();
     releasePanel();
 
     require(lan::submit(62, cleaning(62, 4, 183)), "a fresh write enters the LAN mailbox on the next idle pass");
     loop();
-    require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Ok) && published.cleaningCycles == 183 &&
+    require(!lanIdentityPending && lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Ok) && published.cleaningCycles == 183 &&
                 volumetricsHelper.cleaning().pumpMs == 10000 && volumetricsHelper.cleaning().pauseMs == 5000 &&
                 volumetricsHelper.cleaning().reminderEvery == 100,
             "the same LAN write succeeds with a fresh ID once idle");

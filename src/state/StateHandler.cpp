@@ -119,10 +119,10 @@ bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
     return committed || restored;
 }
 
-bool StateHandler::readyForFirmwareUpdate() const
+bool StateHandler::readyForFirmwareUpdate(bool requireSettledProbe) const
 {
     // The same physical conditions must hold for admission and for reboot during OTA.
-    return boilerStateHandler.confirmedFull() && !state.operationBusy() && !state.programming.busy();
+    return boilerStateHandler.confirmedFull(requireSettledProbe) && !state.operationBusy() && !state.programming.busy();
 }
 
 telemetry::Snapshot StateHandler::snapshot() const

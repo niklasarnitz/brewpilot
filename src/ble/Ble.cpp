@@ -210,7 +210,12 @@ void runBle(void *)
         return;
     }
     const auto name = telemetry::deviceName(mac);
-    NimBLEDevice::init(name.data());
+    if (!NimBLEDevice::init(name.data()))
+    {
+        appLog("BLE", "BLE init failed; continuing with the local panel and USB");
+        vTaskDelete(nullptr);
+        return;
+    }
     // Keep the keys after the first pairing. Without bonding, every encrypted read
     // or write makes the phone pair again.
     NimBLEDevice::setSecurityAuth(true, false, true);

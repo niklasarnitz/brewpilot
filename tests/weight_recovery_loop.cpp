@@ -12,12 +12,15 @@
 // Only the peripheral BLE server, network and updater are out of scope here.
 void queueBleLog(LogLine &) {}
 void startBle() { scale::startClient(); }
-bool firmwareUpdate::loop(bool, bool) { return false; }
+bool firmwareUpdate::loop(bool, bool, bool, bool) { return false; }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 bool firmwareUpdate::needsBleRadio() { return false; }
 bool firmwareUpdate::bootConfirmed() { return true; }
-void releaseService::setMachineReady(bool, bool) {}
+void releaseService::setMachineReady(bool, bool, bool) {}
+void releaseService::persist(bool, bool) {}
+bool releaseService::directRestartAllowed() { return true; }
 bool lan::identityCorrupt() { return false; }
+void lan::persistIdentity() {}
 void network::processSettings(bool) {}
 bool network::settingsUnreadable() { return false; }
 void network::setCommandBusy(bool, bool) {}

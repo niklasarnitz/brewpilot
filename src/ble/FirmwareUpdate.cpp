@@ -72,8 +72,10 @@ uint32_t updateCapacity()
 // Both transports and the machine loop use the same session under this lock.
 struct Shared
 {
-    SemaphoreHandle_t admission = xSemaphoreCreateMutex();
-    SemaphoreHandle_t lock = xSemaphoreCreateMutex();
+    StaticSemaphore_t admissionBuffer;
+    StaticSemaphore_t lockBuffer;
+    SemaphoreHandle_t admission = xSemaphoreCreateMutexStatic(&admissionBuffer);
+    SemaphoreHandle_t lock = xSemaphoreCreateMutexStatic(&lockBuffer);
     ota::SignatureVerifier verifier{ota::signingKey};
     ota::Session session{flash, verifier, brewpilotImageTarget, updateCapacity()};
     // Covers preflight, transport cleanup and (on success) the wait for a safe restart.
@@ -112,7 +114,8 @@ std::atomic<bool> reachable{false};     // BLE advertises; an image without that
 // Only BLE tasks send, one at a time. Created on first use, like the session.
 SemaphoreHandle_t publishing()
 {
-    static SemaphoreHandle_t lock = xSemaphoreCreateMutex();
+    static StaticSemaphore_t buffer;
+    static SemaphoreHandle_t lock = xSemaphoreCreateMutexStatic(&buffer);
     return lock;
 }
 
@@ -254,7 +257,8 @@ ota::Progress progress()
 // by trickling a record, so interrupt the socket independently of the worker.
 struct DownloadDeadline
 {
-    SemaphoreHandle_t lock = xSemaphoreCreateMutex();
+    StaticSemaphore_t lockBuffer;
+    SemaphoreHandle_t lock = xSemaphoreCreateMutexStatic(&lockBuffer);
     esp_timer_handle_t timer = nullptr;
     int socket = -1;
     uint32_t startedAt = 0;
@@ -618,7 +622,7 @@ ota::Result download(const char *url, uint32_t size,
 
 bool canWriteNewShotSlots() { return bootImage == BootImage::Confirmed; }
 
-bool loop(bool settled, bool boilerFilling)
+bool loop(bool settled, bool boilerFilling, bool probeSettling, bool directRestartAllowed)
 {
     if (bootImage == BootImage::Unchecked)
         bootImage = readRunningImage();
@@ -632,13 +636,17 @@ bool loop(bool settled, bool boilerFilling)
     // Read the clock under the lock, so it is never older than the latest write's progress time.
     const uint32_t now = millis();
     // An image still on probation must not be replaced; the next request is refused as busy.
-    update.ready = settled && bootIsConfirmed && !boilerFilling;
-    if (update.session.poll(update.ready, now) && !update.session.isDownload())
+    const bool ready = settled && bootIsConfirmed && !boilerFilling;
+    const bool waitForProbe = probeSettling && bootIsConfirmed && !boilerFilling;
+    update.ready = ready || waitForProbe; // Direct HTTPS preflight cannot change flash.
+    const bool direct = update.session.isDownload();
+    const bool defer = waitForProbe && direct && update.session.progress().phase == ota::Phase::Waiting;
+    if (!defer && update.session.poll(ready, now) && !direct)
         statusPending = true;
     updateMode = update.session.active();
     bleRadioNeeded = updateMode && !update.session.isDownload();
     // A dry overfill reading or ADC error can close the valve without confirming fullness.
-    const bool restart = update.session.restartDue(now) && settled && !boilerFilling;
+    const bool restart = update.session.restartDue(now) && settled && !boilerFilling && (!direct || directRestartAllowed);
     xSemaphoreGive(update.lock);
     if (restart)
         ESP.restart();

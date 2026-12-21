@@ -36,7 +36,9 @@ bool tryProgress(ota::Progress &snapshot);
 // Returns true while the machine is in firmware update mode. Also confirms a newly installed image
 // once settled, advertising() was called and uptime reached 30 s; until then any reset, including
 // switching the machine off, rolls back to the previous one.
-bool loop(bool settled, bool boilerFilling);
+// A direct download may wait for a routine probe sample, but cannot flash before
+// the result. It cannot restart until the release service finishes its record.
+bool loop(bool settled, bool boilerFilling, bool probeSettling = false, bool directRestartAllowed = true);
 // Machine loop only, after loop(). Admission and status share the same probation result.
 bool bootConfirmed();
 // The size of the next OTA slot, or zero when none is available.

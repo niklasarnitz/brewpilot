@@ -149,7 +149,8 @@ void firmwareUpdateNeedsSettledMachine()
 {
     StateMachineFixture machine;
     auto ready = [&] { return machine.handler.readyForFirmwareUpdate(); };
-    require(!ready(), "a boiler not yet measured is not confirmed full");
+    auto canPrepare = [&] { return machine.handler.readyForFirmwareUpdate(false); };
+    require(!ready() && !canPrepare(), "a boiler not yet measured is not confirmed full");
     machine.tick(); // Powers the probe; the fixture's probe reads full.
     require(!ready(), "a powered but unread probe is not confirmed full");
     machine.tick();
@@ -170,10 +171,10 @@ void firmwareUpdateNeedsSettledMachine()
 
     testAdcFailure = AdcFailure::Read;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
-    require(!ready(), "OTA must not use the previous wet reading while a conversion is pending");
+    require(!ready() && canPrepare(), "a routine sample blocks flash admission without invalidating preparation");
     machine.tick();
-    require(!ready() && !machine.state.outputs().fill && testPins[pins::OUT_BOILER_VOLTAGE] == LOW,
-            "an ADC error invalidates prior full confirmation and blocks OTA");
+    require(!ready() && !canPrepare() && !machine.state.outputs().fill && testPins[pins::OUT_BOILER_VOLTAGE] == LOW,
+            "an ADC error invalidates prior full confirmation and blocks preparation as well as flash admission");
     testAdcFailure = AdcFailure::None;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
     require(!ready(), "a retry must settle and convert before accepting OTA");
@@ -195,7 +196,7 @@ void firmwareUpdateNeedsSettledMachine()
     testProbe = 1001;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
     machine.tick();
-    require(machine.state.outputs().fill && !ready(), "filling blocks an update");
+    require(machine.state.outputs().fill && !ready() && !canPrepare(), "filling blocks preparation and flash admission");
     testProbe = 0;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
     machine.tick();

@@ -3,6 +3,7 @@
 #include <driver/gpio.h>
 #include <esp_intr_alloc.h>
 #include <esp_task_wdt.h>
+#include <nvs_flash.h>
 #endif
 #include <algorithm>
 #include <esp_system.h>
@@ -46,6 +47,17 @@ static uint32_t maxLoopWorkUs;
 
 using diagnostics::Code;
 using diagnostics::journal;
+
+#if defined(ARDUINO_ARCH_ESP32)
+extern "C" esp_err_t __real_nvs_flash_init();
+extern "C" esp_err_t __wrap_nvs_flash_init()
+{
+    // Both pinned startup libraries erase the default partition on these two errors.
+    // Leave it intact and report init failure so callers don't use unavailable storage.
+    const auto error = __real_nvs_flash_init();
+    return error == ESP_ERR_NVS_NO_FREE_PAGES || error == ESP_ERR_NVS_NEW_VERSION_FOUND ? ESP_FAIL : error;
+}
+#endif
 
 diagnostics::Health diagnostics::health()
 {
@@ -174,7 +186,10 @@ void loop()
         return;
     }
     const auto startedAt = esp_timer_get_time();
-    state.updatingFirmware = firmwareUpdate::loop(stateHandler.readyForFirmwareUpdate(), state.outputs().fill);
+    const bool settled = stateHandler.readyForFirmwareUpdate();
+    state.updatingFirmware = firmwareUpdate::loop(settled, state.outputs().fill,
+                                                  !settled && stateHandler.readyForFirmwareUpdate(false),
+                                                  releaseService::directRestartAllowed());
     const bool blockedBeforeDecision = state.settingsBlockedByOperation();
     const bool wasProgramming = state.programming.busy();
     auto &control = volumetricsHelper.scale;
@@ -201,8 +216,9 @@ void loop()
                                   operationBlocksEdits, externalEditAllowed());
     processProtocolRequests(operationBlocksEdits, wasProgramming);
     network::setCommandBusy(state.settingsBlockedByOperation(), state.programming.busy());
-    const bool safeForUpdate = externalEditAllowed() && stateHandler.readyForFirmwareUpdate();
-    releaseService::setMachineReady(safeForUpdate, firmwareUpdate::bootConfirmed());
+    const bool idle = externalEditAllowed();
+    releaseService::setMachineReady(idle && stateHandler.readyForFirmwareUpdate(false), firmwareUpdate::bootConfirmed(),
+                                    !stateHandler.readyForFirmwareUpdate());
     const auto snapshot = stateHandler.snapshot();
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Network), network::settingsUnreadable());
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::LanIdentity), lan::identityCorrupt());
@@ -218,7 +234,11 @@ void loop()
                      uint8_t(cleaningStorage == cleaning::Storage::Ready ? volumetricsHelper.cleaning().cycles : 0),
                      activity, dose.settings().mode, dose.settings().targets});
     homeAssistant::publishMaintenance(volumetricsHelper, stateHandler, activity);
-    journal.persist(preferenceHelper, externalEditAllowed());
+    journal.persist(preferenceHelper, idle);
+    if (idle)
+        lan::persistIdentity();
+    const auto outputs = state.outputs();
+    releaseService::persist(idle, !outputs.pump() && !outputs.tea);
     loopWorkUs = uint32_t(esp_timer_get_time() - startedAt);
     maxLoopWorkUs = std::max(maxLoopWorkUs, loopWorkUs);
 

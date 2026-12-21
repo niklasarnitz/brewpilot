@@ -105,6 +105,15 @@ void diagnosticJournal()
     require(testBlobWrites == afterRecovery + 3 && data.totals[unsigned(Code::ProbeRead)].count == 90,
             "a probe flapping every two seconds counts every episode but commits only once per minute");
 
+    const auto beforeClear = testBlobWrites;
+    log.clear(); // Immediately after the last batched write.
+    log.persist(store, false);
+    require(testBlobWrites == beforeClear, "explicit clear still waits until water is off");
+    log.persist(store, true);
+    reboot.begin(store, ESP_RST_POWERON, "next-image");
+    require(testBlobWrites == beforeClear + 1 && !reboot.entries().size && !reboot.entries().totals[unsigned(Code::ProbeRead)].count,
+            "the first safe pass durably clears diagnostics before the minute deadline");
+
     testFailWriteKey = "DIAG";
     log.record(Code::ProbeRead);
     testMillis += 60000;
@@ -112,7 +121,7 @@ void diagnosticJournal()
     const unsigned failedAgain = testBlobWrites;
     testMillis += 5000;
     log.persist(store, true);
-    require(testBlobWrites == failedAgain + 1 && data.totals[unsigned(Code::JournalWrite)].count == 2,
+    require(testBlobWrites == failedAgain + 1 && data.totals[unsigned(Code::JournalWrite)].count == 1,
             "a new failure after recovery starts again at the five-second retry delay");
     testFailWriteKey.clear();
     watchClock();

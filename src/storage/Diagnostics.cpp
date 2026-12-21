@@ -167,9 +167,9 @@ void Journal::clear()
     log.size = 0;
     log.events = {};
     log.totals = {};
-    // An explicit reset may replace an unreadable journal. Do not clear the live condition latches.
-    if (loadState == LoadState::Retry)
-        nextWriteAt = retryDelayUs = 0;
+    // Explicit clear bypasses normal batching. A failed save still backs off.
+    // Allow replacement of an unreadable journal, without clearing live condition latches.
+    nextWriteAt = retryDelayUs = 0;
     loadState = LoadState::Ready;
     dirty = true;
 }

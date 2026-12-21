@@ -40,7 +40,7 @@ public:
     usage::Counters &usageCounters();
 
     // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.
-    bool readyForFirmwareUpdate() const;
+    bool readyForFirmwareUpdate(bool requireSettledProbe = true) const;
 
     // Resolve the installed meter at setup, not in the ISR.
     FlowMeter &flowMeter(int group);

@@ -310,9 +310,20 @@ void Client::run()
 
 void Client::start()
 {
-    samples = xQueueCreate(capacity, sizeof(Sample));
-    if (samples.load())
-        xTaskCreatePinnedToCore([](void *arg) { static_cast<Client *>(arg)->run(); }, "scale", 6144, this, 1, nullptr, 0);
+    const auto queue = xQueueCreate(capacity, sizeof(Sample));
+    if (!queue)
+        return;
+    const auto run = [](void *arg) {
+        auto &client = *static_cast<Client *>(arg);
+        // The task can start before creation returns on the other core.
+        while (!client.samples.load())
+            vTaskDelay(1);
+        client.run();
+    };
+    if (xTaskCreatePinnedToCore(run, "scale", 6144, this, 1, nullptr, 0) == pdPASS)
+        samples = queue;
+    else
+        vQueueDelete(queue);
 }
 
 bool Client::select(std::optional<Identity> identity, const Client &other)
@@ -342,6 +353,9 @@ void Client::replace(std::optional<Identity> identity)
 
 Sample Client::poll(bool enabled, uint32_t tareId, bool guarding)
 {
+    const auto queue = samples.load();
+    if (!queue)
+        return reading(Link::Off);
     guarded = guarding;
     requestedTare = enabled ? tareId : 0;
     entry.wanted = enabled;
@@ -350,12 +364,11 @@ Sample Client::poll(bool enabled, uint32_t tareId, bool guarding)
         const std::lock_guard lock(discovery.mutex);
         entry.peer.reset();
     }
-    auto queue = samples.load();
     bool interrupted = false;
     Sample next{};
     // Bound the work per tick. A fresh final value cannot hide a gap, a
     // removed cup, or an excursion during the zero/settling interval.
-    for (unsigned i = 0; queue && i < capacity && xQueueReceive(queue, &next, 0); ++i)
+    for (unsigned i = 0; i < capacity && xQueueReceive(queue, &next, 0); ++i)
     {
         if (next.link == Link::Ready && uint32_t(millis() - next.at) >= staleAfterMs)
             next.link = Link::Stale;

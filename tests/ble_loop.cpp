@@ -99,6 +99,14 @@ void bootFailures()
     assert(fake::taskDeleted && NimBLEDevice::name.empty() && started.empty());
     assert(logs == std::vector<std::string>{"Factory MAC unavailable; continuing with USB only"});
 
+    resetBoot();
+    NimBLEDevice::failInit = true;
+    startBle();
+    runTask();
+    assert(fake::taskDeleted && started.empty() && NimBLEDevice::server.service.characteristics.empty());
+    assert(logs == std::vector<std::string>{"BLE init failed; continuing with the local panel and USB"});
+    NimBLEDevice::failInit = false;
+
     for (const bool failGatt : {false, true})
     {
         resetBoot();

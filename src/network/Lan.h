@@ -18,6 +18,8 @@ enum class EnrollmentState : uint8_t { Ready, Pending, Retry, Corrupt, Idle };
 // Returns the existing enrollment or creates it once; never returns the TLS private key.
 EnrollmentState enroll(Enrollment &out);
 bool identityCorrupt();
+// Machine loop only, after outputs are applied and settings writes are safe.
+void persistIdentity();
 
 // Network task only. The TXT id is the immutable factory ID, separate from the service name.
 void poll(const char *name, const char *factoryId, uint32_t now);

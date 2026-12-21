@@ -454,6 +454,15 @@ void verifyTlsMaterial(const lan::Enrollment &enrollment)
 int main()
 {
     using namespace lan;
+    const auto enroll = [](Enrollment &out) {
+        const auto before = writes;
+        const auto status = lan::enroll(out);
+        if (status != EnrollmentState::Pending)
+            return status;
+        assert(lan::enroll(out) == EnrollmentState::Pending && writes == before && !out.bearer[0]);
+        persistIdentity(); // Only the simulated safe machine pass performs the write.
+        return lan::enroll(out);
+    };
     const uint8_t mac[]{0x00, 0x01, 0xAB, 0xCD, 0xEF, 0x23};
     const auto id = telemetry::factoryId(mac);
     const auto poll = [&](uint32_t now) { lan::poll(name, id.data(), now); };

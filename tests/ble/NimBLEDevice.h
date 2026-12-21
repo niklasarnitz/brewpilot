@@ -141,13 +141,19 @@ struct NimBLEAdvertising
 struct NimBLEDevice
 {
     inline static std::string name;
+    inline static bool failInit = false;
     inline static bool bonding = false;
     inline static bool mitm = false;
     inline static bool secureConnections = false;
     inline static NimBLEServer server;
     inline static NimBLEAdvertising advertising;
 
-    static void init(const char *value) { name = value; }
+    static bool init(const char *value)
+    {
+        if (failInit) return false;
+        name = value;
+        return true;
+    }
     static void setMTU(unsigned value) { assert(value == 517); }
     static void setSecurityAuth(bool bond, bool authenticate, bool secure)
     {

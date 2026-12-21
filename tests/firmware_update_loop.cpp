@@ -268,8 +268,24 @@ struct TransferTests
         check(download() == Result::Busy && fake::updateBegun == 0,
               "if machine readiness changes during preflight, reject rather than queue");
         fake::httpHeaders = nullptr;
+        for (const bool wet : {false, true})
+        {
+            firmwareUpdate::loop(false, false, true);
+            unsigned passes = 0;
+            fake::onDelay = [&] {
+                if (passes++ == 0)
+                    check(!firmwareUpdate::loop(false, false, true) && fake::updateBegun == 0,
+                          "routine probe settling waits without opening flash");
+                else
+                    firmwareUpdate::loop(wet, !wet);
+            };
+            fake::failBegin = wet;
+            check(download() == (wet ? Result::FlashError : Result::Busy) && passes == 2 && fake::updateBegun == int(wet),
+                  "only a new wet reading admits the waiting update");
+        }
+        fake::failBegin = false;
         fake::onDelay = [] { firmwareUpdate::loop(true, false); };
-        check(!firmwareUpdate::loop(true, false) && fake::updateBegun == 0, "idle does not resume a rejected download");
+        check(!firmwareUpdate::loop(true, false) && fake::updateBegun == 1, "idle does not resume a rejected download");
     }
 
     void checkDownloadHeaders()
@@ -615,6 +631,8 @@ struct TransferTests
         fake::now += ota::downloadTimeoutMs;
         check(firmwareUpdate::loop(false, false) && !fake::restarted && download() == Result::Busy,
               "an unconfirmed boiler keeps restart locked out indefinitely and excludes new downloads");
+        check(firmwareUpdate::loop(true, false, false, false) && !fake::restarted,
+              "a settled direct install still waits for the machine to finish its outcome record");
         check(firmwareUpdate::loop(true, false) && fake::restarted, "direct install restarts only when settled");
         fake::httpRead = nullptr;
     }

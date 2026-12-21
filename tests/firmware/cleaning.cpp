@@ -117,18 +117,19 @@ void cleaningSettings()
 
     testBlobs.erase("CLEANING"); // A scalar under the same key can also look absent to a blob read.
     testMissingBlobKey = "CLEANING";
-    VolumetricsHelper wrongType{store};
-    wrongType.setup();
+    v.setup();
     testMissingBlobKey.clear();
-    require(wrongType.cleaningStorage() == Storage::Unreadable && !testBlobs.count("CLEANING"),
+    require(v.cleaningStorage() == Storage::Unreadable && !testBlobs.count("CLEANING"),
             "an existing wrong-type key is repairable and never treated as a fresh store");
+    m.tick(Event::AUTO_BACKFLUSH);
+    require(!m.state.groupOne.washing() && !m.state.outputs().pump(), "an unreadable recipe cannot start a wash");
 }
 
 void cleaningPausedRecovery()
 {
     StateMachineFixture m;
     auto &v = m.volumes;
-    require(m.preferences.writeCleaning({23, 56, 7, 12}), "seed settings that differ from the defaults");
+    require(m.preferences.writeCleaning({23, 10000, 7, 12}), "seed settings that differ from the defaults");
     testFailOpen = true;
     v.setup();
     m.handler.usageCounters().load(m.preferences);
@@ -136,19 +137,28 @@ void cleaningPausedRecovery()
             "default readback during a boot outage must not claim a successful load");
 
     m.tick(Event::AUTO_BACKFLUSH);
-    m.tick(Event::NONE, Event::NONE, false, 10000);
+    require(!m.state.groupOne.washing() && !m.state.outputs().pump(), "a boot outage cannot start the fallback wash");
     testFailOpen = false;
-    m.tick();
-    require(m.state.groupOne.washing() && !m.state.outputs().pump() && v.cleaning().pumpMs == 10000 &&
+    testFailReadKey = "USAGE"; // Settings recover while the counters are still unavailable.
+    m.tick(Event::NONE, Event::NONE, false, 5000);
+    testFailReadKey.clear();
+    require(!m.state.groupOne.washing() && v.cleaningStorage() == Storage::Ready && v.cleaning().pumpMs == 23,
+            "the idle retry loads the recipe without replaying the refused chord");
+
+    m.tick(Event::AUTO_BACKFLUSH);
+    require(m.state.groupOne.open(), "a fresh chord starts the recovered wash");
+    m.tick(Event::NONE, Event::NONE, false, 23);
+    m.tick(Event::NONE, Event::NONE, false, 5000);
+    require(m.state.groupOne.washing() && !m.state.outputs().pump() &&
                 !m.handler.cleaningStatus().countsReliable,
-            "a pump-off pause still blocks both due storage reads");
+            "a pump-off pause still blocks the due counter read");
     require(v.editCleaning(4, {10000, 5000, 2, 100}, m.state.settingsBlockedByOperation()) == Result::Busy,
             "the real pause busy gate rejects cleaning writes");
 
     m.tick(Event::CONTINUOUS);
     require(!m.state.groupOne.washing() && m.handler.cleaningStatus().countsReliable &&
                 v.cleaning().pumpMs == 23 && v.cleaning().cycles == 7 && v.cleaningStorage() == Storage::Ready,
-            "recovery waits for idle then restores the stored settings without applying the refused edit");
+            "the counter retry runs after STOP, and the refused edit never changes the recovered recipe");
 }
 
 void cleaningTiming()

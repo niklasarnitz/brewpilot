@@ -390,6 +390,8 @@ void GroupHeadStateHandler::startExtraction(Preset preset, Input input, uint32_t
 
 void GroupHeadStateHandler::startAutoBackflush(uint32_t now)
 {
+    if (volumetricsHelper.cleaningStorage() != cleaning::Storage::Ready)
+        return;
     appLog("BACKFLUSH", "Group %d: starting auto backflush sequence", groupNumber);
     group.phase = Phase::Washing;
     group.active = GroupHeadButtonEvent::AUTO_BACKFLUSH;
