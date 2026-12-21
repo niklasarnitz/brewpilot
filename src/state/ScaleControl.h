@@ -81,7 +81,7 @@ public:
     // Repair replaces the entire unreadable snapshot. Partial and legacy writes cannot repair it.
     uint8_t repairSettings(const DoseSettings &next, bool confirmed, bool busy, PreferenceHelper &preferences);
     uint8_t setTarget(unsigned index, uint16_t tenths, bool busy, PreferenceHelper &preferences);
-    uint8_t setPulseTargets(const DoseValues &values, PreferenceHelper &preferences);
+    uint8_t setKeypadTargets(const DoseValues &values, bool timed, PreferenceHelper &preferences);
     uint8_t setDoseName(unsigned index, std::string_view name, bool busy, PreferenceHelper &preferences);
     const DoseSettings &doseSettings() const;
     bool unset(GroupHeadButtonEvent dose) const;

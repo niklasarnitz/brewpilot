@@ -25,7 +25,7 @@ void GroupHeadStateHandler::outputsApplied()
     if (shot.group)
     {
         const auto flow = meter.sample();
-        counters.groupWear(groupNumber, flow.at - wearSample.at, flow.count - wearSample.count);
+        counters.groupWear(groupNumber, uint32_t(flow.at - wearSample.at), flow.count - wearSample.count);
         wearSample = flow;
     }
     if (group.open() && !shot.group)
@@ -45,27 +45,29 @@ void GroupHeadStateHandler::outputsApplied()
         shot.button = uint8_t(group.active);
         const bool learning = programming.keypad() == ownTarget || (ownsScale && scale.programming());
         shot.flags = (ownsScale ? shots::ByWeight : 0) | (learning ? shots::Programming : 0);
-        shot.targetPulses = learning ? 0 : uint16_t(std::min<uint32_t>(targetPulses, UINT16_MAX));
+        shot.targetPulses = timed ? 0 : uint16_t(std::min<uint32_t>(target, UINT16_MAX));
     }
     else if (!group.open() && shot.group)
     {
         const auto flow = wearSample;
-        // Only count pulses from the applied valve-open interval.
+        // Learn only from the applied valve-open interval.
         if (group.phase == Phase::ClosingDose)
         {
             const auto dose = group.active;
+            const auto value = timed ? flow.at - baseline.at : flow.count - baseline.count;
             stop();
-            volumetricsHelper.queueLearnedDose(dose, flow.count - baseline.count);
+            volumetricsHelper.queueLearnedDose(dose, value);
         }
         else if (group.phase == Phase::Settling)
-            scale.confirmClosure(flow.at, flow.count - baseline.count);
+            scale.confirmClosure(uint32_t(flow.at), flow.count - baseline.count);
         closeShot(flow);
     }
 }
 
 void GroupHeadStateHandler::closeShot(FlowMeter::Sample flow)
 {
-    const auto elapsed = flow.at - baseline.at;
+    const auto elapsed = timed ? uint32_t(std::min<uint64_t>(flow.at - baseline.at, UINT32_MAX))
+                               : uint32_t(flow.at - baseline.at);
     if (recording && !programmingEntry)
         counters.extraction(groupNumber, shot.button, interrupted, elapsed);
     if (recording && elapsed >= shots::minimumMs)
@@ -92,7 +94,7 @@ void GroupHeadStateHandler::saveCompleted()
 
 void GroupHeadStateHandler::handleState(Input input, uint32_t now)
 {
-    auto &scale = volumetricsHelper.scale;
+    const auto &scale = volumetricsHelper.scale;
     if (group.phase == Phase::AwaitingSave || group.phase == Phase::ClosingDose)
         return;
     if (event == GroupHeadButtonEvent::CONTINUOUS && group.phase == Phase::Selecting)
@@ -186,20 +188,19 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
             group.phase = Phase::ClosingDose;
             return;
         }
-        else if (isContinuous)
+        if (isContinuous)
             appLog("BREW", "Group %d: stopped continuous extraction at %" PRIu32 " pulses", groupNumber, currentPulses);
         else
         {
             interrupted = true;
-            appLog("BREW", "Group %d: canceled extraction at %" PRIu32 " of %" PRIu32 " pulses", groupNumber, currentPulses, targetPulses);
+            appLog("BREW", "Group %d: canceled extraction", groupNumber);
         }
 
         stop();
     }
-    else if (!learning && !isContinuous && currentPulses >= targetPulses)
+    else if (target && (timed ? flow.at - baseline.at : currentPulses) >= target)
     {
-        appLog("BREW", "Group %d: finished at %" PRIu32 " pulses; target: %" PRIu32 "; difference: %" PRIu32,
-               groupNumber, currentPulses, targetPulses, currentPulses - targetPulses);
+        appLog("BREW", "Group %d: reached target", groupNumber);
         outcome = shots::Outcome::Target;
         stop();
     }
@@ -209,13 +210,13 @@ telemetry::Group GroupHeadStateHandler::snapshot() const
 {
     if (group.washing())
         return {uint8_t(group.active), washCycle, 0, 0};
-    telemetry::Group status{uint8_t(group.active), 0, 0, programming.keypad() == ownTarget ? 0 : targetPulses};
+    telemetry::Group status{uint8_t(group.active), 0, 0, timed ? 0 : target};
     if (group.open())
     {
         const auto flow = meter.sample();
         const auto &scale = volumetricsHelper.scale;
         const bool usesPulses = scale.owns(groupNumber) ? scale.programming() || scale.calibrating()
-                                                       : group.active != GroupHeadButtonEvent::CONTINUOUS;
+                                                       : !timed && group.active != GroupHeadButtonEvent::CONTINUOUS;
         status.current = flow.count - baseline.count;
         status.noFlow = usesPulses && FlowMeter::stalled(baseline, flow);
     }
@@ -255,22 +256,24 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
             appLog("SCALE", "Group %d: weight dose unavailable: scale not ready, in use or saving a result", groupNumber);
             return;
         }
-        targetPulses = 0;
+        timed = false;
         group.active = event;
         group.phase = Phase::Taring;
         // Reserve the button during physical tare. Keep pump and valve off.
         return;
     }
-    targetPulses = isContinuous ? 0 : volumetricsHelper.getFlowMeterSetting(event);
-
-    if (isContinuous || targetPulses != 0 || programming.keypad() == ownTarget)
+    const auto &settings = scale.doseSettings();
+    timed = settings.mode == scale::Mode::Timed;
+    const bool learning = programming.keypad() == ownTarget;
+    target = isContinuous || learning ? 0 : settings.targets[unsigned(event)];
+    if (isContinuous || learning || target != 0)
     {
         group.active = event;
         group.phase = Phase::Pouring;
         if (isContinuous)
             appLog("BREW", "Group %d: start continuous extraction", groupNumber);
         else
-            appLog("BREW", "Group %d: start extraction targeting %" PRIu32 " pulses", groupNumber, targetPulses);
+            appLog("BREW", "Group %d: start extraction targeting %" PRIu32 " %s", groupNumber, target, timed ? "ms" : "pulses");
     }
     else
         appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
@@ -285,7 +288,7 @@ void GroupHeadStateHandler::startAutoBackflush(uint32_t now)
     washCycle = 1;
     washSampledAt = now;
     washRemainingMs = washSettings.pumpMs;
-    targetPulses = 0;
+    timed = false;
 }
 
 void GroupHeadStateHandler::handleAutoBackflush(uint32_t now)
@@ -330,5 +333,5 @@ void GroupHeadStateHandler::handleAutoBackflush(uint32_t now)
 void GroupHeadStateHandler::stopAutoBackflush()
 {
     group = {};
-    targetPulses = 0;
+    target = 0;
 }

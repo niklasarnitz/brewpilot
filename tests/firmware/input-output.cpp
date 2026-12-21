@@ -4,6 +4,7 @@
 #include "StateMachineFixture.h"
 #include "input/InputHandler.h"
 #include "input/matrix/LaCimbaliM29ButtonMatrixHandler.h"
+#include <esp_timer.h>
 
 namespace
 {
@@ -1126,6 +1127,162 @@ void physicalKeysWaitForReleaseAfterUpdate()
     machine.expectWater(true, false, false);
 }
 
+void timedDoseFromPanel()
+{
+    GpioMachine m;
+    auto &control = m.volumes.scale;
+    using scale::Mode;
+    require(control.setDoseName(1, "House", false, m.preferences) == 0, "name a shared dose");
+    const auto pulseSettings = control.doseSettings();
+    const auto writes = testBlobWrites;
+    require(control.setMode(Mode::Timed, false, false, m.preferences) == 3 &&
+                control.doseSettings() == pulseSettings && testBlobWrites == writes,
+            "unconfirmed Timed cannot clear the existing doses");
+    require(control.setMode(Mode::Timed, true, false, m.preferences) == 0 &&
+                control.doseSettings().targets == DoseValues{} && control.doseSettings().names == pulseSettings.names,
+            "confirmed Timed clears targets and keeps names");
+
+    panelKeys[0][1] = true;
+    m.tickPanel();
+    m.expectWater(false, false, false);
+    releasePanel();
+    m.tickPanel();
+
+    m.selectFromPanel();
+    m.tickPanel(70000); // No timeout while waiting for a selection.
+    panelKeys[0][1] = true;
+    m.tickPanel();
+    m.expectWater(true, false, false);
+    releasePanel();
+    m.tickPanel(18000);
+    require(!m.handler.snapshot().one.noFlow, "timed learning needs no pulses");
+    panelKeys[0][stopKey] = true;
+    m.tickPanel(31);
+    m.expectWater(false, false, false);
+    require(control.doseSettings().targets == DoseValues{0, 18031, 0, 0} && !m.state.programming.busy(),
+            "learn only the selected dose's valve-open time, then exit programming");
+    m.tickPanel(2100);
+    m.expectWater(false, false, false);
+    require(!m.state.programming.busy(), "holding the learning STOP cannot reenter programming");
+    releasePanel();
+    m.tickPanel();
+
+    const auto savedSettings = control.doseSettings();
+    const auto savedWrites = testBlobWrites;
+    require(control.setMode(Mode::Timed, true, false, m.preferences) == 0 && testBlobWrites == savedWrites,
+            "reselecting Timed leaves the learned target in place");
+    scale::Request scaleSettings{1, 1, uint8_t(Mode::Timed), 180, 0, 104, 1, 240, 0, 224, 1};
+    control.configure(scaleSettings, false, m.preferences);
+    require(control.status()[2] == 3, "legacy weight fields cannot overwrite durations even with the same mode byte");
+    scaleSettings[1] = 2;
+    scaleSettings[2] = 0;
+    control.configure(scaleSettings, false, m.preferences);
+    require(control.status()[2] == 3 && control.status()[3] == 0, "legacy scale settings cannot change Timed");
+    for (auto request : {scale::Request{2, 3, 1}, scale::Request{2, 4, 2, 180}})
+    {
+        control.configure(request, false, m.preferences);
+        require(control.status()[2] == 3 && !control.enabled() && !m.state.programming.busy(),
+                "Program by Weight cannot open or arm in Timed");
+    }
+    m.volumes.configureDoses({1, 1, 22}, false);
+    require(m.volumes.doseStatus()[2] == 3 && m.volumes.doseStatus()[5] == 0 && m.volumes.doseStatus()[7] == 0 &&
+                m.volumes.setDose(1, 22, false) == 3 && control.setTarget(1, 180, false, m.preferences) == 3 &&
+                control.setMode(Mode::Brew, false, false, m.preferences) == 3 && control.doseSettings() == savedSettings,
+            "legacy pulse and weight commands cannot read milliseconds as pulses or edit Timed");
+
+    VolumetricsHelper reboot{m.preferences};
+    reboot.setup();
+    require(!reboot.doseStorageFault() && reboot.scale.doseSettings() == savedSettings,
+            "reloading restores Timed and its target together");
+    for (int group : activeGroups)
+    {
+        // Keep the preset open at 18030 ms, then cross the low 32-bit rollover at its deadline.
+        testMillis = UINT32_MAX - 18030;
+        panelKeys[group - 1][1] = true;
+        m.tickPanel(0);
+        m.expectWater(group == 1, group == 2, false);
+        releasePanel();
+        if (group == 1)
+            m.pulses(group, 20000); // More pulses than the numerical target must not shorten the shot.
+        m.tickPanel(18030);
+        m.expectWater(group == 1, group == 2, false);
+        const auto status = m.handler.snapshot();
+        const auto head = group == 1 ? status.one : status.two;
+        require(head.target == 0 && !head.noFlow, "timed telemetry never reports a pulse target or a no-flow warning");
+        testTimerEpochMs = int64_t(UINT32_MAX) + 1;
+        m.tickPanel(1);
+        m.expectWater(false, false, false);
+        testTimerEpochMs = 0;
+        m.tickPanel();
+    }
+
+    panelKeys[0][1] = true;
+    m.tickPanel();
+    m.expectWater(true, false, false);
+    releasePanel();
+    m.tickPanel();
+    panelKeys[0][stopKey] = true;
+    m.tickPanel(5000);
+    m.expectWater(false, false, false);
+    m.tickPanel(2100);
+    m.expectWater(false, false, false);
+    const auto &history = m.history.entries();
+    const auto &shot = history.records[shots::newest(history) % shots::capacity];
+    require(!m.state.programming.busy() && shot.outcome == uint8_t(shots::Outcome::Stopped) && shot.targetPulses == 0 &&
+                m.handler.usageCounters().values().groups[0][size_t(usage::Group::Interrupted)] == 1,
+            "holding STOP interrupts the running preset once, without starting another pour or entering programming");
+}
+
+void timedValveWindow()
+{
+    StateMachineFixture m;
+    auto &control = m.volumes.scale;
+    require(control.setMode(scale::Mode::Timed, true, false, m.preferences) == 0, "select Timed");
+    uint32_t expected = 0;
+    constexpr uint64_t limit = UINT32_MAX;
+    for (const uint64_t duration : std::array<uint64_t, 4>{7123, 0, limit, limit + 7})
+    {
+        m.selectProgramming();
+        m.events.groupOne = Event::LEFT_SINGLE_ESPRESSO;
+        m.handler.handleState();
+        testMillis += 79; // Deciding to pour is not the start of dispensing.
+        m.handler.applyOutputs(m.actor);
+
+        const uint32_t tail = duration == 0 ? 0 : 41;
+        const uint64_t stopAt = uint64_t(testMillis) + duration - tail;
+        testTimerEpochMs = int64_t(stopAt & ~uint64_t(UINT32_MAX));
+        testMillis = uint32_t(stopAt);
+        m.events.groupOne = Event::CONTINUOUS;
+        m.handler.handleState();
+        const auto closedAt = stopAt + tail;
+        testTimerEpochMs = int64_t(closedAt & ~uint64_t(UINT32_MAX));
+        testMillis = uint32_t(closedAt);
+        m.handler.applyOutputs(m.actor);
+        m.save();
+        testTimerEpochMs = 0;
+        if (duration && duration <= UINT32_MAX)
+            expected = uint32_t(duration);
+        require(control.doseSettings().targets == DoseValues{expected, 0, 0, 0} && !m.state.programming.busy(),
+                "learn to the applied closing frame; zero and unrepresentable results keep the previous target");
+    }
+
+    // The longest representable preset must close and record a shot even when sampled after its cutoff.
+    const auto &history = m.history.entries();
+    const auto previousShot = shots::newest(history);
+    m.tick(Event::LEFT_SINGLE_ESPRESSO, Event::NONE, false, 0);
+    const uint64_t cutoff = uint64_t(testMillis) + UINT32_MAX;
+    testTimerEpochMs = int64_t((cutoff - 1) & ~uint64_t(UINT32_MAX));
+    testMillis = uint32_t(cutoff - 1);
+    m.tick(Event::NONE, Event::NONE, false, 0);
+    require(m.state.groupOne.open(), "the maximum dose stays open until its own cutoff");
+    m.tick(Event::NONE, Event::NONE, false, 2);
+    testTimerEpochMs = 0;
+    const auto &shot = history.records[shots::newest(history) % shots::capacity];
+    require(!m.state.groupOne.open() && shot.seq > previousShot && shot.outcome == uint8_t(shots::Outcome::Target) &&
+                shot.durationTenths == UINT16_MAX,
+            "a late loop pass closes the valve; history saturates instead of wrapping the duration");
+}
+
 // Unlike tickPanel(), one pass of the real 10 ms loop with no settling beforehand.
 void keyDebounce()
 {
@@ -1176,6 +1333,8 @@ void runInputOutputTests()
     physicalDoseIntentChanges();
     physicalTeaAndStopPriority();
     physicalLoopJitter();
+    timedDoseFromPanel();
+    timedValveWindow();
     physicalProlongedBoilerFilling();
     physicalGroupProgramming();
     physicalTeaProgrammingWithMissingOrShortDuration();

@@ -15,7 +15,7 @@ using diagnostics::ScaleAbort;
 using diagnostics::journal;
 using Read = PreferenceHelper::Read;
 using DoseWrite = PreferenceHelper::DoseWrite;
-// The legacy status decoder requires four nonzero weights even in volumetric mode.
+// The legacy status decoder requires four nonzero weights even without weight dosing.
 constexpr DoseValues inactiveWeightReadback{180, 360, 240, 480};
 
 uint16_t target(const scale::Request &request, unsigned index)
@@ -42,7 +42,7 @@ uint32_t ScaleControl::doseIntent() const
 {
     static_assert(scale::maxTarget < (1u << 10));
     const uint32_t armed = !calibration && session == scale::Program::Armed ? sessionTarget : 0;
-    return (settingsRevision << 12) | (uint32_t(doses.mode) << 11) | (uint32_t(!dosingAllowed()) << 10) | armed;
+    return (settingsRevision << 13) | (uint32_t(doses.mode) << 11) | (uint32_t(!dosingAllowed()) << 10) | armed;
 }
 
 void ScaleControl::storageUnavailable()
@@ -114,7 +114,7 @@ uint8_t ScaleControl::save(const scale::Request &request, bool busy, PreferenceH
 void ScaleControl::applySettings(const DoseSettings &next)
 {
     // VolumetricsHelper tracks successful pulse edits. Recovery also changes the fault bit in doseIntent().
-    if (next.mode != doses.mode || (next.mode == scale::Mode::Brew && next.targets != doses.targets))
+    if (next.mode != doses.mode || (next.mode != scale::Mode::Off && next.targets != doses.targets))
     {
         ++settingsRevision;
         learning = nullptr;
@@ -146,7 +146,7 @@ uint8_t ScaleControl::commit(const DoseSettings &next, PreferenceHelper &prefere
 
 uint8_t ScaleControl::setMode(scale::Mode value, bool confirmed, bool busy, PreferenceHelper &preferences)
 {
-    if (value > scale::Mode::Brew)
+    if (value > scale::Mode::Timed)
         return 3;
     if (!dosingAllowed())
         return 2;
@@ -164,7 +164,7 @@ uint8_t ScaleControl::setMode(scale::Mode value, bool confirmed, bool busy, Pref
 
 uint8_t ScaleControl::repairSettings(const DoseSettings &next, bool confirmed, bool busy, PreferenceHelper &preferences)
 {
-    if (!confirmed || next.mode > scale::Mode::Brew)
+    if (!confirmed || next.mode > scale::Mode::Timed)
         return 3;
     if (next.mode == scale::Mode::Brew && std::any_of(next.targets.begin(), next.targets.end(), [](uint32_t weight) {
         return weight != 0 && !validWeight(weight);
@@ -195,11 +195,11 @@ uint8_t ScaleControl::setTarget(unsigned index, uint16_t tenths, bool busy, Pref
     return commit(next, preferences);
 }
 
-uint8_t ScaleControl::setPulseTargets(const DoseValues &values, PreferenceHelper &preferences)
+uint8_t ScaleControl::setKeypadTargets(const DoseValues &values, bool timed, PreferenceHelper &preferences)
 {
     if (!dosingAllowed())
         return 2;
-    if (doses.mode != scale::Mode::Off)
+    if (doses.mode != (timed ? scale::Mode::Timed : scale::Mode::Off))
         return 3;
     auto next = doses;
     next.targets = values;
@@ -241,7 +241,10 @@ uint8_t ScaleControl::command(const scale::Request &request, bool blockSession)
         return 1;
     if (arm && !dosingAllowed())
         return 2;
-    if (arm && doses.mode == scale::Mode::Brew)
+    // Keep Program by Weight pulse-only until it can learn a timed target.
+    if (request[2] && doses.mode == scale::Mode::Timed)
+        return 3;
+    if (arm && doses.mode != scale::Mode::Off)
         return 3;
     return change(false, commands[request[2]], weight);
 }
@@ -444,8 +447,10 @@ scale::Status ScaleControl::status() const
 {
     const auto state = link(millis());
     const uint8_t reportedResult = !requestId && !dosingAllowed() ? 2 : result;
-    scale::Status bytes{1, requestId, reportedResult, uint8_t(doses.mode), uint8_t(state), uint8_t(calibration ? scale::Program::Idle : session)};
-    const auto &targets = doses.mode == scale::Mode::Brew ? doses.targets : inactiveWeightReadback;
+    // Legacy BLE and HA only understand whether weight dosing is on.
+    const bool byWeight = doses.mode == scale::Mode::Brew;
+    scale::Status bytes{1, requestId, reportedResult, uint8_t(byWeight), uint8_t(state), uint8_t(calibration ? scale::Program::Idle : session)};
+    const auto &targets = byWeight ? doses.targets : inactiveWeightReadback;
     for (unsigned i = 0; i < 4; ++i)
     {
         bytes[6 + 2 * i] = uint8_t(targets[i]);

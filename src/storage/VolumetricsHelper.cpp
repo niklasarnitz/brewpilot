@@ -203,10 +203,10 @@ backflush::Result VolumetricsHelper::saveCleaningSettings(const cleaning::Settin
     return Result::Saved;
 }
 
-void VolumetricsHelper::queueLearnedDose(GroupHeadButtonEvent event, uint32_t pulses)
+void VolumetricsHelper::queueLearnedDose(GroupHeadButtonEvent event, uint64_t value)
 {
     if (programming.claim(ProgrammingTarget::PENDING))
-        pendingDose = {event, pulses};
+        pendingDose = {event, value};
 }
 
 void VolumetricsHelper::queueLearnedTea(uint32_t elapsed)
@@ -241,8 +241,18 @@ void VolumetricsHelper::saveLearnedSettings()
     if (pendingDose.button != GroupHeadButtonEvent::NONE)
     {
         const auto learned = std::exchange(pendingDose, {});
-        const bool saved = writeFlowMeterSetting(learned.button, learned.pulses);
-        appLog("BREW", "%s", saved ? "Dose saved" : "Dose save not confirmed");
+        // The pending result owns programming, so mode changes cannot invalidate its unit.
+        const auto &settings = scale.doseSettings();
+        if (!learned.value || learned.value > UINT32_MAX)
+            appLog("NOTICE", "Learned dose is zero or out of range; previous dose kept");
+        else
+        {
+            auto values = settings.targets;
+            values[unsigned(learned.button)] = uint32_t(learned.value);
+            const auto result = settings.mode == scale::Mode::Timed ? scale.setKeypadTargets(values, true, preferenceHelper)
+                                                                   : commitPulseDoses(values);
+            appLog("BREW", "%s", result == 0 ? "Dose saved" : "Dose save not confirmed");
+        }
     }
     if (!pendingTeaMs)
         programming.release(ProgrammingTarget::PENDING);
@@ -256,10 +266,10 @@ bool VolumetricsHelper::writeFlowMeterSetting(GroupHeadButtonEvent event, uint32
 uint32_t VolumetricsHelper::pulseDoseRevision() const { return doseRevision; }
 bool VolumetricsHelper::doseStorageFault() const { return !scale.dosingAllowed(); }
 
-uint8_t VolumetricsHelper::commitDoses(const DoseValues &values)
+uint8_t VolumetricsHelper::commitPulseDoses(const DoseValues &values)
 {
     const bool changed = values != scale.doseSettings().targets;
-    const auto result = scale.setPulseTargets(values, preferenceHelper);
+    const auto result = scale.setKeypadTargets(values, false, preferenceHelper);
     if (result == 0 && changed)
     {
         ++doseRevision;
@@ -306,7 +316,7 @@ uint8_t VolumetricsHelper::saveDoses(const doses::Request &request, bool busy)
         return 3;
     if (busy)
         return 1;
-    return commitDoses(values);
+    return commitPulseDoses(values);
 }
 
 uint8_t VolumetricsHelper::setDose(unsigned index, uint32_t pulses, bool busy)
@@ -317,7 +327,7 @@ uint8_t VolumetricsHelper::setDose(unsigned index, uint32_t pulses, bool busy)
         return 1;
     auto values = scale.doseSettings().targets;
     values[index] = pulses;
-    return commitDoses(values);
+    return commitPulseDoses(values);
 }
 
 void VolumetricsHelper::configureDoses(const doses::Request &request, bool busy)

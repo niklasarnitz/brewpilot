@@ -220,7 +220,7 @@ PreferenceHelper::Read PreferenceHelper::readDoseSnapshot(DoseSettings &settings
     }
     if (status != Read::Loaded)
         return status;
-    if (record.version != 1 || record.mode > uint8_t(scale::Mode::Brew))
+    if (record.version != 1 || record.mode > uint8_t(scale::Mode::Timed))
         return Read::Unreadable;
     if (record.mode == uint8_t(scale::Mode::Brew) && !validWeights(record.targets))
         return Read::Unreadable;

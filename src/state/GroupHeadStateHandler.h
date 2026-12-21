@@ -22,7 +22,8 @@ class GroupHeadStateHandler
     Programming &programming;
     const ProgrammingTarget ownTarget;
 
-    uint32_t targetPulses = 0;
+    uint32_t target = 0; // Pulses or milliseconds, latched when the valve is requested.
+    bool timed = false; // Keep the unit until the closing frame has been recorded.
     FlowMeter::Sample baseline{};
     FlowMeter::Sample wearSample{};
 

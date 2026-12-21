@@ -28,7 +28,7 @@ struct Sample
     bool current() const { return !pendingLosses.load() && receivedGeneration == generation.load(); }
 };
 
-enum class Mode : uint8_t { Off, Brew };
+enum class Mode : uint8_t { Off, Brew, Timed };
 // Weight targets in tenths of a gram.
 constexpr uint16_t minTarget = 10, maxTarget = 1000;
 // A one-time program-by-weight session started from the app. It is never saved.
