@@ -15,6 +15,7 @@ enum class Code : uint8_t
     SettingsUnreadable, SettingsWrite, HistoryUnreadable, HistoryWrite,
     JournalUnreadable, JournalWrite, AbnormalReset, WatchdogUnavailable, FlowSetup,
     ProbeRead, BoilerFill, NoFlow, ScaleUnavailable, ScaleAborted, ScaleSessionFailed, ScaleHandoffTimeout,
+    ScaleReadingLost, ScaleCupRemoved,
     Count
 };
 enum class Source : uint8_t { Storage, Boot, Boiler, Flow, Scale };

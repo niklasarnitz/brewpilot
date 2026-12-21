@@ -177,12 +177,20 @@ schließt er beim zweiten Bezug bei 35 g. Die Korrektur beträgt höchstens 5 g
 und höchstens ein Viertel des Ziels. Neustart und Zieländerung setzen sie zurück.
 
 Beide Gruppen teilen sich eine Waage. Nur ein Gewichtsbezug kann gleichzeitig
-laufen. Ohne aktuellen Messwert startet er nicht. STOP, Verbindungsverlust,
-eine Sekunde ohne Messwert, ein voller Messpuffer mit Datenverlust,
-ein Gewicht unter −2 g oder 90 Sekunden
-Bezugszeit brechen ihn ab. Nach fünf Sekunden ohne
-Messwert sucht der ESP32 eine neue Verbindung. Ein abgebrochener Bezug startet
-nie selbsttätig wieder.
+laufen. Wasser fließt erst nach einem stabilen Nullwert. Fällt die Waage davor
+aus, bleibt das Ventil zu. Bei einem laufenden normalen Gewichtsbezug fließt
+das Wasser bei Verbindungsverlust oder veralteten Messwerten ohne Zeitlimit weiter.
+**Die Maschine muss beaufsichtigt werden. Mit STOP den Bezug beenden, wenn die
+Waage ausfällt oder das angezeigte Gewicht nicht plausibel ist.**
+
+Nach fünf Sekunden ohne Messwert sucht der ESP32 erneut nach der zugewiesenen
+Waage. Er tariert den laufenden Bezug nicht erneut. Der erste aktuelle Messwert
+zählt auch nach einem Neustart der Waage. Ein veränderter Nullpunkt kann den
+Bezug zu früh oder zu spät stoppen. Ein Messwert unter −2 g stoppt den Bezug
+mit Warnung. Nach einem Stopp öffnet das Ventil bei späteren Messwerten nicht
+wieder. Der ESP32 lernt nach einem Messausfall keine Nachlaufkorrektur.
+Gewichtsprogrammierung und Kalibrierung brechen bei Messausfall ab und behalten
+die bisherigen Einstellungen.
 
 `6E400007-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ und NOTIFY (4 Hz)
 18 Bytes, mehrbyteige Werte in Little-Endian:

@@ -25,6 +25,8 @@ std::atomic loadLosses{uint32_t{0}};
 std::atomic lastReport{uint32_t{0}};
 std::atomic requestedTare{uint32_t{0}};
 std::atomic sentTare{uint32_t{0}};
+// The worker consumes each request once, even if a new stream begins before the loop clears it.
+uint32_t attemptedTare = 0;
 
 bool lostLoad(int32_t previous, int32_t current)
 {
@@ -34,9 +36,15 @@ bool lostLoad(int32_t previous, int32_t current)
 void publish(Sample sample)
 {
     // The final zero can authorize water before the next poll switches to Running.
-    if (const bool afterTare = sample.tareId && sample.tareId == requestedTare;
-        sample.link != Link::Ready || ((afterTare || guarded) && sample.tenths < minimumTenths))
+    if (sample.link != Link::Ready)
         invalidateScale();
+    else if (const bool afterTare = sample.tareId && sample.tareId == requestedTare;
+             (afterTare || guarded) && sample.tenths < minimumTenths)
+    {
+        invalidateScale();
+        // The negative reading itself is still evidence. A later loss must invalidate it too.
+        ++sample.receivedGeneration;
+    }
     if (!xQueueSend(samples.load(), &sample, 0))
     {
         invalidateScale();
@@ -91,11 +99,12 @@ TareResult handleTare(RemoteScales &driver, uint32_t request, uint32_t age)
 {
     const auto before = loadLosses.load();
     // A negative weight is tared like any other: the valve stays closed until fresh zero readings follow.
-    if (!request || request == sentTare || lastWeight == noReading || age >= staleAfterMs)
+    if (!request || request == attemptedTare || lastWeight == noReading || age >= staleAfterMs)
         return TareResult::Proceed;
     if (requestedTare != request)
         return TareResult::Retry;
     // Losing a previously positive load during dispatch still cancels the tare.
+    attemptedTare = request;
     if (!driver.tare() || loadLosses.load() != before)
         return TareResult::Disconnect;
     sentTare = request;
@@ -242,14 +251,17 @@ Sample pollClient(bool enabled, uint32_t tareId, bool guarding)
     // removed cup, or an excursion during the zero/settling interval.
     for (unsigned i = 0; queue && i < capacity && xQueueReceive(queue, &next, 0); ++i)
     {
+        if (next.link == Link::Ready && uint32_t(millis() - next.at) >= staleAfterMs)
+            next.link = Link::Stale;
         // A load lost before the tare would be zeroed away. A negative weight before it is not a cup.
         if (tareId && next.tareId != tareId && next.link == Link::Ready && lostLoad(latest.tenths, next.tenths))
             interrupted = true;
-        if (latest.link == Link::Ready &&
-            (next.link != Link::Ready || uint32_t(next.at - latest.at) >= staleAfterMs))
-            interrupted = true;
+        const bool continuous = latest.link == Link::Ready && next.link == Link::Ready &&
+                                latest.receivedGeneration == next.receivedGeneration &&
+                                uint32_t(next.at - latest.at) < staleAfterMs;
+        interrupted |= latest.link == Link::Ready && !continuous;
         // Pre-tare offsets and post-tare net weights use different zero points.
-        if (i && latest.link == Link::Ready && next.link == Link::Ready && latest.tareId == next.tareId)
+        if (i && continuous && latest.tareId == next.tareId)
         {
             next.low = std::min(latest.low, next.low);
             next.high = std::max(latest.high, next.high);
@@ -257,7 +269,7 @@ Sample pollClient(bool enabled, uint32_t tareId, bool guarding)
         latest = next;
     }
     const bool lostSamples = overflow.exchange(false);
-    if (lostSamples || (interrupted && latest.link == Link::Ready))
+    if (lostSamples)
         latest = {Link::Stale, 0, 0};
     if (!enabled)
     {

@@ -7,7 +7,7 @@ These decisions explain the [specification](specification.md) and constrain the 
 | Questions | Final decision and reason |
 | --- | --- |
 | Q3–6, Q9, Q14 | Attended operation permits long pours and concurrent boiler filling. Warn on prolonged filling or missing pulses without cutting water. The operator remains responsible for stopping. |
-| Q11–12, Q19, Q26–27 | Unlimited retries replace the two-second proposal and 90-second limit. A lost scale can leave water running indefinitely. Cup removal is a measured condition and still stops water. Learning and calibration abort on disconnect. |
+| Q11–12, Q19, Q26–27 | Unlimited retries replace the two-second proposal and 90-second limit for an open ordinary weight shot. A lost scale can leave water running indefinitely. Recovery uses the first fresh assigned reading without re-taring, even after a reboot. A changed zero can stop the shot early or let it overshoot. Cup removal is a measured condition and still stops water. Learning and calibration abort on disconnect. |
 | Q21, Q32 | Manual Continuous is entirely scale-independent. Only explicitly armed calibration uses that key to start a scale session. |
 | Q29–36, Q45, Q54, Q109–112 | Q109 replaces per-group modes. Both panels must behave identically. One mode, four names and four targets. Switching clears targets. Independent scales and corrections account for physical differences. |
 | Q31, Q40–42 | Persist weight correction across reboots but relearn after a target change. No volumetric overshoot compensation. |

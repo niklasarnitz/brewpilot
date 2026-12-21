@@ -76,12 +76,13 @@ int StateActor::applyWater(const State &state, const ScaleControl &scale, uint32
     weighedValve = nullptr;
     int denied = 0;
     const auto apply = [&](Solenoid &valve, int group, bool open) {
-        if (open && !scale.permitsWater(group))
+        const bool guarded = open && scale.owns(group) && (!valve.isOpen() || scale.requiresLiveScale());
+        if (guarded && !scale.permitsWater())
         {
             denied = group;
             open = false;
         }
-        if (open && scale.owns(group))
+        if (open && guarded)
             weighedValve = &valve;
         valve.setOpen(open, weighedValve == &valve ? &permit : nullptr);
     };
@@ -93,7 +94,7 @@ int StateActor::applyWater(const State &state, const ScaleControl &scale, uint32
     // A loss during the valve write must not start the pump. Check again
     // after the last GPIO write so the loop records a late abort this pass.
     const auto veto = [&] {
-        if (weighedValve && !scale.permitsWater(scale.activeGroup()))
+        if (weighedValve && !scale.permitsWater())
         {
             denied = scale.activeGroup();
             closeWeighedValve();
@@ -106,6 +107,9 @@ int StateActor::applyWater(const State &state, const ScaleControl &scale, uint32
         updatePump(&permit);
         veto();
     }
+    // An ordinary shot only needs the interlock until its opening frame commits.
+    if (!scale.requiresLiveScale())
+        weighedValve = nullptr;
     pumpMs = pendingPumpMs;
     pendingPumpMs = 0;
     return denied;

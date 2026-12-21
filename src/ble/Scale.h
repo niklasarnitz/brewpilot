@@ -14,9 +14,9 @@ struct Identity
     uint8_t addressType;
     Driver driver;
 
-    constexpr bool operator==(const Identity &other) const
+    friend constexpr bool operator==(const Identity &left, const Identity &right)
     {
-        return address == other.address && addressType == other.addressType && driver == other.driver;
+        return left.address == right.address && left.addressType == right.addressType && left.driver == right.driver;
     }
 };
 
@@ -45,7 +45,7 @@ struct Sample
     inline static std::atomic<unsigned> pendingLosses{0};
     inline static std::atomic<uint32_t> generation{0};
     uint32_t receivedGeneration = generation.load();
-    // A first reading and the subsequent disconnect can both arrive in one poll.
+    // There was a gap or a lost load even if the newest reading is fresh.
     bool interrupted = false;
     bool current() const { return !pendingLosses.load() && receivedGeneration == generation.load(); }
 };

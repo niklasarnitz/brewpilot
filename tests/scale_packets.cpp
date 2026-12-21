@@ -297,7 +297,8 @@ int main()
     pollClient(true, 101); // Stale readings cannot authorize a tare.
     fake::step();
     assert((client->service.command.lastWrite == std::vector<uint8_t>{0xef, 0xdd, 6, 0, 0, 0}));
-    assert(notify(weight, 101).link == Link::Stale);
+    const auto afterGap = notify(weight, 101);
+    assert(afterGap.link == Link::Ready && afterGap.interrupted && afterGap.tareId == 0);
     assert(notify(weight, 101).tareId == 0);
     scale::cancelTare();
     std::vector<uint8_t> joined(std::begin(weight), std::end(weight));
@@ -331,11 +332,11 @@ int main()
     expectIgnored(notWeight); // A headerless non-weight event isn't a reading.
     uint8_t splitZero[] = {0xef, 0xdd, 0x0c, 8, 5, 0, 0, 0, 0, 1, 0, 9, 5};
     deliver({splitZero, 12});
-    const auto beforeTare = pollClient(true, 102);
+    const auto beforeTare = pollClient(true, 103);
     fake::step();
-    const auto partial = notify({splitZero + 12, 1}, 102);
+    const auto partial = notify({splitZero + 12, 1}, 103);
     assert(partial.at == beforeTare.at && partial.tareId == 0);
-    assert(notify(splitZero, 102).tareId == 102);
+    assert(notify(splitZero, 103).tareId == 103);
     expectWeight({timer + 3, 14}, -124);
     weight[5] ^= 1;
     expectIgnored({weight + 3, 10});
@@ -380,8 +381,8 @@ int main()
     assert(!authorized.current()); // -100 g must revoke before another poll.
     deliver(zero);
     const auto preTare = pollClient(true, 199);
-    // The guard cuts water, but a negative offset without a preceding load does not interrupt tare.
-    assert(preTare.link == Link::Ready && preTare.low == -1000 && preTare.tareId == 0 && !preTare.interrupted);
+    // With the guard active, neither side of the revocation can authorize a new tare on this pass.
+    assert(preTare.link == Link::Ready && preTare.low == -1000 && preTare.tareId == 0 && preTare.interrupted);
     assert(!authorized.current());
     uint8_t cup[20] = {3, 0x0b, 0, 0, 0, 0, '+', 0, 1, 244};
     cup[19] = 0xd6;
@@ -398,7 +399,12 @@ int main()
     auto burst = pollClient(true);
     assert(burst.high == 50 && burst.low == 0 && burst.tenths == 0);
     fake::now += 999;
-    assert(notify(zero).link == Link::Stale);
+    const auto resumed = notify(zero);
+    assert(resumed.link == Link::Ready && resumed.interrupted && resumed.at == millis());
+    deliver(cup); // A queued high weight expires before the loop polls it.
+    fake::now += 999;
+    const auto freshLow = notify(zero);
+    assert(freshLow.link == Link::Ready && freshLow.interrupted && freshLow.high == 0);
     for (size_t i = 0; i <= capacity; ++i) deliver(zero);
     assert(pollClient(true).link == Link::Stale);
     expectWeight(zero, 0);
@@ -453,6 +459,8 @@ int main()
     assert(ready.current());
     deliver(removed); // After the last zero, before the next machine poll.
     assert(!ready.current());
+    const auto guardedCup = pollClient(true, 202, false);
+    assert(guardedCup.tenths == -1000 && guardedCup.current());
     pollClient(true);
     client->service.command.lastWrite.clear();
     expectWeight(cup, 50);
@@ -473,7 +481,11 @@ int main()
     runUntil([] { return !client; });
     connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12", other);
     expectWeight(cup, 50);
-    expectTare(client->service.command, {0x03, 0x0a, 0x01, 0, 0, 0x08}, cup, 201);
+    client->service.command.lastWrite.clear();
+    assert(pollClient(true, 201).tareId == 0); // Cached request from the old stream.
+    fake::step();
+    assert(client->service.command.lastWrite.empty() && notify(cup, 201).tareId == 0);
+    expectTare(client->service.command, {0x03, 0x0a, 0x01, 0, 0, 0x08}, cup, 203);
 
     assign(Driver::Felicita);
     connectScale("", "FFE0", "FFE1");
@@ -515,10 +527,10 @@ int main()
     auto &data = client->service.weight;
     data.responseOnly = true;
     data.lastWrite.clear();
-    pollClient(true, 302);
+    pollClient(true, 303);
     fake::step();
     assert(data.lastWrite.empty()); // Never fall back to a blocking write with response.
-    assert(pollClient(true, 302).link == Link::Scanning);
+    assert(pollClient(true, 303).link == Link::Scanning);
     runUntil([] { return !client; });
 
     connectScale("Felicita Arc", "FFE0", "FFE1");

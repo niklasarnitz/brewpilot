@@ -34,7 +34,7 @@ Select a scale explicitly on first use, remember it and allow reassignment in se
 1. Require a ready scale before starting a weight dose. Confirm tare with fresh stable zero readings before opening water. Continuous cancels during tare. Keep existing pre-tared cup support.
 2. Stop on reaching the corrected cutoff. A valid reading below −2 g stops the shot, warns and disqualifies it from learning.
 3. **On lost or stale readings during ordinary weight dispensing, water continues with no timeout.** Keep retrying the assigned scale until stopped. Continuous must work throughout. An operator must manually stop if the scale never returns. Never act on cached readings or re-tare on recovery.
-4. On the first fresh valid reading at or above cutoff, stop immediately. Below cutoff, continue monitoring. Never let a late reconnect reopen water after a stop. Exclude any interrupted shot from correction learning.
+4. On the first fresh valid reading from the assigned scale at or above cutoff, stop immediately, even after a scale reboot. Below cutoff, continue monitoring. A reboot may change the scale's zero, so the reading can stop the shot early or leave water running past the intended weight. Never let a late reconnect reopen water after a stop. Exclude any interrupted shot from correction learning.
 5. Persist correction separately per group and dose. Use the last five eligible stable measurements as the initial rolling-window design. Limit outlier influence and favor recent samples. Retain the existing correction cap of 5 g or one quarter of target, whichever is smaller. Reset both groups’ learning for a changed target. Do not learn from canceled shots, unstable results, calibration or programming.
 
 ## Cleaning and usage survive reboot (Q59–81)

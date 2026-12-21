@@ -1,6 +1,7 @@
 #include "state/GroupHeadStateHandler.h"
 
 #include "Log.h"
+#include "config/SelectedMachine.h"
 #include "storage/Diagnostics.h"
 #include <algorithm>
 #include <esp_timer.h>
@@ -266,10 +267,18 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
             appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
             return;
         }
+        if constexpr (GROUP_ONE_ACTIVE && GROUP_TWO_ACTIVE)
+        {
+            if (const auto owner = scale.activeGroup(); owner != 0)
+            {
+                appLog("NOTICE", "Group %d: scale in use by group %u", groupNumber, unsigned(owner));
+                return;
+            }
+        }
         if (!scale.begin(groupNumber, event, now))
         {
             diagnostics::journal.record(diagnostics::Code::ScaleUnavailable, uint8_t(groupNumber), int32_t(event));
-            appLog("SCALE", "Group %d: weight dose unavailable: scale not ready, in use or saving a result", groupNumber);
+            appLog("SCALE", "Group %d: weight dose unavailable: scale not ready or saving a result", groupNumber);
             return;
         }
         timed = false;

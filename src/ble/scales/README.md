@@ -7,7 +7,10 @@ under the [MIT license](LICENSE). It is a local copy with changes.
 [`ScaleClient.cpp`](../ScaleClient.cpp) owns discovery and runs synchronous connection,
 service discovery and cleanup on a separate FreeRTOS task. The machine loop
 requests a mode or tare and drains up to 16 samples per tick without waiting.
-It checks the full range of the batch and treats gaps or overflow as signal loss.
+It checks the range of fresh readings after the latest gap and reports the gap
+separately. Overflow invalidates the batch. Ordinary open weight shots can use
+the new readings without a new tare; opening and learning still require an
+uninterrupted session.
 
 Keep these differences when updating upstream:
 
