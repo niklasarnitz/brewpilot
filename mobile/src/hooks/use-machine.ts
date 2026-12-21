@@ -1032,6 +1032,27 @@ export function useMachine() {
           legacyShots = !info || info.protocol < 3;
           setHasLogs(features.logs);
           const read = logReader();
+          function initializeStatus(bytes: Uint8Array) {
+            if (info) {
+              const board = info;
+              if ((bytes[7] === 1) !== (board.machine === 'rancilio-s27')) {
+                fail('Machine information does not match its status.');
+                return false;
+              }
+              setBoard({
+                ...board,
+                id: board.id === undefined ? undefined : peerId,
+                name,
+                infoReadAt,
+                install: features.ota ? (release) => install(device, board, release) : undefined,
+              });
+            }
+            if (connectedOnce && name !== savedMachines.current.get(id)?.name) rememberMachine(name);
+            bleReady = true;
+            publishTransports();
+            setUpdating(undefined);
+            return true;
+          }
           let first = true;
           subscriptions.push(
             device.monitorCharacteristicForService(service, features.statusFeed, (error, data) => {
@@ -1045,24 +1066,7 @@ export function useMachine() {
                 const firstStatus = first;
                 if (first) {
                   first = false;
-                  if (info) {
-                    const board = info;
-                    if ((bytes[7] === 1) !== (board.machine === 'rancilio-s27'))
-                      return fail('Machine information does not match its status.');
-                    setBoard({
-                      ...board,
-                      id: board.id === undefined ? undefined : peerId,
-                      name,
-                      infoReadAt,
-                      install: features.ota
-                        ? (release) => install(device, board, release)
-                        : undefined,
-                    });
-                  }
-                  if (connectedOnce && name !== savedMachines.current.get(id)?.name) rememberMachine(name);
-                  bleReady = true;
-                  publishTransports();
-                  setUpdating(undefined);
+                  if (!initializeStatus(bytes)) return;
                 }
                 acceptStatus(state, 'ble', name);
                 if (firstStatus && manager) void prepareLan(device, manager, peerId);

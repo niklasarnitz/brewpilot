@@ -631,7 +631,7 @@ void teaAndCalibrationRecovery()
                 "idle recovery restores saved tea or retains the new learned duration");
         if (learnTea)
         {
-            const auto entries = diagnostics::journal.entries();
+            const auto &entries = diagnostics::journal.entries();
             for (size_t i = 0; i < entries.size; ++i)
                 require(entries.events[i].code != diagnostics::Code::SettingsUnreadable ||
                             entries.events[i].context != uint8_t(diagnostics::Setting::Tea),

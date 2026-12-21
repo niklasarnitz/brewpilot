@@ -120,7 +120,8 @@ const ScaleControl::Channel &ScaleControl::reportedChannel() const
         if (calibration && session == scale::Program::Armed)
             return forGroup(sessionTarget);
         // Programming has no group selector. Report the ready peer until a key claims the session.
-        if (secondarySelection && !selectionSince && (session == scale::Program::Open || session == scale::Program::Armed))
+        if (secondarySelection.has_value() && !selectionSince.has_value() &&
+            (session == scale::Program::Open || session == scale::Program::Armed))
         {
             const auto now = millis();
             if (channels.front().link(now) != scale::Link::Ready && channels.back().link(now) == scale::Link::Ready)

@@ -47,7 +47,8 @@ const char *name = "BrewPilot-S27-0001ABCDEF23";
 
 void appLog(const char *, const char *, ...) {}
 static constexpr std::string_view installTicket = "0123456789abcdef0123456789abcdef";
-static unsigned releaseInstalls, releaseChecks;
+static unsigned releaseInstalls;
+static unsigned releaseChecks;
 std::string releaseService::lanStatus() { return R"({"installed_version":"v1.0.0","ready":false})"; }
 void releaseService::lanCheck() { ++releaseChecks; }
 bool releaseService::lanInstall(std::string_view ticket)

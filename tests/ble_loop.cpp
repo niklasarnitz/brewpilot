@@ -293,6 +293,31 @@ void checkLogFragments()
     assert(updatePolls == std::vector<uint64_t>{260});
 }
 
+void checkSnapshotNotifications(NimBLEConnInfo &peer, const Published &second)
+{
+    auto statusBytes = status().value;
+    statusBytes[1] = 0x69;
+    statusBytes[5] = statusBytes[6] = 10;
+    auto fullStatus = statusBytes;
+    fullStatus[0] = 2;
+    fullStatus[5] = 11;
+    fullStatus[6] = 255;
+    auto scaleBytes = Bytes(second.scale.begin(), second.scale.end());
+    auto activityBytes = scaleBytes;
+    activityBytes.insert(activityBytes.end(), {2, 3});
+    const auto doseBytes = Bytes(second.doses.begin(), second.doses.end());
+    for (const auto &[c, bytes] : {std::pair{&status(), statusBytes}, std::pair{&statusV2(), fullStatus}, std::pair{&scaleSetting(), scaleBytes},
+                                  std::pair{&activity(), activityBytes}, std::pair{&doseSetting(), doseBytes},
+                                  std::pair{&history(), Bytes{1, 0x21, 0x43, 6, 3, 2, 0x81, 0}}})
+    {
+        assert(c->notifications.size() == 1 && c->notifications[0].at == 260);
+        assert(c->notifications[0].peer == peer.handle && c->notifications[0].bytes == bytes && c->value != bytes);
+    }
+    readFaults(peer, statusBytes);
+    assert(statusV2().read(peer) == fullStatus);
+    assert(doseSetting().read(peer) == doseBytes);
+}
+
 void liveConnection()
 {
     resetBoot();
@@ -347,27 +372,7 @@ void liveConnection()
     });
     fake::at(280, [&peer, &second] {
         checkLogFragments();
-        auto statusBytes = status().value;
-        statusBytes[1] = 0x69;
-        statusBytes[5] = statusBytes[6] = 10;
-        auto fullStatus = statusBytes;
-        fullStatus[0] = 2;
-        fullStatus[5] = 11;
-        fullStatus[6] = 255;
-        auto scaleBytes = Bytes(second.scale.begin(), second.scale.end());
-        auto activityBytes = scaleBytes;
-        activityBytes.insert(activityBytes.end(), {2, 3});
-        const auto doseBytes = Bytes(second.doses.begin(), second.doses.end());
-        for (const auto &[c, bytes] : {std::pair{&status(), statusBytes}, std::pair{&statusV2(), fullStatus}, std::pair{&scaleSetting(), scaleBytes},
-                                      std::pair{&activity(), activityBytes}, std::pair{&doseSetting(), doseBytes},
-                                      std::pair{&history(), Bytes{1, 0x21, 0x43, 6, 3, 2, 0x81, 0}}})
-        {
-            assert(c->notifications.size() == 1 && c->notifications[0].at == 260);
-            assert(c->notifications[0].peer == peer.handle && c->notifications[0].bytes == bytes && c->value != bytes);
-        }
-        readFaults(peer, statusBytes);
-        assert(statusV2().read(peer) == fullStatus);
-        assert(doseSetting().read(peer) == doseBytes);
+        checkSnapshotNotifications(peer, second);
         logLine("drop remainder after disconnect");
     });
     fake::at(295, [&peer] {
