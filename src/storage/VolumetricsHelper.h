@@ -14,13 +14,16 @@
 class VolumetricsHelper
 {
 private:
+    static constexpr std::array perLitreKeys{PreferenceKey::PulsesPerLitreGroupOne, PreferenceKey::PulsesPerLitreGroupTwo};
+    static constexpr auto calibrationSlots = perLitreKeys.size();
+
     uint32_t teaWaterMilliseconds = 0;
 
     cleaning::Settings cleaningSettings{};
     PreferenceHelper::Read cleaningRead = PreferenceHelper::Read::Missing;
     uint32_t settingsLoadAttempt = 0;
     bool teaLoadPending = false;
-    std::array<bool, 2> calibrationLoadPending{};
+    std::array<bool, calibrationSlots> calibrationLoadPending{};
     PreferenceHelper &preferenceHelper;
     // The keypad or scale reservation protects this dose through its flash write.
     struct LearnedDose
@@ -30,7 +33,7 @@ private:
     };
     LearnedDose pendingDose;
     uint32_t pendingTeaMs = 0;
-    uint16_t pulsesPerLitre[2]{};
+    uint16_t pulsesPerLitre[calibrationSlots]{};
     uint8_t doseRequestId = 0;
     uint8_t doseResult = 0;
     uint8_t scaleRequestId = 0;

@@ -16,7 +16,6 @@ using diagnostics::Setting;
 using diagnostics::journal;
 using Read = PreferenceHelper::Read;
 constexpr auto backflushContext = uint8_t(Setting::Backflush);
-constexpr PreferenceKey perLitreKeys[2] = {PreferenceKey::PulsesPerLitreGroupOne, PreferenceKey::PulsesPerLitreGroupTwo};
 
 uint16_t requestWeight(const scale::Request &request, unsigned index)
 {
@@ -94,7 +93,7 @@ void VolumetricsHelper::readPendingTeaAndCalibration()
         else
             journal.record(Code::SettingsUnreadable, uint8_t(Setting::Tea));
     }
-    for (unsigned i = 0; i < calibrationLoadPending.size(); ++i)
+    for (unsigned i = 0; i < calibrationSlots; ++i)
     {
         if (!std::exchange(calibrationLoadPending[i], false))
             continue;
