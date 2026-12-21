@@ -33,12 +33,14 @@ void haFirmwareDiscovery()
 {
     using namespace homeAssistant::firmware;
     using Config = std::pair<std::string, std::string>;
+    constexpr auto ticket = "0123456789abcdef0123456789abcdef";
+    constexpr auto availability = "brewpilot/AABBCCDDEEFF/availability";
     std::vector<Config> messages;
     const auto publish = [&](const char *topic, const char *json) {
         messages.emplace_back(topic, json);
         return true;
     };
-    require(discovery("AABBCCDDEEFF", "Cafe \"A\"", publish) && messages.size() == 2,
+    require(discovery("AABBCCDDEEFF", "Cafe \"A\"", availability, ticket, publish) && messages.size() == 2,
             "both update and check config must be published");
     const auto &[topic, update] = messages.front();
     require(topic == "homeassistant/update/AABBCCDDEEFF/firmware/config" &&
@@ -48,7 +50,7 @@ void haFirmwareDiscovery()
                 contains(update, R"("json_attributes_topic":"brewpilot/AABBCCDDEEFF/firmware/status")") &&
                 contains(update, R"("availability_topic":"brewpilot/AABBCCDDEEFF/availability")") &&
                 contains(update, R"("command_topic":"brewpilot/AABBCCDDEEFF/firmware_install/set")") &&
-                contains(update, R"("payload_install":"install")") && contains(update, R"("retain":false)") &&
+                contains(update, R"("payload_install":"0123456789abcdef0123456789abcdef")") && contains(update, R"("retain":false)") &&
                 contains(update, R"("identifiers":["AABBCCDDEEFF"],"name":"Cafe \"A\"")"),
             "native update discovery uses the device's stable identity and nonretained install command");
     require(messages.back().first == "homeassistant/button/AABBCCDDEEFF/firmware_check/config" &&
@@ -56,16 +58,20 @@ void haFirmwareDiscovery()
                 contains(messages.back().second, R"("payload_press":"check")"),
             "the manual check button has a separate command");
     const auto failedPublish = [](const char *, const char *) { return false; };
-    require(!discovery("AABBCCDDEEFF", "Renamed", failedPublish), "the transport can retry failed discovery");
+    require(!discovery("AABBCCDDEEFF", "Renamed", availability, {}, failedPublish), "the transport can retry failed discovery");
+    messages.clear();
+    require(discovery("AABBCCDDEEFF", "Renamed", availability, {}, publish) &&
+                !contains(messages.front().second, "payload_install"), "no ticket means no install capability");
 
-    require(command("firmware_install", "install", false) == Command::Install &&
-                command("firmware_check", "check", false) == Command::Check,
+    require(command("firmware_install", ticket, false, ticket) == Command::Install &&
+                command("firmware_check", "check", false, ticket) == Command::Check,
             "the command parser accepts the exact discovered commands");
-    for (const auto &[key, payload] : {Config{"firmware_install", "install"}, Config{"firmware_check", "check"}})
-        require(command(key, payload, true) == Command::None, "retained commands must never run");
-    require(command("firmware_install", "install ", false) == Command::None &&
-                command("firmware_check", "install", false) == Command::None &&
-                command("other", "check", false) == Command::None,
+    for (const auto &[key, payload] : {Config{"firmware_install", ticket}, Config{"firmware_check", "check"}})
+        require(command(key, payload, true, ticket) == Command::None, "retained commands must never run");
+    require(command("firmware_install", "install", false, ticket) == Command::None &&
+                command("firmware_install", "", false, {}) == Command::None &&
+                command("firmware_check", "install", false, ticket) == Command::None &&
+                command("other", "check", false, ticket) == Command::None,
             "wrong keys and payloads must not trigger either action");
 }
 
@@ -121,6 +127,8 @@ void haFirmwareInstall()
                 contains(controller.attributesJson(true, true), R"("phase":"installing","ready":false)"),
             "OTA progress uses bytes for the selected image");
     controller.finishInstall(ota::Result::Timeout);
+    require(!controller.requestInstall(true, false) && !controller.requestInstall(false, true),
+            "a later rejected command cannot replace the transfer's failure");
     require(contains(controller.stateJson(), R"("update_percentage":null)") &&
                 contains(controller.attributesJson(true, true), R"("install_result":4)"),
             "a timeout clears progress and reports a failure without replaying the job");
@@ -146,4 +154,8 @@ void haFirmwareInstall()
     withNotes.finishCheck(&longNotes);
     require(contains(withNotes.stateJson(), std::string(254, 'x') + "\""),
             "truncating long release notes preserves valid UTF-8");
+    const auto malformed = scan(std::string(260, char(0x80u)));
+    require(withNotes.beginCheck(1, true, true), "explicit check replaces notes");
+    withNotes.finishCheck(&malformed);
+    require(contains(withNotes.stateJson(), R"("release_summary":"")"), "malformed continuation bytes cannot underflow the limit");
 }

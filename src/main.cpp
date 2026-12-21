@@ -17,6 +17,7 @@
 #include "network/LanCommands.h"
 #include "network/Maintenance.h"
 #include "network/Network.h"
+#include "network/ReleaseService.h"
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
 #include "input/ButtonEvents.h"
@@ -307,6 +308,8 @@ void loop()
         volumetricsHelper.configureDoses(doseRequest, busy || programming());
     processProtocolRequests(busy || programming());
     network::setCommandBusy(state.backflushSettingBusy(), state.programming.busy());
+    releaseService::setMachineReady(!busy && !programming() && stateHandler.readyForFirmwareUpdate(),
+                                    firmwareUpdate::bootConfirmed());
     const auto snapshot = stateHandler.snapshot();
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Network), network::settingsUnreadable());
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::LanIdentity), lan::identityCorrupt());

@@ -40,13 +40,14 @@ struct Update
 class Selector
 {
 public:
-    Selector(std::string_view installedVersion, std::string_view machine, std::string_view pcb);
+    Selector(std::string_view installedVersion, std::string_view machine, std::string_view pcb, uint32_t capacity = UINT32_MAX);
     void consider(const Release &release);
     const std::optional<Update> &latest() const;
 
 private:
     std::optional<std::array<uint32_t, 3>> floor;
     std::string assetPrefix;
+    uint32_t capacity;
     std::optional<Update> best;
 };
 } // namespace firmware_releases

@@ -65,7 +65,7 @@ void firmwareReleaseSelection()
 
 void firmwareReleaseAssetPair()
 {
-    Selector selector("v1.0.0", s27, "0.3");
+    Selector selector("v1.0.0", s27, "0.3", 1254321);
     considerPair(selector, "fw-v1.0.1");
     Release newer{"fw-v2.0.0", false, false, "", {{"brewpilot-9.9.9-20f2aed.apk", 12345, true}}};
     selector.consider(newer);
@@ -94,6 +94,9 @@ void firmwareReleaseAssetPair()
     selector.consider(newer);
     require(selector.latest() && selector.latest()->tag == "fw-v2.0.0" && selector.latest()->imageSize == 352,
             "exactly the minimum image metadata and signature lengths qualify");
+    Selector limited("v1.0.0", s27, "0.3", 351);
+    limited.consider(newer);
+    require(!limited.latest(), "an image one byte above the OTA capacity is never offered");
 }
 
 void firmwareReleaseInstalledVersion()

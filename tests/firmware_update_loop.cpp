@@ -634,17 +634,20 @@ struct TransferTests
         if (boot == "mark-error")
             fake::markImageValid = ESP_FAIL;
         firmwareUpdate::advertising();
+        check(firmwareUpdate::slotCapacity() == (boot == "no-slot" ? 0u : 0x1e0000u), "offers use the real slot capacity");
         fake::now = 29999;
         check(!firmwareUpdate::loop(true, false) && fake::stateReads == 1 && fake::confirmations == 0,
               "read the slot state before persistence, without skipping OTA probation");
         check(firmwareUpdate::canWriteNewShotSlots() == !failedProbation,
               "USB, factory and confirmed images need not defer new shot slots");
+        check(!firmwareUpdate::bootConfirmed(), "release offers still wait for OTA probation");
         check(download() == ota::Result::Busy && fake::httpClients == 0,
               "permission to persist shot slots does not bypass the OTA admission delay");
         ++fake::now;
         check(!firmwareUpdate::loop(true, true) && fake::confirmations == 0, "probation waits for safety fill");
         check(!firmwareUpdate::loop(true, false) && firmwareUpdate::canWriteNewShotSlots() == !failedProbation,
               "the shared boot check retains the write fence if confirmation fails");
+        check(firmwareUpdate::bootConfirmed() != failedProbation, "published confirmation agrees with OTA admission");
         request(signature);
         if (boot == "no-slot")
             check(lastResult() == tooLarge && !firmwareUpdate::loop(true, false) && fake::updateBegun == 0,

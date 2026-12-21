@@ -64,8 +64,8 @@ std::optional<Version> installedFloor(std::string_view stamp)
 }
 } // namespace
 
-Selector::Selector(std::string_view installedVersion, std::string_view machine, std::string_view pcb)
-    : floor(installedFloor(installedVersion)), assetPrefix("BrewPilot-")
+Selector::Selector(std::string_view installedVersion, std::string_view machine, std::string_view pcb, uint32_t capacity)
+    : floor(installedFloor(installedVersion)), assetPrefix("BrewPilot-"), capacity(capacity)
 {
     assetPrefix.append(machine).append("-pcb-").append(pcb).append("-");
 }
@@ -83,7 +83,7 @@ void Selector::consider(const Release &release)
     imageName.append(release.tag).append(".bin");
     auto signatureName = imageName + ".sig";
     const auto image = std::find_if(release.assets.begin(), release.assets.end(), [&](const Asset &asset) {
-        return asset.name == imageName && asset.uploaded && asset.size >= ota::targetOffset + ota::targetSize;
+        return asset.name == imageName && asset.uploaded && asset.size >= ota::targetOffset + ota::targetSize && asset.size <= capacity;
     });
     if (image == release.assets.end())
         return;

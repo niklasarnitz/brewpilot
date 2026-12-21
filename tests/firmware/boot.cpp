@@ -7,6 +7,7 @@
 #include "network/LanCommands.h"
 #include "network/Maintenance.h"
 #include "network/Network.h"
+#include "network/ReleaseService.h"
 #include "state/BoilerStateHandler.h"
 #include "storage/Diagnostics.h"
 #include <algorithm>
@@ -52,8 +53,10 @@ bool firmwareUpdate::loop(bool settled, bool)
 }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 bool firmwareUpdate::needsBleRadio() { return updating && bleUpdate; }
+bool firmwareUpdate::bootConfirmed() { return true; }
 #endif
 void network::processSettings(bool) {}
+void releaseService::setMachineReady(bool, bool) {}
 static bool networkFault;
 bool network::settingsUnreadable() { return networkFault; }
 static bool lanFault;

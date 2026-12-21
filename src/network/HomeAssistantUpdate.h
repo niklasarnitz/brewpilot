@@ -10,17 +10,18 @@ namespace homeAssistant::firmware
 // Append to brewpilot/<hardware ID>. Publish both retained on change and after reconnect.
 inline constexpr auto stateSuffix = "/firmware/state";
 inline constexpr auto attributesSuffix = "/firmware/status";
+inline constexpr std::string_view installKey = "firmware_install";
+inline constexpr std::string_view checkKey = "firmware_check";
 
 // Publishes retained config for the native update entity and the manual check button.
-bool discovery(std::string_view id, std::string_view name,
+bool discovery(std::string_view id, std::string_view name, std::string_view availability, std::string_view ticket,
                const std::function<bool(const char *, const char *)> &publish);
 
 enum class Command { None, Check, Install };
 // Pass only complete messages from the current connection under the device's <key>/set topics.
-Command command(std::string_view key, std::string_view payload, bool retained);
+Command command(std::string_view key, std::string_view payload, bool retained, std::string_view ticket);
 
-// Own on one task. The MQTT callback and HTTPS worker must hand results to that owner.
-// Neither release checks nor accepted installs perform any I/O here.
+// The caller serializes all access. Neither release checks nor installs perform any I/O here.
 class Controller
 {
 public:
@@ -40,6 +41,7 @@ public:
     void received(uint32_t bytes);
     void finishInstall(ota::Result result);
 
+    bool ready(bool online, bool settled) const;
     std::string stateJson() const;
     std::string attributesJson(bool online, bool settled) const;
 

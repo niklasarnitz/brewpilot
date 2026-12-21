@@ -37,6 +37,10 @@ bool tryProgress(ota::Progress &snapshot);
 // once settled, advertising() was called and uptime reached 30 s; until then any reset, including
 // switching the machine off, rolls back to the previous one.
 bool loop(bool settled, bool boilerFilling);
+// Machine loop only, after loop(). Admission and status share the same probation result.
+bool bootConfirmed();
+// The size of the next OTA slot, or zero when none is available.
+uint32_t slotCapacity();
 
 // Machine task, after loop(). False while boot state is unknown or automatic rollback is armed.
 bool canWriteNewShotSlots();

@@ -2,6 +2,7 @@
 #include "network/LanCommands.h"
 #include "ble/Ble.h"
 #include <esp_https_server.h>
+#include "network/ReleaseService.h"
 #include <esp_timer.h>
 #include <mdns.h>
 #include <mbedtls/entropy.h>
@@ -45,6 +46,16 @@ const char *name = "BrewPilot-S27-0001ABCDEF23";
 }
 
 void appLog(const char *, const char *, ...) {}
+static constexpr std::string_view installTicket = "0123456789abcdef0123456789abcdef";
+static unsigned releaseInstalls;
+std::string releaseService::lanStatus() { return R"({"installed_version":"v1.0.0","ready":false})"; }
+bool releaseService::lanInstall(std::string_view ticket)
+{
+    if (ticket != installTicket || releaseInstalls)
+        return false;
+    ++releaseInstalls;
+    return true;
+}
 bool latestSnapshot(Published &out)
 {
     ++snapshotReads;
@@ -199,7 +210,7 @@ esp_err_t httpd_register_uri_handler(httpd_handle_t handle, const httpd_uri_t *r
 esp_err_t mdns_init()
 {
     assert(serving && !mdnsRunning && handlers[HTTPD_404_NOT_FOUND] && handlers[HTTPD_405_METHOD_NOT_ALLOWED] &&
-           routes.size() == 3 && commandEnabled);
+           routes.size() == 5 && commandEnabled);
     mdnsRunning = fail != Failure::MdnsInit;
     return mdnsRunning ? ESP_OK : ESP_FAIL;
 }
@@ -281,15 +292,15 @@ int httpd_req_recv(httpd_req_t *request, char *out, size_t length)
 
 esp_err_t httpd_resp_set_type(httpd_req_t *request, const char *type)
 {
-    assert(type == "application/octet-stream"sv);
+    assert(type == "application/octet-stream"sv || type == "application/json"sv);
     request->binary = true;
     return ESP_OK;
 }
 
 esp_err_t httpd_resp_set_status(httpd_req_t *request, const char *code)
 {
-    assert(code == "503 Service Unavailable"sv);
-    request->statusCode = 503;
+    assert(code == "503 Service Unavailable"sv || code == "202 Accepted"sv || code == "409 Conflict"sv);
+    request->statusCode = std::atoi(code);
     return ESP_OK;
 }
 
@@ -317,6 +328,8 @@ void testRoutes(const std::string &auth, const std::string &wrong)
     assert(routes[0].uri == "/v3/session"sv && routes[0].method == HTTP_POST);
     assert(routes[1].uri == "/v3/command"sv && routes[1].method == HTTP_POST);
     assert(routes[2].uri == "/v3/status"sv && routes[2].method == HTTP_GET);
+    assert(routes[3].uri == "/v3/firmware"sv && routes[3].method == HTTP_GET);
+    assert(routes[4].uri == "/v3/firmware"sv && routes[4].method == HTTP_POST);
     for (const auto &route : routes)
     {
         httpd_req_t denied{wrong, {42}};
@@ -324,11 +337,31 @@ void testRoutes(const std::string &auth, const std::string &wrong)
         assert(!denied.offset && denied.reply.empty());
     }
     assert(!snapshotReads && !submitted);
-    for (int i : {0, 2})
+    for (int i : {0, 2, 3})
     {
         httpd_req_t withBody{auth, {42}};
         assert(routes[i].handler(&withBody) == ESP_FAIL && withBody.result == HTTPD_400_BAD_REQUEST);
     }
+
+    httpd_req_t firmware{auth};
+    assert(routes[3].handler(&firmware) == ESP_OK && firmware.noStore &&
+           std::string(firmware.reply.begin(), firmware.reply.end()) == releaseService::lanStatus());
+    httpd_req_t shortTicket{auth, {'a'}};
+    assert(routes[4].handler(&shortTicket) == ESP_FAIL && shortTicket.result == HTTPD_400_BAD_REQUEST);
+    httpd_req_t malformedTicket{auth, std::vector<uint8_t>(32, 'G')};
+    assert(routes[4].handler(&malformedTicket) == ESP_FAIL && malformedTicket.result == HTTPD_400_BAD_REQUEST);
+    const std::vector<uint8_t> ticket(installTicket.begin(), installTicket.end());
+    for (auto fault : {Failure::BodyRead, Failure::SlowBody})
+    {
+        httpd_req_t interrupted{auth, ticket};
+        fail = fault;
+        assert(routes[4].handler(&interrupted) == ESP_FAIL && interrupted.result == HTTPD_408_REQ_TIMEOUT && !releaseInstalls);
+    }
+    fail = Failure::None;
+    httpd_req_t install{auth, ticket};
+    assert(routes[4].handler(&install) == ESP_OK && install.statusCode == 202 && install.noStore && install.reply.empty());
+    httpd_req_t replay{auth, ticket};
+    assert(routes[4].handler(&replay) == ESP_OK && replay.statusCode == 409 && replay.reply.empty() && releaseInstalls == 1);
 
     httpd_req_t status{auth};
     assert(routes[2].handler(&status) == ESP_FAIL && status.statusCode == 503);
@@ -466,7 +499,7 @@ int main()
     assert(starts == 1 && !serving && !published);
     poll(now + 1);
     assert(starts == 1);
-    for (failRoute = 0; failRoute != 3; ++failRoute)
+    for (failRoute = 0; failRoute != 5; ++failRoute)
     {
         fail = Failure::None;
         poll(now += 5000);
@@ -478,7 +511,7 @@ int main()
         fail = fault;
         now += 5000;
         poll(now);
-        assert(serving && starts == 5 && published == (fault == Failure::None));
+        assert(serving && starts == 7 && published == (fault == Failure::None));
     }
     poll(now + 5000);
     assert(discoveries == 1);

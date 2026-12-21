@@ -5,6 +5,7 @@
 #include "config/SelectedMachine.h"
 #include "network/Lan.h"
 #include "network/Network.h"
+#include "network/ReleaseService.h"
 #include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
 #include <ctime>
@@ -24,6 +25,23 @@ void appLog(const char *, const char *format, ...)
     if (std::string_view(format).substr(0, 4) == "TLS ")
         tlsLog = format;
 }
+static unsigned releaseCommands;
+static unsigned releaseChecks;
+static releaseService::Publication firmware{"{}", "{}", "ticket"};
+void releaseService::poll(bool, uint64_t, firmware_releases::AttachTrust) {}
+void releaseService::resetMqtt() {}
+void releaseService::mqttCommand(std::string_view key, std::string_view payload)
+{
+    if (key == "firmware_check")
+    {
+        assert(payload == "check");
+        ++releaseChecks;
+        return;
+    }
+    assert(key == "firmware_install" && (payload == "ticket" || payload.empty()));
+    ++releaseCommands;
+}
+releaseService::Publication releaseService::mqttStatus() { return firmware; }
 static bool lanOnline;
 static bool lanCorrupt;
 static unsigned lanStops;
@@ -489,6 +507,14 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 20:
         assert(wait == 100 && broker.availability == "online" && broker.subscriptions == 5 && !broker.states);
         assert(broker.discovery.at("homeassistant/text/test/machine_name/config").find("Saved Café") != std::string::npos);
+        assert(broker.discovery.at("homeassistant/update/test/firmware/config").find("Saved Café") != std::string::npos);
+        sendCommandTopic("brewpilot/test/firmware_install/set", "ticket", true);
+        sendCommandTopic("brewpilot/test/firmware_install/set", "ticket", false, true);
+        sendCommandTopic("brewpilot/other/firmware_install/set", "ticket");
+        assert(!releaseCommands && !releaseChecks);
+        sendSetting("firmware_install", "ticket");
+        sendSetting("firmware_check", "check");
+        assert(releaseCommands == 1 && releaseChecks == 1);
         sendSetting("machine_name", "New Café");
         assert(network::takeCommand(command) && command.kind == network::Command::Kind::MachineName);
         failNameWrite = true;
@@ -599,6 +625,8 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     }
     case 26:
         assert(wait == 1000 && broker.states == 3 && lanOnline);
+        sendSetting("firmware_install", "ticket");
+        assert(releaseCommands == 1);
         network::pause(true);
         break;
     case 27:
@@ -692,7 +720,9 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         *settings = saved;
         return true;
     }
-    default:
+    case 39:
+    case 40:
+    case 41:
         assert(wait == 100 && linkStatus() == 3 && broker.states >= 5 && broker.subscriptions == 7);
         assert(broker.plainClients == plainClients + 1 && broker.host == "broker.net" && broker.availability == "online");
         assert(!saved.tls && configReadback().front() == 1);
@@ -705,6 +735,34 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
             break;
         }
         assert(broker.maintenance == 4 && broker.diagnostics == 3);
+        sendSetting("firmware_install", "");
+        assert(releaseCommands == 2);
+        broker.connect();
+        broker.failedTopic = "homeassistant/update/test/firmware/config";
+        break;
+    case 42:
+        assert(wait == 1000);
+        broker.failedTopic.clear();
+        break;
+    case 43:
+        assert(wait == 100);
+        firmware = {R"({"update_percentage":10})", R"({"ready":false})", "next"};
+        broker.failedTopic = "homeassistant/update/test/firmware/config";
+        break;
+    case 44:
+        assert(broker.firmwareState == "{}" && broker.firmwareStatus == "{}");
+        broker.failedTopic = "brewpilot/test/firmware/state";
+        break;
+    case 45:
+        assert(broker.firmwareState == "{}" && broker.firmwareStatus == "{}");
+        broker.failedTopic = "brewpilot/test/firmware/status";
+        break;
+    case 46:
+        assert(broker.firmwareState == firmware.state && broker.firmwareStatus == "{}");
+        broker.failedTopic.clear();
+        break;
+    default:
+        assert(broker.firmwareState == firmware.state && broker.firmwareStatus == firmware.attributes);
         throw Finished{};
     }
     return false;

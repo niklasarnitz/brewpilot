@@ -94,3 +94,19 @@ HTTP 401 means the bearer is missing or incorrect; 400 means the body was too sh
 A request already claimed by the machine can complete after a timeout or disconnect. If the outcome of a write is uncertain, read back the affected setting or counter through LAN or BLE before deciding whether to write again. Never replay the original request automatically. `Duplicate` means the current request ID was consumed and carries no original result; `Stale` does not tell you whether an earlier write succeeded either.
 
 The network task withdraws discovery and stops HTTPS on Wi-Fi disconnect, reconfiguration, or radio pause. A station disconnect event latches until the task can act, even if Wi-Fi reconnects between polls. Shutdown is asynchronous; it drops unclaimed work and invalidates the LAN session when the listener stops. Open a new session after reconnect. MQTT availability does not control HTTPS or mDNS.
+
+## Install a compatible firmware release over LAN
+
+Both methods on `/v3/firmware` use the same pinned HTTPS and bearer as the binary routes. Neither needs a LAN session token. `GET` takes an empty body and returns `application/json` with `Cache-Control: no-store` and a body of at most 4096 bytes:
+
+| Members | Meaning |
+| --- | --- |
+| `installed_version`, `latest_version`, `release_summary`, `release_url` | Firmware running now, newest compatible stable release (or installed version if none), release notes excerpt, and GitHub release page. Decoded limits: 96, 96, 255, and 100 UTF-8 bytes, respectively. |
+| `phase`, `update_percentage`, `install_result` | `idle`, `checking`, `installing` or `restarting`; transfer percent or `null`; numeric result from the firmware update protocol, with 0 until a result is available. |
+| `ready`, `check_failed` | Whether an install can be admitted now and whether the last release check failed. |
+| `boot_id`, `boot_confirmed` | A random unsigned 32-bit JSON integer stable for the current boot, and a boolean that becomes true once probation passes. The boot ID is independent of the diagnostics counter. |
+| `ticket`, `request_id` | Lowercase 32-character hex strings or `null`. A ticket authorizes one install and expires after 60 seconds. `request_id` echoes the accepted LAN ticket and clears on reboot or HA admission. Rejected requests leave the current outcome unchanged. |
+
+`POST` takes exactly the 32 ASCII bytes of `ticket`, with no terminator, wrapper, URL, or signature. An empty `202` means the machine admitted the request; it does not mean the new firmware booted. `409` means the offer is stale, unavailable, or the machine is busy. Incorrect bodies get `400`, invalid authorization gets `401`, and incomplete reads get `408`. A new check, loss of Wi-Fi, or admission through LAN or Home Assistant revokes outstanding tickets. Reading an outstanding ticket does not extend its expiry.
+
+Record `boot_id` before `POST`. If the response is lost, a matching `request_id` on the same boot confirms admission. On a changed boot ID, wait for `boot_confirmed` and compare `installed_version` with the requested release. If an admitted attempt comes back on the old version, it did not complete; an uncertain `POST` with no admission evidence stays unconfirmed. Do not replay the `POST` automatically. The machine chooses and verifies the signed image itself; this route does not accept an upload or cancel an install.

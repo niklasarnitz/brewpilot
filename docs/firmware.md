@@ -17,7 +17,8 @@ Maschine über `rancilio-s27` beziehungsweise `la-cimbali-m29-select` wählen.
 Jeder Build schreibt neben `firmware.bin` die Signatur `firmware.bin.sig`
 (siehe [Signierte Images](#signierte-images)). Die Hosttests brauchen mbedTLS
 3.x oder 2.28 (`brew install mbedtls@3`, `apt install libmbedtls-dev`, sonst
-`MBEDTLS_PREFIX` auf das Installationsverzeichnis setzen) und `openssl`.
+`MBEDTLS_PREFIX` auf das Installationsverzeichnis setzen), cJSON (`brew install
+cjson`, `apt install libcjson-dev`, sonst `CJSON_PREFIX` setzen) und `openssl`.
 
 Für ein Firmware-Release auf GitHub einen Release mit dem Tag `fw-vX.Y.Z`
 veröffentlichen. GitHub Actions baut alle PlatformIO-Umgebungen und hängt pro
