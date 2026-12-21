@@ -180,6 +180,8 @@ struct TransferTests
         fake::onDelay = [&] { firmwareUpdate::loop(settled, false); };
         fake::now = 30000;
         fake::imageState = ESP_OTA_IMG_PENDING_VERIFY;
+        check(!firmwareUpdate::loop(true, false) && !firmwareUpdate::canWriteNewShotSlots(),
+              "a pending image that has not advertised cannot write new shot slots");
         check(download() == Result::Busy && fake::imageState == ESP_OTA_IMG_PENDING_VERIFY &&
                   fake::confirmations == 0 && fake::updateBegun == 0,
               "without BLE a pending image remains eligible for rollback and cannot be replaced via HTTPS");
@@ -189,7 +191,8 @@ struct TransferTests
         check(download() == Result::Busy && fake::httpClients == 0, "a busy machine does not start an HTTPS request");
         settled = true;
         firmwareUpdate::loop(true, false);
-        check(fake::confirmations == 1 && fake::httpClients == 0, "offline boot confirmation needs no download or Wi-Fi");
+        check(fake::confirmations == 1 && fake::httpClients == 0 && firmwareUpdate::canWriteNewShotSlots(),
+              "one offline boot confirmation releases the shot slot fence and permits direct admission");
         checkDownloadUrls();
 
         check(firmwareUpdate::download("http://releases.example/fw", imageSize, signature) == Result::BadRequest &&
@@ -621,6 +624,8 @@ struct TransferTests
         fake::readImageState = ESP_OK;
         if (boot == "usb")
             fake::readImageState = ESP_ERR_NOT_FOUND;
+        else if (boot == "factory")
+            fake::readImageState = ESP_ERR_NOT_SUPPORTED;
         else if (boot == "read-error")
             fake::readImageState = ESP_FAIL;
         const bool failedProbation = boot == "read-error" || boot == "mark-error";
@@ -630,10 +635,16 @@ struct TransferTests
             fake::markImageValid = ESP_FAIL;
         firmwareUpdate::advertising();
         fake::now = 29999;
-        check(!firmwareUpdate::loop(true, false) && fake::stateReads == 0, "probation waits a full 30 seconds");
+        check(!firmwareUpdate::loop(true, false) && fake::stateReads == 1 && fake::confirmations == 0,
+              "read the slot state before persistence, without skipping OTA probation");
+        check(firmwareUpdate::canWriteNewShotSlots() == !failedProbation,
+              "USB, factory and confirmed images need not defer new shot slots");
+        check(download() == ota::Result::Busy && fake::httpClients == 0,
+              "permission to persist shot slots does not bypass the OTA admission delay");
         ++fake::now;
-        check(!firmwareUpdate::loop(true, true) && fake::stateReads == 0, "probation waits for safety fill");
-        check(!firmwareUpdate::loop(true, false) && fake::stateReads == 1, "probation reads the running image state");
+        check(!firmwareUpdate::loop(true, true) && fake::confirmations == 0, "probation waits for safety fill");
+        check(!firmwareUpdate::loop(true, false) && firmwareUpdate::canWriteNewShotSlots() == !failedProbation,
+              "the shared boot check retains the write fence if confirmation fails");
         request(signature);
         if (boot == "no-slot")
             check(lastResult() == tooLarge && !firmwareUpdate::loop(true, false) && fake::updateBegun == 0,
@@ -652,8 +663,8 @@ struct TransferTests
             check(firmwareUpdate::loop(true, false) && fake::updateBegun == 1,
                   "USB-flashed and already valid images permit updates without rewriting metadata");
         firmwareUpdate::loop(true, false);
-        check(fake::stateReads == 1 && fake::confirmations == (boot == "mark-error" ? 1 : 0),
-              "each boot checks image state once and only tries marking a pending image");
+        check(fake::stateReads == (boot == "read-error" ? 2 : 1) && fake::confirmations == (boot == "mark-error" ? 1 : 0),
+              "probation only retries unreadable state and only marks a pending image");
     }
 
     void checkBleTransfer();
@@ -847,8 +858,8 @@ int main(int argc, char **argv)
     // Probation and update-slot capacity are initialized once per boot. Each mode runs in a fresh process.
     check(argc <= 2, "pass at most one boot scenario");
     const std::string_view boot = argc == 2 ? argv[1] : "pending";
-    check(boot == "pending" || boot == "download" || boot == "usb" || boot == "valid" || boot == "read-error" ||
-              boot == "mark-error" || boot == "no-slot", "unknown boot scenario");
+    check(boot == "pending" || boot == "download" || boot == "usb" || boot == "factory" || boot == "valid" ||
+              boot == "read-error" || boot == "mark-error" || boot == "no-slot", "unknown boot scenario");
     fake::haveUpdateSlot = boot != "no-slot";
     check(verifyRollbackLater(), "Arduino must leave rollback confirmation to the loop");
 
@@ -869,14 +880,27 @@ int main(int argc, char **argv)
     };
     firmwareUpdate::start(&service);
     TransferTests tests{signer, image, signature, service.characteristics.at(0).get(), service.characteristics.at(1).get()};
+    tests.phone.encrypted = false;
     tests.control->subscribe(tests.phone, 1);
+    const uint8_t invalid = 0xff;
+    fake::linkEncrypted = false;
+    tests.control->writeEvent(&invalid, 1, tests.phone);
+    check(fake::notified.empty(), "the early subscriber receives nothing before encryption");
+    fake::linkEncrypted = true;
+    tests.phone.encrypted = true;
     NimBLEConnInfo bystander(8);
     bystander.encrypted = false;
     tests.control->subscribe(bystander, 1);
     bystander.encrypted = true;
     tests.control->subscribe(bystander, 0);
+    tests.control->writeEvent(&invalid, 1, tests.phone);
+    check(fake::notified.size() == 1, "the early subscriber receives status after encryption");
     tests.control->subscribe(tests.phone, 0);
+    bystander.encrypted = false;
+    tests.control->subscribe(bystander, 1);
     tests.control->subscribe(tests.phone, 1);
+    tests.control->writeEvent(&invalid, 1, tests.phone);
+    check(fake::notified.size() == 2, "an encrypted client can take over from the early subscriber");
     if (boot == "download")
     {
         tests.checkDownloadAdmission();

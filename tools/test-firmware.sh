@@ -155,16 +155,20 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     # shellcheck disable=SC2086 # Split source paths on newlines only.
     "$compiler" "$@" $sources
     IFS=$old_ifs
-    "$out/ota_machine_loop"
+    LLVM_PROFILE_FILE="$out/ota-machine-loop.profraw.tmp" "$out/ota_machine_loop"
 
     if [ "$coverage" = 1 ]; then
         report_dir="$coverage_dir/$variant"
         mkdir -p "$report_dir"
+        # Its hardware doubles produce different LLVM mappings for shared functions. Report this run separately.
+        "$llvm_profdata" merge -sparse "$out/ota-machine-loop.profraw.tmp" -o "$out/ota-machine-loop.profdata"
+        "$llvm_cov" report "$out/ota_machine_loop" -instr-profile "$out/ota-machine-loop.profdata" \
+            "$project_dir/src" > "$report_dir/ota-machine-loop.txt"
         "$llvm_profdata" merge -sparse "$build_dir"/*.profraw "$out"/*.profraw -o "$out/coverage.profdata"
         set -- "$binary" -instr-profile "$out/coverage.profdata" -object "$build_dir/scale_packets" \
             -object "$build_dir/ota_signature" -object "$out/firmware_update_loop" -object "$out/network_loop" \
             -object "$out/network_settings" -object "$out/home_assistant" -object "$out/ble_loop" \
-            -object "$out/lan_loop" -object "$out/ota_machine_loop" "$project_dir/src"
+            -object "$out/lan_loop" "$project_dir/src"
         "$llvm_cov" report "$@" > "$report_dir/summary.txt"
         cat "$report_dir/summary.txt"
         "$llvm_cov" show "$@" -show-branches=count -format=html -output-dir="$report_dir/html"

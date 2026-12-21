@@ -381,4 +381,17 @@ void firmwareUpdateRejections()
         require(update.session.disconnected(phone) && update.result() == Result::Disconnected && !update.flash.began,
                 "a disconnect before the loop answered drops the request");
     }
+    {
+        Update update;
+        const auto signature = sign(image());
+        update.session.requestDownload(imageSize, signature.data(), 0, 0);
+        require(update.session.finishDownload(Result::Disconnected) == Result::Disconnected &&
+                    update.phase() == Phase::Idle && update.result() == Result::None && !update.flash.began,
+                "finishing a waiting download returns its error to the worker without exposing it to BLE");
+        update.session.requestDownload(imageSize, signature.data(), 0, 0);
+        require(update.session.poll(false, 0) && update.session.finishDownload(Result::Disconnected) == Result::Busy &&
+                    update.result() == Result::None && !update.flash.began,
+                "worker cleanup preserves a more specific rejection from the machine loop");
+        update.start();
+    }
 }
