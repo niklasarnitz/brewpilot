@@ -2,9 +2,9 @@
 #include "network/HomeAssistant.h"
 #include "network/Settings.h"
 
-network::Command acceptanceBackflushCommand()
+network::Command acceptanceCleaningCommand()
 {
-    return homeAssistant::command("backflush", "8", 1);
+    return homeAssistant::command("cleaning_cycles", "255", 3);
 }
 
 bool acceptanceLegacyNetwork(const network::Packet &packet)

@@ -18,7 +18,6 @@ static constexpr std::time_t syncedTime = 1767225600; // 2026-01-01 00:00:00 UTC
 static std::time_t wallClock = syncedTime;
 std::time_t diagnostics::synchronizedTime() { return wallClock; }
 
-backflush::Mailbox backflushMailbox;
 static std::string_view tlsLog;
 void appLog(const char *, const char *format, ...)
 {
@@ -174,7 +173,7 @@ void testReconfiguration()
     Command command;
     constexpr uint8_t success = 0;
     constexpr uint8_t storageError = 2;
-    sendSetting("backflush", "8");
+    sendSetting("cleaning_cycles", "8");
     failRead = true;
     submit(true, true, storageError);
     submit(true, false, storageError);
@@ -188,16 +187,16 @@ void testReconfiguration()
     submit(false, true, 3);
     assert(!writes && !strcmp(saved.ssid, "first") && !strcmp(saved.host, "old"));
     sendSetting("scale_mode", "Volumetric");
-    sendSetting("backflush", "7");
+    sendSetting("cleaning_cycles", "7");
     // Save while another command is halfway through enqueueing on the old client.
     beforeSend = [] { submit(true, true, success, true); };
-    sendSetting("backflush", "9");
+    sendSetting("cleaning_cycles", "9");
     beforeSend = nullptr;
     assert(writes == 1 && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
     setCommandBusy(false, false);
     assert(!takeCommand(command));
     sendSetting("scale_mode", "Volumetric");
-    sendSetting("backflush", "8");
+    sendSetting("cleaning_cycles", "8");
     assert(!takeCommand(command));
 }
 
@@ -207,10 +206,11 @@ void testCommandBurst()
     Command command;
     setCommandBusy(false, false);
     broker.event(nullptr, nullptr, MQTT_EVENT_ANY, nullptr);
-    sendCommandTopic("brewpilot/test/backflush/set", "8", true);
-    sendCommandTopic("brewpilot/test/backflush/set", "8", false, true);
-    sendCommandTopic("brewpilot/test/backflush/state", "8");
-    sendSetting("backflush", "11");
+    sendCommandTopic("brewpilot/test/cleaning_cycles/set", "255", true);
+    sendCommandTopic("brewpilot/test/cleaning_cycles/set", "255", false, true);
+    sendCommandTopic("brewpilot/test/cleaning_cycles/state", "255");
+    sendSetting("cleaning_cycles", "256");
+    sendSetting("backflush", "8"); // Retired command is ignored even when idle.
     for (auto key : {"reset_usage", "reset_usage_fills", "reset_usage_group1", "reset_usage_group1_pulses",
                      "reset_group1_cleaning", "clear_diagnostics"})
         sendCommandTopic(std::string("brewpilot/test/") + key + "/set", "PRESS", true);
@@ -236,20 +236,20 @@ void testCommandBurst()
         assert(!takeCommand(command));
     sendSetting("timed_right_double", "27435");
     assert(takeCommand(command) && command.kind == Command::Kind::TimedDose && command.index == 3 && command.value == 27435);
-    sendSetting("backflush", "8");
-    assert(takeCommand(command) && command.value == 8);
+    sendSetting("cleaning_cycles", "255");
+    assert(takeCommand(command) && command.kind == Command::Kind::Cleaning && command.index == 2 && command.value == 255);
     for (int i = 0; i < 4; ++i)
-        sendSetting("backflush", "9");
-    sendSetting("backflush", "10");
+        sendSetting("cleaning_cycles", "9");
+    sendSetting("cleaning_cycles", "10");
     assert(pending.size() == 4);
     setCommandBusy(true, false);
     setCommandBusy(false, false);
     assert(!takeCommand(command) && pending.empty());
     sendSetting("scale_mode", "Volumetric");
-    sendSetting("backflush", "7");
+    sendSetting("cleaning_cycles", "7");
     setCommandBusy(true, false);
     for (int i = 0; i < 8; ++i)
-        sendSetting("backflush", "6");
+        sendSetting("cleaning_cycles", "6");
     assert(!takeCommand(command));
     sendSetting("scale_mode", "Volumetric");
     setCommandBusy(false, false);
@@ -257,14 +257,16 @@ void testCommandBurst()
 
     // The MQTT task resumes an interrupted enqueue after STOP.
     beforeSend = [] { setCommandBusy(true, false); setCommandBusy(false, false); };
-    sendSetting("backflush", "7");
+    sendSetting("cleaning_cycles", "7");
     beforeSend = nullptr;
     assert(!takeCommand(command));
 
     sendSetting("scale_mode", "Volumetric");
     setCommandBusy(false, true);
-    sendSetting("backflush", "8");
-    assert(takeCommand(command) && command.kind == Command::Kind::Cycles && command.value == 8);
+    sendSetting("cleaning_cycles", "8");
+    assert(!takeCommand(command));
+    sendSetting("cancel_arm", "PRESS");
+    assert(takeCommand(command) && command.kind == Command::Kind::CancelArm);
     sendSetting("scale_mode", "Volumetric");
     sendSetting("clear_diagnostics", "PRESS");
     setCommandBusy(false, false);
@@ -281,7 +283,7 @@ void testCommandBurst()
 
 void testBleSettings()
 {
-    using backflush::Result;
+    using Result = network::SettingResult;
     auto &setting = *service.characteristics[0];
     auto &config = *service.characteristics[1];
     NimBLEConnInfo connection(1);
@@ -415,17 +417,17 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         return true;
     case 2:
         assert(broker.host == "old" && linkStatus() == 1); // A superseded connection is never reported online.
-        sendSetting("backflush", "9");
+        sendSetting("cleaning_cycles", "9");
         assert(!network::takeCommand(command));
         *settings = saved;
         return true;
     case 3:
         assert(broker.host == "ha");
         testCommandBurst();
-        sendSetting("backflush", "7");
+        sendSetting("cleaning_cycles", "7");
         network::pause(true);
         assert(!network::takeCommand(command));
-        sendSetting("backflush", "8");
+        sendSetting("cleaning_cycles", "8");
         assert(pending.empty());
         break;
     case 4:
@@ -528,6 +530,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         network::setDisplayName("");
         network::setDisplayName("New Café");
         snapshot.doseRevision = 1234;
+        snapshot.cleaningCycles = 255;
         assert(network::maintenanceRequested() && !network::maintenanceRequested());
         {
             homeAssistant::Maintenance maintenance{};
@@ -538,6 +541,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         break;
     case 21:
         assert(wait == 100 && broker.states == 1 && broker.lastState.find(R"("pump":"OFF")") != std::string::npos);
+        assert(broker.lastState.find(R"("backflush_cycles":255)") != std::string::npos);
         assert(broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
         assert(broker.lastMaintenance.find(R"("usage_pump_ms":9876543210)") != std::string::npos);
         assert(broker.lastMaintenance.find(R"("machine_name":"New Café")") != std::string::npos);
@@ -611,10 +615,10 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(wait == 1000 && broker.states == 3 && !lanOnline);
         WiFi.available = true;
         const auto oldUnusedReset = actionPayload("reset_usage");
-        sendSetting("backflush", "9");
+        sendSetting("cleaning_cycles", "9");
         assert(pending.size() == 1);
         broker.event(nullptr, nullptr, MQTT_EVENT_DISCONNECTED, nullptr);
-        sendSetting("backflush", "9");
+        sendSetting("cleaning_cycles", "9");
         assert(pending.size() == 1);
         broker.connect();
         assert(!network::takeCommand(command));

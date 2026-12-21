@@ -9,7 +9,7 @@ namespace network
 struct Command
 {
     enum class Kind : uint8_t {
-        None, Cycles, Target, Dose, Cleaning, ResetAll, ResetGroup, ResetGroupCounter,
+        None, Target, Dose, Cleaning, ResetAll, ResetGroup, ResetGroupCounter,
         ResetMachineCounter, ResetCleaning, ClearDiagnostics, DoseName, TimedDose, ProgramWeight, Calibrate, AssignScale,
         ConfirmMode, MachineName, TeaTime, ClearTarget, CancelArm
     };

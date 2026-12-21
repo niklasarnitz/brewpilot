@@ -14,11 +14,10 @@ static void checkCommand(std::string_view topic, std::string_view json, const st
     if (topic.find("homeassistant/number/") == 0)
     {
         ++numbers;
-        const auto expected = key == "backflush_cycles" ? R"("min":1,"max":10,"step":1)" :
-                              key.find("scale_") == 0  ? R"("min":1,"max":100,"step":0.1)" :
-                                                         R"("min":1,"max":4294967295,"step":1)";
+        const auto expected = key.find("scale_") == 0 ? R"("min":1,"max":100,"step":0.1)" :
+                                                       R"("min":1,"max":4294967295,"step":1)";
         assert(json.find(expected) != std::string_view::npos);
-        assert(json.find(base + "/" + (key == "backflush_cycles" ? std::string("backflush") : key) + "/set") != std::string_view::npos);
+        assert(json.find(base + "/" + key + "/set") != std::string_view::npos);
     }
     else if (topic.find("homeassistant/select/") == 0)
     {
@@ -44,14 +43,14 @@ static std::string testState()
     shots::Log history{};
     history.records[21 % shots::capacity] = {21, 0, 1, 50, 2, 3, 0, 1, 287, 140, 0, 360, -35, 4};
     history.records[20 % shots::capacity] = {20, 0, 1, 40, 1, 0, 0, 0, 255, 99, 99, 0, shots::unknownWeight, 0};
-    const auto state = homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 10);
+    const auto state = homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 255);
     assert(state.size() < 1400);
     for (auto expected : {R"("tea":"OFF")", R"("group1_taring":"ON")", R"("group2_extracting":"ON")",
                           R"("boiler_fill_warning":"ON")", R"("group1_no_flow":"OFF")", R"("group2_no_flow":"ON")",
                           R"("group1_button":"Right double")", R"("group2_cycle":10)", R"("group1_pulses":70000)",
                           R"("group1_target":4294967295)", R"("programming":"Group 2")", R"("scale_weight":-0.1)",
                           R"("scale_left_double":36.0)", R"("scale_right_double":100.0)", R"("uptime":4294967280)",
-                          R"("updating":"ON")", R"("backflush_cycles":10)", R"("dose_left_single":65537)",
+                          R"("updating":"ON")", R"("backflush_cycles":255)", R"("dose_left_single":65537)",
                           R"("dose_left_double":300)", R"("dose_right_single":9999)", R"("dose_right_double":4660)",
                           R"("group1_calibration":0)", R"("group2_calibration":43981)", R"("shots":21)",
                           R"("last_shot_group":2)", R"("last_shot_button":"Right double")",
@@ -69,7 +68,8 @@ static std::string testState()
     assert(homeAssistant::state(machine, status, doseStatus, history, 0, 1).find(R"("scale_mode":"Volumetric")") != std::string::npos);
     status[3] = 1;
     status[0] = status[1] = status[2] = 0;
-    assert(homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 10) == state);
+    assert(homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 255) == state);
+    assert(homeAssistant::state(machine, status, doseStatus, history, 0, 0).find(R"("backflush_cycles":null)") != std::string::npos);
     status[3] = 2;
     assert(homeAssistant::state(machine, status, doseStatus, history, 0, 1).find(R"("scale_mode":"Timed")") != std::string::npos);
     status[3] = 1;
@@ -155,19 +155,20 @@ static void testDiscovery(const std::string &device, const std::string &state)
         return true;
     };
     assert(homeAssistant::discovery(device.c_str(), device.c_str(), publish));
-    assert(keys.size() == (GROUP_TWO_ACTIVE ? 44 : 35) && numbers == 9 && selects == 0);
+    assert(keys.size() == (GROUP_TWO_ACTIVE ? 43 : 34) && numbers == 8 && selects == 0);
     std::set<std::string, std::less<>> retired;
     for (auto key : {"scale_mode", "scale_left_single", "scale_left_double", "scale_right_single", "scale_right_double"})
         retired.insert("homeassistant/sensor/" + device + "/" + key + "/config");
     retired.insert("homeassistant/select/" + device + "/scale_mode/config");
+    retired.insert("homeassistant/number/" + device + "/backflush_cycles/config");
     assert(cleared == retired);
-    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 3u}, {"sensor", 2u}})
+    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 4u}, {"sensor", 3u}})
     {
         keys.clear();
         cleared.clear();
         attempts = 0;
         const auto topic = std::string("homeassistant/") + suffix + "/" + device +
-                           (count == 3 ? "/filling/config" : "/scale_mode/config");
+                           (count == 4 ? "/filling/config" : "/scale_mode/config");
         failTopic = topic.c_str();
         assert(!homeAssistant::discovery(device.c_str(), device.c_str(), publish));
         assert(attempts == count);
@@ -176,7 +177,7 @@ static void testDiscovery(const std::string &device, const std::string &state)
     attempts = 0;
     // The generic discovery API refuses an oversized document before publishing it.
     assert(!homeAssistant::discovery(std::string(1400, 'x').c_str(), device.c_str(), publish));
-    assert(attempts == 2); // Only the tombstones precede the first nonempty config.
+    assert(attempts == 3); // Only the tombstones precede the first nonempty config.
 }
 
 static void testMaintenance(const char *device)
@@ -246,6 +247,11 @@ static void testMaintenance(const char *device)
     snapshot.groupScales[0].tenths = shots::unknownWeight;
     homeAssistant::maintenanceState(snapshot, state);
     assert(state.find(R"("group1_scale_weight":null)") != std::string::npos);
+    snapshot.cleaningStorage = cleaning::Storage::Unavailable;
+    homeAssistant::maintenanceState(snapshot, state);
+    for (auto expected : {R"("cleaning_cycles":null)", R"("cleaning_pause_ms":null)",
+                          R"("cleaning_settings_unreliable":"ON")"})
+        assert(state.find(expected) != std::string::npos);
     assert(empty.find(R"("scale_assignment":"Unassigned")") != std::string::npos);
     assert(empty.find(R"("wifi_rssi":null)") != std::string::npos && empty.find(R"("probe_raw":null)") != std::string::npos);
     puts(empty.c_str());
@@ -313,7 +319,7 @@ int main()
     auto is = [](network::Command c, Kind kind, uint8_t index, uint32_t value) {
         return c.kind == kind && c.index == index && c.value == value;
     };
-    assert(is(parse("backflush", "1"), Kind::Cycles, 0, 1) && is(parse("backflush", "10"), Kind::Cycles, 0, 10));
+    assert(parse("backflush", "1").kind == Kind::None);
     assert(parse("scale_mode", "Brew by weight").kind == Kind::None);
     assert(is(parse("tea_ms", "731"), Kind::TeaTime, 0, 731) && parse("tea_ms", "0").kind == Kind::None);
     assert(is(parse("cancel_arm", "PRESS"), Kind::CancelArm, 0, 0));
@@ -325,8 +331,8 @@ int main()
     assert(is(parse("scale_right_single", "36.5"), Kind::Target, 2, 365) && is(parse("scale_left_single", "1"), Kind::Target, 0, 10));
     assert(is(parse("scale_left_double", "100.0"), Kind::Target, 1, 1000) && is(parse("scale_right_double", "18.2"), Kind::Target, 3, 182));
     assert(is(parse("dose_right_double", "4294967295"), Kind::Dose, 3, UINT32_MAX) && is(parse("dose_left_double", "10000"), Kind::Dose, 1, 10000));
-    for (auto [key, value] : {std::pair{"backflush", "0"}, {"backflush", "11"}, {"backflush", "01"}, {"backflush", "1.0"},
-                              {"backflush", ""}, {"scale_mode", "volumetric"}, {"scale_left_single", "0.9"},
+    for (auto [key, value] : {std::pair{"cleaning_cycles", "0"}, {"cleaning_cycles", "01"}, {"cleaning_cycles", "1.0"},
+                              {"cleaning_cycles", ""}, {"scale_mode", "volumetric"}, {"scale_left_single", "0.9"},
                               {"scale_left_single", "100.1"}, {"scale_left_single", "36.55"}, {"scale_left_single", "36.50"},
                               {"scale_left_single", "36."}, {"scale_left_single", "36x5"},
                               {".5", ".5"}, {"scale_left_single", ".5"}, {"scale_left_single", "-1"}, {"dose_left_single", "0"},

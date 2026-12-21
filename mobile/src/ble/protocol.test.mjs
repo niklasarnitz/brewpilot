@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   decode,
-  decodeBackflush,
   decodeNetwork,
   decodeNetworkConfig,
   decodeNetworkTlsIssue,
@@ -12,7 +11,6 @@ import {
   saveNetwork,
   logReader,
   machineName,
-  saveCycles,
   decodeScale,
   capabilities,
   compatibility,
@@ -347,47 +345,8 @@ test('program: commands share the scale write, only arm carries a target', () =>
   assert.throws(() => programPacket(9, 'start'));
 });
 
-test('backflush waits for the matching commit, skipping ID zero after wrap', async () => {
-  const replies = [
-    [1, 255, 5, 0],
-    [1, 255, 5, 0],
-    [1, 1, 10, 0],
-  ];
-  const writes = [];
-  const result = await saveCycles(
-    10,
-    async () => decodeBackflush(Uint8Array.from(replies.shift())),
-    async (bytes) => writes.push([...bytes]),
-  );
-  assert.deepEqual(writes, [[1, 1, 10]]);
-  assert.deepEqual(result, { id: 1, count: 10, result: 0 });
-});
-
-test('rejected writes preserve the committed value and malformed settings fail closed', async () => {
-  for (const code of [1, 2, 3]) {
-    const replies = [
-      [1, 0, 5, 0],
-      [1, 1, 5, code],
-    ];
-    const result = await saveCycles(
-      1,
-      async () => decodeBackflush(Uint8Array.from(replies.shift())),
-      async () => {},
-    );
-    assert.deepEqual(result, { id: 1, count: 5, result: code });
-  }
-  for (const value of [
-    [1, 1, 3],
-    [2, 1, 3, 0],
-    [1, 1, 0, 0],
-    [1, 1, 11, 0],
-    [1, 1, 5, 4],
-  ])
-    assert.throws(() => decodeBackflush(Uint8Array.from(value)));
-});
-
 test('a reserved dose or continuous button before water starts means taring', () => {
-  const frame = Uint8Array.of(1, 96, 0, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  const frame = Uint8Array.of(2, 96, 0, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   assert.deepEqual(
     decode(frame).groups.map((g) => g.taring),
     [true, true],
@@ -399,7 +358,7 @@ test('a reserved dose or continuous button before water starts means taring', ()
 });
 
 test('scale: optional activity identifies the owner and distinguishes settling from tare', () => {
-  const frame = Uint8Array.of(1, 96, 7, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  const frame = Uint8Array.of(2, 96, 7, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   const state = decode(frame);
   const legacy = Uint8Array.of(1, 0, 0, 0, 3, 0, 180, 0, 104, 1, 240, 0, 224, 1, 0, 0, 0, 0);
   const activity = (owner, phase) => decodeScale(Uint8Array.of(...legacy, owner, phase));
@@ -417,8 +376,8 @@ test('scale: optional activity identifies the owner and distinguishes settling f
   for (const [owner, phase] of [[0, 2], [1, 0], [3, 1], [1, 4]]) assert.throws(() => activity(owner, phase));
 });
 
-test('v1: simultaneous extraction and paused cleaning, little-endian counts', () => {
-  const frame = Uint8Array.of(1, 0xea, 3, 6, 1, 0, 4, 2, 1, 2, 2, 3, 0, 0, 0, 0, 5, 0, 1, 0);
+test('simultaneous extraction and paused cleaning, little-endian counts', () => {
+  const frame = Uint8Array.of(2, 0xea, 3, 6, 1, 0, 4, 2, 1, 2, 2, 3, 0, 0, 0, 0, 5, 0, 1, 0);
   assert.deepEqual(decode(frame), {
     model: 'La Cimbali M29 Select',
     filling: false,
@@ -456,28 +415,25 @@ test('v1: simultaneous extraction and paused cleaning, little-endian counts', ()
   assert.throws(() => decode(frame.slice(0, 19)));
   assert.throws(() => decode(frame.with(0, 3)));
   assert.throws(() => decode(frame.with(3, 8)));
-  assert.equal(decode(frame.with(6, 10)).groups[1].cycle, 10);
-  assert.throws(() => decode(frame.with(5, 11)));
   assert.ok(machineName.test('BrewPilot-S27-000102ABCDEF'));
   assert.ok(!machineName.test('BrewPilot-S27-000102ABCDE'));
 });
 
 test('full-cycle status carries both groups past the legacy ten-cycle limit', () => {
-  const v1 = Uint8Array.of(1, 0x60, 6, 6, 0, 10, 10, 2, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 1, 0);
-  const v2 = v1.with(0, 2);
-  assert.deepEqual(decode(v2), decode(v1));
-  assert.deepEqual(decode(v2.with(5, 11).with(6, 255)).groups.map(({ cycle }) => cycle), [11, 255]);
-  assert.throws(() => decode(v1.with(6, 255)));
+  const frame = Uint8Array.of(2, 0x60, 6, 6, 0, 11, 255, 2, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 1, 0);
+  assert.deepEqual(decode(frame).groups.map(({ cycle }) => cycle), [11, 255]);
+  assert.throws(() => decode(frame.with(0, 1)));
 
   const full = { uuid: '6E400012-B5A3-F393-E0A9-E50E24DCCA9E', isReadable: true, isNotifiable: true };
-  const legacy = { ...full, uuid: telemetry };
-  assert.equal(capabilities([legacy, full], 3).statusFeed, full.uuid.toLowerCase());
-  assert.equal(capabilities([legacy, { ...full, isNotifiable: false }], 3).statusFeed, telemetry);
-  assert.equal(capabilities([legacy], 3).statusFeed, telemetry);
+  const legacy = { ...full, uuid: '6e400004-b5a3-f393-e0a9-e50e24dcca9e' };
+  assert.equal(capabilities([legacy, full], 4).statusFeed, telemetry);
+  assert.equal(capabilities([legacy, { ...full, isNotifiable: false }], 4).statusFeed, undefined);
+  assert.equal(capabilities([legacy], 4).statusFeed, undefined);
+  assert.equal(capabilities([full], 3).statusFeed, undefined);
 });
 
 test('status warning bits are independent of the programming target', () => {
-  const frame = Uint8Array.of(1, 0xf9, 0, 1, 0xc2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  const frame = Uint8Array.of(2, 0xf9, 0, 1, 0xc2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   const state = decode(frame);
   assert.equal(state.programming, 'Group 2');
   assert.equal(state.boilerFillWarning, true);
@@ -496,8 +452,9 @@ test('UART fragments survive CRLF and split UTF-8 without leaking across session
 test('compatibility: older machines can be updated, newer ones need a newer app', () => {
   assert.equal(compatibility(1), 'machine-older');
   assert.equal(compatibility(2), 'machine-older');
-  assert.equal(compatibility(3), 'current');
-  assert.equal(compatibility(4), 'app-older');
+  assert.equal(compatibility(3), 'machine-older');
+  assert.equal(compatibility(4), 'current');
+  assert.equal(compatibility(5), 'app-older');
 });
 
 test('scale status v2 distinguishes timed dosing and reports unset weights', () => {
@@ -513,20 +470,19 @@ test('scale status v2 distinguishes timed dosing and reports unset weights', () 
   assert.throws(() => scalePacket(19, 2, [0, 0, 0, 0]));
 });
 
-test('program by weight is offered from protocol 2 on; older firmware keeps its scale settings', () => {
+test('program by weight requires current firmware and a usable scale characteristic', () => {
   const scale = {
     uuid: '6e400007-b5a3-f393-e0a9-e50e24dcca9e', isReadable: true, isWritableWithResponse: true,
     isWritableWithoutResponse: false, isNotifiable: true,
   };
   const info = { ...scale, uuid: '6e400005-b5a3-f393-e0a9-e50e24dcca9e' };
-  assert.equal(capabilities([scale, info], 2).scaleFeed, scale.uuid);
-  assert.equal(capabilities([scale, info, { ...scale, uuid: scaleActivity }], 2).scaleFeed, scaleActivity);
-  assert.equal(capabilities([scale, info], 2).program, true);
-  assert.equal(capabilities([scale, info], 1).program, false);
-  assert.equal(capabilities([scale, info], 1).scale, true);
-  // Builds from before the info record are older still.
+  assert.equal(capabilities([scale, info], 4).scaleFeed, scale.uuid);
+  assert.equal(capabilities([scale, info, { ...scale, uuid: scaleActivity }], 4).scaleFeed, scaleActivity);
+  assert.equal(capabilities([scale, info], 4).program, true);
+  assert.equal(capabilities([scale, info], 3).program, false);
+  assert.equal(capabilities([scale, info], 3).scale, false);
   assert.equal(capabilities([scale]).program, false);
-  assert.equal(capabilities([info], 2).program, false);
+  assert.equal(capabilities([info], 4).program, false);
 });
 
 test('network: untouched saved passwords become the keep marker, edited ones are sent', () => {

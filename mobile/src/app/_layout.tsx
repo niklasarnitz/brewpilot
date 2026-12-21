@@ -109,7 +109,7 @@ function MachineApp() {
   const firmware = useFirmware(session.board);
   const lanFirmware = useLanFirmware(session.machineId, session.wifiFirmware,
     session.available.includes('ble') ? session.board : undefined,
-    isBusy(session) || !session.snapshot || session.snapshot.uptime < 30 || !!session.wash?.saving);
+    isBusy(session) || !session.snapshot || session.snapshot.uptime < 30);
   useShotActivity(
     session.live,
     !!session.snapshot?.meters,

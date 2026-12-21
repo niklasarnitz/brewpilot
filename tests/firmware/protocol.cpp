@@ -65,6 +65,57 @@ Bytes words(std::initializer_list<uint32_t> fields)
     return bytes;
 }
 
+void wireCleaning()
+{
+    Client client;
+    auto &volumes = client.f.volumes;
+    const auto state = [&] { return client.call(Op::Settings)[26]; }; // Empty names, after the four length bytes.
+    constexpr char golden[] =
+#include "../cleaning-edit.hex"
+        ;
+    Request request;
+    request.size = (sizeof(golden) - 1) / 2;
+    for (size_t i = 0; i < request.size; ++i)
+        request.bytes[i] = std::stoi(std::string(golden + i * 2, 2), nullptr, 16);
+    require(client.send(request).bytes[headerSize] == uint8_t(Result::Ok) && volumes.cleaning().cycles == 255,
+            "app's masked cleaning command reaches firmware with the full cycle count");
+    client.id = 1;
+    auto edit = words({0, 321, 0, 0});
+    edit.insert(edit.begin(), 0);
+    client.call(Op::SetCleaning, edit, Result::Invalid);
+    edit[0] = 0x12;
+    client.call(Op::SetCleaning, edit, Result::Invalid);
+    edit[0] = 2;
+    client.call(Op::SetCleaning, edit);
+    require(state() == 0 && volumes.cleaning().pauseMs == 321 && volumes.cleaning().cycles == 255,
+            "a second partial edit preserves the first edit and ignores unselected values");
+
+    const auto saved = testBlobs.at("CLEANING");
+    auto repair = words({7654, 28, 21, 9});
+    repair.insert(repair.begin(), 1);
+    testFailReadKey = "CLEANING";
+    volumes.setup();
+    require(state() == 2, "inaccessible cleaning settings have a separate wire state");
+    client.call(Op::SetCleaning, edit, Result::Storage);
+    client.call(Op::RepairCleaning, repair, Result::Storage);
+    require(testBlobs.at("CLEANING") == saved, "commands cannot clobber unread siblings");
+
+    testFailReadKey.clear();
+    testBlobs.at("CLEANING")[0] = 91;
+    volumes.setup();
+    require(state() == 1, "a known-invalid cleaning record is visible to the app");
+    client.call(Op::SetCleaning, edit, Result::Storage);
+    repair[0] = 0;
+    client.call(Op::RepairCleaning, repair, Result::Invalid);
+    repair[0] = 1;
+    client.busy = true;
+    client.call(Op::RepairCleaning, repair, Result::Busy);
+    client.busy = false;
+    client.call(Op::RepairCleaning, repair);
+    require(state() == 0 && volumes.cleaning().pumpMs == 7654 && volumes.cleaning().reminderEvery == 9,
+            "confirmed replacement repairs the setting and restores reliable readback");
+}
+
 void wireSettings(Client &client)
 {
     auto &control = client.f.volumes.scale;
@@ -110,10 +161,8 @@ void wireSettings(Client &client)
                 latest[24] == name.size() - 1 && std::equal(name.begin() + 1, name.end(), latest.begin() + 25),
             "timed settings carry the milliseconds and preserve UTF-8 names across a mode change");
     client.call(Op::SetName, {2});
-    client.call(Op::SetCleaning, words({7888, 432, 13, 22}));
     client.call(Op::SetTea, words({1313}));
-    require(client.f.volumes.cleaning().cycles == 13 && client.f.volumes.getTeaWaterSetting() == 1313,
-            "full cleaning and tea settings reach the machine");
+    require(client.f.volumes.getTeaWaterSetting() == 1313, "tea settings reach the machine");
     client.busy = true;
     client.call(Op::SetTea, words({3000}), Result::Busy);
     client.call(Op::SetTargets, words({client.revision(), 2, 3, 4, 5}), Result::Busy);
@@ -300,7 +349,9 @@ void wireQueries(Client &client)
     page = client.call(Op::History, {0});
     require(page.size() == 48 && page[9] == 1, "unreadable slots do not hide readable summaries");
 
-    client.call(Op::SetCleaning, words({7888, 432, 13, 1}));
+    auto reminder = words({0, 0, 0, 1});
+    reminder.insert(reminder.begin(), 8);
+    client.call(Op::SetCleaning, reminder);
     const auto stats = client.call(Op::Counters);
     require(stats.size() == 218 && stats[1 + 5 * 8] == 1 && stats.back() == 1,
             "completed extraction reaches the group counter and the cleaning warning mask");
@@ -506,19 +557,20 @@ void machineProtocol()
     for (auto size : {size_t{0}, requestLimit + 1, headerSize})
     {
         request.size = size;
-        request.bytes[0] = 2;
+        request.bytes[0] = 1;
         require(status(client.send(request)) == Result::Invalid, "malformed envelope rejected before dispatch");
     }
-    request.bytes[0] = 1;
+    request.bytes[0] = version;
     request.bytes[6] = 0;
     require(status(client.send(request)) == Result::Invalid, "zero request ID is reserved");
     for (auto op : {Op::Settings, Op::Health, Op::Counters, Op::Diagnostics, Op::History, Op::Live, Op::SetMode,
                     Op::SetTargets, Op::SetCleaning, Op::SetScale, Op::SetTea, Op::ResetCounters, Op::RepairDoses,
-                    Op::ClearDiagnostics, Op::ScaleAssignments, Op(255)})
+                    Op::ClearDiagnostics, Op::ScaleAssignments, Op::RepairCleaning, Op(255)})
         client.call(op, {1, 2, 3}, Result::Invalid);
     wireSettings(client);
     wireScaleAssignments(client);
     wireQueries(client);
+    wireCleaning();
     doseConfirmationsAfterReboot();
     namespaceRecovery();
     partialShotMetadataLoss();

@@ -122,7 +122,7 @@ selected build. It prints its exceptions instead of rewriting raw LLVM counts:
   exercise invalid keys and non-dose events through the public API.
 - The machine-loop build omits the BLE radio task, OTA adapter and scale client.
   Separate host tests exercise the OTA adapter and scale client. The coverage
-  gate requires Backflush.h, FirmwareUpdateSession.h, Shots.h and Telemetry.h just like
+  gate requires FirmwareUpdateSession.h, Shots.h and Telemetry.h just like
   .cpp files and rejects executable code in other headers.
 
 Firmware and test sources build as separate translation units, like PlatformIO,

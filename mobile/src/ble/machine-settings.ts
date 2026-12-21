@@ -1,4 +1,4 @@
-// Protocol 3 OK payloads only; the transport owns pairing, framing and request IDs.
+// Machine-command OK payloads only; the transport owns pairing, framing and request IDs.
 import type { MachineRequest } from '@/lib/machine-commands';
 
 export const groupCounters = [
@@ -64,6 +64,7 @@ class Reader {
 export type ScaleIdentity = { address: number[]; addressType: number; driver: number };
 export type Cleaning = { pumpMs: number; pauseMs: number; cycles: number; reminderEvery: number };
 const doseStates = ['loaded', 'unreadable', 'unavailable'] as const;
+const cleaningStates = ['ready', 'unreadable', 'unavailable'] as const;
 
 function readIdentity(r: Reader): ScaleIdentity | undefined {
   if (!r.flag()) return;
@@ -87,10 +88,12 @@ export function decodeSettings(bytes: Uint8Array) {
   const doseState = doseStates[r.byte(doseStates.length - 1)];
   const targets = Array.from({ length: 4 }, () => r.u32());
   const names = Array.from({ length: 4 }, () => r.text(32));
+  const cleaningState = cleaningStates[r.byte(cleaningStates.length - 1)];
   const cleaning = { pumpMs: r.u32(), pauseMs: r.u32(), cycles: r.u32(), reminderEvery: r.u32() };
+  if (!cleaning.pumpMs || cleaning.cycles < 1 || cleaning.cycles > 255) invalid();
   const teaMs = r.u32();
   const scale = readIdentity(r);
-  return r.end({ revision, mode, doseState, targets, names, cleaning, teaMs, scale });
+  return r.end({ revision, mode, doseState, targets, names, cleaningState, cleaning, teaMs, scale });
 }
 
 export function decodeHealth(bytes: Uint8Array) {
@@ -224,6 +227,14 @@ function resetBytes(reset: CounterReset) {
   }
 }
 
+const cleaningFields = ['pumpMs', 'pauseMs', 'cycles', 'reminderEvery'] as const;
+
+function cleaningWords(values: Partial<Cleaning>) {
+  const { pumpMs, pauseMs, cycles, reminderEvery } = values;
+  return [...word(pumpMs === undefined ? 0 : ordinal(pumpMs, 1, 0xffffffff)), ...word(pauseMs ?? 0),
+    ...word(cycles === undefined ? 0 : ordinal(cycles, 1, 255)), ...word(reminderEvery ?? 0)];
+}
+
 export function machineCommands(request: MachineRequest) {
   const read = (op: number, bytes: number[] = []) => request(op, Uint8Array.from(bytes));
   const write = async (op: number, bytes: number[]) => {
@@ -239,8 +250,16 @@ export function machineCommands(request: MachineRequest) {
     setMode: (revision: number, mode: number) => write(7, [...word(revision), modeByte(mode), 1]),
     setTargets: (revision: number, targets: readonly number[]) => write(8, [...word(revision), ...targetBytes(targets)]),
     setName: (button: number, name: string) => write(9, [ordinal(button, 0, 3), ...nameBytes(name)]),
-    setCleaning: ({ pumpMs, pauseMs, cycles, reminderEvery }: Cleaning) =>
-      write(10, [...word(ordinal(pumpMs, 1, 0xffffffff)), ...word(pauseMs), ...word(ordinal(cycles, 1, 255)), ...word(reminderEvery)]),
+    setCleaning: (values: Partial<Cleaning>) => {
+      const mask = cleaningFields.reduce((bits, key, index) => bits | (values[key] === undefined ? 0 : 1 << index), 0);
+      if (!mask) throw new MachineInputError('Change at least one cleaning setting.');
+      return write(10, [mask, ...cleaningWords(values)]);
+    },
+    repairCleaning: (values: Cleaning) => {
+      if (cleaningFields.some((key) => values[key] === undefined))
+        throw new MachineInputError('Enter all four cleaning settings.');
+      return write(17, [1, ...cleaningWords(values)]);
+    },
     setScale: (primary: ScaleIdentity, secondary?: ScaleIdentity | null) => {
       const bytes = identityBytes(primary);
       // Only an explicit null unassigns group 2. Omission preserves the firmware's current assignment.

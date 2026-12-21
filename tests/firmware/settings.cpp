@@ -4,128 +4,6 @@
 #include "drivers/Solenoid.h"
 #include "storage/Diagnostics.h"
 
-void backflushSetting()
-{
-    using backflush::Result;
-    StateMachineFixture machine;
-    backflush::Mailbox mailbox;
-    auto check = [&](uint8_t id, uint8_t count, Result result) {
-        const auto reply = mailbox.read();
-        require(reply.version == 1 && reply.id == id && reply.count == count && reply.result == result &&
-                    machine.volumes.backflushCycles() == count, "READ must report the committed setting and request outcome");
-    };
-    auto process = [&] { machine.volumes.processBackflushSetting(mailbox, machine.state.backflushSettingBusy()); };
-    auto send = [&](std::initializer_list<uint8_t> bytes) {
-        mailbox.enqueue(bytes.begin(), bytes.size());
-        process();
-    };
-    check(0, 5, Result::Saved);
-    for (uint32_t corrupt : {0u, 11u, 257u})
-    {
-        testStorage["BF_CYCLES"] = corrupt;
-        machine.volumes.setup();
-        check(0, 5, Result::Saved);
-    }
-    testStorage.clear();
-    send({});
-    check(0, 5, Result::Invalid);
-    send({1, 0, 7});
-    check(0, 5, Result::Invalid);
-    send({2, 1, 7});
-    check(1, 5, Result::Invalid);
-    send({1, 2});
-    check(2, 5, Result::Invalid);
-    send({1, 3, 7, 0});
-    check(3, 5, Result::Invalid);
-    send({1, 4, 0});
-    check(4, 5, Result::Invalid);
-    send({1, 5, 11});
-    check(5, 5, Result::Invalid);
-    const uint8_t request[] = {1, 6, 1};
-    mailbox.enqueue(request, sizeof(request));
-    check(5, 5, Result::Invalid);
-    mailbox.disconnect();
-    process();
-    check(5, 5, Result::Invalid);
-    uint8_t id = 6;
-    testProbe = 1001;
-    machine.tick();
-    machine.tick();
-    send({1, id, 1});
-    testProbe = 0;
-    for (int sample = 0; sample < 2; ++sample)
-    {
-        machine.tick(Event::NONE, Event::NONE, false, 2001);
-        machine.tick();
-    }
-    send({1, id, 1}); // Replaying a busy request after stop must not save it.
-    check(id++, 5, Result::Busy);
-    machine.volumes.writeTeaWaterSetting(3000);
-    machine.tick(Event::NONE, Event::NONE, true);
-    send({1, id, 1});
-    machine.tick(Event::NONE, Event::NONE, true);
-    check(id++, 5, Result::Busy);
-    testStorage.erase("T_M");
-    for (int group : activeGroups)
-    {
-        machine.tick(group == 1 ? Event::AUTO_BACKFLUSH : Event::NONE, group == 2 ? Event::AUTO_BACKFLUSH : Event::NONE);
-        send({1, id, 1});
-        check(id++, 5, Result::Busy);
-        machine.tick(Event::NONE, Event::NONE, false, 10000);
-        send({1, id, 1});
-        check(id++, 5, Result::Busy);
-        machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE, group == 2 ? Event::CONTINUOUS : Event::NONE);
-    }
-    require(testStorage.empty(), "invalid, disconnected and busy writes must not touch storage");
-    send({1, 255, 1});
-    check(255, 1, Result::Saved);
-    testFailWrite = true;
-    send({1, 1, 1}); // New ID but unchanged value: no flash write.
-    check(1, 1, Result::Saved);
-    send({1, 2, 10});
-    check(2, 1, Result::StorageError);
-    testFailWrite = false;
-    testFailOpen = true;
-    send({1, 3, 10});
-    check(3, 1, Result::StorageError);
-    testFailOpen = false;
-    PreferenceHelper retainedStore;
-    VolumetricsHelper retained{retainedStore};
-    retained.setup();
-    require(retained.backflushCycles() == 1, "failed save retains persisted count");
-
-    for (uint8_t count : {1, 10})
-    {
-        send({1, id, count});
-        check(id++, count, Result::Saved);
-        PreferenceHelper preferences;
-        VolumetricsHelper reboot{preferences};
-        reboot.setup();
-        require(reboot.backflushCycles() == count, "cycle count survives reboot");
-        require(!machine.state.backflushSettingBusy(), "settings never start a backflush");
-        for (int group : activeGroups)
-        {
-            machine.tick(group == 1 ? Event::AUTO_BACKFLUSH : Event::NONE,
-                         group == 2 ? Event::AUTO_BACKFLUSH : Event::NONE);
-            for (int cycle = 1; cycle <= count; ++cycle)
-            {
-                machine.tick(Event::NONE, Event::NONE, false, 9999);
-                require(machine.state.outputs().pump(), "each configured cycle runs for ten seconds");
-                machine.tick(Event::NONE, Event::NONE, false, 1);
-                require(!machine.state.outputs().pump(), "pump stops at ten seconds");
-                if (cycle < count)
-                {
-                    send({1, id, 1});
-                    check(id++, count, Result::Busy);
-                    machine.tick(Event::NONE, Event::NONE, false, 5000);
-                    require(machine.state.outputs().pump(), "pause ends after five seconds");
-                }
-            }
-            require(!machine.state.backflushSettingBusy(), "no pause after the configured last cycle");
-        }
-    }
-}
-
 void settingsKeyMapping()
 {
     testStorage.clear();
@@ -333,7 +211,7 @@ void persistencePowerCuts()
         interrupt([&newNetwork](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
         interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot.data(), newShot.size()); });
         for (const auto key : {PreferenceKey::TeaWaterMilliseconds, PreferenceKey::PulsesPerLitreGroupOne,
-                               PreferenceKey::PulsesPerLitreGroupTwo, PreferenceKey::BackflushCycles, PreferenceKey::BootCount})
+                               PreferenceKey::PulsesPerLitreGroupTwo, PreferenceKey::BootCount})
         {
             require(store.setULong(key, 7), "seed scalar record");
             interrupt([key](PreferenceHelper &p) { p.setULong(key, 3); });
@@ -619,8 +497,8 @@ void teaAndCalibrationRecovery()
             diagnostics::journal.clear();
         }
         else
-            require(m.volumes.saveCleaningSettings({8000, 123, 17, 12}, false) == backflush::Result::Saved,
-                    "saving cleaning settings must not cancel outstanding tea and calibration recovery");
+            require(m.volumes.editCleaning(4, {8000, 123, 17, 12}, false) == cleaning::Result::StorageError,
+                    "cleaning edits wait for the storage read");
         m.tick(Event::NONE, Event::NONE, false, 4999);
         require(calibration(1) == 0 && calibration(2) == 0, "failed recovery waits another five seconds");
         m.tick(Event::CONTINUOUS, Event::NONE, false, 1);
@@ -652,7 +530,7 @@ void corruptStorageIsIsolated()
     journal.clear();
     StateMachineFixture machine;
     auto &store = machine.preferences;
-    require(machine.volumes.writeTeaWaterSetting(3000) && store.setULong(PreferenceKey::BackflushCycles, 6) &&
+    require(machine.volumes.writeTeaWaterSetting(3000) && store.writeCleaning({10000, 5000, 6, 100}) &&
                 store.setULong(PreferenceKey::PulsesPerLitreGroupOne, 321) && store.setULong(PreferenceKey::BootCount, 67),
             "seed independent settings");
     machine.volumes.setup();
@@ -661,12 +539,12 @@ void corruptStorageIsIsolated()
     testStorage["FM_P_L_S"] = 181;
     testFailReadKey = "T_M";
     machine.volumes.setup();
-    require(machine.volumes.getTeaWaterSetting() == 3000 && machine.volumes.backflushCycles() == 6,
+    require(machine.volumes.getTeaWaterSetting() == 3000 && machine.volumes.cleaning().cycles == 6,
             "unreadable tea retains its active duration without affecting backflush");
-    testFailReadKey = "BF_CYCLES";
+    testFailReadKey = "CLEANING";
     machine.volumes.setup();
-    require(machine.volumes.getTeaWaterSetting() == 9000 && machine.volumes.backflushCycles() == 6,
-            "unreadable backflush count retains the active value while tea can recover");
+    require(machine.volumes.getTeaWaterSetting() == 9000 && machine.volumes.cleaning().cycles == 6,
+            "inaccessible cleaning settings retain the active value while tea can recover");
     testFailReadKey = "FM_PPL_1";
     machine.volumes.setup();
     testFailReadKey.clear();

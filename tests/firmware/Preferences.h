@@ -16,6 +16,7 @@ inline bool testFailWrite = false;
 inline std::string testFailWriteKey;
 inline std::string testFailAckKey;
 inline std::string testFailReadKey;
+inline std::string testMissingBlobKey;
 inline unsigned testBlobWrites = 0;
 inline std::map<unsigned, bool> testNvsHandles; // True for the network namespace.
 inline unsigned testNextNvsHandle = 0;
@@ -51,6 +52,8 @@ inline uint32_t testStoredDose(unsigned index)
 }
 
 inline constexpr int ESP_ERR_NVS_NOT_FOUND = 1;
+inline constexpr int ESP_ERR_NVS_TYPE_MISMATCH = 2;
+inline constexpr int ESP_ERR_NVS_INVALID_LENGTH = 3;
 inline int nvs_find_key(unsigned handle, const char *key, void *)
 {
     const auto ns = testNvsHandles.find(handle);
@@ -70,6 +73,23 @@ inline int nvs_get_u32(unsigned handle, const char *key, uint32_t *out)
         *out = testStorage.at(key);
     }
     return result;
+}
+
+inline int nvs_get_blob(unsigned handle, const char *key, void *out, size_t *size)
+{
+    if (testMissingBlobKey == key)
+        return ESP_ERR_NVS_NOT_FOUND;
+    const auto result = nvs_find_key(handle, key, nullptr);
+    if (result != 0)
+        return result;
+    const auto blob = testBlobs.find(key);
+    if (blob == testBlobs.end())
+        return ESP_ERR_NVS_TYPE_MISMATCH;
+    if (*size < blob->second.size())
+        return ESP_ERR_NVS_INVALID_LENGTH;
+    *size = blob->second.size();
+    std::memcpy(out, blob->second.data(), *size);
+    return 0;
 }
 
 class Preferences

@@ -250,8 +250,8 @@ size_t httpd_req_get_hdr_value_len(httpd_req_t *request, const char *field)
 
 esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *request, const char *field, char *out, size_t size)
 {
-    assert(field == "Authorization"sv || field == "X-BrewPilot-Status-Version"sv);
-    const auto &value = field == "Authorization"sv ? request->auth : request->statusVersion;
+    assert(field == "Authorization"sv);
+    const auto &value = request->auth;
     if (fail == Failure::HeaderRead || value.empty() || size <= value.size())
         return ESP_FAIL;
     std::memcpy(out, value.c_str(), value.size() + 1);
@@ -382,21 +382,8 @@ void testRoutes(const std::string &auth, const std::string &wrong)
     httpd_req_t dashboard{auth};
     assert(routes[2].handler(&dashboard) == ESP_OK && dashboard.reply.size() == 20);
     assert(std::equal(bleBytes.begin(), bleBytes.end(), dashboard.reply.begin()));
-    assert(dashboard.reply[0] == 1 && dashboard.reply[1] == 0x1d && dashboard.reply[4] == 0xa4 &&
-           dashboard.reply[5] == 10 && dashboard.reply[6] == 10);
-    for (const auto *unsupported : {"3", "20"})
-    {
-        httpd_req_t fallback{auth};
-        fallback.statusVersion = unsupported;
-        assert(routes[2].handler(&fallback) == ESP_OK && fallback.reply == dashboard.reply);
-    }
-    httpd_req_t fullDashboard{auth};
-    fullDashboard.statusVersion = "2";
-    assert(routes[2].handler(&fullDashboard) == ESP_OK);
-    dashboard.reply[0] = 2;
-    dashboard.reply[5] = 11;
-    dashboard.reply[6] = 255;
-    assert(fullDashboard.reply == dashboard.reply);
+    assert(dashboard.reply[0] == 2 && dashboard.reply[1] == 0x1d && dashboard.reply[4] == 0xa4 &&
+           dashboard.reply[5] == 11 && dashboard.reply[6] == 255);
 
     httpd_req_t empty{auth};
     httpd_req_t big{auth, std::vector<uint8_t>(173)};
@@ -406,8 +393,8 @@ void testRoutes(const std::string &auth, const std::string &wrong)
 
     httpd_req_t session{auth};
     assert(routes[0].handler(&session) == ESP_OK);
-    assert((session.reply == std::vector<uint8_t>{1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0}));
-    const std::vector<uint8_t> payload{1, 15, 1, 0, 0, 0, 7, 0, 0, 0, 0x11, 0x22, 0x33, 0x44};
+    assert((session.reply == std::vector<uint8_t>{2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0}));
+    const std::vector<uint8_t> payload{2, 15, 1, 0, 0, 0, 7, 0, 0, 0, 0x11, 0x22, 0x33, 0x44};
     for (auto fault : {Failure::BodyRead, Failure::SlowBody})
     {
         httpd_req_t failure{auth, payload};
@@ -418,7 +405,7 @@ void testRoutes(const std::string &auth, const std::string &wrong)
     httpd_req_t command{auth, payload};
     assert(routes[1].handler(&command) == ESP_OK && submitted == 1 && lastNonce == 1);
     assert(lastRequest.size == payload.size() && std::equal(payload.begin(), payload.end(), lastRequest.bytes.begin()));
-    assert((command.reply == std::vector<uint8_t>{1, 15, 1, 0, 0, 0, 7, 0, 0, 0, 0}));
+    assert((command.reply == std::vector<uint8_t>{2, 15, 1, 0, 0, 0, 7, 0, 0, 0, 0}));
 
     commandBusy = true;
     httpd_req_t busy{auth, payload};
@@ -565,7 +552,7 @@ int main()
     assert(serving && published && discoveries == 2);
     verifyTlsMaterial(first);
     expectResponse(auth, HTTPD_404_NOT_FOUND);
-    httpd_req_t oldSession{auth, {1, 1, 2, 0, 0, 0, 1, 0, 0, 0}};
+    httpd_req_t oldSession{auth, {2, 1, 2, 0, 0, 0, 1, 0, 0, 0}};
     assert(routes[1].handler(&oldSession) == ESP_OK && lastNonce == 0 && oldSession.reply.at(10) == uint8_t(protocol::Result::Stale));
     stop();
 

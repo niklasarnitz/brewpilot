@@ -31,6 +31,7 @@ struct Maintenance
     std::optional<scale::Identity> secondaryScale{};
     uint8_t calibrationGroup = 0;
     uint32_t teaMs = 0;
+    cleaning::Storage cleaningStorage = cleaning::Storage::Ready;
 };
 
 using PublishConfig = std::function<bool(const char *, const char *)>;
@@ -47,5 +48,4 @@ void maintenanceState(const Maintenance &snapshot, std::string &json, std::strin
 void diagnosticState(const diagnostics::Log &log, std::string &json);
 network::Command maintenanceCommand(std::string_view key, std::string_view value);
 std::optional<uint32_t> number(std::string_view value, uint32_t low, uint32_t high, bool tenths = false);
-extern uint32_t cleaning::Settings::*const cleaningFields[4];
 } // namespace homeAssistant

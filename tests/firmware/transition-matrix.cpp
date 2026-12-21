@@ -184,7 +184,7 @@ void replay(std::initializer_list<Step> steps)
     for (unsigned i = 0; i < 4; ++i)
         if (model.doses[i]) machine.volumes.writeFlowMeterSetting(Event(i), model.doses[i]);
     machine.volumes.writeTeaWaterSetting(model.teaMs);
-    machine.volumes.saveBackflushCycles(2, false);
+    machine.volumes.editCleaning(4, {10000, 5000, 2, 100}, false);
     unsigned tick = 0;
     try
     {

@@ -1,4 +1,4 @@
-const version = 1;
+const version = 2;
 const requestHeader = 10;
 const replyHeader = 11;
 const requestLimit = 172;

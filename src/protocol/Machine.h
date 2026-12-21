@@ -12,7 +12,7 @@ class VolumetricsHelper;
 
 namespace protocol
 {
-constexpr uint8_t version = 1;
+constexpr uint8_t version = 2;
 constexpr size_t headerSize = 10;
 constexpr size_t requestLimit = 172;
 constexpr size_t replyLimit = 244;
@@ -21,7 +21,7 @@ enum class Operation : uint8_t
 {
     Hello, Settings, Health, Counters, Diagnostics, History, Live,
     SetMode, SetTargets, SetName, SetCleaning, SetScale, ResetCounters, ClearDiagnostics, RepairDoses, SetTea,
-    ScaleAssignments,
+    ScaleAssignments, RepairCleaning,
 };
 enum class Result : uint8_t { Ok, Busy, Storage, Invalid, Stale, Duplicate, Pending };
 

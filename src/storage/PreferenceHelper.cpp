@@ -150,11 +150,25 @@ static_assert(sizeof(CleaningRecord) == 20);
 
 PreferenceHelper::Read PreferenceHelper::readCleaning(cleaning::Settings &settings)
 {
+    return preferences.readCleaningRecord(settings);
+}
+
+PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readCleaningRecord(cleaning::Settings &settings)
+{
     CleaningRecord record{};
-    if (const auto result = preferences.readBytes(cleaningKey, reinterpret_cast<uint8_t *>(&record), sizeof(record));
-        result != Read::Loaded)
-        return result;
-    if (record.version != 1)
+    size_t size = sizeof(record);
+    const auto error = nvs_get_blob(_handle, cleaningKey, &record, &size);
+    if (error == ESP_ERR_NVS_NOT_FOUND)
+    {
+        // A typed lookup can miss a key that exists with a different type.
+        const auto key = nvs_find_key(_handle, cleaningKey, nullptr);
+        return key == ESP_ERR_NVS_NOT_FOUND ? Read::Missing : key == ESP_OK ? Read::Unreadable : Read::Unavailable;
+    }
+    if (error == ESP_ERR_NVS_TYPE_MISMATCH || error == ESP_ERR_NVS_INVALID_LENGTH)
+        return Read::Unreadable;
+    if (error != ESP_OK)
+        return Read::Unavailable;
+    if (size != sizeof(record) || record.version != 1)
         return Read::Unreadable;
     settings = record.settings;
     return Read::Loaded;
@@ -521,8 +535,6 @@ const char *PreferenceHelper::toString(PreferenceKey key) const
     {
     case PreferenceKey::TeaWaterMilliseconds:
         return "T_M";
-    case PreferenceKey::BackflushCycles:
-        return "BF_CYCLES";
     case PreferenceKey::PulsesPerLitreGroupOne:
         return "FM_PPL_1";
     case PreferenceKey::PulsesPerLitreGroupTwo:

@@ -4,7 +4,7 @@ import { decode } from '../ble/protocol.ts';
 import { machineCommands, machineLanRequests, UncertainMachineWrite } from './machine-commands.ts';
 
 const bytes = (...values) => Uint8Array.of(...values);
-const hello = (token) => bytes(1, 0, token, 0, 0, 0, 0, 0, 0, 0, 0);
+const hello = (token) => bytes(2, 0, token, 0, 0, 0, 0, 0, 0, 0, 0);
 const reply = (frame, result) => bytes(...frame.slice(0, 10), result);
 
 test('reconnecting at a new address waits for old HTTPS I/O before status, session and commands', async () => {
@@ -15,7 +15,7 @@ test('reconnecting at a new address waits for old HTTPS I/O before status, sessi
   const startedPoll = Promise.withResolvers();
   const finishPoll = Promise.withResolvers();
   const calls = [];
-  const status = bytes(1, 10, 0, 1, 0, 0, 0, 2, 0x34, 0x12, 0, 0, 0, 0, 0, 0, 0x87, 0x65, 0x43, 0x02);
+  const status = bytes(2, 10, 0, 1, 0, 0, 255, 2, 0x34, 0x12, 0, 0, 0, 0, 0, 0, 0x87, 0x65, 0x43, 0x02);
   const old = open('000000000001', oldLink.signal, async (route, frame) => {
     calls.push(`old ${route}`);
     if (route === 'session') return hello(1);
@@ -59,6 +59,7 @@ test('reconnecting at a new address waits for old HTTPS I/O before status, sessi
   const dashboard = decode(await poll);
   assert.equal(dashboard.uptime, 0x02436587);
   assert.equal(dashboard.groups[0].pulses, 0x1234);
+  assert.equal(dashboard.groups[1].cycle, 255);
   const read = await commands;
   assert.deepEqual(await read(1, bytes()), bytes());
   await Promise.all([abandonedWrite, abandonedPoll]);

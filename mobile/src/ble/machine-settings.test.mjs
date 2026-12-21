@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  machineLanRequests, machineCommands as commandRouter, MachineCommandRejected, UncertainMachineWrite,
+  commandSession, machineLanRequests, machineCommands as commandRouter, MachineCommandRejected, UncertainMachineWrite,
 } from '../lib/machine-commands.ts';
 import {
   decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
@@ -12,23 +13,42 @@ import { reconcileDoseFields } from '../lib/doses.ts';
 
 const hex = (value) => Buffer.from(value.replaceAll(' ', ''), 'hex');
 const text = (value) => [Buffer.byteLength(value), ...Buffer.from(value)];
-const settings = hex('78563412 0200 67452301 00000000 90010000 ffffffff 02c3a9 00 0178 00 10270000 00000000 ff000000 64000000 b0040000 01 563412efcdab 0102');
+const settings = hex('78563412 0200 67452301 00000000 90010000 ffffffff 02c3a9 00 0178 00 00 10270000 00000000 ff000000 64000000 b0040000 01 563412efcdab 0102');
 
 test('settings decode named timed targets and one scale without losing zero or maximum targets', () => {
   assert.deepEqual(decodeSettings(settings), {
     revision: 0x12345678, mode: 2, doseState: 'loaded',
     targets: [0x01234567, 0, 400, 0xffffffff], names: ['é', '', 'x', ''],
-    cleaning: { pumpMs: 10000, pauseMs: 0, cycles: 255, reminderEvery: 100 }, teaMs: 1200,
+    cleaningState: 'ready', cleaning: { pumpMs: 10000, pauseMs: 0, cycles: 255, reminderEvery: 100 }, teaMs: 1200,
     scale: { address: [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab], addressType: 1, driver: 2 },
   });
   const noScale = settings.subarray(0, -8).with(settings.length - 9, 0);
   assert.equal(decodeSettings(noScale).scale, undefined);
   assert.equal(decodeSettings(noScale.with(5, 1)).doseState, 'unreadable');
   assert.equal(decodeSettings(noScale.with(5, 2)).doseState, 'unavailable');
+  assert.equal(decodeSettings(noScale.with(29, 1)).cleaningState, 'unreadable');
+  assert.equal(decodeSettings(noScale.with(29, 2)).cleaningState, 'unavailable');
+  assert.throws(() => decodeSettings(settings.with(29, 3)));
   assert.throws(() => decodeSettings(settings.subarray(0, -1)));
   assert.throws(() => decodeSettings(settings.with(5, 3)));
   assert.throws(() => decodeSettings(settings.with(24, 0xff)));
   assert.throws(() => decodeSettings(Uint8Array.of(...settings, 0)));
+});
+
+test('cleaning encodes a masked edit and a separate confirmed replacement', async () => {
+  const golden = hex(JSON.parse(readFileSync(new URL('../../../tests/cleaning-edit.hex', import.meta.url), 'utf8')));
+  const frames = [];
+  const request = commandSession(hex('0200 78563412 00000000 00'), async (frame) => {
+    frames.push(Buffer.from(frame));
+    return Uint8Array.of(...frame.slice(0, 10), 0);
+  });
+  const commands = machineCommands(request);
+  await commands.setCleaning({ cycles: 255 });
+  await commands.repairCleaning({ pumpMs: 7654, pauseMs: 28, cycles: 21, reminderEvery: 9 });
+  assert.deepEqual(frames, [golden, hex('0211 78563412 02000000 01 e61d0000 1c000000 15000000 09000000')]);
+  assert.throws(() => commands.setCleaning({}), MachineInputError);
+  assert.throws(() => commands.setCleaning({ cycles: 256 }), MachineInputError);
+  assert.throws(() => commands.repairCleaning({ pumpMs: 7654, cycles: 21, reminderEvery: 9 }), MachineInputError);
 });
 
 test('scale assignment reads preserve group order and reject malformed identities or flags', () => {
@@ -134,7 +154,7 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   await commands.setTea(984);
   assert.deepEqual(calls, [
     [7, hex('785634120201')], [8, hex('12345678 00000100 00000000 b80b0000 ffffffff')], [9, hex('03c3a9')], [9, hex('01')],
-    [10, hex('10270000 00000000 ff000000 00000000')], [11, hex('563412efcdab0102')],
+    [10, hex('0f 10270000 00000000 ff000000 00000000')], [11, hex('563412efcdab0102')],
     [12, hex('00020801')], [12, hex('01000401')], [12, hex('02020001')], [12, hex('03010001')], [12, hex('04000001')],
     [13, hex('01')], [14, hex('78563412 0101 ff000000 40010000 00000000 00000000 00 02c3a9 0178 00')], [15, hex('d8030000')],
   ]);
@@ -201,7 +221,7 @@ test('a payload-free LAN duplicate rejects the write and leaves the same session
   const routes = [];
   const link = machineLanRequests()(router.machineId, new AbortController().signal, async (route, frame) => {
     routes.push(route);
-    if (route === 'session') return hex('0100 78563412 00000000 00');
+    if (route === 'session') return hex('0200 78563412 00000000 00');
     frames.push(Buffer.from(frame));
     return frame[1] === 7 ? Uint8Array.of(...frame.slice(0, 10), 5)
       : Uint8Array.of(...frame.slice(0, 10), 0, ...settings.with(0, 0x79));
@@ -213,7 +233,7 @@ test('a payload-free LAN duplicate rejects the write and leaves the same session
   assert.equal(current.revision, 0x12345679);
   assert.equal(current.mode, 2);
   assert.deepEqual(routes, ['session', 'command', 'command']);
-  assert.deepEqual(frames, [hex('0107 78563412 01000000 78563412 0001'), hex('0101 78563412 02000000')]);
+  assert.deepEqual(frames, [hex('0207 78563412 01000000 78563412 0001'), hex('0201 78563412 02000000')]);
 });
 
 test('diagnostic totals keep later codes after a failed read and a latch with no occurrences', async () => {

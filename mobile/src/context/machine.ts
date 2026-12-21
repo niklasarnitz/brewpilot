@@ -1,4 +1,5 @@
 import { createContext } from 'react';
+import { newestProtocol } from '@/ble/protocol';
 import type { useFirmware } from '@/hooks/use-firmware';
 import type { useLanFirmware } from '@/hooks/use-lan-firmware';
 import type { useMachine } from '@/hooks/use-machine';
@@ -10,5 +11,5 @@ export const MachineContext = createContext<(Session & {
 }) | null>(null);
 
 export function supportsCommands({ board, available }: Session) {
-  return board?.protocol === 3 || available.includes('lan');
+  return board?.protocol === newestProtocol || available.includes('lan');
 }

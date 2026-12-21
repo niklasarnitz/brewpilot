@@ -31,7 +31,7 @@ void usageDispensing()
     c.load(m.preferences);
     m.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 5);
     m.volumes.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 9);
-    m.volumes.saveBackflushCycles(2, false);
+    m.volumes.editCleaning(4, {10000, 5000, 2, 100}, false);
     m.volumes.queueLearnedTea(500);
     m.save();
 
@@ -423,7 +423,7 @@ void usageConcurrentOperations()
         const usage::Record baseline{1, {{}, {}, {8, 13}}};
         require(m.preferences.writeUsage(baseline), "seed different counters for overlapping washes");
         c.load(m.preferences);
-        m.volumes.saveBackflushCycles(1, false);
+        m.volumes.editCleaning(4, {10000, 5000, 1, 100}, false);
         m.tick(Event::AUTO_BACKFLUSH);
         require(!m.handler.cleaningStatus().concurrentBrewing, "washing alone is not concurrent brewing");
         m.tick(Event::NONE, Event::AUTO_BACKFLUSH, false, 200);

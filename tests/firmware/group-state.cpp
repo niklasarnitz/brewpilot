@@ -1698,8 +1698,7 @@ void calibrationOf(int number)
     v.setup();
     testFailOpen = false;
     const auto recoveryAt = testMillis + 5000;
-    require(v.writeTeaWaterSetting(3100) && v.saveCleaningSettings({}, false) == backflush::Result::Saved,
-            "confirm the other settings before calibration recovery");
+    require(v.writeTeaWaterSetting(3100), "confirm tea before calibration recovery");
     start();
     require(send(1) == 1, "a running calibration cannot be armed again");
     f.flow(399);

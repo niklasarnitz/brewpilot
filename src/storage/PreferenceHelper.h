@@ -19,7 +19,6 @@ enum class PreferenceKey
 {
     INVALID,
     TeaWaterMilliseconds,
-    BackflushCycles,
     PulsesPerLitreGroupOne,
     PulsesPerLitreGroupTwo,
     BootCount,
@@ -37,6 +36,7 @@ private:
         Read readBytes(const char *key, uint8_t *bytes, size_t capacity, size_t *length = nullptr);
         Read readULong(const char *key, uint32_t &value);
         Read readDoseRecord(DoseSettings &settings);
+        Read readCleaningRecord(cleaning::Settings &settings);
         bool putDoseRecord(const DoseSettings &settings);
         bool markDoseSettings(bool replaceUnreadable = false);
     } preferences;

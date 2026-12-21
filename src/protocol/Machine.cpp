@@ -83,7 +83,7 @@ scale::Identity getIdentity(const uint8_t *data)
 
 void settings(const VolumetricsHelper &volumes, uint32_t revision, Writer out)
 {
-    static_assert(replyHeader + 6 + sizeof(DoseValues) + sizeof(DoseSettings::names) + 4 + 5 * 4 + 9 <= replyLimit);
+    static_assert(replyHeader + 6 + sizeof(DoseValues) + sizeof(DoseSettings::names) + 4 + 1 + 5 * 4 + 9 <= replyLimit);
     const auto &dose = volumes.dose;
     const auto &doses = dose.settings();
     out.put(revision);
@@ -93,10 +93,10 @@ void settings(const VolumetricsHelper &volumes, uint32_t revision, Writer out)
         out.put(value);
     for (const auto &name : doses.names)
         out.text({name.data(), size_t(std::find(name.begin(), name.end(), '\0') - name.begin())});
-    const auto &cleaning = volumes.cleaning();
-    for (const auto value : {cleaning.pumpMs, cleaning.pauseMs, cleaning.cycles, cleaning.reminderEvery,
-                             volumes.getTeaWaterSetting()})
-        out.put(value);
+    out.put(uint8_t(volumes.cleaningStorage()));
+    for (const auto field : cleaning::fields)
+        out.put(volumes.cleaning().*field);
+    out.put(volumes.getTeaWaterSetting());
     putIdentity(out, volumes.scale.scaleIdentity());
 }
 
@@ -348,12 +348,16 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         return Result(dose.setName(data[0], name, machine.busy));
     }
     case Operation::SetCleaning:
+    case Operation::RepairCleaning:
     {
-        if (size != 16)
+        const bool repair = operation == Operation::RepairCleaning;
+        if (size != 17 || (repair && data[0] != 1))
             return Result::Invalid;
+        ++in;
         const cleaning::Settings next{shots::get<uint32_t>(in), shots::get<uint32_t>(in),
                                       shots::get<uint32_t>(in), shots::get<uint32_t>(in)};
-        return Result(machine.settings.saveCleaningSettings(next, machine.busy));
+        return Result(repair ? machine.settings.repairCleaning(next, machine.busy) :
+                               machine.settings.editCleaning(data[0], next, machine.busy));
     }
     case Operation::SetTea:
         return setTea(machine, data, size);

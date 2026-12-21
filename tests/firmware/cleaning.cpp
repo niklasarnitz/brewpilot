@@ -3,7 +3,8 @@
 
 namespace
 {
-using backflush::Result;
+using cleaning::Result;
+using cleaning::Storage;
 using usage::Group;
 
 void pour(StateMachineFixture &m, uint32_t duration, int group = 1)
@@ -28,30 +29,36 @@ void cleaningSettings()
                     actual.cycles == expected.cycles && actual.reminderEvery == expected.reminderEvery,
                 "cleaning settings must agree as a single record");
     };
-    require(store.setULong(PreferenceKey::BackflushCycles, 9), "seed a legacy cycle count");
     v.setup();
-    expect(v, {10000, 5000, 9, 100});
-    require(v.saveBackflushCycles(11, false) == Result::Invalid, "legacy writes retain their range");
+    expect(v, {});
+    require(v.cleaningStorage() == Storage::Ready && !testBlobs.count("CLEANING"), "a confirmed absent record uses defaults without saving");
     for (const auto invalid : {cleaning::Settings{0, 123, 17, 12}, {8000, 123, 0, 12}, {8000, 123, 256, 12}})
-        require(v.saveCleaningSettings(invalid, false) == Result::Invalid, "invalid pump time or cycle count does not save");
-    require(v.saveCleaningSettings(custom, true) == Result::Busy && !testBlobs.count("CLEANING"),
+        require(v.editCleaning(15, invalid, false) == Result::Invalid, "invalid pump time or cycle count does not save");
+    require(v.editCleaning(15, custom, true) == Result::Busy && !testBlobs.count("CLEANING"),
             "busy and invalid writes do not create a record");
-    require(v.saveCleaningSettings(custom, false) == Result::Saved, "firmware can save cycles beyond the legacy range");
+    require(v.editCleaning(15, custom, false) == Result::Saved, "firmware saves the complete set of changed fields");
     const auto original = testBlobs.at("CLEANING");
+    const auto writes = testBlobWrites;
+    require(v.editCleaning(15, custom, false) == Result::Saved && testBlobWrites == writes, "unchanged values avoid a flash write");
     testFailAckKey = "CLEANING";
-    require(v.saveCleaningSettings(newer, false) == Result::StorageError && testBlobs.at("CLEANING") != original,
+    require(v.editCleaning(15, newer, false) == Result::StorageError && testBlobs.at("CLEANING") != original,
             "a replacement can reach flash without a successful acknowledgement");
     expect(v, custom);
     testFailAckKey.clear();
-    require(v.saveCleaningSettings(custom, false) == Result::Saved && testBlobs.at("CLEANING") == original,
-            "retry of the active settings must confirm a durable write after an uncertain commit");
+    require(v.cleaningStorage() == Storage::Unavailable && v.editCleaning(4, custom, false) == Result::StorageError,
+            "an uncertain commit blocks edits against stale RAM siblings");
+    testMillis += 5000;
+    v.recoverSettings();
+    expect(v, newer);
+    require(v.editCleaning(15, custom, false) == Result::Saved && testBlobs.at("CLEANING") == original,
+            "edits resume after reading the actual committed record");
 
     for (const auto cut : {PowerCut::BeforeCommit, PowerCut::AfterCommit})
     {
         testPowerCutKey = "CLEANING";
         testPowerCut = cut;
         bool interrupted = false;
-        try { v.saveCleaningSettings(newer, false); }
+        try { v.editCleaning(15, newer, false); }
         catch (PowerCut observed) { interrupted = observed == cut; }
         store.close();
         testPowerCutKey.clear();
@@ -63,50 +70,58 @@ void cleaningSettings()
 
     testBlobs.at("CLEANING") = original;
     VolumetricsHelper reboot{store};
-    testFailOpen = true;
+    testFailReadKey = "CLEANING"; // Namespace opens, but the key cannot be read.
     reboot.setup();
     expect(reboot, {});
-    require(reboot.saveBackflushCycles(4, false) == Result::StorageError && testBlobs.at("CLEANING") == original,
-            "legacy writes must not replace settings whose siblings are still unknown");
+    require(reboot.cleaningStorage() == Storage::Unavailable && reboot.editCleaning(4, newer, false) == Result::StorageError &&
+                reboot.repairCleaning(newer, false) == Result::StorageError && testBlobs.at("CLEANING") == original,
+            "an inaccessible blob permits neither edits nor repair");
     testMillis += 4999;
     reboot.recoverSettings();
     expect(reboot, {});
     ++testMillis;
+    testMissingBlobKey = "CLEANING"; // A typed miss also cannot establish absence when the key lookup fails.
     reboot.recoverSettings(); // Still unavailable; wait another five seconds.
-    testFailOpen = false;
+    require(reboot.cleaningStorage() == Storage::Unavailable && testBlobs.at("CLEANING") == original,
+            "a failed existence check does not make a typed miss authoritative");
+    testMissingBlobKey.clear();
+    testFailReadKey.clear();
     testMillis += 4999;
     reboot.recoverSettings();
     expect(reboot, {});
     ++testMillis;
     reboot.recoverSettings();
     expect(reboot, custom);
-    backflush::Mailbox legacy;
-    reboot.processBackflushSetting(legacy, false);
-    require(legacy.read().count == 10 && reboot.cleaning().cycles == 17 && testBlobs.at("CLEANING") == original,
-            "capped legacy readback does not rewrite the true cycle count");
-    const uint8_t request[]{1, 42, 10};
-    legacy.enqueue(request, sizeof(request));
-    reboot.processBackflushSetting(legacy, false);
+    require(reboot.cleaningStorage() == Storage::Ready && reboot.editCleaning(4, newer, false) == Result::Saved,
+            "an edit merges with recovered settings");
     reboot.setup();
-    expect(reboot, {8000, 123, 10, 12});
-    require(legacy.read().id == 42 && legacy.read().result == Result::Saved && testStorage.at("BF_CYCLES") == 9,
-            "explicit legacy writes change only the current cycle count and leave the downgrade key intact");
+    expect(reboot, {8000, 123, 2, 12});
+    require(reboot.repairCleaning(newer, false) == Result::Invalid, "repair cannot replace a readable record");
 
-    for (size_t byte : {0, 4}) // Unknown version, then an invalid zero pump time.
+    for (auto damaged : {std::string(1, '\0'), original + '\0', std::string(4, '\0') + original.substr(4),
+                         original.substr(0, 4) + std::string(4, '\0') + original.substr(8), std::string{}})
     {
-        testBlobs.at("CLEANING") = original;
-        testBlobs.at("CLEANING").replace(byte, 4, 4, '\0');
+        testBlobs["CLEANING"] = damaged;
+        if (damaged.empty()) testBlobs.erase("CLEANING"); // The NVS key still exists, with scalar type.
         VolumetricsHelper corrupt{store};
         corrupt.setup();
         expect(corrupt, {});
-        const auto damaged = testBlobs.at("CLEANING");
-        require(corrupt.backflushReadback().result == Result::StorageError &&
-                    corrupt.saveBackflushCycles(4, false) == Result::StorageError && testBlobs.at("CLEANING") == damaged,
-                "corrupt settings never revive the old count or let a partial write erase siblings");
-        require(corrupt.saveCleaningSettings(newer, false) == Result::Saved, "a complete replacement repairs the record");
+        const auto before = testBlobWrites;
+        require(corrupt.cleaningStorage() == Storage::Unreadable && corrupt.editCleaning(4, newer, false) == Result::StorageError &&
+                    corrupt.repairCleaning(newer, true) == Result::Busy && testBlobWrites == before,
+                "corrupt settings never let a partial or busy write erase siblings");
+        require(corrupt.repairCleaning(newer, false) == Result::Saved, "a complete replacement repairs the record");
         corrupt.setup();
         expect(corrupt, newer);
     }
+
+    testBlobs.erase("CLEANING"); // A scalar under the same key can also look absent to a blob read.
+    testMissingBlobKey = "CLEANING";
+    VolumetricsHelper wrongType{store};
+    wrongType.setup();
+    testMissingBlobKey.clear();
+    require(wrongType.cleaningStorage() == Storage::Unreadable && !testBlobs.count("CLEANING"),
+            "an existing wrong-type key is repairable and never treated as a fresh store");
 }
 
 void cleaningPausedRecovery()
@@ -117,10 +132,7 @@ void cleaningPausedRecovery()
     testFailOpen = true;
     v.setup();
     m.handler.usageCounters().load(m.preferences);
-    backflush::Mailbox status;
-    backflush::Mailbox writer;
-    status.publish(v.backflushReadback());
-    require(status.read().count == 5 && status.read().result == Result::StorageError,
+    require(v.cleaning().cycles == 5 && v.cleaningStorage() == Storage::Unavailable,
             "default readback during a boot outage must not claim a successful load");
 
     m.tick(Event::AUTO_BACKFLUSH);
@@ -130,25 +142,20 @@ void cleaningPausedRecovery()
     require(m.state.groupOne.washing() && !m.state.outputs().pump() && v.cleaning().pumpMs == 10000 &&
                 !m.handler.cleaningStatus().countsReliable,
             "a pump-off pause still blocks both due storage reads");
-    const uint8_t request[]{1, 33, 2};
-    writer.enqueue(request, sizeof(request));
-    v.processBackflushSetting(writer, m.state.backflushSettingBusy());
-    require(writer.read().result == Result::Busy, "the real pause busy gate rejects legacy writes");
+    require(v.editCleaning(4, {10000, 5000, 2, 100}, m.state.backflushSettingBusy()) == Result::Busy,
+            "the real pause busy gate rejects cleaning writes");
 
     m.tick(Event::CONTINUOUS);
-    v.processBackflushSetting(status, m.state.backflushSettingBusy());
-    v.processBackflushSetting(writer, m.state.backflushSettingBusy());
     require(!m.state.groupOne.washing() && m.handler.cleaningStatus().countsReliable &&
-                v.cleaning().pumpMs == 23 && status.read().count == 7 && status.read().result == Result::Saved &&
-                writer.read().count == 7 && writer.read().result == Result::Busy,
-            "recovery waits for idle, refreshes the boot readback and preserves the last write outcome");
+                v.cleaning().pumpMs == 23 && v.cleaning().cycles == 7 && v.cleaningStorage() == Storage::Ready,
+            "recovery waits for idle then restores the stored settings without applying the refused edit");
 }
 
 void cleaningTiming()
 {
     StateMachineFixture m;
     auto &c = m.handler.usageCounters();
-    require(m.volumes.saveCleaningSettings({UINT32_MAX, UINT32_MAX, 2, 100}, false) == Result::Saved,
+    require(m.volumes.editCleaning(15, {UINT32_MAX, UINT32_MAX, 2, 100}, false) == Result::Saved,
             "both phases accept the full millisecond range independently");
     m.tick(Event::AUTO_BACKFLUSH);
     m.tick(Event::NONE, Event::NONE, false, UINT32_MAX - 1);
@@ -163,17 +170,14 @@ void cleaningTiming()
     require(!m.state.groupOne.washing() && c.values().groups[0][size_t(Group::Backflushes)] == 0,
             "STOP wins even on the last cycle's deadline");
 
-    require(m.volumes.saveCleaningSettings({1, 0, UINT8_MAX, UINT32_MAX}, false) == Result::Saved,
+    require(m.volumes.editCleaning(15, {1, 0, UINT8_MAX, UINT32_MAX}, false) == Result::Saved,
             "minimum wet interval, zero pause and maximum cycle and reminder values are representable");
     m.tick(Event::AUTO_BACKFLUSH);
     for (unsigned cycle = 1; cycle <= UINT8_MAX; ++cycle)
     {
         const auto frame = m.handler.snapshot();
         require(m.state.groupOne.open() && frame.one.cycle == cycle, "internal cycle telemetry never wraps early");
-        require(telemetry::encode(frame, 0)[5] == (cycle <= 10 ? cycle : 10),
-                "legacy BLE status stays decodable even during long programs");
-        require(telemetry::encode(frame, 0, telemetry::StatusVersion::FullCycles)[5] == cycle,
-                "modern status reports every wash cycle");
+        require(telemetry::encode(frame, 0)[5] == cycle, "status reports every wash cycle");
         m.tick(Event::NONE, Event::NONE, false, 1);
         require(!m.state.groupOne.open(), "minimum pump time still applies an off frame between cycles");
         if (cycle < UINT8_MAX)
@@ -182,13 +186,13 @@ void cleaningTiming()
     require(!m.state.groupOne.washing() && c.values().groups[0][size_t(Group::Backflushes)] == 1 &&
                 m.handler.snapshot().one.cycle == 0, "cycle 255 completes once with no trailing pause");
 
-    require(m.volumes.saveCleaningSettings({11, 7, 2, 100}, false) == Result::Saved, "configure a two-cycle wash");
+    require(m.volumes.editCleaning(15, {11, 7, 2, 100}, false) == Result::Saved, "configure a two-cycle wash");
     m.tick(Event::AUTO_BACKFLUSH);
     m.tick(Event::NONE, Event::NONE, false, 11);
     m.tick(Event::NONE, Event::NONE, false, 7);
     require(m.handler.snapshot().one.cycle == 2, "reach the second cycle");
     // Deliberately bypass the admission flag, as a future caller might.
-    require(m.volumes.saveCleaningSettings({1, 2, 1, 100}, false) == Result::Saved, "replace settings mid-program");
+    require(m.volumes.editCleaning(15, {1, 2, 1, 100}, false) == Result::Saved, "replace settings mid-program");
     m.tick(Event::NONE, Event::NONE, false, 11);
     require(!m.state.groupOne.washing() && c.values().groups[0][size_t(Group::Backflushes)] == 2,
             "lowering the live cycle limit below the active cycle never extends the running wash");
@@ -210,11 +214,11 @@ void cleaningReminders()
     require(status.sinceCleaning[0] == 100 && status.reminder[0] && !status.reminder[1],
             "only the dispensing group warns at its 100th qualifying pour");
     const auto durable = testBlobs.at("USAGE");
-    require(m.volumes.saveCleaningSettings({6, 4, 2, 0}, false) == Result::Saved, "disable reminders");
+    require(m.volumes.editCleaning(15, {6, 4, 2, 0}, false) == Result::Saved, "disable reminders");
     pour(m, 5000);
     status = m.handler.cleaningStatus();
     require(status.sinceCleaning[0] == 101 && !status.reminder[0], "disabling a warning preserves and still counts usage");
-    require(m.volumes.saveCleaningSettings({6, 4, 2, 1}, false) == Result::Saved && m.handler.cleaningStatus().reminder[0],
+    require(m.volumes.editCleaning(8, {6, 4, 2, 1}, false) == Result::Saved && m.handler.cleaningStatus().reminder[0],
             "lowering the threshold applies immediately to the existing count");
     m.tick(Event::AUTO_BACKFLUSH);
     m.tick(Event::NONE, Event::NONE, false, 6);
@@ -274,7 +278,7 @@ void cleaningLoadRetry()
 {
     StateMachineFixture m;
     auto &c = m.handler.usageCounters();
-    require(m.volumes.saveCleaningSettings({100, 25, 1, 1}, false) == Result::Saved, "configure one short cycle");
+    require(m.volumes.editCleaning(15, {100, 25, 1, 1}, false) == Result::Saved, "configure one short cycle");
     usage::Record stored{1, {}};
     stored.totals.sinceCleaning = {7, 19};
     stored.totals.groups[0][size_t(Group::Extractions)] = 8;

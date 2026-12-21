@@ -107,7 +107,6 @@ public class BrewPilotLanModule: Module {
       }
       request.setValue(install ? "text/plain" : "application/octet-stream", forHTTPHeaderField: "Content-Type")
       request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
-      if route == "status" { request.setValue("2", forHTTPHeaderField: "X-BrewPilot-Status-Version") }
 
       let config = URLSessionConfiguration.ephemeral
       config.timeoutIntervalForRequest = 4

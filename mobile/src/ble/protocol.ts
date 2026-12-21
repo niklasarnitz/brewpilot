@@ -1,8 +1,7 @@
 export const service = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 export const logs = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
-export const telemetry = '6e400004-b5a3-f393-e0a9-e50e24dcca9e';
+export const telemetry = '6e400012-b5a3-f393-e0a9-e50e24dcca9e';
 export const infoId = '6e400005-b5a3-f393-e0a9-e50e24dcca9e';
-export const backflush = '6e400006-b5a3-f393-e0a9-e50e24dcca9e';
 export const scale = '6e400007-b5a3-f393-e0a9-e50e24dcca9e';
 export const network = '6e40000a-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkConfig = '6e40000b-b5a3-f393-e0a9-e50e24dcca9e';
@@ -11,7 +10,6 @@ export const history = '6e40000d-b5a3-f393-e0a9-e50e24dcca9e';
 export const scaleActivity = '6e40000e-b5a3-f393-e0a9-e50e24dcca9e';
 export const machineCommands = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkTlsIssue = '6e400011-b5a3-f393-e0a9-e50e24dcca9e';
-const telemetryV2 = '6e400012-b5a3-f393-e0a9-e50e24dcca9e';
 export function networkStatus(link: number | 'applying' | null, config?: ReturnType<typeof decodeNetworkConfig>) {
   if (link === 'applying') return 'Applying settings…';
   if (link === 3) {
@@ -21,40 +19,33 @@ export function networkStatus(link: number | 'applying' | null, config?: ReturnT
   return link === null ? 'Status unavailable' : ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…'][link];
 }
 
-// Protocol 2 signs updates; 3 requires pairing before telemetry and adds machine commands.
-export const oldestProtocol = 1;
-export const newestProtocol = 3;
+export const newestProtocol = 4;
 
-// What a machine's protocol means for this app: 'current' is the newest the app speaks,
-// 'machine-older' can still be used but should be updated, 'app-older' needs a newer app.
+// A mismatched machine and app must be updated as a pair.
 export function compatibility(protocol: number) {
   if (protocol > newestProtocol) return 'app-older' as const;
   return protocol < newestProtocol ? ('machine-older' as const) : ('current' as const);
 }
 
-// Use the services exposed by this installation, including older builds without an info record.
 export function capabilities(characteristics: {
   uuid: string; isReadable: boolean; isWritableWithResponse: boolean;
   isWritableWithoutResponse: boolean; isNotifiable: boolean;
 }[], protocol?: number) {
   const find = (id: string) => characteristics.find((item) => item.uuid.toLowerCase() === id);
-  const supported = protocol !== undefined && protocol >= oldestProtocol && protocol <= newestProtocol;
-  const compatible = supported || !find(infoId);
-  const writable = (id: string) => compatible && !!find(id)?.isReadable && !!find(id)?.isWritableWithResponse;
-  const status = find(telemetryV2);
+  const supported = protocol === newestProtocol;
+  const writable = (id: string) => supported && !!find(id)?.isReadable && !!find(id)?.isWritableWithResponse;
+  const status = find(telemetry);
   const control = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
   const data = '6e400009-b5a3-f393-e0a9-e50e24dcca9e';
   return {
-    statusFeed: status?.isReadable && status.isNotifiable ? telemetryV2 : telemetry,
-    logs: !!find(logs)?.isNotifiable,
+    statusFeed: supported && status?.isReadable && status.isNotifiable ? telemetry : undefined,
+    logs: supported && !!find(logs)?.isNotifiable,
     scale: writable(scale) && !!find(scale)?.isNotifiable,
     scaleFeed: find(scaleActivity)?.isReadable && find(scaleActivity)?.isNotifiable ? scaleActivity : scale,
-    // The program-by-weight session came with protocol 2.
-    program: supported && protocol >= 2 && writable(scale) && !!find(scale)?.isNotifiable,
+    program: writable(scale) && !!find(scale)?.isNotifiable,
     network: writable(network),
     networkConfig: writable(network) && !!find(networkConfig)?.isReadable,
     networkTlsIssue: writable(network) && !!find(networkTlsIssue)?.isReadable,
-    backflush: writable(backflush),
     doses: writable(doses) && !!find(doses)?.isNotifiable,
     history: writable(history) && !!find(history)?.isNotifiable,
     ota: supported && writable(control) && !!find(data)?.isWritableWithoutResponse,
@@ -484,28 +475,6 @@ export async function readHistory(
   return { boot: page!.boot, newest: page!.newest, records };
 }
 
-export const maxCycles = 10;
-
-export function decodeBackflush(bytes: Uint8Array) {
-  const [version, id, count, result] = bytes;
-  if (bytes.length !== 4 || version !== 1 || count < 1 || count > maxCycles || result > 3)
-    throw new Error('Invalid backflush settings');
-  return { id, count, result };
-}
-
-export async function saveCycles(
-  count: number,
-  read: () => Promise<ReturnType<typeof decodeBackflush>>,
-  write: (packet: Uint8Array) => Promise<void>,
-) {
-  if (!Number.isInteger(count) || count < 1 || count > maxCycles) throw new Error('Invalid count');
-  const previous = await read();
-  if (previous.count === count) return { ...previous, result: 0 };
-  const id = (previous.id % 255) + 1;
-  await write(Uint8Array.of(1, id, count));
-  return waitForCommit(read, id, (reply) => reply.count === count);
-}
-
 // ATT acknowledges delivery before the controller has committed to flash.
 export async function waitForCommit<T extends { id: number; result: number }>(
   read: () => Promise<T>,
@@ -539,17 +508,14 @@ export const buttons = [
 const targets = ['Off', 'Group 1', 'Group 2', 'Hot water'];
 
 export function decode(bytes: Uint8Array) {
-  const [version, flags, first, second, targetAndWarnings, cycle1, cycle2, model] = bytes;
+  const [version, flags, first, second, targetAndWarnings, , , model] = bytes;
   const target = targetAndWarnings & 0x1f;
-  const cycleLimit = version === 1 ? maxCycles : 255;
   if (
     bytes.length !== 20 ||
-    (version !== 1 && version !== 2) ||
+    version !== 2 ||
     first >= buttons.length ||
     second >= buttons.length ||
     target >= targets.length ||
-    cycle1 > cycleLimit ||
-    cycle2 > cycleLimit ||
     (model !== 1 && model !== 2)
   ) {
     throw new Error('Unsupported BrewPilot state');

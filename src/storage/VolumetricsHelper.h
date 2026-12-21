@@ -1,6 +1,5 @@
 #pragma once
 
-#include "ble/Backflush.h"
 #include "ble/Doses.h"
 #include <array>
 #include <stdint.h>
@@ -45,6 +44,7 @@ private:
     uint8_t programByWeight(const scale::Request &request, bool blockSession);
     bool saveLearnedDose();
     void readCleaningSettings();
+    cleaning::Result saveCleaningSettings(const cleaning::Settings &settings);
     void readPendingTeaAndCalibration();
 
     void logDoseSettings() const;
@@ -59,12 +59,9 @@ public:
     void recoverSettings(); // Call only when idle.
 
     const cleaning::Settings &cleaning() const;
-    backflush::Result saveCleaningSettings(const cleaning::Settings &settings, bool busy);
-    backflush::Result setCleaningField(uint32_t cleaning::Settings::*field, uint32_t value);
-    uint8_t backflushCycles() const; // Legacy readback, capped to the old client's range.
-    backflush::Reply backflushReadback() const;
-    backflush::Result saveBackflushCycles(uint8_t count, bool busy);
-    void processBackflushSetting(backflush::Mailbox &mailbox, bool busy);
+    cleaning::Storage cleaningStorage() const;
+    cleaning::Result editCleaning(uint8_t mask, const cleaning::Settings &values, bool busy);
+    cleaning::Result repairCleaning(const cleaning::Settings &settings, bool busy);
 
     bool writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value);
     void queueLearnedDose(GroupHeadButtonEvent event, uint64_t value);

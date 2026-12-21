@@ -12,7 +12,7 @@ void testWeightUpgradeAcceptance();
 
 // AcceptanceNetwork.cpp
 namespace network { struct Command; struct Packet; }
-network::Command acceptanceBackflushCommand();
+network::Command acceptanceCleaningCommand();
 bool acceptanceLegacyNetwork(const network::Packet &packet);
 
 // diagnostics.cpp
@@ -44,7 +44,6 @@ void unconfirmedModeCommit();
 void doseRecoveryAndRepair();
 void teaAndCalibrationRecovery();
 void corruptStorageIsIsolated();
-void backflushSetting();
 void standaloneDeviceDrivers();
 
 // main.cpp

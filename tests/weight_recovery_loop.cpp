@@ -10,7 +10,6 @@
 #include <esp_timer.h>
 
 // Only the peripheral BLE server, network and updater are out of scope here.
-backflush::Mailbox backflushMailbox;
 void queueBleLog(LogLine &) {}
 void startBle() { scale::startClient(); }
 bool firmwareUpdate::loop(bool, bool) { return false; }

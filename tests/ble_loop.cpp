@@ -37,9 +37,7 @@ NimBLECharacteristic &characteristic(const char *uuid)
 }
 
 NimBLECharacteristic &tx() { return characteristic("6E400003"); }
-NimBLECharacteristic &status() { return characteristic("6E400004"); }
-NimBLECharacteristic &statusV2() { return characteristic("6E400012"); }
-NimBLECharacteristic &backflushSetting() { return characteristic("6E400006"); }
+NimBLECharacteristic &status() { return characteristic("6E400012"); }
 NimBLECharacteristic &scaleSetting() { return characteristic("6E400007"); }
 NimBLECharacteristic &doseSetting() { return characteristic("6E40000C"); }
 NimBLECharacteristic &history() { return characteristic("6E40000D"); }
@@ -123,7 +121,7 @@ void bootFailures()
 void settings(NimBLEConnInfo &peer)
 {
     using namespace NIMBLE_PROPERTY;
-    for (const auto *setting : {&scaleSetting(), &doseSetting(), &backflushSetting()})
+    for (const auto *setting : {&scaleSetting(), &doseSetting()})
         assert((setting->properties & (WRITE | WRITE_ENC)) == (WRITE | WRITE_ENC));
 
     scale::Request scaleRequest;
@@ -148,14 +146,6 @@ void settings(NimBLEConnInfo &peer)
         assert(takeDoseRequest(doseRequest) && Bytes(doseRequest.begin(), doseRequest.end()) == expected);
     }
 
-    assert((backflushSetting().value == Bytes{1, 0, 5, 0}));
-    backflushSetting().write(peer, {1, 73, 9});
-    const auto request = backflushMailbox.take();
-    assert(request.pending && request.valid && request.id == 73 && request.count == 9);
-    // Long reads can return the stored value without calling readEvent again.
-    assert((backflushSetting().value == Bytes{1, 0, 5, 0}));
-    backflushMailbox.publish({1, 73, 9, backflush::Result::Saved});
-    assert((backflushSetting().read(peer) == Bytes{1, 73, 9, 0}));
 }
 
 void logLine(const std::string &text)
@@ -213,10 +203,9 @@ void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
     assert(logs == std::vector<std::string>{std::string("Advertising as ") + name});
     const auto &registered = NimBLEDevice::server.service.characteristics;
     const std::array expected{
-        // Original prefix from a032469: telemetry/settings, then OTA, then network.
-        "6E400003", "6E400004", "6E400005", "6E400006", "6E400007", "6E40000C", "6E40000D", "6E40000E",
+        "6E400003", "6E400012", "6E400005", "6E400007", "6E40000C", "6E40000D", "6E40000E",
         "6E400008", "6E400009", "6E40000A", "6E40000B",
-        "6E400011", "6E400010", "6E40000F", "6E400012"};
+        "6E400011", "6E400010", "6E40000F"};
     assert(registered.size() == expected.size());
     assert(NimBLEDevice::server.serviceChangedSize == registered.size());
     for (size_t i = 0; i < expected.size(); ++i)
@@ -224,19 +213,15 @@ void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
     NimBLEConnInfo guest{0x235, false};
     auto &publicInfo = characteristic("6E400005");
     const auto info = publicInfo.read(guest);
-    assert(std::string(info.begin(), info.end()) == std::string(R"({"protocol":3,"machine":")") + machineId +
+    assert(std::string(info.begin(), info.end()) == std::string(R"({"protocol":4,"machine":")") + machineId +
            R"(","pcb":")" BREWPILOT_PCB_REV R"(","firmware":")" BREWPILOT_FIRMWARE_VERSION
            R"(","id":"12A004BC00FE","networkModes":true})");
     NimBLEDevice::advertising.name = "Front counter";
     assert(publicInfo.read(guest) == info && status().read(guest).empty());
-    assert(statusV2().read(guest).empty());
     NimBLEDevice::advertising.name = name;
 
-    assert((status().read(peer) == Bytes{1, 0x5A, 2, 4, 0xA1, 3, 5, model,
+    assert((status().read(peer) == Bytes{2, 0x5A, 2, 4, 0xA1, 3, 5, model,
                                          0x34, 0x12, 0xFF, 0xFF, 0x11, 0x47, 0x21, 0x82, 4, 3, 2, 1}));
-    auto initialV2 = status().value;
-    initialV2[0] = 2;
-    assert(statusV2().read(peer) == initialV2);
     Bytes scaleStatus(first.scale.begin(), first.scale.end());
     assert(scaleSetting().read(peer) == scaleStatus);
     scaleStatus.insert(scaleStatus.end(), {2, 3});
@@ -258,8 +243,8 @@ void machineCommands(NimBLEConnInfo &peer)
     commands.readEvent(stranger);
     assert(commands.value == Bytes{0});
     assert(!characteristic("6E400005").read(stranger).empty());
-    assert(commands.read(peer) == (Bytes{1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0}));
-    const Bytes settingsRequest{1, 1, 1, 0, 0, 0, 1, 0, 0, 0};
+    assert(commands.read(peer) == (Bytes{2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0}));
+    const Bytes settingsRequest{2, 1, 1, 0, 0, 0, 1, 0, 0, 0};
     commands.write(stranger, settingsRequest);
     commands.writeEvent(settingsRequest.data(), settingsRequest.size(), stranger);
     commands.write(peer, {1, 1, 1});
@@ -271,7 +256,7 @@ void machineCommands(NimBLEConnInfo &peer)
     stranger.encrypted = true;
     assert(commands.read(stranger) == Bytes{0});
     commands.write(stranger, settingsRequest);
-    commands.write(peer, {1, 1, 1, 0, 0, 0, 3, 0, 0, 0});
+    commands.write(peer, {2, 1, 1, 0, 0, 0, 3, 0, 0, 0});
     protocol::Request request;
     assert(takeProtocolRequest(request) == 1 && request.size == settingsRequest.size());
     assert(Bytes(request.bytes.begin(), request.bytes.begin() + request.size) == settingsRequest);
@@ -297,16 +282,13 @@ void checkSnapshotNotifications(NimBLEConnInfo &peer, const Published &second)
 {
     auto statusBytes = status().value;
     statusBytes[1] = 0x69;
-    statusBytes[5] = statusBytes[6] = 10;
-    auto fullStatus = statusBytes;
-    fullStatus[0] = 2;
-    fullStatus[5] = 11;
-    fullStatus[6] = 255;
+    statusBytes[5] = 11;
+    statusBytes[6] = 255;
     auto scaleBytes = Bytes(second.scale.begin(), second.scale.end());
     auto activityBytes = scaleBytes;
     activityBytes.insert(activityBytes.end(), {2, 3});
     const auto doseBytes = Bytes(second.doses.begin(), second.doses.end());
-    for (const auto &[c, bytes] : {std::pair{&status(), statusBytes}, std::pair{&statusV2(), fullStatus}, std::pair{&scaleSetting(), scaleBytes},
+    for (const auto &[c, bytes] : {std::pair{&status(), statusBytes}, std::pair{&scaleSetting(), scaleBytes},
                                   std::pair{&activity(), activityBytes}, std::pair{&doseSetting(), doseBytes},
                                   std::pair{&history(), Bytes{1, 0x21, 0x43, 6, 3, 2, 0x81, 0}}})
     {
@@ -314,7 +296,6 @@ void checkSnapshotNotifications(NimBLEConnInfo &peer, const Published &second)
         assert(c->notifications[0].peer == peer.handle && c->notifications[0].bytes == bytes && c->value != bytes);
     }
     readFaults(peer, statusBytes);
-    assert(statusV2().read(peer) == fullStatus);
     assert(doseSetting().read(peer) == doseBytes);
 }
 
@@ -350,7 +331,6 @@ void liveConnection()
         machineCommands(peer);
         for (auto *c : {&tx(), &status(), &scaleSetting(), &activity(), &doseSetting(), &history()})
             c->subscribe(peer, 1);
-        statusV2().subscribe(peer, 1);
         auto page = history().read(peer);
         assert(page.size() == 68 && page[7] == 2);
         history().write(peer, {1, 4, 3, 2, 0x81});
@@ -378,17 +358,16 @@ void liveConnection()
     fake::at(295, [&peer] {
         scaleSetting().write(peer, {2, 17, 3, 4, 5, 6, 7, 8, 9, 10, 11});
         doseSetting().write(peer, {2, 19, 4, 8});
-        backflushSetting().write(peer, {1, 74, 8});
         NimBLEDevice::server.disconnect(peer);
         protocol::Request request;
         assert(!takeProtocolRequest(request));
         auto &commands = characteristic("6E40000F");
-        assert(commands.read(peer) == (Bytes{1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0}));
-        commands.write(peer, {1, 1, 1, 0, 0, 0, 1, 0, 0, 0});
+        assert(commands.read(peer) == (Bytes{2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0}));
+        commands.write(peer, {2, 1, 1, 0, 0, 0, 1, 0, 0, 0});
         assert(commands.read(peer).back() == uint8_t(protocol::Result::Stale));
         scale::Request scaleRequest;
         doses::Request doseRequest;
-        assert(!takeScaleRequest(scaleRequest) && !takeDoseRequest(doseRequest) && !backflushMailbox.take().pending);
+        assert(!takeScaleRequest(scaleRequest) && !takeDoseRequest(doseRequest));
         assert(otaDisconnects == std::vector<uint16_t>{0x234} && networkDisconnects == 1);
         tx().subscribe(peer, 1);
         logLine("new session");

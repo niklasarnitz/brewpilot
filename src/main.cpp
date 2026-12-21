@@ -139,7 +139,6 @@ void setup()
     volumetricsHelper.setup();
     shotHistory.load(preferenceHelper);
     stateHandler.usageCounters().load(preferenceHelper);
-    backflushMailbox.publish(volumetricsHelper.backflushReadback());
     startSerialLog();
     startBle();
     publishHistory(shotHistory.entries());
@@ -197,15 +196,16 @@ void loop()
         using Kind = network::Command::Kind;
         switch (command.kind)
         {
-        case Kind::Cycles:
-            volumetricsHelper.saveBackflushCycles(uint8_t(command.value), busy);
-            break;
         case Kind::Target:
             volumetricsHelper.dose.setWeightTarget(command.index, command.value, busy || programming());
             break;
         // The setting epoch blocks maintenance while busy and on the pass that closes the outputs.
         case Kind::Cleaning:
-            volumetricsHelper.setCleaningField(homeAssistant::cleaningFields[command.index], command.value);
+        {
+            cleaning::Settings values;
+            values.*cleaning::fields[command.index] = command.value;
+            volumetricsHelper.editCleaning(1u << command.index, values, busy || programming());
+        }
             break;
         case Kind::ResetAll:
             stateHandler.usageCounters().resetAll();
@@ -298,7 +298,6 @@ void loop()
             break;
         }
     }
-    volumetricsHelper.processBackflushSetting(backflushMailbox, busy);
     scale::Request request;
     if (takeScaleRequest(request))
         volumetricsHelper.configureScale(request, busy || programming(),
@@ -319,12 +318,15 @@ void loop()
     if constexpr (FLOWMETERS_ACTIVE && GROUP_TWO_ACTIVE)
         journal.condition(Code::NoFlow, 2, snapshot.two.noFlow, snapshot.two.current);
     const auto scaleStatus = volumetricsHelper.scaleStatus();
+    const auto cleaningStorage = volumetricsHelper.cleaningStorage();
     publishSnapshot({snapshot, scaleStatus, volumetricsHelper.doseStatus(), dose.settings().names,
-                     protocol::doseRevision(dose)});
+                     protocol::doseRevision(dose),
+                     uint8_t(cleaningStorage == cleaning::Storage::Ready ? volumetricsHelper.cleaning().cycles : 0)});
     if (network::maintenanceRequested())
     {
         static homeAssistant::Maintenance maintenance;
         maintenance.settings = volumetricsHelper.cleaning();
+        maintenance.cleaningStorage = cleaningStorage;
         maintenance.cleaning = stateHandler.cleaningStatus();
         maintenance.usage = stateHandler.usageCounters().values();
         maintenance.health = diagnostics::health();

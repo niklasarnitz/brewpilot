@@ -5,6 +5,7 @@
 
 namespace network
 {
+enum class SettingResult : uint8_t { Saved, Busy, StorageError, Invalid };
 struct Settings
 {
     uint16_t port = 0; // Zero disables MQTT. An empty SSID disables Wi-Fi.

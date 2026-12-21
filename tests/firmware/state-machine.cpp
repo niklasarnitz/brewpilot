@@ -12,8 +12,8 @@ void bleTelemetry()
             "advertised name must preserve factory MAC order and leading zeros");
     const std::string info = telemetry::info(mac).data();
     require(info == (machineConfig.groupTwoActive
-                         ? R"({"protocol":3,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23","networkModes":true})"
-                         : R"({"protocol":3,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23","networkModes":true})"),
+                         ? R"({"protocol":4,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23","networkModes":true})"
+                         : R"({"protocol":4,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23","networkModes":true})"),
             "info exposes the factory ID and network modes without changing the model and update fields");
 
     StateMachineFixture machine;
@@ -30,9 +30,9 @@ void bleTelemetry()
     machine.tick(Event::NONE, Event::NONE, true);
     using Frame = std::array<uint8_t, 20>;
     const Frame expected = machineConfig.groupTwoActive
-        ? Frame{1, 0xff, 0, 3, 0, 0, 0, 2, 2, 1, 0x34, 0x12, 0x45, 3, 255, 255, 0x78, 0x56, 0x34, 0x12}
-        : Frame{1, 0xaf, 0, 7, 0, 0, 0, 1, 2, 1, 0x34, 0x12, 0, 0, 0, 0, 0x78, 0x56, 0x34, 0x12};
-    require(frame() == expected, "BLE v1 frame layout changed");
+        ? Frame{2, 0xff, 0, 3, 0, 0, 0, 2, 2, 1, 0x34, 0x12, 0x45, 3, 255, 255, 0x78, 0x56, 0x34, 0x12}
+        : Frame{2, 0xaf, 0, 7, 0, 0, 0, 1, 2, 1, 0x34, 0x12, 0, 0, 0, 0, 0x78, 0x56, 0x34, 0x12};
+    require(frame() == expected, "full-cycle status frame layout changed");
     testProbe = 0;
     machine.tick(Event::CONTINUOUS, Event::CONTINUOUS, true);
     for (int sample = 0; sample < 2; ++sample) // Full reading, then end of overfill.
@@ -325,7 +325,6 @@ int main(int argc, char **argv)
     SCENARIO(doseRecoveryAndRepair);
     SCENARIO(teaAndCalibrationRecovery);
     SCENARIO(corruptStorageIsIsolated);
-    SCENARIO(backflushSetting);
     SCENARIO(cleaningSettings);
     SCENARIO(cleaningPausedRecovery);
     SCENARIO(cleaningTiming);

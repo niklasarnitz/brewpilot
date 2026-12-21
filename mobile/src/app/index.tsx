@@ -47,7 +47,7 @@ function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: Ma
 
 export default function Dashboard() {
   const session = use(MachineContext)!;
-  const { snapshot, wash, balance, reconnecting, live, board, transport, available, request, machineId } = session;
+  const { snapshot, balance, reconnecting, live, board, transport, available, request, machineId } = session;
   const modern = supportsCommands(session);
   const [loaded, setLoaded] = useState<{ machineId: string; settings: MachineSettings }>();
   useFocusEffect(useCallback(() => {
@@ -134,7 +134,7 @@ export default function Dashboard() {
                 </Text>
                 <Panel group={g} dual={dual} />
                 <Text variant="headline" tone={g.extracting ? 'accent' : 'text'}>
-                  {groupStatus(g, settings?.cleaning.cycles ?? wash?.count)}
+                  {groupStatus(g, settings?.cleaningState === 'ready' ? settings.cleaning.cycles : undefined)}
                 </Text>
                 <Text variant="detail" tone="muted">
                   {groupDetail(g, names)}

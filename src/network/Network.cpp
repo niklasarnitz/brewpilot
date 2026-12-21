@@ -50,7 +50,7 @@ std::atomic<uint32_t> savedGeneration{0};
 std::atomic<uint32_t> clientGeneration{0};
 std::atomic<uint32_t> appliedGeneration{0};
 // Odd epochs block admission. A transition also invalidates sends still in flight on the MQTT task.
-std::atomic<uint32_t> cycleEpoch{1};
+std::atomic<uint32_t> cancelEpoch{1};
 std::atomic<uint32_t> settingEpoch{1};
 QueueHandle_t commands;
 std::atomic<bool> paused{false};
@@ -59,10 +59,11 @@ std::atomic configFault{false};
 std::atomic<QueueHandle_t> requests{nullptr};
 QueueHandle_t configurations;
 Transfer transfer;
+using Result = SettingResult;
 struct Reply
 {
     uint8_t id;
-    backflush::Result result;
+    Result result;
 };
 std::atomic<Reply> reply{Reply{}};
 
@@ -83,9 +84,9 @@ class NetworkSetting : public NimBLECharacteristic
         if (chunk == Chunk::More)
             return;
         if (chunk == Chunk::Invalid)
-            reply.store({uint8_t(size >= 2 ? data[1] : 0), backflush::Result::Invalid});
+            reply.store({uint8_t(size >= 2 ? data[1] : 0), Result::Invalid});
         else if (!xQueueSend(requests.load(), &transfer, 0))
-            reply.store({transfer.id, backflush::Result::Busy});
+            reply.store({transfer.id, Result::Busy});
         transfer = {};
     }
 
@@ -213,7 +214,7 @@ void queueSetting(const esp_mqtt_event_handle_t message)
     const auto generation = clientGeneration.load();
     if (!(connection & 1) || paused.load() || generation != savedGeneration.load())
         return;
-    const auto cycles = cycleEpoch.load();
+    const auto cancel = cancelEpoch.load();
     const auto settings = settingEpoch.load();
     const auto key = homeAssistant::topicKey({message->topic, size_t(message->topic_len)}, commandPrefix);
     if (key.empty())
@@ -234,8 +235,7 @@ void queueSetting(const esp_mqtt_event_handle_t message)
         value.remove_prefix(size + 1);
     }
     const auto setting = homeAssistant::command(key, value.data(), value.size());
-    const QueuedCommand queued{setting, setting.kind == Command::Kind::Cycles || setting.kind == Command::Kind::CancelArm ?
-                               cycles : settings, generation, connection};
+    const QueuedCommand queued{setting, setting.kind == Command::Kind::CancelArm ? cancel : settings, generation, connection};
     if (setting.kind == Command::Kind::None)
         return;
     // MQTT invokes these callbacks serially. A valid press spends the ticket even if busy or the queue is full.
@@ -514,7 +514,7 @@ struct Connection
         const auto &machine = latest.machine;
         const auto &scaleStatus = latest.scale;
         // Send transitions promptly, but sample changing weights and pulse counters at 1 Hz.
-        const auto count = backflushMailbox.read().count;
+        const auto count = latest.cleaningCycles;
         const std::array<uint8_t, 10> current{machine.flags, machine.programming, machine.one.button,
             machine.two.button, machine.updatingFirmware, scaleStatus[3], scaleStatus[4], count,
             latest.doses[1], uint8_t(shots::newest(history))};
@@ -670,8 +670,8 @@ void pause(bool value) { paused = value; }
 bool settingsUnreadable() { return configFault.load(); }
 void setCommandBusy(bool busy, bool programming)
 {
-    if ((cycleEpoch.load() & 1) != busy)
-        ++cycleEpoch;
+    if ((cancelEpoch.load() & 1) != busy)
+        ++cancelEpoch;
     if ((settingEpoch.load() & 1) != (busy || programming))
         ++settingEpoch;
 }
@@ -685,7 +685,7 @@ bool takeCommand(Command &command)
     for (int i = 0; i < commandDepth && xQueueReceive(commands, &queued, 0) == pdTRUE; ++i)
     {
         const auto kind = queued.command.kind;
-        const auto &epoch = kind == Command::Kind::Cycles || kind == Command::Kind::CancelArm ? cycleEpoch : settingEpoch;
+        const auto &epoch = kind == Command::Kind::CancelArm ? cancelEpoch : settingEpoch;
         if (!paused.load() && queued.connection == connectionEpoch.load() &&
             queued.generation == savedGeneration.load() && queued.epoch == epoch.load())
         {
@@ -698,7 +698,6 @@ bool takeCommand(Command &command)
 
 void processSettings(bool busy)
 {
-    using backflush::Result;
     const auto queue = requests.load();
     Transfer received;
     if (!queue || !xQueueReceive(queue, &received, 0))

@@ -66,10 +66,10 @@ void VolumetricsHelper::setup()
     scale.loadSelection(preferenceHelper);
     teaLoadPending = true;
     calibrationLoadPending.fill(true);
+    settingsLoadAttempt = millis();
     if (!preferenceHelper.open())
     {
         cleaningRead = Read::Unavailable;
-        settingsLoadAttempt = millis();
         journal.condition(Code::SettingsUnreadable, backflushContext, true);
         dose.storageUnavailable();
         return;
@@ -112,42 +112,22 @@ void VolumetricsHelper::readCleaningSettings()
     cleaningRead = preferenceHelper.readCleaning(settings);
     if (cleaningRead == Read::Loaded && !validCleaning(settings))
         cleaningRead = Read::Unreadable;
-    if (cleaningRead == Read::Missing)
-    {
-        uint32_t cycles = 0;
-        const auto legacy = preferenceHelper.readULong(PreferenceKey::BackflushCycles, cycles);
-        if (legacy == Read::Missing)
-            cleaningSettings = settings;
-        else if (legacy == Read::Loaded && backflush::valid(cycles))
-        {
-            settings.cycles = cycles;
-            cleaningSettings = settings;
-        }
-        else
-        {
-            journal.condition(Code::SettingsUnreadable, backflushContext, true);
-            return; // A legacy write can repair the old count; there are no unknown siblings.
-        }
-    }
-    else if (cleaningRead == Read::Loaded)
+    if (cleaningStorage() == cleaning::Storage::Ready)
         cleaningSettings = settings;
-    journal.condition(Code::SettingsUnreadable, backflushContext, cleaningRead == Read::Unreadable);
+    journal.condition(Code::SettingsUnreadable, backflushContext, cleaningStorage() != cleaning::Storage::Ready);
 }
 
 void VolumetricsHelper::recoverSettings()
 {
     constexpr uint32_t retryMs = 5000;
     const uint32_t now = millis();
-    const bool cleaningPending = cleaningRead == Read::Unavailable;
-    const bool calibrationPending = std::any_of(calibrationLoadPending.begin(), calibrationLoadPending.end(),
-                                               [](bool pending) { return pending; });
-    if ((!cleaningPending && !teaLoadPending && !calibrationPending) || now - settingsLoadAttempt < retryMs)
+    // If opening the namespace failed, cleaning is unavailable and the other reads are still pending.
+    if (cleaningRead != Read::Unavailable || now - settingsLoadAttempt < retryMs)
         return;
     settingsLoadAttempt = now;
     if (preferenceHelper.open())
     {
-        if (cleaningPending)
-            readCleaningSettings();
+        readCleaningSettings();
         readPendingTeaAndCalibration();
         preferenceHelper.close();
     }
@@ -155,62 +135,43 @@ void VolumetricsHelper::recoverSettings()
 
 const cleaning::Settings &VolumetricsHelper::cleaning() const { return cleaningSettings; }
 
-uint8_t VolumetricsHelper::backflushCycles() const
+cleaning::Storage VolumetricsHelper::cleaningStorage() const
 {
-    // Legacy BLE clients reject replies outside their 1–10 slider range.
-    return uint8_t(std::min<uint32_t>(cleaningSettings.cycles, backflush::maxCount));
+    using cleaning::Storage;
+    if (cleaningRead == Read::Unavailable)
+        return Storage::Unavailable;
+    return cleaningRead == Read::Unreadable ? Storage::Unreadable : Storage::Ready;
 }
 
-backflush::Reply VolumetricsHelper::backflushReadback() const
+cleaning::Result VolumetricsHelper::editCleaning(uint8_t mask, const cleaning::Settings &values, bool busy)
 {
-    using backflush::Result;
-    const bool unknown = cleaningRead == Read::Unavailable || cleaningRead == Read::Unreadable;
-    return {1, 0, backflushCycles(), unknown ? Result::StorageError : Result::Saved};
-}
-
-void VolumetricsHelper::processBackflushSetting(backflush::Mailbox &mailbox, bool busy)
-{
-    using backflush::Result;
-    const auto request = mailbox.take();
-    auto reply = mailbox.read();
-    if (request.pending && !(request.valid && request.id == reply.id))
-    {
-        reply.id = request.id;
-        reply.result = request.valid ? saveBackflushCycles(request.count, busy) : Result::Invalid;
-    }
-    // Also reflect settings recovered at idle or changed by a different client.
-    const auto current = backflushReadback();
-    reply.count = current.count;
-    if (reply.id == 0 && reply.result != Result::Invalid)
-        reply.result = current.result; // No write to acknowledge yet.
-    mailbox.publish(reply);
-}
-
-backflush::Result VolumetricsHelper::saveBackflushCycles(uint8_t count, bool busy)
-{
-    using backflush::Result;
+    using cleaning::Result;
     if (busy)
         return Result::Busy;
-    if (!backflush::valid(count))
+    if (!mask || mask >= (1u << cleaning::fields.size()))
         return Result::Invalid;
-    return setCleaningField(&cleaning::Settings::cycles, count);
-}
-
-backflush::Result VolumetricsHelper::setCleaningField(uint32_t cleaning::Settings::*field, uint32_t value)
-{
-    using backflush::Result;
-    if (cleaningRead == Read::Unavailable || cleaningRead == Read::Unreadable)
+    if (cleaningStorage() != cleaning::Storage::Ready)
         return Result::StorageError;
     auto settings = cleaningSettings;
-    settings.*field = value;
-    return saveCleaningSettings(settings, false);
+    for (unsigned i = 0; i < cleaning::fields.size(); ++i)
+        if (mask & (1u << i))
+            settings.*cleaning::fields[i] = values.*cleaning::fields[i];
+    return saveCleaningSettings(settings);
 }
 
-backflush::Result VolumetricsHelper::saveCleaningSettings(const cleaning::Settings &settings, bool busy)
+cleaning::Result VolumetricsHelper::repairCleaning(const cleaning::Settings &settings, bool busy)
 {
-    using backflush::Result;
+    using cleaning::Result;
     if (busy)
         return Result::Busy;
+    if (cleaningRead != Read::Unreadable)
+        return cleaningRead == Read::Unavailable ? Result::StorageError : Result::Invalid;
+    return saveCleaningSettings(settings);
+}
+
+cleaning::Result VolumetricsHelper::saveCleaningSettings(const cleaning::Settings &settings)
+{
+    using cleaning::Result;
     if (!validCleaning(settings))
         return Result::Invalid;
     if (cleaningRead == Read::Loaded && fields(settings) == fields(cleaningSettings))
@@ -220,10 +181,9 @@ backflush::Result VolumetricsHelper::saveCleaningSettings(const cleaning::Settin
     journal.condition(Code::SettingsWrite, backflushContext, !saved);
     if (!saved)
     {
-        // NVS may have published the replacement before returning an error. A retry
-        // of even the current RAM values must confirm them on flash.
-        if (cleaningRead == Read::Loaded)
-            cleaningRead = Read::Missing;
+        // The replacement may have reached flash. Re-read before merging another edit.
+        cleaningRead = Read::Unavailable;
+        settingsLoadAttempt = millis();
         return Result::StorageError;
     }
     cleaningSettings = settings;

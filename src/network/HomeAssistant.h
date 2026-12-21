@@ -1,6 +1,5 @@
 #pragma once
 
-#include "ble/Backflush.h"
 #include "ble/Doses.h"
 #include "ble/Scale.h"
 #include "ble/Shots.h"
@@ -14,13 +13,13 @@
 
 namespace homeAssistant
 {
-enum class EntityKind { Sensor, Binary, Problem, Weight, Duration, Uptime, Timestamp, Pulses, Cycles, Target, Dose };
+enum class EntityKind { Sensor, Binary, Problem, Weight, Duration, Uptime, Timestamp, Pulses, Target, Dose };
 
 inline const char *component(EntityKind kind)
 {
     if (kind == EntityKind::Binary || kind == EntityKind::Problem)
         return "binary_sensor";
-    return kind >= EntityKind::Cycles ? "number" : "sensor";
+    return kind >= EntityKind::Target ? "number" : "sensor";
 }
 
 inline void legacyProperties(std::string &json, EntityKind kind, std::string_view base, std::string_view key)
@@ -29,12 +28,8 @@ inline void legacyProperties(std::string &json, EntityKind kind, std::string_vie
     const auto range = [&json](unsigned low, unsigned high, const char *step) {
         json.append(R"(,"min":)").append(std::to_string(low)).append(R"(,"max":)").append(std::to_string(high)).append(step);
     };
-    if (kind >= Kind::Cycles)
-    {
-        // Backflush keeps the topic of firmware 0.1.
-        json.append(R"(,"command_topic":")").append(base).append("/");
-        json.append(kind == Kind::Cycles ? "backflush" : key).append("/set\"");
-    }
+    if (kind >= Kind::Target)
+        json.append(R"(,"command_topic":")").append(base).append("/").append(key).append("/set\"");
     if (kind == Kind::Weight || kind == Kind::Target)
         json += R"(,"device_class":"weight","unit_of_measurement":"g")";
     if (kind == Kind::Duration || kind == Kind::Uptime)
@@ -49,10 +44,8 @@ inline void legacyProperties(std::string &json, EntityKind kind, std::string_vie
         json += R"(,"device_class":"problem")";
     if (kind == Kind::Pulses || kind == Kind::Dose)
         json += R"(,"unit_of_measurement":"pulses")";
-    if (kind == Kind::Cycles || kind == Kind::Dose)
+    if (kind == Kind::Dose)
         json += R"(,"command_template":"{{ value | int }}")";
-    if (kind == Kind::Cycles)
-        range(backflush::minCount, backflush::maxCount, R"(,"step":1)");
     if (kind == Kind::Target)
         range(scale::minTarget / 10, scale::maxTarget / 10, R"(,"step":0.1,"mode":"box")");
     if (kind == Kind::Dose)
@@ -115,12 +108,14 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"last_shot_weight", "Last shot weight", Kind::Weight},
         {"uptime", "Uptime", Kind::Uptime},
         {"last_boot", "Last boot", Kind::Timestamp},
-        {"backflush_cycles", "Backflush cycles", Kind::Cycles},
     };
 
     const std::string base = std::string("brewpilot/") + device;
     std::string topic;
     topic.reserve(100);
+    topic = std::string("homeassistant/number/") + device + "/backflush_cycles/config";
+    if (!publish(topic.c_str(), ""))
+        return false;
     // Replace the old unconfirmed selector without changing the device or any other entity ID.
     for (const auto *kind : {"select", "sensor"})
     {
@@ -168,11 +163,6 @@ inline network::Command command(std::string_view key, const char *data, size_t l
     using Kind = network::Command::Kind;
     static constexpr const char *suffixes[] = {"left_single", "left_double", "right_single", "right_double"};
     const std::string_view value(data, length);
-    if (key == "backflush")
-    {
-        const auto count = number(value, backflush::minCount, backflush::maxCount);
-        return count ? network::Command{Kind::Cycles, 0, *count} : network::Command{};
-    }
     for (uint8_t i = 0; i < 4; ++i)
     {
         if (key == std::string("scale_") + suffixes[i])
@@ -328,7 +318,7 @@ inline std::string state(const telemetry::Snapshot &machine, const scale::Status
     writer.writeShots(history);
     writer.field("uptime") += std::to_string(uptime / 60 * 60);
     writer.timestamp("last_boot", boot);
-    writer.field("backflush_cycles") += std::to_string(cycles);
+    writer.field("backflush_cycles") += cycles ? std::to_string(cycles) : "null";
     json += '}';
     return json;
 }

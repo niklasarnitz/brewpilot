@@ -1,20 +1,20 @@
-# Machine protocol 3
+# Machine protocol 4
 
-The public BLE Info characteristic (`6E400005-B5A3-F393-E0A9-E50E24DCCA9E`) advertises protocol 3. Its JSON `id` is the factory eFuse MAC in byte order: 12 uppercase hex characters, no separators, with leading zeros preserved (for example `0001ABCDEF23`). The ID is independent of the advertised name, display name and phone’s BLE peripheral identifier. Older firmware can omit `id`.
+The public BLE Info characteristic (`6E400005-B5A3-F393-E0A9-E50E24DCCA9E`) advertises protocol 4. Its JSON `id` is the factory eFuse MAC in byte order: 12 uppercase hex characters, no separators, with leading zeros preserved (for example `0001ABCDEF23`). The ID is independent of the advertised name, display name and phone’s BLE peripheral identifier. The app requires a matching protocol version.
 
 All other machine reads and writes require an encrypted BLE connection. Open pairing remains available without physical confirmation; it is not an ownership or proximity check. Notifications go only to an encrypted subscriber. Read protected telemetry before subscribing to trigger pairing if needed, even if public Info is unavailable. An early CCCD subscription cannot take over a stream from another peer; if a stream already had a subscriber, subscribe again once the link is encrypted.
 
-Prefer the optional, encrypted read/notify status characteristic `6E400012-B5A3-F393-E0A9-E50E24DCCA9E`. It uses the same 20-byte layout as legacy status (`6E400004-B5A3-F393-E0A9-E50E24DCCA9E`), with version 2 at byte 0 and full unsigned wash cycles at bytes 5 and 6. Zero means idle. Legacy status keeps version 1 and caps both cycles at 10 for older apps.
+Use encrypted read/notify status characteristic `6E400012-B5A3-F393-E0A9-E50E24DCCA9E`. The 20-byte frame carries version 2 at byte 0 and full unsigned wash cycles at bytes 5 and 6. Zero means idle. The old capped status and backflush setting characteristics are no longer registered.
 
-New characteristics follow the protocol 2 GATT handle prefix. At boot, the firmware queues a Service Changed indication for bonded peers that subscribed to it. The app discovers services and characteristics on each connection and uses legacy status if the phone does not expose status v2. Rediscovery after an update still depends on the phone's Bluetooth cache.
+At boot, the firmware queues a Service Changed indication for bonded peers that subscribed to it. The app discovers services and characteristics on each connection. Rediscovery after an update still depends on the phone's Bluetooth cache.
 
 Read `6E40000F-B5A3-F393-E0A9-E50E24DCCA9E` to open a command session. The first reply is `Hello`, with a nonzero token and request ID 0. One connection owns the command channel until disconnect, and a second paired client gets a one-byte zero on read. Use a GATT write with response for each complete request. **Read the matching non-pending reply before the next write.** BLE ignores new writes until that read, even if GATT acknowledges them. If polling times out, keep reading or reconnect and re-read state before making another change. Requests larger than MTU minus three need a GATT long write. Prefer MTU 245 or higher so replies fit a single ATT read response. At a smaller MTU the client needs Read Blob support; overlapping command reads from multiple clients are not supported, because NimBLE shares the characteristic value across reads.
 
-Encode all integers little endian. The request header is `u8 version=1, u8 operation, u32 token, u32 request ID`; the reply adds `u8 result` before the payload. Total limits are 172 bytes per request and 244 per reply. Use nonzero increasing request IDs within a session. Results: `0` OK, `1` busy, `2` storage unavailable or save failed, `3` invalid, `4` stale, `5` duplicate, `6` pending. Once a valid header reaches the dispatcher, its ID is consumed even if the payload is invalid or the machine is busy. Re-read the relevant state before retrying any uncertain write, including after reconnect. Disconnect drops unclaimed requests; a request already on the machine task may finish. No operation can dispense water.
+Encode all integers little endian. The request header is `u8 version=2, u8 operation, u32 token, u32 request ID`; the reply adds `u8 result` before the payload. Total limits are 172 bytes per request and 244 per reply. Use nonzero increasing request IDs within a session. Results: `0` OK, `1` busy, `2` storage unavailable or save failed, `3` invalid, `4` stale, `5` duplicate, `6` pending. Once a valid header reaches the dispatcher, its ID is consumed even if the payload is invalid or the machine is busy. Re-read the relevant state before retrying any uncertain write, including after reconnect. Disconnect drops unclaimed requests; a request already on the machine task may finish. No operation can dispense water.
 
 | Op | Request payload | OK payload |
 | --: | --- | --- |
-| 1 Settings | Empty | Opaque dose revision `u32`, mode `u8` (0 volumetric, 1 weight, 2 timed), dose fault `u8` (0 loaded, 1 unreadable and repairable with op 14, 2 temporarily unavailable), four targets `u32`, four length-prefixed names, four cleaning settings as in op 10, tea ms `u32`, primary scale present `u8` then its eight identity bytes if present |
+| 1 Settings | Empty | Opaque dose revision `u32`, mode `u8` (0 volumetric, 1 weight, 2 timed), dose fault `u8` (0 loaded, 1 unreadable and repairable with op 14, 2 temporarily unavailable), four targets `u32`, four length-prefixed names, cleaning storage state `u8`, four cleaning values as in op 10, tea ms `u32`, primary scale present `u8` then its eight identity bytes if present |
 | 2 Health | Empty | Length-prefixed firmware, board, model; uptime seconds, boot, free heap, minimum heap, reset reason, loop and max loop µs (`u32` each); RSSI `i16`; storage stats available `u8`, used, free and total NVS entries (`u32` each); probe sampled `u8`, status and raw (`i32` each); two flow tuples `(u64 sample ms, u32 pulses, u32 last edge ms)` |
 | 3 Counters | Empty | Reliable `u8`, group 1 then group 2 counters in `usage::Group` order, machine counters in `usage::Machine` order, then two cleaning counts (all counters `u64`). The final `u8` reports cleaning reminders for groups 1 and 2 (bits 0 and 1) and concurrent cleaning/brewing (bit 2). |
 | 4 Diagnostics | `u8 kind, u8 index` | Kind 0: event count `u8`, then the selected event if present: stamp, measurement `i32`, code, context, source, severity (`u8` each), length-prefixed firmware. Kind 1: count and active-context mask (`u32` each), first and last stamps. Stamp is three `u32`: boot, uptime seconds, Unix seconds (zero if unavailable). |
@@ -23,17 +23,20 @@ Encode all integers little endian. The request header is `u8 version=1, u8 opera
 | 7 Set mode | `u32 dose revision, u8 mode, u8 confirmation=1` | Empty |
 | 8 Set targets | `u32 dose revision`, four `u32` targets | Empty |
 | 9 Set name | `u8 button` (0–3) then UTF-8 name to the end of the request | Empty |
-| 10 Set cleaning | `u32 pump ms, u32 pause ms, u32 cycles, u32 reminder interval` | Empty |
+| 10 Edit cleaning | `u8 field mask, u32 pump ms, u32 pause ms, u32 cycles, u32 reminder interval` | Empty |
 | 11 Set scale | Primary identity only (preserve secondary), primary identity + `u8 0` (clear secondary), or primary identity + `u8 1` + secondary identity (replace both) | Empty |
 | 12 Reset counters | `u8 scope, u8 group, u8 counter, u8 confirmation=1` | Empty |
 | 13 Clear diagnostics | `u8 confirmation=1` | Empty |
 | 14 Repair doses | `u32 dose revision, u8 mode, u8 confirmation=1`, four `u32` targets, four length-prefixed names | Empty |
 | 15 Set tea | `u32 milliseconds` | Empty |
 | 16 Scale assignments | Empty | `u8 primary present`, primary identity if present, `u8 secondary present`, secondary identity if present. This read remains available when the machine blocks settings changes. |
+| 17 Repair cleaning | `u8 confirmation=1`, four `u32` cleaning values in op 10 order | Empty |
 
 Strings carry a `u8` byte length unless stated otherwise. Names are at most 32 UTF-8 bytes and empty clears the name. Targets use pulses, tenths of a gram or milliseconds depending on mode; zero is unset. A confirmed mode change clears targets and corrections while retaining names. Counter scopes 0–4 are one group counter, one machine counter, all counters in a group, one group's cleaning count, and all usage counters excluding cleaning. Unused group and counter fields must be zero. Counter resets and diagnostic clears update RAM and schedule persistence through their existing idle-write policies.
 
 Dose fault 2 means wait and re-read Settings after idle recovery; do not offer Repair. Fault 1 allows a deliberate full replacement with op 14. The opaque dose revision belongs to the session that read it. After reconnecting or switching transports, fetch Settings again and ask for a new confirmation before submitting a stale edit. Name, cleaning, tea and scale assignment writes have no revision and use last-writer-wins semantics. Editing a name does not change the mode/target revision.
+
+Cleaning state `0` is reliable, including defaults for a confirmed absent `CLEANING` record. Op 10 requires this state. Its nonzero mask selects fields with bits 0–3 in payload order; unselected words are ignored. State `1` means a known unreadable record; only an explicit full replacement with op 17 can save it. State `2` means storage is temporarily unavailable, including after an uncertain write. Neither command can save then; wait for idle recovery and read Settings again. In states 1 and 2 the read values are runtime fallbacks, not confirmed stored values. Cycles are 1–255, pump time must be positive, and reminder interval 0 disables reminders. Firmware retains existing `CLEANING` v1 records; machines that only stored `BF_CYCLES` start with defaults and need their old custom count re-entered.
 
 Diagnostics events (op 4 kind 0) are a mutable index scan. Insertion at capacity or a clear can shift the events between reads without changing the count. Treat each scan as best effort: rescan from index zero, merge by stamp and event contents, and do not infer completeness from an unchanged count. History (op 5) also scans a changing ring; rescan from slot zero and deduplicate by durable identity rather than slot.
 
@@ -79,7 +82,7 @@ Read characteristic `6E400010-B5A3-F393-E0A9-E50E24DCCA9E` on an encrypted BLE c
 
 Enrollment works without Wi-Fi or MQTT. Store the pin and bearer securely against the immutable machine identity from BLE. Repeated enrollment returns the same machine credentials. The certificate private key and Wi-Fi/MQTT passwords never leave the machine.
 
-## LAN carries the same protocol 3 envelopes over HTTPS
+## LAN carries the same command envelopes over HTTPS
 
 Discover `_brewpilot._tcp` or enter the machine's IP. Port is 443. TXT `id` matches the factory ID in BLE Info: 12 uppercase hex characters in eFuse MAC byte order, including leading zeros (for example `0001ABCDEF23`). The ID stays fixed when a name changes. Discovery is untrusted: verify SHA-256 of the presented leaf certificate's DER against the BLE pin during the TLS handshake, **before** sending the bearer. The machine uses a self-signed certificate; hostname and IP are not its trust anchors. Never fall back to HTTP, accept an unknown pin, or forward credentials on redirects.
 
@@ -90,8 +93,8 @@ Use **one HTTPS connection per machine and serialize all routes**, including sta
 | Route | Body | HTTP 200 response |
 | --- | --- | --- |
 | `POST /v3/session` | Empty | The same 11-byte `Hello` reply as BLE, with a new nonzero LAN session token and request ID zero. Opens a session that survives HTTP connections and replaces any previous LAN session. It does not replace a BLE session. |
-| `POST /v3/command` | One 10–172 byte protocol 3 request envelope, with `Content-Length` | One complete protocol 3 reply envelope (11–244 bytes), including the dispatcher result. |
-| `GET /v3/status` | Empty | The 20-byte BLE snapshot, with no envelope or session token required. `X-BrewPilot-Status-Version: 2` requests the full-cycle frame; older firmware ignores the header and returns v1, which is also the default when the header is absent. |
+| `POST /v3/command` | One 10–172 byte v2 request envelope, with `Content-Length` | One complete v2 reply envelope (11–244 bytes), including the dispatcher result. |
+| `GET /v3/status` | Empty | The same 20-byte v2 snapshot as BLE. No envelope, session token, or version-negotiation header. |
 
 HTTP 401 means the bearer is missing or incorrect; 400 means the body was too short or the route requires an empty body; 408 means the body read failed or timed out; 413 means the request exceeds the size limit. A command with a body in range gets its validation result in the HTTP 200 protocol reply. HTTP 503 means no snapshot, a busy command slot, or no command reply within 500 ms. Non-200 responses are not protocol envelopes.
 

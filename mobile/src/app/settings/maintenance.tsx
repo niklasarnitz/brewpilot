@@ -45,7 +45,7 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Main
       <Card className="gap-3">
         <Text variant="headline">Cleaning status</Text>
         {active.map((groupNumber) => {
-          const interval = settings?.cleaning.reminderEvery;
+          const interval = settings?.cleaningState === 'ready' ? settings.cleaning.reminderEvery : undefined;
           const due = counts.reminders[groupNumber - 1];
           return (
             <View key={groupNumber} className="gap-1">

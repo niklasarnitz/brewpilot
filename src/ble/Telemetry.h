@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Backflush.h"
 #include "Scale.h"
 #include <algorithm>
 #include <array>
@@ -32,7 +31,8 @@ constexpr auto machine = BREWPILOT_MACHINE_ID;
 // 2: program by weight from the app (scale status byte 5, scale command version 2), the doses and history
 // characteristics, the signed update request (command 3) and update result 11.
 // Protocol 3 adds the authenticated machine command channel and scale status v2.
-constexpr unsigned protocol = 3;
+// Protocol 4 uses only the full-cycle status and version 2 machine command envelopes.
+constexpr unsigned protocol = 4;
 
 inline auto factoryId(const uint8_t mac[6])
 {
@@ -91,17 +91,12 @@ inline std::array<uint8_t, 20> encodeScale(const Snapshot &s, const scale::Statu
     return bytes;
 }
 
-enum class StatusVersion : uint8_t { Legacy = 1, FullCycles = 2 };
-
-inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime,
-                                      StatusVersion version = StatusVersion::Legacy)
+inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime)
 {
     const auto targetAndWarnings = uint8_t(s.programming | (unsigned(s.one.noFlow) << 5) |
                                           (unsigned(s.two.noFlow) << 6) | (unsigned(s.boilerFillWarning) << 7));
-    // V1 app decoders reject the whole frame if either cycle exceeds their setting range.
-    const auto cycleLimit = version == StatusVersion::Legacy ? backflush::maxCount : uint8_t{UINT8_MAX};
-    std::array<uint8_t, 20> bytes{uint8_t(version), s.flags, s.one.button, s.two.button, targetAndWarnings,
-                                  std::min(s.one.cycle, cycleLimit), std::min(s.two.cycle, cycleLimit), model};
+    std::array<uint8_t, 20> bytes{2, s.flags, s.one.button, s.two.button, targetAndWarnings,
+                                  s.one.cycle, s.two.cycle, model};
     unsigned offset = 8;
     for (uint32_t pulses : {s.one.current, s.one.target, s.two.current, s.two.target})
     {

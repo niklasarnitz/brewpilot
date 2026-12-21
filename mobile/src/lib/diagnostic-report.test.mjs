@@ -11,7 +11,6 @@ test('report keeps diagnostic settings and live health without exporting credent
       machine: 'la-cimbali-m29-select', pcb: '0.3', firmware: 'v0.1.4-2-g1234567', protocol: 2,
       name: 'BrewPilot-M29-AABBCCDDEEFF',
     },
-    wash: { count: 5, error: 'raw server error' },
     dosing: {
       pulses: [0, 220, 400, 0], perLitre: [1950, 0], names: ['private drink name'],
     },
@@ -37,7 +36,7 @@ test('report keeps diagnostic settings and live health without exporting credent
     availability: { ...unavailable, logs: 'available' },
     build: { machine: 'la-cimbali-m29-select', pcb: '0.3', firmware: 'v0.1.4-2-g1234567', protocol: 2 },
     settings: {
-      backflushCycles: 5, dosePulses: [0, 220, 400, 0], pulsesPerLitre: [1950, 0],
+      dosePulses: [0, 220, 400, 0], pulsesPerLitre: [1950, 0],
       doseMode: 1, weightTargetsDecigrams: [250, 320, 400, 510],
     },
     health: {
@@ -100,12 +99,12 @@ test('report marks missing sections and distinguishes unsupported reads from emp
   });
 });
 
-test('protocol 3 report keeps numeric history without exporting free text, scale identity or lossy integers', () => {
+test('report keeps numeric history without exporting free text, scale identity or lossy integers', () => {
   const sensitive = 'synthetic-secret';
   const output = diagnosticReport({
     settings: {
       revision: 123, mode: 2, doseState: 'loaded', targets: [1, 2, 3, 4], names: [sensitive],
-      cleaning: { pumpMs: 10000, pauseMs: 5000, cycles: 5, reminderEvery: 100, extra: sensitive },
+      cleaningState: 'ready', cleaning: { pumpMs: 10000, pauseMs: 5000, cycles: 5, reminderEvery: 100, extra: sensitive },
       teaMs: 90, scale: { address: [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff], addressType: 1, driver: 2 },
     },
     health: {
@@ -123,7 +122,7 @@ test('protocol 3 report keeps numeric history without exporting free text, scale
   });
   assert.ok(!output.includes(sensitive));
   const { settings, controller, counters, events } = JSON.parse(output);
-  assert.deepEqual(settings, { doseMode: 2, doseState: 'loaded', targets: [1, 2, 3, 4], backflushCycles: 5,
+  assert.deepEqual(settings, { doseMode: 2, doseState: 'loaded', targets: [1, 2, 3, 4], cleaningState: 'ready', backflushCycles: 5,
     pumpMs: 10000, pauseMs: 5000, reminderEvery: 100, teaMs: 90, scaleDriver: 2 });
   assert.deepEqual(controller.flow, [{ sampleMs: '9007199254740993', pulses: 20, lastEdgeMs: 11 }]);
   assert.deepEqual(counters.groups, [['9007199254740993'], ['1']]);

@@ -106,9 +106,6 @@ void doseSettings()
     require(v.setDose(2, 260, false) == 2 && le16(status(), 9) == 250 && testStoredDose(2) == 250,
             "a failed flash write keeps the previous dose");
     testFailWrite = false;
-    v.saveBackflushCycles(7, false);
-    require(v.backflushCycles() == 7, "Home Assistant still sets backflush cycles");
-
     v.configureDoses({3, 17, 0xff, 0xff, 0xff, 0xff, 0, 0, 1, 0, 250, 0, 0, 0, 0x70, 0x11, 1, 0}, false);
     require(status()[2] == 0 && doses::statusSize(status()) == 25 && doses::pulses(status(), 0) == UINT32_MAX &&
                 doses::pulses(status(), 1) == 65536 && doses::pulses(status(), 3) == 70000,

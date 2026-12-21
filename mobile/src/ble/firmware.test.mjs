@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { availableRelease, checkAndroidUpdate, checkReleases, decodeInfo, verifyImage } from './firmware.ts';
 import {
-  backflush,
   capabilities,
   doses,
   history,
@@ -45,16 +44,15 @@ test('show only controls available on the connected board and protocol', () => {
   const data = { uuid: '6e400009-b5a3-f393-e0a9-e50e24dcca9e', isWritableWithoutResponse: true };
   const services = [
     characteristic(infoId),
-    characteristic(backflush),
+    { ...characteristic(telemetry), isNotifiable: true },
     characteristic(scale),
     { uuid: network, isReadable: true },
     { uuid: logs.toUpperCase(), isNotifiable: true },
     control,
     data,
   ];
-  assert.deepEqual(capabilities(services, 1), {
+  assert.deepEqual(capabilities(services, 4), {
     statusFeed: telemetry,
-    backflush: true,
     scale: false,
     scaleFeed: scale,
     program: false,
@@ -67,23 +65,19 @@ test('show only controls available on the connected board and protocol', () => {
     ota: true,
   });
   const added = [doses, history].map((uuid) => ({ ...characteristic(uuid), isNotifiable: true }));
-  assert.deepEqual(capabilities(added, 1), { ...capabilities(added, 1), doses: true, history: true });
-  assert.equal(capabilities(added.map((c) => ({ ...c, isNotifiable: false })), 1).doses, false);
-  assert.equal(capabilities([...services, ...added], 2).history, true);
-  assert.equal(capabilities([...services, ...added], 3).history, true);
-  assert.equal(capabilities([...services, ...added], 4).history, false);
+  assert.equal(capabilities(added, 4).doses, true);
+  assert.equal(capabilities(added.map((c) => ({ ...c, isNotifiable: false })), 4).doses, false);
+  assert.equal(capabilities([...services, ...added], 4).history, true);
+  assert.equal(capabilities([...services, ...added], 3).history, false);
+  assert.equal(capabilities([...services, ...added], 5).history, false);
   const configurable = [characteristic(network), { uuid: networkConfig, isReadable: true }];
-  assert.equal(capabilities(configurable).networkConfig, true);
-  assert.equal(capabilities(configurable.slice(0, 1)).networkConfig, false);
-  assert.equal(capabilities(configurable).networkTlsIssue, false);
-  assert.equal(capabilities([...configurable, { uuid: networkTlsIssue, isReadable: true }]).networkTlsIssue, true);
-  assert.equal(capabilities(services.slice(0, -1), 1).ota, false);
-  assert.equal(capabilities(services, 2).ota, true);
-  assert.equal(capabilities(services, 4).backflush, false);
-  assert.equal(capabilities(services, 3).ota, true);
-  assert.equal(capabilities(services, 4).ota, false);
+  assert.equal(capabilities(configurable, 4).networkConfig, true);
+  assert.equal(capabilities(configurable.slice(0, 1), 4).networkConfig, false);
+  assert.equal(capabilities(configurable, 4).networkTlsIssue, false);
+  assert.equal(capabilities([...configurable, { uuid: networkTlsIssue, isReadable: true }], 4).networkTlsIssue, true);
+  assert.equal(capabilities(services.slice(0, -1), 4).ota, false);
+  assert.equal(capabilities(services, 3).ota, false);
   assert.equal(capabilities(services).ota, false);
-  assert.equal(capabilities([characteristic(backflush)]).backflush, true);
 });
 
 test('pick the highest compatible stable version and its own changelog', () => {

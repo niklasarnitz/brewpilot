@@ -12,8 +12,6 @@
 #include <esp_timer.h>
 #include <string_view>
 
-backflush::Mailbox backflushMailbox;
-
 namespace
 {
 #ifdef ARDUINO_ARCH_ESP32
@@ -25,15 +23,13 @@ static_assert(CONFIG_BTDM_CTRL_BLE_MAX_CONN_EFF >= CONFIG_BT_NIMBLE_MAX_CONNECTI
 // Nordic UART Service with status and settings extensions.
 constexpr auto serviceId = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto txId = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";
-constexpr auto statusId = "6E400004-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto statusId = "6E400012-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto infoId = "6E400005-B5A3-F393-E0A9-E50E24DCCA9E";
-constexpr auto backflushId = "6E400006-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto scaleId = "6E400007-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto dosesId = "6E40000C-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto historyId = "6E40000D-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto scaleActivityId = "6E40000E-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto commandsId = "6E40000F-B5A3-F393-E0A9-E50E24DCCA9E";
-constexpr auto statusV2Id = "6E400012-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr uint16_t noPeer = UINT16_MAX;
 constexpr auto secureRead = NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC;
 constexpr auto secureWrite = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC;
@@ -94,30 +90,6 @@ class ScaleSetting : public NimBLECharacteristic
 
 public:
     ScaleSetting() : NimBLECharacteristic(scaleId, secureRead | secureWrite | NIMBLE_PROPERTY::NOTIFY) {}
-};
-
-class BackflushSetting : public NimBLECharacteristic
-{
-    // The default writeEvent replaces the readable value BEFORE onWrite.
-    // Bypass it so even reads which skip readEvent cannot echo a request.
-    void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &) override
-    {
-        backflushMailbox.enqueue(data, size);
-    }
-
-    void refresh()
-    {
-        const auto reply = backflushMailbox.read();
-        setValue(reinterpret_cast<const uint8_t *>(&reply), sizeof(reply));
-    }
-
-    void readEvent(NimBLEConnInfo &) override { refresh(); }
-
-public:
-    BackflushSetting() : NimBLECharacteristic(backflushId, secureRead | secureWrite)
-    {
-        refresh();
-    }
 };
 
 // Host-task owned. The connection must read its nonce before submitting one request at a time.
@@ -193,7 +165,6 @@ QueueHandle_t lines;
 std::atomic<unsigned> subscription{0}; // Odd while subscribed, changes on disconnect.
 std::atomic logPeer{noPeer};
 std::atomic statusPeer{noPeer};
-std::atomic statusV2Peer{noPeer};
 std::atomic scalePeer{noPeer};
 std::atomic activityPeer{noPeer};
 std::atomic dosesPeer{noPeer};
@@ -209,7 +180,6 @@ class Subscription : public NimBLEServerCallbacks, public NimBLECharacteristicCa
 {
 public:
     NimBLECharacteristic *status = nullptr;
-    NimBLECharacteristic *statusV2 = nullptr;
     NimBLECharacteristic *scaleSetting = nullptr;
     NimBLECharacteristic *scaleActivity = nullptr;
     NimBLECharacteristic *doseSetting = nullptr;
@@ -222,10 +192,9 @@ public:
         Published snapshot;
         if (!latestSnapshot(snapshot))
             return;
-        if (characteristic == status || characteristic == statusV2)
+        if (characteristic == status)
         {
-            const auto version = characteristic == statusV2 ? telemetry::StatusVersion::FullCycles : telemetry::StatusVersion::Legacy;
-            const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000, version);
+            const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
             characteristic->setValue(bytes.data(), bytes.size());
         }
         else if (characteristic == scaleSetting)
@@ -244,8 +213,6 @@ public:
         auto *stream = &logPeer;
         if (characteristic == status)
             stream = &statusPeer;
-        else if (characteristic == statusV2)
-            stream = &statusV2Peer;
         else if (characteristic == scaleSetting)
             stream = &scalePeer;
         else if (characteristic == scaleActivity)
@@ -279,11 +246,10 @@ public:
         firmwareUpdate::disconnected(peer);
         commands->disconnect(peer);
         network::disconnected();
-        backflushMailbox.disconnect();
         xQueueReset(scaleRequests);
         xQueueReset(doseRequests);
         historyCursor = 0;
-        for (auto *stream : {&scalePeer, &activityPeer, &dosesPeer, &historyPeer, &statusPeer, &statusV2Peer})
+        for (auto *stream : {&scalePeer, &activityPeer, &dosesPeer, &historyPeer, &statusPeer})
             if (stream->load() == peer)
                 *stream = noPeer;
         if (logPeer.load() == peer)
@@ -301,15 +267,8 @@ void publishTelemetry(const NimBLEServer &server, const Subscription &streams)
     static uint32_t announced = UINT32_MAX;
     xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
     const auto uptime = esp_timer_get_time() / 1000000;
-    const auto publishStatus = [&](NimBLECharacteristic *stream, uint16_t peer, telemetry::StatusVersion version) {
-        // Startup publishes before statusV2 exists, and nobody can subscribe until advertising.
-        if (peer == noPeer)
-            return;
-        const auto bytes = telemetry::encode(snapshot.machine, uptime, version);
-        notify(server, *stream, peer, bytes.data(), bytes.size());
-    };
-    publishStatus(streams.status, statusPeer.load(), telemetry::StatusVersion::Legacy);
-    publishStatus(streams.statusV2, statusV2Peer.load(), telemetry::StatusVersion::FullCycles);
+    const auto bytes = telemetry::encode(snapshot.machine, uptime);
+    notify(server, *streams.status, statusPeer.load(), bytes.data(), bytes.size());
     notify(server, *streams.scaleSetting, scalePeer.load(), snapshot.scale.data(), snapshot.scale.size());
     if (const auto peer = activityPeer.load(); peer != noPeer)
     {
@@ -342,7 +301,7 @@ void runBle(void *)
     const auto name = telemetry::deviceName(mac);
     NimBLEDevice::init(name.data());
     // Keep the keys after the first pairing. Without bonding, every encrypted read
-    // or write (Wi-Fi, scale, backflush, doses, firmware update) makes the phone pair again.
+    // or write makes the phone pair again.
     NimBLEDevice::setSecurityAuth(true, false, true);
     auto *server = NimBLEDevice::createServer();
     server->setCallbacks(&callbacks);
@@ -354,7 +313,6 @@ void runBle(void *)
     callbacks.status = service->createCharacteristic(statusId, secureRead | NIMBLE_PROPERTY::NOTIFY);
     callbacks.status->setCallbacks(&callbacks);
     service->createCharacteristic(infoId, NIMBLE_PROPERTY::READ)->setValue(std::string_view(telemetry::info(mac).data()));
-    service->addCharacteristic(new BackflushSetting());
     auto *scaleSetting = new ScaleSetting();
     callbacks.scaleSetting = scaleSetting;
     scaleSetting->setCallbacks(&callbacks);
@@ -373,11 +331,8 @@ void runBle(void *)
     publishTelemetry(*server, callbacks); // Wait for the first snapshot before starting OTA and network.
     firmwareUpdate::start(service);
     network::start(service, name.data(), telemetry::factoryId(mac).data());
-    // Keep the protocol 2 handle prefix, including the OTA and network characteristics.
     callbacks.commands = new MachineCommands();
     service->addCharacteristic(callbacks.commands);
-    callbacks.statusV2 = service->createCharacteristic(statusV2Id, secureRead | NIMBLE_PROPERTY::NOTIFY);
-    callbacks.statusV2->setCallbacks(&callbacks);
     auto *advertising = NimBLEDevice::getAdvertising();
     advertising->addServiceUUID(serviceId);
     advertising->enableScanResponse(true);

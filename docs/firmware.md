@@ -114,34 +114,31 @@ aber nicht, welches Gerät koppelt: Jedes Handy in Reichweite kann koppeln und
 dann Einstellungen ändern. Firmware-Updates schützt zusätzlich die
 [Signatur](#signierte-images).
 
-### Statusprotokoll v1
+### Statusprotokoll v2
 
 Im selben Nordic UART Service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`)
-liefert `6E400004-B5A3-F393-E0A9-E50E24DCCA9E` den Status unabhängig vom Log
+liefert `6E400012-B5A3-F393-E0A9-E50E24DCCA9E` den Status unabhängig vom Log
 per READ und NOTIFY (etwa alle 250 ms). Ein Paket enthält genau 20 Bytes,
 alle Zahlen ohne Vorzeichen, mehrbyteige Werte in Little-Endian.
 
 | Offset | Typ | Inhalt |
 | --- | --- | --- |
-| 0 | u8 | Version 1 |
+| 0 | u8 | Version 2 |
 | 1 | u8 | Bits 0–7: Kessel füllt, Pumpe angefordert, Tee läuft, Bezug Gruppe 1, Bezug Gruppe 2, Gruppe 1 vorhanden, Gruppe 2 vorhanden, Flowmeter vorhanden |
 | 2, 3 | je u8 | Aktive Taste Gruppe 1 bzw. 2: 0 links einfach, 1 links doppelt, 2 rechts einfach, 3 rechts doppelt, 4 Dauerbezug, 5 Dauerbezug gehalten, 6 Rückspülen (auch in Pausen), 7 keine |
 | 4 | u8 | Bits 0–4: Programmierziel (0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee); Bits 5–7: kein Durchfluss Gruppe 1, kein Durchfluss Gruppe 2, Kesselfüllung dauert zu lange |
-| 5, 6 | je u8 | Rückspülzyklus Gruppe 1 bzw. 2: 1–10 einschließlich anschließender Pause, sonst 0 |
+| 5, 6 | je u8 | Rückspülzyklus Gruppe 1 bzw. 2: 1–255 einschließlich anschließender Pause, sonst 0 |
 | 7 | u8 | Modell: 1 S27, 2 M29 |
 | 8, 10 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 1 |
 | 12, 14 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 2 |
 | 16 | u32 | Sekunden seit dem Start |
 
-Status v1 zeigt bei längeren Rückspülprogrammen ab Zyklus 10 weiterhin 10.
-Status v2 (`6E400012-B5A3-F393-E0A9-E50E24DCCA9E`) meldet die tatsächliche
-Zyklusnummer je Gruppe, auch über 10; siehe [Maschinenprotokoll](machine-protocol.md).
 Impulswerte sind auf 65535 begrenzt. Im Leerlauf und beim Rückspülen sind
 beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
 
 `6E400005-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ als JSON, wofür die
 Firmware gebaut wurde, etwa
-`{"protocol":3,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0","id":"0001ABCDEF23","networkModes":true}`.
+`{"protocol":4,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0","id":"0001ABCDEF23","networkModes":true}`.
 `protocol` ist die Version der BLE-Schnittstelle, `pcb` die Platinenrevision
 aus `platformio.ini` und `firmware` die Version aus dem letzten Firmware-Tag
 `fw-vX.Y.Z` (ohne `fw-`), sonst der Commit. Tags wie `v0.3` bezeichnen
@@ -157,35 +154,18 @@ Programmiervorgang per App (Statusbyte 5 und Befehle mit Version 2 unter
 für [Dosen und Flowmeter-Kalibrierung](#dosen-und-flowmeter-kalibrierung) und den
 [Bezugsverlauf](#bezugsverlauf), die signierte Update-Anfrage (Befehl 3, siehe
 [Update-Protokoll](#update-protokoll)) und das Update-Ergebnis 11 „falsche
-Signatur“. [Protokoll 3](machine-protocol.md) ergänzt Maschinenbefehle und
+Signatur“. Protokoll 3 ergänzt Maschinenbefehle und
 verlangt eine verschlüsselte Verbindung für alle Daten außer der Geräteinformation.
-Die App liest
-`protocol` beim Verbinden. Meldet die Maschine ein neueres Protokoll, als die
-App kennt, bittet die App, die App zu aktualisieren. Meldet sie ein älteres,
-bietet die App das Firmware-Update an.
+[Protokoll 4](machine-protocol.md) verwendet ausschließlich Status v2 und die
+aktuelle Schnittstelle für Reinigungseinstellungen. Die App verlangt beim
+Verbinden eine übereinstimmende Protokollversion.
 
-### Anzahl der Rückspülzyklen einstellen
+### Reinigungseinstellungen ändern
 
-`6E400006-B5A3-F393-E0A9-E50E24DCCA9E` im selben Service gilt für beide Gruppen.
-Alle Felder sind einzelne Bytes ohne Vorzeichen. Die bisherige Schnittstelle
-liest und schreibt nur die Zykluszahl (1–10), siehe [Rückspülen](#rückspülen).
-Ist in den vollständigen Reinigungseinstellungen mehr als 10 gespeichert, zeigt
-READ nur 10 an, ohne den Wert zu ändern. Ein ausdrückliches WRITE mit 10 ersetzt
-den gespeicherten Wert durch 10.
-
-1. READ liefert `[1, requestId, committedCount, result]`, beim Start `[1, 0, Anzahl, 0]`.
-2. Verschlüsseltes WRITE **mit Antwort**: genau `[1, requestId, count]`.
-   Eine ID von 1 bis 255 wählen, die sich von der zuletzt gelesenen unterscheidet.
-   `count` muss zwischen 1 und 10 liegen. Die Schreibantwort bestätigt nur den Empfang.
-3. READ wiederholen, bis die ID übereinstimmt. Erst dann die nächste Änderung senden.
-   `committedCount` ist die gültige Anzahl, auf 10 begrenzt, auch bei Fehlern. `result`: 0 gespeichert
-   oder Anfangswert, 1 belegt, 2 Speicherfehler, 3 ungültige Anfrage (ohne ID: 0).
-
-Bei Kesselfüllung, Tee, Gruppenbezug oder laufender Rückspülung einschließlich
-Pausen lehnt die Firmware die Änderung ab. Für einen neuen Versuch eine neue ID
-verwenden. Die letzte ID wird nicht erneut ausgeführt. Beim Trennen verfällt
-eine noch nicht vom Arduino-Loop übernommene Anfrage. Ein bereits laufender
-Speichervorgang kann noch abschließen. Nach dem Verbinden erneut lesen.
+Die App liest den Speicherzustand und ändert nur ausgewählte Felder über die
+[Maschinenbefehle](machine-protocol.md). Eine bestätigte Reparatur ersetzt alle
+vier Felder. Während Wasserbetrieb, Rückspülen (auch in Pausen) oder
+Programmieren weist die Firmware Änderungen ab.
 
 ### Bezug mit Bluetooth-Waage
 
@@ -503,7 +483,6 @@ Retain As Published nicht.
 
 | Schlüssel | Inhalt |
 | --- | --- |
-| `backflush` | Rückspülzyklen, ganze Zahl 1–10 |
 | `dose_left_single`, `dose_left_double`, `dose_right_single`, `dose_right_double` | Dosis in Impulsen, positive ganze Zahl (u32) |
 | `scale_left_single`, `scale_left_double`, `scale_right_single`, `scale_right_double` | Zielgewicht in g, 1–100, ganze Zahl oder eine Nachkommastelle wie `36.5` |
 | `machine_name` | Anzeigename, bis zu 32 UTF-8-Bytes ohne ASCII-Steuerzeichen; leer für den Werksnamen |
@@ -847,6 +826,11 @@ stellen Dauer, Pause und Zykluszahl für beide Gruppen ein. An der M29 können b
 Gruppen gleichzeitig rückspülen. Bezieht die andere Gruppe währenddessen Wasser,
 zeigen **Maintenance** in der App und Home Assistant eine Warnung auch in den
 Rückspülpausen.
+
+Bei vorübergehendem Speicherfehler sind Änderungen gesperrt. Nur die App kann
+einen nachweislich unlesbaren Datensatz nach Bestätigung vollständig ersetzen.
+Home Assistant akzeptiert nur einzelne Änderungen an zuverlässig gelesenen
+Einstellungen. Das frühere MQTT-Thema `backflush/set` wird nicht mehr angenommen.
 
 Die Firmware zählt Bezüge ab fünf Sekunden je Gruppe. Ab 100 solchen Bezügen
 ist standardmäßig eine Reinigung fällig. Ein vollständiger Rückspülgang setzt

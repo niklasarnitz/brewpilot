@@ -7,13 +7,11 @@ import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
 import { UpdateProgress, uploadFirmware } from '@/ble/ota';
 import { commandCharacteristic, enrollLan, enrollmentCharacteristic, openBleCommands } from '@/ble/machine-commands';
 import {
-  backflush,
   buttons,
   calibrationPacket,
   capabilities,
   infoId,
   decode,
-  decodeBackflush,
   decodeDoses,
   doses,
   dosesPacket,
@@ -28,7 +26,7 @@ import {
   network,
   networkConfig,
   networkTlsIssue,
-  saveCycles,
+  newestProtocol,
   saveNetwork,
   scale,
   scaleMonitor,
@@ -129,12 +127,6 @@ export function useMachine() {
       end: () => Promise<void>;
     }
   >();
-  const [wash, setWash] = useState<{
-    count: number;
-    save: (count: number) => Promise<void>;
-    saving: boolean;
-    error: string;
-  }>();
   const [dosing, setDosing] = useState<
     ReturnType<typeof decodeDoses> & {
       save: (pulses: number[]) => Promise<void>;
@@ -171,7 +163,6 @@ export function useMachine() {
     setHasLogs(false);
     setBoard(undefined);
     setUpdating(undefined);
-    setWash(undefined);
     setMqtt(undefined);
     setBalance(undefined);
     setDosing(undefined);
@@ -458,7 +449,6 @@ export function useMachine() {
       let detachBle = () => {};
       let transferring = false;
       let installed = false;
-      let refreshWash: (() => Promise<void>) | undefined;
       let pending = 0;
       let tail: Promise<unknown> = Promise.resolve();
       const writing = () => pending > 0;
@@ -505,7 +495,6 @@ export function useMachine() {
         setHasLogs(false);
         setMqtt((old) => old && { ...old, link: null, tlsIssue: undefined });
         setBalance((old) => old && { ...old, grams: null, monitorLost: true });
-        setWash((old) => old && { ...old, saving: false });
         setBoard((old) => old && { ...old, install: undefined });
         if (!installed) setUpdating(undefined);
         if (lanReady) return;
@@ -577,7 +566,6 @@ export function useMachine() {
                   ? undefined
                   : { link, tlsIssue, config, configFailed, networkModes, reload, save },
               );
-            if (!writing() && link === 3) await refreshWash?.();
           }
           if (active) networkTimer = setTimeout(poll, 3000);
         }
@@ -701,57 +689,6 @@ export function useMachine() {
         } catch {
           void updateScale();
         }
-      }
-
-      async function loadWash(device: Device) {
-        let saving = false;
-        let saveVersion = 0;
-        async function read() {
-          if (!active) throw new Error('Disconnected');
-          const data = await device.readCharacteristicForService(service, backflush);
-          return decodeBackflush(toByteArray(data.value ?? ''));
-        }
-        async function save(count: number) {
-          if (!active) return;
-          saving = true;
-          saveVersion++;
-          setWash({ count: committed, saving, save, error: '' });
-          let error = '';
-          try {
-            await enqueue(async () => {
-              const reply = await saveCycles(count, read, async (packet) => {
-                if (!active) throw new Error('Disconnected');
-                await device.writeCharacteristicWithResponseForService(
-                  service,
-                  backflush,
-                  fromByteArray(packet),
-                );
-              });
-              committed = reply.count;
-              error = [
-                '',
-                'Wait until the machine is idle.',
-                'Machine could not save. Try again.',
-                'Invalid cycle count.',
-              ][reply.result];
-            });
-          } catch {
-            error = 'Save not confirmed. Check Bluetooth pairing and reconnect.';
-          }
-          saving = false;
-          if (active) setWash({ count: committed, saving, save, error });
-        }
-        let committed = (await read()).count;
-        if (active) setWash({ count: committed, saving, save, error: '' });
-        refreshWash = async () => {
-          // A local save can start and finish while the Home Assistant refresh is in flight.
-          const version = saveVersion;
-          const status = await read().catch(() => undefined);
-          if (!active || writing() || version !== saveVersion || !status || status.count === committed)
-            return;
-          committed = status.count;
-          setWash((old) => old && { ...old, count: status.count });
-        };
       }
 
       function sample(status: ReturnType<typeof decodeScale>) {
@@ -971,17 +908,21 @@ export function useMachine() {
               const value = await device.readCharacteristicForService(service, infoId);
               info = decodeInfo(toByteArray(value.value ?? ''));
             } catch {
-              // Still allow the protected read to trigger pairing before rejecting unreadable Info.
+              // Info is public. A failed read cannot establish compatibility.
             }
           }
           if (!active) return;
+          if (hasInfo && !info) return fail('Machine information unavailable. Reconnect to retry.', true);
+          if (info?.protocol !== newestProtocol) return fail('Incompatible machine firmware. Use matching app and firmware versions.');
           // Older Info has no ID. Only those boards use the fixed BLE locator as the ID.
           const peerId = info?.id === undefined ? id : hardwareId(info.id);
           if (peerId !== id) return fail('Bluetooth identity changed. Scan for the machine again.');
           const features = capabilities(characteristics, info?.protocol);
-          if (characteristics.some((item) => item.uuid.toLowerCase() === features.statusFeed && item.isReadable)) {
+          const statusFeed = features.statusFeed;
+          if (!statusFeed) return fail('Machine status is missing. Check the firmware version.');
+          {
             try {
-              await device.readCharacteristicForService(service, features.statusFeed);
+              await device.readCharacteristicForService(service, statusFeed);
             } catch (error) {
               if (error instanceof BleError && (
                 error.attErrorCode === BleATTErrorCode.InsufficientAuthentication ||
@@ -992,12 +933,11 @@ export function useMachine() {
             }
           }
           if (!active) return;
-          if (hasInfo && !info) return fail('Machine information unavailable. Reconnect to retry.', true);
-          if (info && info.protocol >= 3 && Platform.OS === 'android')
+          if (Platform.OS === 'android')
             device = await device.requestMTU(247).catch(() => device);
           if (!active) return;
           const name = info?.name || savedMachines.current.get(id)?.name || advertisedName;
-          const supportsEnrollment = info?.protocol === 3 && info.id !== undefined
+          const supportsEnrollment = info.id !== undefined
             && characteristics.some((item) => item.uuid.toLowerCase() === enrollmentCharacteristic && item.isReadable);
           async function prepareLan(peer: Device, ble: BleManager, verifiedId: string) {
             const saved = await enrollment;
@@ -1029,7 +969,7 @@ export function useMachine() {
           }
           const observedAt = performance.now();
           registry.observe({ id, name, transport: 'ble', address: device.id, observedAt, expiresAt: observedAt + 30000 });
-          legacyShots = !info || info.protocol < 3;
+          legacyShots = false;
           setHasLogs(features.logs);
           const read = logReader();
           function initializeStatus(bytes: Uint8Array) {
@@ -1055,7 +995,7 @@ export function useMachine() {
           }
           let first = true;
           subscriptions.push(
-            device.monitorCharacteristicForService(service, features.statusFeed, (error, data) => {
+            device.monitorCharacteristicForService(service, statusFeed, (error, data) => {
               if (!active) return;
               if (installed && error) return disconnected();
               if (error || !data?.value)
@@ -1100,16 +1040,12 @@ export function useMachine() {
             void watchScale(device, features.program, features.scaleFeed).catch(() => {
               if (active) setNotice('Scale status unavailable. Reconnect to retry.');
             });
-          if (features.backflush)
-            void loadWash(device).catch(() => {
-              if (active) setNotice('Backflush settings unavailable. Check the firmware version.');
-            });
           if (features.doses)
             void watchDoses(device).catch(() => {
               if (active) setNotice('Dose settings unavailable. Reconnect to retry.');
             });
           watchLegacyHistory(device, features.history);
-          if (info?.protocol === 3 && manager && router) {
+          if (manager && router) {
             const ble = manager;
             const has = (uuid: string) => characteristics.some((item) => item.uuid.toLowerCase() === uuid && item.isReadable);
             if (has(commandCharacteristic)) {
@@ -1211,7 +1147,6 @@ export function useMachine() {
     updating,
     mqtt,
     balance,
-    wash,
     dosing,
     shots: shownLegacy?.shots ?? shotHistory.shots,
     historyIssue: shotHistory.issue,

@@ -60,19 +60,18 @@ test('Timed failures distinguish an aborted shot from an unconfirmed save', () =
 
 test('Timed learning can arm without meters, but needs live writable Bluetooth and Settings', () => {
   const characteristic = { uuid: scale, isReadable: true, isWritableWithResponse: true, isNotifiable: true };
-  const { program } = capabilities([characteristic], 3);
+  const { program } = capabilities([characteristic], 4);
   assert.equal(supportsWeightLearning(2, program, true), true);
-  assert.equal(supportsWeightLearning(2, capabilities([], 3).program, true), false);
-  assert.equal(supportsWeightLearning(2, capabilities([{ ...characteristic, isNotifiable: false }], 3).program, true), false);
-  const legacy = capabilities([characteristic], 2).program;
-  assert.equal(supportsWeightLearning(2, legacy, false), false);
-  assert.equal(supportsWeightLearning(0, legacy, false), true);
-  assert.equal(supportsWeightLearning(0, capabilities([characteristic], 1).program, false), false);
-  assert.equal(supportsWeightLearning(0, capabilities([{ ...characteristic, isWritableWithResponse: false }], 2).program, false), false);
+  assert.equal(supportsWeightLearning(2, capabilities([], 4).program, true), false);
+  assert.equal(supportsWeightLearning(2, capabilities([{ ...characteristic, isNotifiable: false }], 4).program, true), false);
+  assert.equal(supportsWeightLearning(2, program, false), false);
+  assert.equal(supportsWeightLearning(0, program, false), true);
+  assert.equal(supportsWeightLearning(0, capabilities([characteristic], 3).program, false), false);
+  assert.equal(supportsWeightLearning(0, capabilities([{ ...characteristic, isWritableWithResponse: false }], 4).program, false), false);
   assert.equal(supportsWeightLearning(1, program, true), false);
 
   const frame = Buffer.alloc(20);
-  frame.set([1, 0, 7, 7, 0, 0, 0, 1]);
+  frame.set([2, 0, 7, 7, 0, 0, 0, 1]);
   const session = { snapshot: decode(frame) };
   assert.equal(session.snapshot.meters, false);
   const opened = decodeScale(Uint8Array.of(2, 1, 0, 2, 3, 1, ...new Uint8Array(14)));
@@ -90,8 +89,10 @@ test('Timed learning can arm without meters, but needs live writable Bluetooth a
 });
 
 test('Timed result uses full 32-bit Settings durations, not legacy pulse or scale targets', async () => {
-  const reply = Buffer.alloc(47);
+  const reply = Buffer.alloc(48);
   reply[4] = 2;
+  reply.writeUInt32LE(10000, 27);
+  reply.writeUInt32LE(5, 35);
   reply.writeUInt32LE(12345, 14);
   const commands = machineCommands(async (op, payload) => {
     assert.equal(op, 1);

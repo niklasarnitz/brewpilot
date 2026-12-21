@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Backflush.h"
 #include "Doses.h"
 #include "Shots.h"
 #include "FirmwareUpdate.h"
@@ -9,7 +8,6 @@
 #include "protocol/Machine.h"
 #include "storage/DoseSettings.h"
 
-extern backflush::Mailbox backflushMailbox;
 void startBle();
 // What the machine loop publishes for BLE and MQTT, replaced as a whole on every pass.
 struct Published
@@ -19,6 +17,7 @@ struct Published
     doses::Status doses;
     DoseNames names{}; // For HA labels; legacy BLE packets keep their wire format.
     uint32_t doseRevision = 0;
+    uint8_t cleaningCycles = 0; // Zero means settings are not reliable.
 };
 bool latestSnapshot(Published &published);
 // The shot log, published at boot and after every new shot. Only the machine loop writes it; the BLE and
