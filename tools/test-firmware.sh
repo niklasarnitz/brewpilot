@@ -144,7 +144,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
 
     # Run the real OTA adapter through the machine loop and both protocol 3 command queues.
     # shellcheck disable=SC2086 # Compiler flags are lists.
-    set -- -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    set -- $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
         -DTEST_OTA_MACHINE_LOOP -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
         $mbedtls_cflags -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
         "$project_dir/tests/firmware/boot.cpp" "$project_dir/tests/firmware/PanelModel.cpp" \
@@ -164,7 +164,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         set -- "$binary" -instr-profile "$out/coverage.profdata" -object "$build_dir/scale_packets" \
             -object "$build_dir/ota_signature" -object "$out/firmware_update_loop" -object "$out/network_loop" \
             -object "$out/network_settings" -object "$out/home_assistant" -object "$out/ble_loop" \
-            -object "$out/lan_loop" "$project_dir/src"
+            -object "$out/lan_loop" -object "$out/ota_machine_loop" "$project_dir/src"
         "$llvm_cov" report "$@" > "$report_dir/summary.txt"
         cat "$report_dir/summary.txt"
         "$llvm_cov" show "$@" -show-branches=count -format=html -output-dir="$report_dir/html"

@@ -22,6 +22,8 @@ void publishPending();
 // The caller authorizes the install and selects the release before passing a NUL-terminated final URL
 // (DNS name or IPv4 address, optional port, at most 4096 bytes).
 // Call from a dedicated OTA worker, never the machine loop, BLE host, HTTPS listener or MQTT task.
+// On the supported ESP32 boards, pin the worker to core 0 (loopTask runs on core 1), use priority 1
+// and at least 12 KiB of stack. Confirm headroom on both boards under concurrent TLS and BLE traffic.
 ota::Result download(const char *url, uint32_t size,
                      const std::array<uint8_t, ota::Verifier::signatureSize> &signature);
 
