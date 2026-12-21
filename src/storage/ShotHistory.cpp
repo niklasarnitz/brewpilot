@@ -17,18 +17,26 @@ void ShotHistory::load(PreferenceHelper &preferences)
         retryLoadAt = esp_timer_get_time() + retryMicros;
         return;
     }
-    retryLoadAt = 0;
     using Read = PreferenceHelper::Read;
     for (unsigned slot = 0; slot < shots::capacity; ++slot)
     {
         shots::Bytes bytes{};
         shots::Record record;
-        if (preferences.readShot(slot, bytes) != Read::Loaded)
+        const auto status = preferences.readShot(slot, bytes);
+        if (status == Read::Missing)
             continue;
-        if (shots::decode(bytes, slot, record))
+        const uint32_t bit = uint32_t(1) << slot;
+        if (status == Read::Loaded && shots::decode(bytes, slot, record))
+        {
             log.records[slot] = record;
+            unreadableSlots &= ~bit;
+        }
         else
-            appLog("SHOT", "Invalid record in slot %u", slot);
+        {
+            if (!(unreadableSlots & bit))
+                appLog("SHOT", "Invalid or unreadable record in slot %u", slot);
+            unreadableSlots |= bit;
+        }
     }
     uint32_t boot = 0;
     const auto status = preferences.readULong(PreferenceKey::BootCount, boot);
@@ -36,6 +44,14 @@ void ShotHistory::load(PreferenceHelper &preferences)
         boot = log.records[shots::newest(log) % shots::capacity].boot;
     log.boot = uint16_t(boot + 1);
     preferences.close();
+    if (unreadableSlots)
+    {
+        // The hidden record may own the newest synced sequence. Don't allocate
+        // IDs or overwrite slots until all records can be accounted for.
+        retryLoadAt = esp_timer_get_time() + retryMicros;
+        return;
+    }
+    retryLoadAt = 0;
     if (status != Read::Unreadable)
         preferences.setULong(PreferenceKey::BootCount, log.boot);
     if (ready)
@@ -120,5 +136,7 @@ bool ShotHistory::save(PreferenceHelper &preferences)
     }
     return recovering;
 }
+
+bool ShotHistory::storageFault() const { return retryLoadAt != 0; }
 
 const shots::Log &ShotHistory::entries() const { return log; }

@@ -13,6 +13,8 @@ class ShotHistory
     std::array<shots::Record, shots::capacity> pending{};
     unsigned count = 0, ready = 0;
     int64_t retryLoadAt = 0;
+    // A slot known to exist stays suspect until it reads successfully, even if NVS drops it.
+    uint32_t unreadableSlots = 0;
     void appendReady();
     // Zero is clean, -1 is newly committed, otherwise a retry deadline in esp_timer microseconds.
     std::array<int64_t, shots::capacity> saveAt{};
@@ -28,5 +30,6 @@ public:
     bool commit(int16_t weight);
     // Attempts at most one dirty record per idle pass. True if a startup retry restored the log for publication.
     bool save(PreferenceHelper &preferences);
+    bool storageFault() const;
     const shots::Log &entries() const;
 };
