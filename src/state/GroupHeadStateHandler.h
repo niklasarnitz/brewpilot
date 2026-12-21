@@ -63,6 +63,7 @@ private:
     void closeShot(uint32_t pulses, uint32_t elapsed);
 
     void startExtraction(Input input, uint32_t now);
+    void startScaleExtraction(bool isContinuous, uint32_t now);
     void handleScaleDose(FlowMeter::Sample flow, uint32_t now);
     void handleExtraction(FlowMeter::Sample flow);
 

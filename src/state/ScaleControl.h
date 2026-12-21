@@ -28,6 +28,7 @@ private:
     uint32_t shotGeneration = 0;
     uint32_t tareId = 0;
     bool taring = false, nearZero = false;
+    bool interrupted = false;
     uint32_t zeroAt = 0;
     uint32_t started = 0;
     // Tenths of a gram, learned separately for each group and dose.
@@ -60,7 +61,7 @@ private:
     Plateau plateau(uint32_t now);
     Progress abortShot(diagnostics::ScaleAbort cause) const;
     Progress settleSession(GroupHeadButtonEvent dose, uint32_t now);
-    Progress progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, const std::array<uint32_t, 4> &weightTargets);
+    Progress progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now);
 
     scale::Link link(uint32_t now) const;
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
@@ -105,7 +106,9 @@ public:
     bool begin(int group, GroupHeadButtonEvent dose, uint32_t now, bool byWeight);
     void release(int group);
     bool owns(int group) const;
-    bool permitsWater(int group) const;
+    // Only a programming or calibration pour still needs the interlock after opening.
+    bool requiresLiveScale() const;
+    bool permitsWater() const;
     uint32_t sampleTime() const;
     void confirmClosure(uint32_t now, uint32_t pulses);
     Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, const std::array<uint32_t, 4> &weightTargets);

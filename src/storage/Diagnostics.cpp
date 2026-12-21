@@ -36,6 +36,8 @@ constexpr struct { Source source; Severity severity; } kinds[] = {
     {Source::Scale, Severity::Error},     // ScaleAborted
     {Source::Scale, Severity::Error},     // ScaleSessionFailed
     {Source::Scale, Severity::Error},     // ScaleHandoffTimeout
+    {Source::Scale, Severity::Warning},   // ScaleReadingLost
+    {Source::Scale, Severity::Warning},   // ScaleCupRemoved
 };
 static_assert(std::size(kinds) == unsigned(Code::Count));
 }

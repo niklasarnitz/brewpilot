@@ -374,15 +374,19 @@ void usageWeightOutcomes()
     require(c.values().sinceCleaning[group - 1] == 1, "a weight preset stopped at exactly 5,000 ms qualifies");
 
     open();
-    dropScale();
-    expect(3, 2, "scale progress abort interrupts an open weight preset");
+    control.update({scale::Link::Scanning, 0, millis()});
+    key(Event::NONE);
+    expect(2, 1, "scale loss does not close or count an open weight preset");
+    key(Event::CONTINUOUS);
+    expect(3, 2, "STOP interrupts an offline weight preset once");
 
     open();
     m.actor.scaleLost();
     // Apply the current open frame without letting the scale state machine process the loss first.
     m.handler.applyOutputs(m.actor);
-    require(!head.open(), "the output interlock closes the active weight preset");
-    expect(4, 3, "the output interlock counts an already-open preset as interrupted");
+    require(head.open(), "the output interlock leaves an already-open ordinary preset alone");
+    key(Event::CONTINUOUS);
+    expect(4, 3, "only STOP closes and counts this offline preset");
 
     require(m.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "program a volumetric dose by weight");
     const auto learn = [&](unsigned pulses) {

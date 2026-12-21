@@ -8,6 +8,7 @@
 #include "storage/Diagnostics.h"
 #include <algorithm>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <esp_wifi.h>
 #include <initializer_list>
 #include <utility>
@@ -46,6 +47,7 @@ bool network::takeCommand(network::Command &command)
     return command.kind != network::Command::Kind::None;
 }
 static scale::Sample scaleSample{};
+static uint32_t requestedTare = 0;
 static std::optional<scale::Identity> radioIdentity;
 static unsigned scaleClosingPolls = 0;
 static bool matches(const std::optional<scale::Identity> &observed, const scale::Identity &expected)
@@ -65,9 +67,10 @@ bool scale::selectClientScale(std::optional<Identity> identity)
     scaleSample = {Link::Scanning, 0, 0};
     return true;
 }
-scale::Sample scale::pollClient(bool enabled, uint32_t, bool)
+scale::Sample scale::pollClient(bool enabled, uint32_t tare, bool)
 {
     scaleWanted = enabled;
+    requestedTare = tare;
     return enabled ? scaleSample : scale::Sample{Link::Off, 0, 0};
 }
 void scale::cancelTare() {}
@@ -240,10 +243,261 @@ void tareTransitions()
     }
 }
 
+// Drive raw panel contacts, the simulated scale driver and real firmware loop together.
+struct ScaleRig
+{
+    const int group;
+    const int valve = group == 1 ? 4 : 2;
+    ScaleControl &control = volumetricsHelper.scale;
+
+    void report(int tenths, uint32_t token = 0, bool gap = false)
+    {
+        scaleSample = {scale::Link::Ready, tenths, millis(), token};
+        scaleSample.interrupted = gap;
+        loop();
+    }
+
+    void key(unsigned button, bool down, int scans = 3)
+    {
+        panelKeys[group - 1][button] = down;
+        while (scans--) loop();
+    }
+
+    uint32_t tare(unsigned button)
+    {
+        report(1250);
+        key(button, true, 20);
+        key(button, false);
+        require(control.tareRequest() && requestedTare == control.tareRequest() && !testPins[valve],
+                "the physical key asks the driver to tare, with its valve closed");
+        return requestedTare;
+    }
+
+    uint32_t pour(unsigned button)
+    {
+        const auto token = tare(button);
+        for (int i = 0; i < 11; ++i)
+            report(0, token);
+        require(testPins[valve] && testPins[5], "fresh same-session zero opens water");
+        return token;
+    }
+
+    void lose()
+    {
+        scale::invalidateScale();
+        scaleSample = {scale::Link::Scanning, 0, 0};
+        loop();
+    }
+};
+
+void weightRecovery()
+{
+    using diagnostics::Code;
+    using diagnostics::journal;
+    using Outcome = shots::Outcome;
+    for (int group : activeGroups)
+    {
+        ScaleRig rig{group};
+        const auto seq = [] { return shots::newest(publishedHistory); };
+        const auto last = [&] { return publishedHistory.records[seq() % shots::capacity]; };
+        rig.lose();
+        const auto beforeTare = seq();
+        rig.key(0, true);
+        rig.key(0, false);
+        require(!rig.control.activeGroup() && !testPins[5], "unready scale cannot start water");
+        auto token = rig.tare(0);
+        for (int i = 0; i < 12; ++i)
+            rig.report(0, token - 1);
+        require(!testPins[5], "old tare token cannot release water");
+        rig.key(stopKey, true);
+        rig.key(stopKey, false);
+        require(!rig.control.activeGroup() && seq() == beforeTare, "STOP during tare records no shot");
+
+        token = rig.tare(0);
+        rig.report(0, token);
+        testMillis += 100;
+        scale::invalidateScale();
+        rig.report(0, token);
+        require(!rig.control.activeGroup() && !testPins[5], "new connection cannot complete the previous tare");
+
+        // Train a 1-tenth correction on group two as well. Group one's boot shot already trained it.
+        if (group == 2)
+        {
+            token = rig.pour(0);
+            rig.report(100, token);
+            for (int i = 0; i < 3; ++i)
+            {
+                testMillis += 500;
+                rig.report(101, token);
+            }
+        }
+        for (int end : {98, 99, 151, -21})
+        {
+            const auto previous = seq();
+            testMillis = UINT32_MAX - 2000;
+            token = rig.pour(0);
+            rig.report(98, token);
+            require(testPins[rig.valve], "9.8 g is below the corrected 9.9 g cutoff");
+            const auto warningCount = [&] { return journal.entries().totals[unsigned(Code::ScaleReadingLost)].count; };
+            const auto warnings = warningCount();
+            // An old high notification cannot cut water, even if it still has the right tare token.
+            scaleSample = {scale::Link::Ready, 160, millis() - scale::staleAfterMs, token};
+            loop();
+            require(testPins[rig.valve] && warningCount() == warnings + 1, "stale data warns once and cannot stop the pour");
+            testMillis += 2000;
+            testTimerEpochMs += int64_t{1} << 32;
+            loop();
+            require(testPins[rig.valve] && testPins[5] && scaleWanted && !requestedTare && warningCount() == warnings + 1,
+                    "an offline pour survives two seconds and clock rollover without another tare");
+            rig.report(98); // First fresh, below cutoff, after a scale reboot with no tare token.
+            rig.lose();
+            testMillis += 91000;
+            const bool boiler = end == 151;
+            if (boiler) testProbe = 3000;
+            loop();
+            testMillis += 50;
+            loop();
+            require(testPins[rig.valve] && testPins[5] && scaleWanted && !requestedTare && warningCount() == warnings + 2,
+                    "recurrent loss warns again and the pour survives 90 s");
+            require(bool(testPins[18]) == boiler, "boiler demand is independent of scale recovery");
+            rig.report(end);
+            if (end == 98)
+            {
+                require(testPins[rig.valve] && seq() == previous, "below-cutoff recovery keeps dispensing");
+                rig.report(-20);
+                require(testPins[rig.valve], "exactly -2 g does not stop the pour");
+                rig.report(99);
+            }
+            require(!testPins[rig.valve] && bool(testPins[5]) == boiler && seq() == previous + 1 && !requestedTare &&
+                        last().targetTenths == 100 && last().correction == 1 &&
+                        last().weight == (end == 98 ? 99 : end) &&
+                        last().outcome == uint8_t(end == -21 ? Outcome::Aborted : Outcome::Target),
+                    "the first qualifying fresh value closes water and records the outcome without settling");
+            if (end == -21)
+            {
+                const auto &log = journal.entries();
+                const auto &warning = log.events[log.size - 1];
+                require(warning.code == Code::ScaleCupRemoved && warning.severity == diagnostics::Severity::Warning &&
+                            warning.context == group, "a measured removed cup stops and warns");
+            }
+            for (int i = 0; i < 4; ++i)
+            {
+                testMillis += 500;
+                rig.report(125);
+            }
+            require(!testPins[rig.valve] && seq() == previous + 1, "late weights cannot reopen or revise the shot");
+            if (boiler)
+            {
+                testProbe = 0;
+                for (int i = 0; i < 2; ++i)
+                {
+                    testMillis += 2100;
+                    loop();
+                    testMillis += 50;
+                    loop();
+                }
+                require(!testPins[5], "the pump closes when the boiler releases its last demand");
+            }
+        }
+
+        for (bool reconnectWithStop : {false, true})
+        {
+            const auto previous = seq();
+            rig.pour(0);
+            testMillis += shots::minimumMs;
+            rig.lose();
+            rig.key(stopKey, true, reconnectWithStop ? 2 : 3);
+            if (reconnectWithStop)
+            {
+                require(testPins[rig.valve], "STOP contact has not debounced yet");
+                rig.report(160);
+            }
+            require(!testPins[rig.valve] && !testPins[5] && seq() == previous + 1 &&
+                        last().outcome == uint8_t(Outcome::Stopped), "physical STOP wins even when cutoff arrives on the same pass");
+            rig.report(160);
+            testMillis += 2100;
+            rig.report(160);
+            require(!testPins[rig.valve] && !requestedTare, "a held STOP and late readings cannot start another shot");
+            rig.key(stopKey, false);
+        }
+
+        enum class Gap { BeforeClose, AfterClose, ReconnectAfterClose };
+        for (auto gap : {Gap::BeforeClose, Gap::AfterClose, Gap::ReconnectAfterClose})
+        {
+            const auto previous = seq();
+            token = rig.pour(0);
+            testMillis += shots::minimumMs;
+            rig.report(99, token, gap == Gap::BeforeClose);
+            require(!testPins[rig.valve] && seq() == previous + unsigned(gap == Gap::BeforeClose),
+                    "a fresh cutoff always closes; only an uninterrupted shot awaits settlement");
+            // A silent interval can end with a current value without a BLE disconnect.
+            if (gap == Gap::ReconnectAfterClose)
+                scale::invalidateScale();
+            rig.report(122, token, gap == Gap::AfterClose);
+            require(!testPins[rig.valve] && seq() == previous + 1 && last().weight == 99 && last().correction == 1,
+                    "a gap either side of closure keeps the closing weight and excludes incomplete settlement");
+        }
+        token = rig.pour(0);
+        rig.report(98, token);
+        require(testPins[rig.valve], "neither recovery nor incomplete settlement changed the correction");
+        rig.key(stopKey, true);
+        rig.key(stopKey, false);
+    }
+}
+
+void learningRecovery()
+{
+    using Calibration = doses::Calibration;
+    using diagnostics::Code;
+    using diagnostics::journal;
+    for (int group : activeGroups)
+    for (bool calibration : {false, true})
+    for (bool settling : {false, true})
+    {
+        ScaleRig rig{group};
+        const auto original = testBlobs.at("DOSE_CFG");
+        const auto calibrationKey = group == 1 ? "FM_PPL_1" : "FM_PPL_2";
+        const auto meter = testStorage[calibrationKey];
+        // Connect/arm through the same command queue the phone uses.
+        if (calibration)
+        {
+            doseRequest = {2, 25, 1, uint8_t(group)};
+            rig.report(1200);
+        }
+        else
+        {
+            scaleRequest = {2, 41, 1};
+            loop();
+            scaleRequest = {2, 42, 2, 180};
+            rig.report(1200);
+        }
+        const auto token = rig.pour(calibration ? stopKey : 0);
+        if (settling)
+        {
+            const auto &meterInput = testInterrupts[group == 1 ? 16 : 35];
+            for (int i = 0; i < 20; ++i)
+                meterInput.callback(meterInput.context);
+            rig.report(calibration ? doses::calibrationTenths : 180, token);
+            require(!testPins[rig.valve] && rig.control.phase() == scale::Phase::Settling,
+                    "learning valves close before their measurements settle");
+        }
+        const auto count = journal.entries().totals[unsigned(Code::ScaleAborted)].count;
+        rig.lose();
+        require(!testPins[rig.valve] && !testPins[5] && !rig.control.activeGroup() && !state.programming.busy() &&
+                    journal.entries().totals[unsigned(Code::ScaleAborted)].count == count + 1 &&
+                    (calibration ? rig.control.calibrationState() == Calibration::Failed :
+                                   publishedScale[5] == uint8_t(scale::Program::Failed)),
+                "disconnect fails the learning session whether pouring or settling");
+        rig.report(calibration ? doses::calibrationTenths : 180, token);
+        require(!testPins[rig.valve] && testBlobs.at("DOSE_CFG") == original && testStorage[calibrationKey] == meter,
+                "late data cannot reopen water or overwrite a stored dose or calibration");
+    }
+}
+
 struct RestoreReadHook
 {
     int (*previous)(int) = testDigitalReadHook;
-    ~RestoreReadHook() { releasePanel(); testDigitalReadHook = previous; }
+    ~RestoreReadHook() { releasePanel(); testDigitalReadHook = previous; testTimerEpochMs = 0; }
 };
 } // namespace
 
@@ -616,7 +870,8 @@ void testFirmwareBoot()
             loop();
             require(!scaleWanted && matches(radioIdentity, original) && publishedScale[4] != uint8_t(scale::Link::Ready),
                     "the old peer stays disabled while its connection closes");
-            require(handoffErrors() == beforeHandoff + (elapsed >= 10000), "diagnose a stuck handoff once at ten seconds");
+            require(handoffErrors() == (elapsed >= 10000 ? beforeHandoff + 1 : beforeHandoff),
+                    "diagnose a stuck handoff once at ten seconds");
         }
         loop();
         require(!scaleWanted && matches(radioIdentity, replacement) && !journal.activeContexts(Code::ScaleHandoffTimeout),
@@ -741,8 +996,10 @@ void testFirmwareBoot()
 
         calibrationTransitions();
         tareTransitions();
+        weightRecovery();
         require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm return to volumetric mode");
         require(volumetricsHelper.setDose(0, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
+        learningRecovery();
         weigh(1250);
         for (uint32_t beforeExpiry : {10u, 0u, 50u})
         {
@@ -824,7 +1081,8 @@ void testFirmwareBoot()
     testRssi = -61;
     const auto connected = diagnostics::health();
     testRssi = 0;
-    require(connected.wifiRssi == -61 && connected.uptimeSeconds == testMillis / 1000 && connected.flow[0].count >= 3 &&
+    require(connected.wifiRssi == -61 && connected.uptimeSeconds == uint32_t(esp_timer_get_time() / 1000000) &&
+                connected.flow[0].count >= 3 &&
                 (connected.flow[1].count >= 3) == bool(GROUP_TWO_ACTIVE), "health reports radio strength and installed meters");
 
     testFailOpen = true;

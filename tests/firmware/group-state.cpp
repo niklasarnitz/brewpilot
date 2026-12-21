@@ -159,6 +159,12 @@ void weightDoses()
     f.step(Event::CONTINUOUS);
     require(!f.observed.open(), "a fresh Continuous press stops the manual pour");
     journal.clear();
+    scale::Sample resumed{scale::Link::Ready, 50, millis()};
+    resumed.interrupted = true;
+    control.update(resumed);
+    f.step(doseKeys[1]);
+    require(!control.activeGroup() && !f.observed.open(), "a gap at the start cannot authorize a tare");
+    journal.clear();
     uint32_t id = 0;
     auto weight = [&](int value) { control.update({scale::Link::Ready, value, millis(), id}); };
     weight(-25);
@@ -328,24 +334,6 @@ void weightDoses()
     f.step();
     require(f.observed.open(), "a spike at cutoff cannot teach a shorter dose");
     f.step(Event::CONTINUOUS);
-    const ScaleAbort causes[]{ScaleAbort::LinkLost, ScaleAbort::LinkLost, ScaleAbort::CupRemoved,
-                             ScaleAbort::PourTimeout, ScaleAbort::TareChanged};
-    for (int failure = 0; failure < 5; ++failure)
-    {
-        journal.clear();
-        weight(1200);
-        f.step(doseKeys[2]);
-        id = f.tare();
-        if (failure == 0) testMillis += 1000;
-        if (failure == 1) control.update({scale::Link::Scanning, 0, millis()});
-        if (failure == 2) control.update({scale::Link::Ready, 20, millis(), id, -21, 20});
-        if (failure == 3) { testMillis += 90000; weight(1200); }
-        if (failure == 4) { id = 0; weight(0); }
-        f.step();
-        require(!f.observed.open(), "stale, disconnect, cup removal and timeout stop water");
-        expectDiagnostic(Code::ScaleAborted, 1, int32_t(causes[failure]));
-        if (!failure) require(f.volumes.scaleStatus()[4] == 4, "stale state visible to app");
-    }
 }
 
 void weightProgramming()
@@ -394,17 +382,15 @@ void weightProgramming()
     f.volumes.queueLearnedTea(300);
     f.save();
     f.handler.applyOutputs(f.actor);
-    require(!testStorage.count("T_M") && !control.permitsWater(number), "tare defers tea writes and water");
+    require(!testStorage.count("T_M") && !f.observed.open(), "tare defers tea writes and water");
     const auto tare = f.tare();
-    require(control.permitsWater(number), "fresh tare permits the group to start");
     control.update({scale::Link::Ready, 0, millis(), tare - 1});
-    require(!control.permitsWater(number), "a sample from the previous tare must revoke permission");
     f.step();
     require(!f.observed.open() && session() == Program::Failed && !f.volumes.scaleEnabled(),
             "an aborted program shot ends the session unsaved and releases the scale");
     f.save();
     require(!testStorage.count("T_M"), "a competing tea result cannot outlive the program owner");
-    for (int pulses : {0, 2, 3, 6, 10, 9})
+    for (int pulses : {0, 2, 3, 6, 10, 11, 9})
     {
         journal.clear();
         command(openProgram, 0);
@@ -422,6 +408,11 @@ void weightProgramming()
             control.update({scale::Link::Ready, 20, millis(), id, 20, 181});
         else if (pulses == 10)
             command(cancelProgram, 0);
+        else if (pulses == 11)
+        {
+            testMillis += 90000;
+            control.update({scale::Link::Ready, 20, millis(), id});
+        }
         else
             control.update({scale::Link::Ready, 181, millis(), id});
         f.step(pulses == 6 ? Event::CONTINUOUS : Event::NONE);
@@ -447,6 +438,8 @@ void weightProgramming()
             expectDiagnostic(Code::ScaleAborted, number, int32_t(ScaleAbort::NoLearnableFlow));
         else if (pulses == 2 || pulses == 3)
             expectDiagnostic(Code::ScaleAborted, number, int32_t(ScaleAbort::ImplausiblePeak));
+        else if (pulses == 11)
+            expectDiagnostic(Code::ScaleAborted, number, int32_t(ScaleAbort::PourTimeout));
         else
             require(!journal.entries().size, "manual STOP, app cancel and accepted target do not emit errors");
         if (pulses == 0)
@@ -488,7 +481,7 @@ void weightProgramming()
         report(359, 10, 100);
         require(f.observed.open(), "a previous shot never advances the program cutoff");
         report(362, 5, 100);
-        require(!f.observed.open() && !control.permitsWater(number) && session() == Program::Saving,
+        require(!f.observed.open() && session() == Program::Saving,
                 "shut off immediately and keep weighing without saving the raw count");
         report(end, 7, 600);
         if (session() == Program::Saving)
@@ -1618,9 +1611,12 @@ void weightShotRecords()
 
     start();
     m.tick(Event::NONE, Event::NONE, false, 1000);
+    require(m.state.groupOne.open() && newest() == 2, "stale readings cannot close an attended pour");
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 0);
     shot = last();
-    require(newest() == 3 && shot.outcome == 2 && shot.weight == shots::unknownWeight && shot.durationTenths == 70,
-            "a stale scale aborts the shot and leaves its weight unknown");
+    require(newest() == 3 && shot.outcome == uint8_t(shots::Outcome::Stopped) &&
+                shot.weight == shots::unknownWeight && shot.durationTenths == 70,
+            "STOP with a stale scale records a manual stop and leaves its weight unknown");
 
     // A weight dose that fails its tare pours nothing and records nothing; the next shot starts clean.
     control.update({scale::Link::Ready, 1200, millis(), tare});
@@ -1799,17 +1795,24 @@ void weightSessionsAreGroupScoped()
             scale.update({scale::Link::Ready, 0, millis(), request});
             buttons(Event::NONE, Event::NONE);
         }
+        const auto unavailable = journal.entries().totals[unsigned(Code::ScaleUnavailable)].count;
+        buttons(doseKeys[0], Event::NONE);
+        require(scale.owns(weighed) && !testPins[manualValve] &&
+                    journal.entries().totals[unsigned(Code::ScaleUnavailable)].count == unavailable,
+                "a competing preset cannot take the assigned scale and is not an error");
         buttons(Event::CONTINUOUS, Event::NONE);
         buttons(Event::CONTINUOUS_HELD, Event::NONE);
         require(scale.owns(weighed) && !both.state.programming.busy() && testPins[manualValve] && testPins[weighedValve],
                 "held manual Continuous in Brew can share the pump without claiming the scale or programming");
         both.actor.scaleLost();
-        require(testPins[manualValve] && !testPins[weighedValve] && testPins[pins::RELAY_PUMP],
-                "the asynchronous weight cutoff leaves the other valve and shared pump running");
+        require(testPins[manualValve] && testPins[weighedValve] && testPins[pins::RELAY_PUMP],
+                "an asynchronous loss leaves both open valves and the shared pump running");
         scale.update({scale::Link::Scanning, 0, millis()});
         buttons(Event::NONE, Event::NONE);
-        require(!scale.activeGroup() && testPins[manualValve] && testPins[pins::RELAY_PUMP],
-                "the next loop still honors manual pump demand after weight loss");
+        require(scale.activeGroup() == weighed && testPins[weighedValve], "offline weight still owns the shared scale");
+        buttons(Event::NONE, Event::CONTINUOUS);
+        require(!scale.activeGroup() && !testPins[weighedValve] && testPins[manualValve] && testPins[pins::RELAY_PUMP],
+                "STOP closes only the weighed valve while the manual group needs the pump");
         buttons(Event::CONTINUOUS, Event::NONE);
         require(!testPins[manualValve] && !testPins[pins::RELAY_PUMP], "only the manual Stop ends its pump demand");
     }

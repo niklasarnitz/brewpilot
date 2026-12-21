@@ -1,6 +1,7 @@
 #include "state/GroupHeadStateHandler.h"
 
 #include "Log.h"
+#include "config/SelectedMachine.h"
 #include "storage/Diagnostics.h"
 #include <algorithm>
 #include <esp_timer.h>
@@ -260,33 +261,44 @@ void GroupHeadStateHandler::stop()
     stopAutoBackflush();
 }
 
+void GroupHeadStateHandler::startScaleExtraction(bool isContinuous, uint32_t now)
+{
+    auto &scale = volumetricsHelper.scale;
+    const auto &settings = volumetricsHelper.dose.settings();
+    if (!isContinuous && !settings.targets[unsigned(event)] && !scale.armedWeight())
+    {
+        appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
+        return;
+    }
+    if constexpr (GROUP_ONE_ACTIVE && GROUP_TWO_ACTIVE)
+    {
+        if (const auto owner = scale.activeGroup(); owner != 0)
+        {
+            appLog("NOTICE", "Group %d: scale in use by group %u", groupNumber, unsigned(owner));
+            return;
+        }
+    }
+    if (!scale.begin(groupNumber, event, now, settings.mode == DoseMode::BrewByWeight))
+    {
+        diagnostics::journal.record(diagnostics::Code::ScaleUnavailable, uint8_t(groupNumber), int32_t(event));
+        appLog("SCALE", "Group %d: weight dose unavailable: scale not ready or saving a result", groupNumber);
+        return;
+    }
+    timed = false;
+    group.active = event;
+    // Reserve the button during physical tare. Keep pump and valve off.
+    group.phase = Phase::Taring;
+}
+
 void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
 {
     const bool isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
-    auto &scale = volumetricsHelper.scale;
     const auto &dose = volumetricsHelper.dose;
     const auto &settings = dose.settings();
     if (!isContinuous && !dose.ready())
         return;
     if (input.requiresScale)
-    {
-        if (!isContinuous && !settings.targets[unsigned(event)] && !scale.armedWeight())
-        {
-            appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
-            return;
-        }
-        if (!scale.begin(groupNumber, event, now, settings.mode == DoseMode::BrewByWeight))
-        {
-            diagnostics::journal.record(diagnostics::Code::ScaleUnavailable, uint8_t(groupNumber), int32_t(event));
-            appLog("SCALE", "Group %d: weight dose unavailable: scale not ready, in use or saving a result", groupNumber);
-            return;
-        }
-        timed = false;
-        group.active = event;
-        group.phase = Phase::Taring;
-        // Reserve the button during physical tare. Keep pump and valve off.
-        return;
-    }
+        return startScaleExtraction(isContinuous, now);
     timed = settings.mode == DoseMode::Timed;
     const bool learning = programming.keypad() == ownTarget;
     target = isContinuous || learning ? 0 : settings.targets[unsigned(event)];
