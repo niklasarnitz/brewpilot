@@ -1283,6 +1283,111 @@ void timedValveWindow()
             "a late loop pass closes the valve; history saturates instead of wrapping the duration");
 }
 
+void presetKeepsModeAtStart()
+{
+    using scale::Mode;
+    constexpr auto dose = Event::LEFT_SINGLE_ESPRESSO;
+    constexpr uint32_t duration = 18031;
+    for (const auto mode : {Mode::Off, Mode::Timed})
+    {
+        StateMachineFixture m;
+        auto &control = m.volumes.scale;
+        const bool timed = mode == Mode::Timed;
+        if (timed)
+        {
+            require(control.setMode(mode, true, false, m.preferences) == 0, "select Timed");
+            m.selectProgramming();
+            m.tick(dose);
+            m.tick(Event::CONTINUOUS, Event::NONE, false, duration);
+        }
+        else
+            require(m.volumes.writeFlowMeterSetting(dose, 7), "seed a seven-pulse preset");
+
+        m.tick(dose);
+        require(m.state.outputs().one, "the preset opens before the mode changes");
+        const auto next = timed ? Mode::Off : Mode::Timed;
+        require(control.setMode(next, true, m.state.backflushSettingBusy(), m.preferences) == 1,
+                "normal admission still refuses a busy mode change");
+        // Bypass busy admission at the internal test seam to exercise the running shot's snapshot.
+        require(control.setMode(next, true, false, m.preferences) == 0 && control.doseSettings().targets == DoseValues{},
+                "the confirmed change clears the shared targets");
+        m.pulses(1, timed ? duration + 1 : 6);
+        m.tick(Event::NONE, Event::NONE, false, duration - 1);
+        const auto head = m.handler.snapshot().one;
+        require(m.state.outputs().one && head.target == (timed ? 0u : 7u) && head.noFlow == !timed,
+                "the active preset keeps its cutoff, telemetry unit and no-flow policy");
+        if (!timed)
+            m.pulses(1, 3);
+        m.tick(Event::NONE, Event::NONE, false, 1);
+        const auto &history = m.history.entries();
+        const auto &shot = history.records[shots::newest(history) % shots::capacity];
+        require(!m.state.outputs().one && shot.outcome == uint8_t(shots::Outcome::Target) &&
+                    shot.targetPulses == (timed ? 0u : 7u) && shot.pulses == (timed ? duration + 1 : 9u),
+                "the preset closes and records the original target unit after the mode change");
+    }
+}
+
+void failedTimedSaveKeepsPreviousDose()
+{
+    StateMachineFixture m;
+    constexpr auto dose = Event::LEFT_SINGLE_ESPRESSO;
+    auto &control = m.volumes.scale;
+    require(control.setMode(scale::Mode::Timed, true, false, m.preferences) == 0, "select Timed");
+    m.selectProgramming();
+    m.tick(dose);
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 3217);
+    const auto previous = control.doseSettings();
+    require(previous.targets == DoseValues{3217, 0, 0, 0}, "save the original duration");
+
+    m.selectProgramming();
+    m.tick(dose);
+    testFailWriteKey = "DOSE_CFG";
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 6543);
+    testFailWriteKey.clear();
+    VolumetricsHelper reboot{m.preferences};
+    reboot.setup();
+    require(!m.state.outputs().one && !m.state.programming.busy() && !m.volumes.doseStorageFault() &&
+                control.doseSettings() == previous && reboot.scale.doseSettings() == previous,
+            "a rejected timed write exits programming and preserves the prior target in RAM and flash");
+}
+
+#if GROUP_TWO_ACTIVE
+void timedRelearnWhileOtherGroupPours()
+{
+    StateMachineFixture m;
+    constexpr auto dose = Event::LEFT_SINGLE_ESPRESSO;
+    constexpr uint32_t original = 9000;
+    constexpr uint32_t replacement = 1300;
+    auto &control = m.volumes.scale;
+    require(control.setMode(scale::Mode::Timed, true, false, m.preferences) == 0, "select Timed");
+    m.selectProgramming();
+    m.tick(dose);
+    m.tick(Event::CONTINUOUS, Event::NONE, false, original);
+
+    m.tick(dose);
+    const auto opened = millis();
+    m.selectProgramming(2);
+    m.tick(Event::NONE, dose);
+    require(m.state.outputs().one && m.state.outputs().two, "group two learns the same key while group one pours");
+    m.tick(Event::NONE, Event::CONTINUOUS, false, replacement);
+    require(m.state.outputs().one && !m.state.outputs().two && m.state.programming.busy() &&
+                m.state.programming.keypad() == ProgrammingTarget::NONE && control.doseSettings().targets[0] == original &&
+                control.setMode(scale::Mode::Off, true, false, m.preferences) == 1,
+            "the pending save holds programming through concurrent dispensing and blocks even a confirmed mode change");
+
+    m.tick(Event::NONE, Event::NONE, false, original - 1 - (millis() - opened));
+    require(m.state.outputs().one, "group one stays open until the original cutoff");
+    m.tick(Event::NONE, Event::NONE, false, 1);
+    require(!m.state.outputs().one && !m.state.programming.busy() && control.doseSettings().targets[0] == replacement,
+            "the pending duration commits only after the running preset ends");
+    m.tick(dose, dose);
+    m.tick(Event::NONE, Event::NONE, false, replacement - 1);
+    require(m.state.outputs().one && m.state.outputs().two, "the new duration applies to subsequent starts on both groups");
+    m.tick(Event::NONE, Event::NONE, false, 1);
+    require(!m.state.outputs().groupOpen(), "both groups reach the new cutoff");
+}
+#endif
+
 // Unlike tickPanel(), one pass of the real 10 ms loop with no settling beforehand.
 void keyDebounce()
 {
@@ -1335,6 +1440,11 @@ void runInputOutputTests()
     physicalLoopJitter();
     timedDoseFromPanel();
     timedValveWindow();
+    presetKeepsModeAtStart();
+    failedTimedSaveKeepsPreviousDose();
+#if GROUP_TWO_ACTIVE
+    timedRelearnWhileOtherGroupPours();
+#endif
     physicalProlongedBoilerFilling();
     physicalGroupProgramming();
     physicalTeaProgrammingWithMissingOrShortDuration();

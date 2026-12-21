@@ -41,13 +41,17 @@ bool calibratable(unsigned group)
 }
 } // namespace
 
-void VolumetricsHelper::logVolumetricSettings() const
+void VolumetricsHelper::logDoseSettings() const
 {
-    appLog("NVS", "Volumetric Settings:");
-    appLog("NVS", "Left Single Espresso: %" PRIu32 " pulses", getFlowMeterSetting(GroupHeadButtonEvent::LEFT_SINGLE_ESPRESSO));
-    appLog("NVS", "Left Double Espresso: %" PRIu32 " pulses", getFlowMeterSetting(GroupHeadButtonEvent::LEFT_DOUBLE_ESPRESSO));
-    appLog("NVS", "Right Single Espresso: %" PRIu32 " pulses", getFlowMeterSetting(GroupHeadButtonEvent::RIGHT_SINGLE_ESPRESSO));
-    appLog("NVS", "Right Double Espresso: %" PRIu32 " pulses", getFlowMeterSetting(GroupHeadButtonEvent::RIGHT_DOUBLE_ESPRESSO));
+    const auto &settings = scale.doseSettings();
+    if (settings.mode != scale::Mode::Brew)
+    {
+        constexpr const char *labels[]{"Left Single Espresso", "Left Double Espresso", "Right Single Espresso", "Right Double Espresso"};
+        const bool timed = settings.mode == scale::Mode::Timed;
+        appLog("NVS", "%s Settings:", timed ? "Timed" : "Volumetric");
+        for (unsigned i = 0; i < settings.targets.size(); ++i)
+            appLog("NVS", "%s: %" PRIu32 " %s", labels[i], settings.targets[i], timed ? "ms" : "pulses");
+    }
     appLog("NVS", "Tea Water: %" PRIu32 " ms", teaWaterMilliseconds);
 }
 
@@ -85,7 +89,7 @@ void VolumetricsHelper::setup()
 
     preferenceHelper.close();
 
-    logVolumetricSettings();
+    logDoseSettings();
 }
 
 void VolumetricsHelper::readCleaningSettings()
@@ -248,10 +252,12 @@ void VolumetricsHelper::saveLearnedSettings()
         else
         {
             auto values = settings.targets;
-            values[unsigned(learned.button)] = uint32_t(learned.value);
-            const auto result = settings.mode == scale::Mode::Timed ? scale.setKeypadTargets(values, true, preferenceHelper)
-                                                                   : commitPulseDoses(values);
-            appLog("BREW", "%s", result == 0 ? "Dose saved" : "Dose save not confirmed");
+            const auto value = uint32_t(learned.value);
+            values[unsigned(learned.button)] = value;
+            const bool timed = settings.mode == scale::Mode::Timed;
+            const auto result = timed ? scale.setKeypadTargets(values, true, preferenceHelper) : commitPulseDoses(values);
+            appLog("BREW", "Dose %u: %" PRIu32 " %s; %s", unsigned(learned.button) + 1, value,
+                   timed ? "ms" : "pulses", result == 0 ? "saved" : "save not confirmed");
         }
     }
     if (!pendingTeaMs)
@@ -273,7 +279,7 @@ uint8_t VolumetricsHelper::commitPulseDoses(const DoseValues &values)
     if (result == 0 && changed)
     {
         ++doseRevision;
-        logVolumetricSettings();
+        logDoseSettings();
     }
     return result;
 }
@@ -285,7 +291,7 @@ bool VolumetricsHelper::writeTeaWaterSetting(uint32_t value)
 
     teaWaterMilliseconds = value;
 
-    logVolumetricSettings();
+    logDoseSettings();
     return true;
 }
 

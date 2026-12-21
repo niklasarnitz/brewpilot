@@ -33,7 +33,7 @@ private:
     uint8_t saveDoses(const doses::Request &request, bool busy);
     void readCleaningSettings();
 
-    void logVolumetricSettings() const;
+    void logDoseSettings() const;
 
 public:
     Programming programming;

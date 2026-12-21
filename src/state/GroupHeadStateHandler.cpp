@@ -166,6 +166,7 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
 void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
 {
     const auto currentPulses = flow.count - baseline.count;
+    const auto elapsed = flow.at - baseline.at;
     const bool isContinuous = group.active == GroupHeadButtonEvent::CONTINUOUS;
     const bool learning = programming.keypad() == ownTarget;
     if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programming.keypad() == ProgrammingTarget::NONE)
@@ -193,14 +194,22 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
         else
         {
             interrupted = true;
-            appLog("BREW", "Group %d: canceled extraction", groupNumber);
+            if (timed)
+                appLog("BREW", "Group %d: canceled extraction at %" PRIu64 " of %" PRIu32 " ms", groupNumber, elapsed, target);
+            else
+                appLog("BREW", "Group %d: canceled extraction at %" PRIu32 " of %" PRIu32 " pulses", groupNumber, currentPulses, target);
         }
 
         stop();
     }
-    else if (target && (timed ? flow.at - baseline.at : currentPulses) >= target)
+    else if (target && (timed ? elapsed : currentPulses) >= target)
     {
-        appLog("BREW", "Group %d: reached target", groupNumber);
+        if (timed)
+            appLog("BREW", "Group %d: finished at %" PRIu64 " ms; target: %" PRIu32 "; difference: %" PRIu64,
+                   groupNumber, elapsed, target, elapsed - target);
+        else
+            appLog("BREW", "Group %d: finished at %" PRIu32 " pulses; target: %" PRIu32 "; difference: %" PRIu32,
+                   groupNumber, currentPulses, target, currentPulses - target);
         outcome = shots::Outcome::Target;
         stop();
     }
@@ -272,6 +281,8 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
         group.phase = Phase::Pouring;
         if (isContinuous)
             appLog("BREW", "Group %d: start continuous extraction", groupNumber);
+        else if (learning)
+            appLog("BREW", "Group %d: learning dose", groupNumber);
         else
             appLog("BREW", "Group %d: start extraction targeting %" PRIu32 " %s", groupNumber, target, timed ? "ms" : "pulses");
     }
