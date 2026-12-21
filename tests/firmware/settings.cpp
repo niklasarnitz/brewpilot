@@ -2,6 +2,7 @@
 #include "Scenarios.h"
 #include "drivers/Relay.h"
 #include "drivers/Solenoid.h"
+#include "storage/Diagnostics.h"
 
 void backflushSetting()
 {
@@ -406,6 +407,11 @@ void doseMarkerFaults()
 
 void corruptStorageIsIsolated()
 {
+    using diagnostics::Code;
+    using diagnostics::Setting;
+    using diagnostics::Severity;
+    using diagnostics::journal;
+    journal.clear();
     StateMachineFixture machine;
     auto &store = machine.preferences;
     require(machine.volumes.writeTeaWaterSetting(3000) && store.setULong(PreferenceKey::BackflushCycles, 6) &&
@@ -430,6 +436,13 @@ void corruptStorageIsIsolated()
     testFailReadKey.clear();
     require(machine.volumes.doseStatus()[13] == 65 && machine.volumes.doseStatus()[14] == 1,
             "unreadable calibration retains its active value");
+    unsigned settings = 0;
+    const auto &log = journal.entries();
+    for (unsigned i = 0; i < log.size; ++i)
+        if (log.events[i].code == Code::SettingsUnreadable && log.events[i].severity == Severity::Error)
+            settings |= 1u << log.events[i].context;
+    require(settings == ((1u << unsigned(Setting::CalibrationTwo)) - 1),
+            "corrupt settings report their own error context without recording unrelated settings");
     machine.tick(Event::LEFT_SINGLE_ESPRESSO);
     require(!machine.state.groupOne.open() && !machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) &&
                 !testBlobs.count("DOSES") && testStorage.at("DOSES") == 17,
@@ -457,9 +470,12 @@ void corruptStorageIsIsolated()
             "unreadable boot counter survives startup and readable history remains usable");
 
     testNetworkBytes.clear();
-    require(!PreferenceHelper::readNetwork().length, "missing network stays disabled");
+    PreferenceHelper::Read networkRead;
+    require(!PreferenceHelper::readNetwork(&networkRead).length && networkRead == PreferenceHelper::Read::Missing,
+            "missing network stays disabled without a corruption report");
     testNetworkBytes.assign(424, 'x');
-    require(!PreferenceHelper::readNetwork().length && testNetworkBytes.size() == 424, "oversized network stays isolated");
+    require(!PreferenceHelper::readNetwork(&networkRead).length && networkRead == PreferenceHelper::Read::Unreadable &&
+                testNetworkBytes.size() == 424, "oversized network stays isolated and is not reported missing");
     testNetworkBytes.clear();
 }
 

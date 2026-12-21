@@ -1,6 +1,7 @@
 #include "storage/PreferenceHelper.h"
 
 #include "Log.h"
+#include "storage/Diagnostics.h"
 #include <cstring>
 #ifdef ESP_PLATFORM
 #include <nvs.h>
@@ -37,25 +38,52 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readULong(const cha
 }
 
 // Keep the existing NVS record across OTA. BLE startup and the loop use independent handles.
-network::Packet PreferenceHelper::readNetwork()
+network::Packet PreferenceHelper::readNetwork(Read *result)
 {
     CheckedPreferences store;
     network::Packet packet;
+    auto status = Read::Missing; // Read-only begin also fails before the namespace exists.
     if (store.begin("network", true))
     {
-        store.readBytes("config", packet.bytes, sizeof(packet.bytes), &packet.length);
+        status = store.readBytes("config", packet.bytes, sizeof(packet.bytes), &packet.length);
         store.end();
     }
+    if (result)
+        *result = status;
     return packet;
 }
 
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
 {
-    Preferences store;
-    if (!packet.length || packet.length > sizeof(packet.bytes) || !store.begin("network", false))
+    if (!packet.length || packet.length > sizeof(packet.bytes))
         return false;
-    const bool saved = store.putBytes("config", packet.bytes, packet.length) == packet.length;
-    store.end();
+    Preferences store;
+    bool saved = false;
+    if (store.begin("network", false))
+    {
+        saved = store.putBytes("config", packet.bytes, packet.length) == packet.length;
+        store.end();
+    }
+    if (!saved)
+        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Network));
+    return saved;
+}
+
+PreferenceHelper::Read PreferenceHelper::readDiagnostics(void *bytes, size_t size)
+{
+    if (!open())
+        return Read::Unreadable;
+    const auto result = preferences.readBytes("DIAG", bytes, size);
+    close();
+    return result;
+}
+
+bool PreferenceHelper::writeDiagnostics(const void *bytes, size_t size)
+{
+    if (!open())
+        return false;
+    const bool saved = preferences.putBytes("DIAG", bytes, size) == size;
+    close();
     return saved;
 }
 
@@ -108,7 +136,10 @@ bool PreferenceHelper::readDoses(DoseValues &values)
         if (legacy != DoseValues{})
         {
             if (!storeDoses(preferences, legacy))
+            {
+                diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
                 appLog("NVS", "Dose migration deferred");
+            }
             else if (!preferences.markDoses())
                 return false;
         }
@@ -132,10 +163,15 @@ bool PreferenceHelper::readDoses(DoseValues &values)
 bool PreferenceHelper::writeDoses(const DoseValues &values)
 {
     if (!open())
+    {
+        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
         return false;
+    }
     // Never publish the marker before a complete record has reached NVS.
     const bool saved = storeDoses(preferences, values) && preferences.markDoses();
     close();
+    if (!saved)
+        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
     return saved;
 }
 
@@ -147,9 +183,14 @@ PreferenceHelper::Read PreferenceHelper::readScale(scale::Request &settings)
 bool PreferenceHelper::writeScale(const scale::Request &settings)
 {
     if (!open())
+    {
+        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
         return false;
+    }
     const bool saved = preferences.putBytes("SCALE", settings.data(), settings.size()) == settings.size();
     close();
+    if (!saved)
+        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
     return saved;
 }
 
@@ -207,12 +248,20 @@ bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
         return false;
     }
 
-    if (!open())
-        return false;
-    bool saved = preferences.putULong(name, value) == sizeof(uint32_t);
-    close();
+    bool saved = false;
+    if (open())
+    {
+        saved = preferences.putULong(name, value) == sizeof(uint32_t);
+        close();
+    }
     if (!saved)
+    {
+        using diagnostics::Setting;
+        constexpr Setting contexts[]{Setting::Tea, Setting::Backflush, Setting::CalibrationOne,
+                                     Setting::CalibrationTwo, Setting::ShotBoot};
+        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(contexts[unsigned(key) - 1]));
         appLog("NVS", "Write not confirmed: %s", name);
+    }
     return saved;
 }
 

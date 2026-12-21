@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "Health.h"
 
 struct State;
 
@@ -22,6 +23,7 @@ private:
 
     bool hasTurnedOnBoilerProbeVoltage = false;
     bool lastReadingFull = false;
+    diagnostics::Probe lastProbe{};
 
     BoilerState internalState = BoilerState::IDLE;
 
@@ -36,6 +38,7 @@ public:
 
     void handleState(uint32_t now);
     bool fillingTooLong(uint32_t now) const;
+    diagnostics::Probe probe() const;
 
     // The latest probe reading said full and no fill or overfill runs.
     bool confirmedFull() const;

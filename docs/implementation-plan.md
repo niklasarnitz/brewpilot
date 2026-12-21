@@ -67,6 +67,14 @@ Both host variants simulate cuts before publication and after publication but be
 
 No irreversible storage choice is needed for slice 01. If later measurements show that additional space is needed, consider using the existing unused data partition before considering a repartition. Changing its type or moving existing storage requires a separate migration and rollback decision; an ordinary application OTA does not install a new partition table.
 
+## Slice 02 commits one diagnostic snapshot when idle
+
+`DIAG` uses a versioned 1,672-byte blob: twenty 60-byte events, 420 bytes of per-code totals and first/last timestamps, and 52 bytes for the version, ring length, boot counter and most recent firmware label. That is 55 live NVS entries before page splits, within the 98-entry reserve. A replacement temporarily needs both copies; this is a sizing estimate, not measured field occupancy.
+
+The loop attempts at most one journal write per five seconds, only when no pour, fill, wash, programming session or update is active. Power loss can discard buffered events or a clear that has not reached NVS. The last committed snapshot also supplies the previous firmware label and boot count, so a boot that resets before its first idle save may not be counted, and reset attribution is only as recent as that snapshot. A first boot has no previous firmware label. Events omit UTC until this boot receives an SNTP synchronization. Notices stay out of the journal.
+
+An unreadable or unsupported `DIAG` record blocks automatic replacement for that boot. RAM diagnostics still work, and an explicit clear can replace the record once idle. Clearing history does not disarm active conditions. Network settings distinguish missing keys from a wrong type or invalid payload when the namespace opens; a failed read-only namespace open remains indistinguishable from one that has never been created. No app, BLE or HA payloads change in this slice.
+
 ## Recovery matrix for branch 08 (Q17–27)
 
 Check valve, pump, history and learning outcomes, not just reported status. Include a second group or boiler legitimately holding the shared pump on.

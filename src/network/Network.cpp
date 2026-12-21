@@ -28,6 +28,7 @@ std::atomic<uint32_t> savedGeneration{0}, clientGeneration{0};
 std::atomic<uint32_t> cycleEpoch{1}, settingEpoch{1};
 QueueHandle_t commands;
 std::atomic<bool> paused{false};
+std::atomic<bool> configFault{false};
 std::atomic<QueueHandle_t> requests{nullptr};
 QueueHandle_t configurations;
 Transfer transfer;
@@ -37,6 +38,15 @@ struct Reply
     backflush::Result result;
 };
 std::atomic<Reply> reply{Reply{}};
+
+bool loadSettings(Settings &settings)
+{
+    PreferenceHelper::Read read;
+    const auto packet = PreferenceHelper::readNetwork(&read);
+    const bool decoded = packet.decode(settings, {});
+    configFault = !decoded && read != PreferenceHelper::Read::Missing;
+    return decoded;
+}
 
 class NetworkSetting : public NimBLECharacteristic
 {
@@ -290,7 +300,7 @@ void start(NimBLEService *service, const char *name)
     if (!queue || !configurations || !commands || xTaskCreatePinnedToCore(run, "network", 6144, nullptr, 1, nullptr, 0) != pdPASS)
         return;
     Settings settings;
-    if (PreferenceHelper::readNetwork().decode(settings, {}) && settings.port)
+    if (loadSettings(settings) && settings.port)
         xQueueOverwrite(configurations, &settings);
     requests = queue;
     service->addCharacteristic(new NetworkSetting());
@@ -299,6 +309,7 @@ void start(NimBLEService *service, const char *name)
 
 void disconnected() { transfer = {}; }
 void pause(bool value) { paused = value; }
+bool settingsUnreadable() { return configFault.load(); }
 void setCommandBusy(bool busy, bool programming)
 {
     if ((cycleEpoch.load() & 1) != busy)
@@ -333,7 +344,7 @@ void processSettings(bool busy)
     if (!queue || !xQueueReceive(queue, &request, 0))
         return;
     Settings saved, settings;
-    if (!PreferenceHelper::readNetwork().decode(saved, {}))
+    if (!loadSettings(saved))
         saved = {}; // Never merge passwords from a partially decoded record.
     bool missingSaved;
     if (!request.packet.decode(settings, saved, &missingSaved))
@@ -344,6 +355,7 @@ void processSettings(bool busy)
         reply.store({request.id, Result::StorageError});
     else
     {
+        configFault = false;
         settings.generation = ++savedGeneration;
         xQueueOverwrite(configurations, &settings);
         reply.store({request.id, Result::Saved});
