@@ -27,7 +27,7 @@ void InputHandler::setup()
     buttonMatrix.initializePins();
 }
 
-void InputHandler::readInputs(const State &state, CalibrationArm arm, uint32_t doseIntent, uint32_t doseRevision)
+void InputHandler::readInputs(const State &state, CalibrationArm arm, DoseIntent doseIntent, uint32_t doseRevision)
 {
     // Boot and OTA already require a settled release; the first scan establishes the baseline.
     const bool doseChanged = !waitForRelease &&

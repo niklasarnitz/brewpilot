@@ -53,7 +53,10 @@ void GroupHeadStateHandler::outputsApplied()
         shot.button = uint8_t(group.active);
         const bool learning = programming.keypad() == ownTarget || (ownsScale && scale.programming());
         shot.flags = (ownsScale ? shots::ByWeight : 0) | (learning ? shots::Programming : 0);
-        shot.targetPulses = timed ? 0 : uint16_t(std::min<uint32_t>(target, UINT16_MAX));
+        if (timed)
+            shot.targetPulses = 0;
+        else
+            shot.targetPulses = uint16_t(std::min<uint32_t>(target, UINT16_MAX));
     }
     else if (!group.open() && shot.group)
     {
@@ -278,7 +281,7 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
         return;
     }
     const auto &settings = scale.doseSettings();
-    timed = settings.mode == scale::Mode::Timed;
+    timed = settings.mode == DoseMode::Timed;
     const bool learning = programming.keypad() == ownTarget;
     target = isContinuous || learning ? 0 : settings.targets[unsigned(event)];
     if (isContinuous || learning || target != 0)

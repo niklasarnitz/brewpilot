@@ -43,10 +43,10 @@ bool calibratable(unsigned group)
 
 void VolumetricsHelper::logDoseSettings() const
 {
-    if (const auto &settings = scale.doseSettings(); settings.mode != scale::Mode::Brew)
+    if (const auto &settings = scale.doseSettings(); settings.mode != DoseMode::BrewByWeight)
     {
         constexpr const char *labels[]{"Left Single Espresso", "Left Double Espresso", "Right Single Espresso", "Right Double Espresso"};
-        const bool timed = settings.mode == scale::Mode::Timed;
+        const bool timed = settings.mode == DoseMode::Timed;
         appLog("NVS", "%s Settings:", timed ? "Timed" : "Volumetric");
         for (unsigned i = 0; i < settings.targets.size(); ++i)
             appLog("NVS", "%s: %" PRIu32 " %s", labels[i], settings.targets[i], timed ? "ms" : "pulses");
@@ -235,7 +235,7 @@ void VolumetricsHelper::saveLearnedKeypadDose()
     auto values = settings.targets;
     const auto value = uint32_t(learned.value);
     values[unsigned(learned.button)] = value;
-    const bool timed = settings.mode == scale::Mode::Timed;
+    const bool timed = settings.mode == DoseMode::Timed;
     const auto result = timed ? scale.setKeypadTargets(values, true, preferenceHelper) : commitPulseDoses(values);
     appLog("BREW", "Dose %u: %" PRIu32 " %s; %s", unsigned(learned.button) + 1, value,
            timed ? "ms" : "pulses", result == 0 ? "saved" : "save not confirmed");
@@ -303,7 +303,7 @@ bool VolumetricsHelper::writeTeaWaterSetting(uint32_t value)
 uint32_t VolumetricsHelper::getFlowMeterSetting(GroupHeadButtonEvent key) const
 {
     const auto &settings = scale.doseSettings();
-    return settings.mode == scale::Mode::Off && unsigned(key) < settings.targets.size() ? settings.targets[unsigned(key)] : 0;
+    return settings.mode == DoseMode::Volumetric && unsigned(key) < settings.targets.size() ? settings.targets[unsigned(key)] : 0;
 }
 
 uint32_t VolumetricsHelper::getTeaWaterSetting() const

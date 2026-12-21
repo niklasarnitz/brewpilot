@@ -38,11 +38,10 @@ uint32_t perLitre(uint32_t pulses, int32_t tenths)
 
 ScaleControl::ScaleControl(Programming &reservation) : reservation(reservation) {}
 
-uint32_t ScaleControl::doseIntent() const
+DoseIntent ScaleControl::doseIntent() const
 {
-    static_assert(scale::maxTarget < (1u << 10));
-    const uint32_t armed = !calibration && session == scale::Program::Armed ? sessionTarget : 0;
-    return (settingsRevision << 13) | (uint32_t(doses.mode) << 11) | (uint32_t(!dosingAllowed()) << 10) | armed;
+    const uint16_t armed = !calibration && session == scale::Program::Armed ? sessionTarget : 0;
+    return {settingsRevision, armed, doses.mode, dosingAllowed()};
 }
 
 void ScaleControl::storageUnavailable()
@@ -91,7 +90,7 @@ void ScaleControl::configure(const scale::Request &request, bool busy, Preferenc
 
 uint8_t ScaleControl::save(const scale::Request &request, bool busy, PreferenceHelper &preferences)
 {
-    if (request[0] != 1 || request[2] > uint8_t(scale::Mode::Brew))
+    if (request[0] != 1 || request[2] > uint8_t(DoseMode::BrewByWeight))
         return 3;
     auto next = doses;
     for (unsigned i = 0; i < next.targets.size(); ++i)
@@ -104,17 +103,17 @@ uint8_t ScaleControl::save(const scale::Request &request, bool busy, PreferenceH
         return 1;
     if (!dosingAllowed())
         return 2;
-    if (scale::Mode(request[2]) != doses.mode)
+    if (DoseMode(request[2]) != doses.mode)
         return 3; // The legacy settings packet cannot confirm a destructive mode change.
-    if (doses.mode == scale::Mode::Off)
+    if (doses.mode == DoseMode::Volumetric)
         return next.targets == inactiveWeightReadback ? 0 : 3;
     return commit(next, preferences);
 }
 
 void ScaleControl::applySettings(const DoseSettings &next)
 {
-    // VolumetricsHelper tracks successful pulse edits. Recovery also changes the fault bit in doseIntent().
-    if (next.mode != doses.mode || (next.mode != scale::Mode::Off && next.targets != doses.targets))
+    // VolumetricsHelper tracks pulse edits. doseIntent() also tracks storage readiness during recovery.
+    if (next.mode != doses.mode || (next.mode != DoseMode::Volumetric && next.targets != doses.targets))
     {
         ++settingsRevision;
         learning = nullptr;
@@ -144,9 +143,9 @@ uint8_t ScaleControl::commit(const DoseSettings &next, PreferenceHelper &prefere
     return 0;
 }
 
-uint8_t ScaleControl::setMode(scale::Mode value, bool confirmed, bool busy, PreferenceHelper &preferences)
+uint8_t ScaleControl::setMode(DoseMode value, bool confirmed, bool busy, PreferenceHelper &preferences)
 {
-    if (value > scale::Mode::Timed)
+    if (value > DoseMode::Timed)
         return 3;
     if (!dosingAllowed())
         return 2;
@@ -164,9 +163,9 @@ uint8_t ScaleControl::setMode(scale::Mode value, bool confirmed, bool busy, Pref
 
 uint8_t ScaleControl::repairSettings(const DoseSettings &next, bool confirmed, bool busy, PreferenceHelper &preferences)
 {
-    if (!confirmed || next.mode > scale::Mode::Timed)
+    if (!confirmed || next.mode > DoseMode::Timed)
         return 3;
-    if (next.mode == scale::Mode::Brew && std::any_of(next.targets.begin(), next.targets.end(), [](uint32_t weight) {
+    if (next.mode == DoseMode::BrewByWeight && std::any_of(next.targets.begin(), next.targets.end(), [](uint32_t weight) {
         return weight != 0 && !validWeight(weight);
     }))
         return 3;
@@ -188,7 +187,7 @@ uint8_t ScaleControl::setTarget(unsigned index, uint16_t tenths, bool busy, Pref
         return 1;
     if (!dosingAllowed())
         return 2;
-    if (doses.mode != scale::Mode::Brew)
+    if (doses.mode != DoseMode::BrewByWeight)
         return 3;
     auto next = doses;
     next.targets[index] = tenths;
@@ -199,7 +198,7 @@ uint8_t ScaleControl::setKeypadTargets(const DoseValues &values, bool timed, Pre
 {
     if (!dosingAllowed())
         return 2;
-    if (doses.mode != (timed ? scale::Mode::Timed : scale::Mode::Off))
+    if (doses.mode != (timed ? DoseMode::Timed : DoseMode::Volumetric))
         return 3;
     auto next = doses;
     next.targets = values;
@@ -232,21 +231,27 @@ bool ScaleControl::unset(GroupHeadButtonEvent dose) const
 uint8_t ScaleControl::command(const scale::Request &request, bool blockSession)
 {
     using scale::Program;
+    using scale::Result;
+    constexpr unsigned commandByte = 2;
     constexpr Program commands[]{Program::Idle, Program::Open, Program::Armed};
+    const auto operation = request[commandByte];
+    if (operation >= std::size(commands))
+        return uint8_t(Result::Invalid);
+    const Program program = commands[operation];
     const uint16_t weight = target(request, 0);
-    const bool arm = request[2] == 2;
-    if (request[2] >= std::size(commands) || (arm && !validWeight(weight)))
-        return 3;
-    if (request[2] && blockSession)
-        return 1;
+    const bool arm = program == Program::Armed;
+    if (arm && !validWeight(weight))
+        return uint8_t(Result::Invalid);
+    if (program != Program::Idle && blockSession)
+        return uint8_t(Result::Busy);
     if (arm && !dosingAllowed())
-        return 2;
+        return uint8_t(Result::StorageError);
     // Keep Program by Weight pulse-only until it can learn a timed target.
-    if (request[2] && doses.mode == scale::Mode::Timed)
-        return 3;
-    if (arm && doses.mode != scale::Mode::Off)
-        return 3;
-    return change(false, commands[request[2]], weight);
+    if (program != Program::Idle && doses.mode == DoseMode::Timed)
+        return uint8_t(Result::Invalid);
+    if (arm && doses.mode != DoseMode::Volumetric)
+        return uint8_t(Result::Invalid);
+    return change(false, program, weight);
 }
 
 uint8_t ScaleControl::calibrate(uint8_t command, int group)
@@ -290,7 +295,7 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
 
 bool ScaleControl::enabled() const
 {
-    return doses.mode == scale::Mode::Brew || session == scale::Program::Open || session == scale::Program::Armed || sessionShot;
+    return doses.mode == DoseMode::BrewByWeight || session == scale::Program::Open || session == scale::Program::Armed || sessionShot;
 }
 
 uint32_t ScaleControl::tareRequest() const { return taring ? tareId : 0; }
@@ -299,7 +304,7 @@ bool ScaleControl::required(GroupHeadButtonEvent dose, int group) const
 {
     // The session's group starts no water until its result is written: begin() refuses every key during Saving.
     const bool continuous = dose == GroupHeadButtonEvent::CONTINUOUS;
-    return (doses.mode == scale::Mode::Brew && dosingAllowed()) || savingForGroup(group) ||
+    return (doses.mode == DoseMode::BrewByWeight && dosingAllowed()) || savingForGroup(group) ||
            (session == scale::Program::Armed && (calibration ? group == sessionTarget && continuous : !continuous));
 }
 
@@ -448,7 +453,7 @@ scale::Status ScaleControl::status() const
     const auto state = link(millis());
     const uint8_t reportedResult = !requestId && !dosingAllowed() ? 2 : result;
     // Legacy BLE and HA only understand whether weight dosing is on.
-    const bool byWeight = doses.mode == scale::Mode::Brew;
+    const bool byWeight = doses.mode == DoseMode::BrewByWeight;
     scale::Status bytes{1, requestId, reportedResult, uint8_t(byWeight), uint8_t(state), uint8_t(calibration ? scale::Program::Idle : session)};
     const auto &targets = byWeight ? doses.targets : inactiveWeightReadback;
     for (unsigned i = 0; i < 4; ++i)

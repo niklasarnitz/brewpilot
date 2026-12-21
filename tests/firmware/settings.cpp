@@ -252,7 +252,7 @@ void settingsInvalidAndLoadFailure()
 
     require(volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 71), "seed active dose");
     require(volumes.writeTeaWaterSetting(8000), "seed active tea");
-    require(preferences.writeDoseSettings({scale::Mode::Off, {99, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Saved,
+    require(preferences.writeDoseSettings({DoseMode::Volumetric, {99, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Saved,
             "change stored dose independently");
     testStorage["T_M"] = 9000;
     testFailOpen = true;
@@ -324,7 +324,7 @@ void persistencePowerCuts()
         const auto newShot = shots::encode(shot);
         require(PreferenceHelper::writeNetwork(oldNetwork) && store.writeShot(9, oldShot), "seed independent settings");
 
-        interrupt([&migrated](PreferenceHelper &p) { migrated.scale.setMode(scale::Mode::Brew, true, false, p); });
+        interrupt([&migrated](PreferenceHelper &p) { migrated.scale.setMode(DoseMode::BrewByWeight, true, false, p); });
         interrupt([&newNetwork](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
         interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot); });
         for (const auto key : {PreferenceKey::TeaWaterMilliseconds, PreferenceKey::PulsesPerLitreGroupOne,
@@ -343,7 +343,7 @@ void persistencePowerCuts()
         shots::Bytes bytes{};
         require(reboot.open() && reboot.readDoseSettings(doses) == Read::Loaded &&
                     doses.targets == (committed ? DoseValues{} : DoseValues{0x10023, 0, 0, 17}) && doses.names == names &&
-                    doses.mode == (committed ? scale::Mode::Brew : scale::Mode::Off) &&
+                    doses.mode == (committed ? DoseMode::BrewByWeight : DoseMode::Volumetric) &&
                     reboot.readShot(9, bytes) == Read::Loaded && bytes == (committed ? newShot : oldShot),
                 "each blob reloads as the entire old or new record");
         reboot.close();
@@ -415,7 +415,6 @@ void doseMarkerFaults()
 
 void legacyDoseMigration()
 {
-    using scale::Mode;
     for (uint8_t mode : {0, 1, 2})
     {
         StateMachineFixture m;
@@ -428,14 +427,14 @@ void legacyDoseMigration()
         testStorage["DOSES_SEEN"] = 1;
         testStorage["FM_P_L_S"] = 42;
         m.volumes.setup();
-        const auto active = mode == 1 ? Mode::Brew : Mode::Off;
+        const auto active = mode == 1 ? DoseMode::BrewByWeight : DoseMode::Volumetric;
         const auto oldTargets = mode == 1 ? DoseValues{143, 0, 273, 221} : DoseValues{0x78563412, 0, 0, 151};
         auto &control = m.volumes.scale;
         const auto &settings = control.doseSettings();
         require(settings.mode == active && settings.targets == oldTargets && testBlobs.count("DOSE_CFG"),
                 "migrate only active targets, preserving partial programming and raw pulses");
-        const auto next = mode == 1 ? Mode::Off : Mode::Brew;
-        const auto select = [&](Mode value) { return control.setMode(value, true, false, m.preferences); };
+        const auto next = mode == 1 ? DoseMode::Volumetric : DoseMode::BrewByWeight;
+        const auto select = [&](DoseMode value) { return control.setMode(value, true, false, m.preferences); };
         require(select(next) == 0 && select(active) == 0 && settings.targets == DoseValues{}, "returning never restores a legacy set");
         VolumetricsHelper reboot{m.preferences};
         reboot.setup();
@@ -464,7 +463,7 @@ void legacyDoseMigration()
                     !testBlobs.count("DOSE_CFG"), "unknown legacy modes or targets cannot create a new snapshot");
     }
 
-    for (const auto &corrupt : {DoseSettings{Mode(3), {}}, DoseSettings{Mode::Brew, {1001, 0, 0, 0}}})
+    for (const auto &corrupt : {DoseSettings{DoseMode(3), {}}, DoseSettings{DoseMode::BrewByWeight, {1001, 0, 0, 0}}})
     {
         require(m.preferences.writeDoseSettings(corrupt) == PreferenceHelper::DoseWrite::Saved,
                 "inject a structurally complete but invalid snapshot");
@@ -475,13 +474,12 @@ void legacyDoseMigration()
 
 void unconfirmedModeCommit()
 {
-    using scale::Mode;
     for (const bool durable : {false, true})
     {
         StateMachineFixture m;
         auto &control = m.volumes.scale;
-        const auto before = durable ? Mode::Brew : Mode::Off;
-        const auto after = durable ? Mode::Off : Mode::Brew;
+        const auto before = durable ? DoseMode::BrewByWeight : DoseMode::Volumetric;
+        const auto after = durable ? DoseMode::Volumetric : DoseMode::BrewByWeight;
         if (durable)
         {
             require(control.setMode(before, true, false, m.preferences) == 0, "confirm weight mode");
@@ -515,7 +513,7 @@ void unconfirmedModeCommit()
         }
         VolumetricsHelper reboot{m.preferences};
         reboot.setup();
-        require(reboot.scale.doseSettings().mode == Mode::Off &&
+        require(reboot.scale.doseSettings().mode == DoseMode::Volumetric &&
                     reboot.scale.doseSettings().targets == (durable ? DoseValues{} : DoseValues{17, 0, 0, 0}),
                 "reboot resolves the mode and all targets together");
     }
@@ -523,7 +521,6 @@ void unconfirmedModeCommit()
 
 void doseRecoveryAndRepair()
 {
-    using scale::Mode;
     StateMachineFixture m;
     auto &control = m.volumes.scale;
     auto &store = m.preferences;
@@ -554,7 +551,7 @@ void doseRecoveryAndRepair()
     testBlobs["DOSE_CFG"] = "truncated";
     testBlobs["DOSE_CFG_SEEN"] = "wrong type";
     m.volumes.setup();
-    DoseSettings replacement{Mode::Brew, {0, 183, 0, 349}, {{{'S', 'h', 'o', 'r', 't'}}}};
+    DoseSettings replacement{DoseMode::BrewByWeight, {0, 183, 0, 349}, {{{'S', 'h', 'o', 'r', 't'}}}};
     require(control.repairSettings(replacement, false, false, store) == 3 &&
                 control.repairSettings(replacement, true, true, store) == 1 &&
                 testBlobs.at("DOSE_CFG") == "truncated", "repair requires confirmation and idle water outputs");
@@ -562,7 +559,7 @@ void doseRecoveryAndRepair()
     require(control.repairSettings(replacement, true, false, store) == 1, "repair respects programming reservations");
     m.volumes.programming.release(ProgrammingTarget::GROUP_ONE);
     auto invalid = replacement;
-    invalid.mode = Mode(3);
+    invalid.mode = DoseMode(3);
     require(control.repairSettings(invalid, true, false, store) == 3, "repair rejects unknown modes");
     invalid = replacement;
     invalid.targets[1] = 1001;

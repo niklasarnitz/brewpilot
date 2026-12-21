@@ -67,7 +67,7 @@ private:
 
 public:
     explicit ScaleControl(Programming &reservation);
-    uint32_t doseIntent() const;
+    DoseIntent doseIntent() const;
     void load(PreferenceHelper &preferences);
     void storageUnavailable();
     void recoverSettings(PreferenceHelper &preferences); // Call only when idle.
@@ -77,7 +77,7 @@ public:
     scale::Phase phase() const;
     void configure(const scale::Request &request, bool busy, PreferenceHelper &preferences, bool blockSession = false);
     // Only an explicit confirmation handler may set confirmed. Legacy callers always pass false.
-    uint8_t setMode(scale::Mode value, bool confirmed, bool busy, PreferenceHelper &preferences);
+    uint8_t setMode(DoseMode value, bool confirmed, bool busy, PreferenceHelper &preferences);
     // Repair replaces the entire unreadable snapshot. Partial and legacy writes cannot repair it.
     uint8_t repairSettings(const DoseSettings &next, bool confirmed, bool busy, PreferenceHelper &preferences);
     uint8_t setTarget(unsigned index, uint16_t tenths, bool busy, PreferenceHelper &preferences);

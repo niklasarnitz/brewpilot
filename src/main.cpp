@@ -176,7 +176,7 @@ void loop()
             volumetricsHelper.saveBackflushCycles(uint8_t(command.value), busy);
             break;
         case Kind::Mode:
-            control.setMode(scale::Mode(command.value), false, busy || programming(), preferenceHelper);
+            control.setMode(DoseMode(command.value), false, busy || programming(), preferenceHelper);
             break;
         case Kind::Target:
             control.setTarget(command.index, command.value, busy || programming(), preferenceHelper);

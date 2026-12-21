@@ -412,7 +412,7 @@ void teaProgramming()
         TeaTest machine;
         if (fail) require(machine.volumes.writeTeaWaterSetting(20000), "seed old tea duration");
         auto &scale = machine.volumes.scale;
-        require(scale.setMode(scale::Mode::Brew, true, false, machine.preferences) == 0, "confirm weight dosing");
+        require(scale.setMode(DoseMode::BrewByWeight, true, false, machine.preferences) == 0, "confirm weight dosing");
         scale.update({scale::Link::Ready, 1200, millis()});
         require(scale.begin(1, Event::LEFT_SINGLE_ESPRESSO, millis()), "reserve the scale while teaching tea");
         machine.step(false, 0, true);

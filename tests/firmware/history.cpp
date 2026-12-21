@@ -114,7 +114,7 @@ void doseSettings()
     require(le16(reboot.doseStatus(), 9) == 250 && le16(reboot.doseStatus(), 13) == 0 && le16(reboot.doseStatus(), 15) == 1990,
             "doses and calibrations survive a reboot; an impossible calibration loads as none");
 
-    require(v.scale.setMode(scale::Mode::Brew, true, false, m.preferences) == 0, "confirm the mode first");
+    require(v.scale.setMode(DoseMode::BrewByWeight, true, false, m.preferences) == 0, "confirm the mode first");
     require(v.scale.setTarget(3, 425, false, m.preferences) == 0, "Home Assistant sets a target in the active mode");
     const auto scale = v.scale.status();
     require(scale[2] == 0 && scale[3] == 1 && le16(scale, 12) == 425 && scale[6] == 0,
