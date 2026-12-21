@@ -7,7 +7,7 @@ import { Text } from '@/components/ui/text';
 import { pulseCount } from '@/lib/shot-format';
 import type { LiveShot as Shot } from '@/lib/shot-recorder';
 
-export function LiveShot({ shot, meters }: { shot: Shot; meters: boolean }) {
+export function LiveShot({ shot, meters, doseName }: Readonly<{ shot: Shot; meters: boolean; doseName?: string }>) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 100);
@@ -19,7 +19,7 @@ export function LiveShot({ shot, meters }: { shot: Shot; meters: boolean }) {
       <View className="flex-row flex-wrap items-end justify-between gap-3">
         <View className="gap-1">
           <Text variant="detail" tone="accent">
-            Group {shot.group} · {buttons[shot.button]}
+            Group {shot.group} · {doseName || buttons[shot.button]}
             {shot.programming ? ' · Programming' : ''}
           </Text>
           <Text

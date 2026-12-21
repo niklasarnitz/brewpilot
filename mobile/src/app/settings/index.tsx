@@ -3,19 +3,27 @@ import { Alert, Platform, Pressable, ScrollView } from 'react-native';
 import { Host, Icon } from '@expo/ui';
 import { router, type Href } from 'expo-router';
 import { doseModeLabels, networkStatus } from '@/ble/protocol';
+import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { MachineContext, supportsCommands, type Session } from '@/context/machine';
 import { useColors } from '@/theme/colors';
 
-export default function Settings() {
-  const { board, updating, firmware, snapshot, machineId, balance, wash, mqtt, dosing, connection, renewLan, setRequest } =
-    use(MachineContext)!;
-  const c = useColors();
-  const locked = !!wash?.saving || !!updating;
-  const rows: { title: string; value: string; href: Href; highlight?: boolean }[] = [];
+type Row = { title: string; value: string; href: Href; highlight?: boolean };
+
+function machineRows({ balance, dosing, wash }: Session, modern: boolean): Row[] {
+  if (modern) {
+    return [
+      { title: 'Doses & hot water', value: balance ? doseModeLabels[balance.mode] : '', href: '/settings/machine-doses' },
+      { title: 'Scale assignment', value: '', href: '/settings/scale-assignment' },
+      { title: 'Cleaning settings', value: '', href: '/settings/cleaning' },
+      { title: 'Maintenance', value: '', href: '/settings/maintenance' },
+      { title: 'Diagnostics', value: '', href: '/settings/diagnostics' },
+    ];
+  }
+  const rows: Row[] = [];
   if (balance)
     rows.push({ title: 'Scale & doses', value: doseModeLabels[balance.mode], href: '/settings/scale' });
   if (dosing)
@@ -30,6 +38,16 @@ export default function Settings() {
       value: `${wash.count} ${wash.count === 1 ? 'cycle' : 'cycles'}`,
       href: '/settings/backflush',
     });
+  return rows;
+}
+
+export default function Settings() {
+  const session = use(MachineContext)!;
+  const { board, updating, firmware, snapshot, machineId, wash, mqtt, connection, renewLan, setRequest } = session;
+  const c = useColors();
+  const locked = !!wash?.saving || !!updating;
+  const modern = supportsCommands(session);
+  const rows = machineRows(session, modern);
   if (mqtt)
     rows.push({
       title: 'Wi-Fi & MQTT',
@@ -91,6 +109,7 @@ export default function Settings() {
           ))}
         </Card>
       )}
+      {!modern && <ExportDiagnostics />}
       {connection && 'id' in connection && (
         <Action label="Set up Wi-Fi access again" off={locked} run={() => renewLan(connection)} />
       )}

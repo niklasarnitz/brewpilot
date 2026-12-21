@@ -30,8 +30,7 @@ export function ScaleCard({ balance }: Readonly<{ balance: NonNullable<Session['
         balance.mode === 1 &&
         balance.grams === null && (
           <Text variant="detail" tone="muted">
-            Turn on the scale nearby. Weight-based shots require a live connection and stop if it
-            drops.
+            Turn on the assigned scale nearby. Check the machine and use Continuous if you need to stop a shot.
           </Text>
         )
       )}
