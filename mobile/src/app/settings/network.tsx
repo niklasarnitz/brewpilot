@@ -1,10 +1,11 @@
 import { use, useRef, useState } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
-import { Host, Switch, TextInput, type TextInputRef } from '@expo/ui';
+import { Host, Switch, type TextInputRef } from '@expo/ui';
 import { Stack } from 'expo-router';
 import { networkLinks, networkPayload, networkSettings } from '@/ble/protocol';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
 import { MachineContext, type Session } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
@@ -143,34 +144,31 @@ function NetworkForm() {
                   />
                 )}
               </View>
-              <View className="min-h-12 justify-center rounded-xl bg-page px-3">
-                <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
-                  <TextInput
-                    ref={(input) => {
-                      inputs.current[i] = input;
-                    }}
-                    accessibilityLabel={label}
-                    placeholderTextColor={colors.placeholder}
-                    placeholder={
-                      saved
-                        ? configFailed
-                          ? 'Unchanged · type to replace'
-                          : 'Saved · type to replace'
-                        : placeholder
-                    }
-                    defaultValue={initial[key]}
-                    autoComplete="off"
-                    autoCorrect={false}
-                    autoCapitalize="none"
-                    keyboardType={key === 'port' ? 'number-pad' : 'default'}
-                    secureTextEntry={!reveal && (key === 'wifiPassword' || key === 'mqttPassword')}
-                    returnKeyType={i < fields.length - 1 ? 'next' : 'done'}
-                    onSubmitEditing={() => inputs.current[i + 1]?.focus()}
-                    editable={!saving}
-                    onChangeText={(text) => setDraft((old) => ({ ...old, [key]: text }))}
-                  />
-                </Host>
-              </View>
+              <Field
+                className="px-3"
+                ref={(input) => {
+                  inputs.current[i] = input;
+                }}
+                accessibilityLabel={label}
+                placeholderTextColor={colors.placeholder}
+                placeholder={
+                  saved
+                    ? configFailed
+                      ? 'Unchanged · type to replace'
+                      : 'Saved · type to replace'
+                    : placeholder
+                }
+                defaultValue={initial[key]}
+                autoComplete="off"
+                autoCorrect={false}
+                autoCapitalize="none"
+                keyboardType={key === 'port' ? 'number-pad' : 'default'}
+                secureTextEntry={!reveal && (key === 'wifiPassword' || key === 'mqttPassword')}
+                returnKeyType={i < fields.length - 1 ? 'next' : 'done'}
+                onSubmitEditing={() => inputs.current[i + 1]?.focus()}
+                editable={!saving}
+                onChangeText={(text) => setDraft((old) => ({ ...old, [key]: text }))}
+              />
             </View>
           );
         })}
