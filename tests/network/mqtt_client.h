@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <map>
 #include <string>
 #include "esp_crt_bundle.h"
 
@@ -23,7 +24,7 @@ struct esp_mqtt_client_config_t
         struct { esp_err_t (*crt_bundle_attach)(void *); bool skip_cert_common_name_check; } verification;
     } broker;
     struct { const char *client_id, *username; struct { const char *password; } authentication; } credentials;
-    struct { struct { const char *topic, *msg; bool retain; } last_will; int keepalive; } session;
+    struct { struct { const char *topic, *msg; bool retain; } last_will; int keepalive; bool disable_clean_session; } session;
     struct { int timeout_ms; } network;
     struct { int priority; } task;
 };
@@ -34,6 +35,7 @@ struct FakeBroker
     Failure failure = Failure::None;
     unsigned subscriptions = 0, destroys = 0, states = 0;
     std::string failedTopic, lastState, lastMaintenance, availability;
+    std::map<std::string, std::string> discovery;
     std::string host;
     unsigned plainClients = 0, tlsClients = 0;
     esp_err_t (*attachTrust)(void *) = nullptr;
@@ -57,6 +59,7 @@ inline FakeBroker *esp_mqtt_client_init(const esp_mqtt_client_config_t *config)
 {
     assert(broker.host.empty());
     assert(config->task.priority == 1); // MQTT setup and TLS must not outrank the control loop.
+    assert(!config->session.disable_clean_session);
     if (broker.failure == FakeBroker::Failure::Init)
         return nullptr;
     broker.host = config->broker.address.hostname;
@@ -93,9 +96,10 @@ inline void esp_mqtt_client_destroy(FakeBroker *client)
     client->host.clear();
     client->event = nullptr;
 }
-inline int esp_mqtt_client_subscribe(FakeBroker *client, const char *topic, int)
+inline int esp_mqtt_client_subscribe(FakeBroker *client, const char *topic, int qos)
 {
     assert(std::string(topic) == "brewpilot/test/+/set");
+    assert(qos == 0);
     ++client->subscriptions;
     return client->failure == FakeBroker::Failure::Subscribe ? -1 : 0;
 }
@@ -119,6 +123,8 @@ inline int esp_mqtt_client_publish(FakeBroker *client, const char *topic, const 
         assert(retained);
         if (std::string(topic) == "brewpilot/test/availability")
             client->availability = payload;
+        else
+            client->discovery[topic] = payload;
     }
     return 0;
 }

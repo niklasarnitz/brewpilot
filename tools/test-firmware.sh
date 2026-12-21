@@ -106,7 +106,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     adapter lan_loop $mbedtls_cflags -I "$project_dir/tests/lan" -I "$project_dir/tests/firmware" \
         -include "$project_dir/tests/lan/CryptoFaults.h" "$project_dir/src/network/Lan.cpp" \
         "$project_dir/src/protocol/Envelope.cpp" -lmbedx509 $mbedtls_ldflags
-    adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" \
+    adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -idirafter "$project_dir/tests/ble" \
         "$project_dir/src/network/Network.cpp" "$project_dir/src/network/Maintenance.cpp"
     adapter network_settings
     adapter home_assistant "$project_dir/src/network/Maintenance.cpp"

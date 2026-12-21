@@ -10,7 +10,8 @@ struct Command
 {
     enum class Kind : uint8_t {
         None, Cycles, Mode, Target, Dose, Cleaning, ResetAll, ResetGroup, ResetGroupCounter,
-        ResetMachineCounter, ResetCleaning, ClearDiagnostics, DoseName, TimedDose, ProgramWeight, Calibrate, AssignScale
+        ResetMachineCounter, ResetCleaning, ClearDiagnostics, DoseName, TimedDose, ProgramWeight, Calibrate, AssignScale,
+        ConfirmMode, MachineName
     };
     Kind kind = Kind::None;
     uint8_t index = 0;

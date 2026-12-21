@@ -18,6 +18,7 @@ struct Published
     scale::Status scale;
     doses::Status doses;
     DoseNames names{}; // For HA labels; legacy BLE packets keep their wire format.
+    uint32_t doseRevision = 0;
 };
 bool latestSnapshot(Published &published);
 // The shot log, published at boot and after every new shot. Only the machine loop writes it; the BLE and

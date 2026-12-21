@@ -8,6 +8,19 @@
 
 namespace protocol
 {
+uint32_t doseRevision(const DoseControl &dose)
+{
+    return (dose.intent().settingsRevision << 2) | uint8_t(dose.storageState());
+}
+
+Result setMode(Machine machine, uint8_t mode, uint32_t expectedRevision)
+{
+    auto &dose = machine.settings.dose;
+    if (expectedRevision != doseRevision(dose))
+        return Result::Stale;
+    return Result(dose.setMode(DoseMode(mode), true, machine.busy));
+}
+
 namespace
 {
 constexpr size_t replyHeader = headerSize + 1;
@@ -80,7 +93,7 @@ bool validName(std::string_view name)
 uint32_t doseRevision(const DoseControl &dose, uint32_t sessionToken)
 {
     // An ingress session has a fresh token, even when a reboot repeats the RAM revision.
-    return sessionToken ^ ((dose.intent().settingsRevision << 2) | uint8_t(dose.storageState()));
+    return sessionToken ^ doseRevision(dose);
 }
 
 constexpr size_t identitySize = 8;

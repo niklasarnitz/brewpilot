@@ -145,18 +145,19 @@ static void testDiscovery(const std::string &device, const std::string &state)
         return true;
     };
     assert(homeAssistant::discovery(device.c_str(), device.c_str(), publish));
-    assert(keys.size() == 44 && numbers == 9 && selects == 1);
+    assert(keys.size() == 43 && numbers == 9 && selects == 0);
     std::set<std::string, std::less<>> retired;
     for (auto key : {"scale_mode", "scale_left_single", "scale_left_double", "scale_right_single", "scale_right_double"})
         retired.insert("homeassistant/sensor/" + device + "/" + key + "/config");
+    retired.insert("homeassistant/select/" + device + "/scale_mode/config");
     assert(cleared == retired);
-    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 1u}, {"sensor", 26u}})
+    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 3u}, {"sensor", 2u}})
     {
         keys.clear();
         cleared.clear();
         attempts = 0;
         const auto topic = std::string("homeassistant/") + suffix + "/" + device +
-                           (count == 1 ? "/filling/config" : "/scale_mode/config");
+                           (count == 3 ? "/filling/config" : "/scale_mode/config");
         failTopic = topic.c_str();
         assert(!homeAssistant::discovery(device.c_str(), device.c_str(), publish));
         assert(attempts == count);
@@ -165,7 +166,7 @@ static void testDiscovery(const std::string &device, const std::string &state)
     attempts = 0;
     // The generic discovery API refuses an oversized document before publishing it.
     assert(!homeAssistant::discovery(std::string(1400, 'x').c_str(), device.c_str(), publish));
-    assert(!attempts);
+    assert(attempts == 2); // Only the tombstones precede the first nonempty config.
 }
 
 static void testMaintenance(const char *device)
@@ -220,11 +221,14 @@ static void testMaintenance(const char *device)
         assert(homeAssistant::discovery(device, name, [&](const char *topic, const char *json) {
             assert(result.emplace(topic, json).second);
             return true;
-        }));
+        }, "example-ticket", 4294967295));
         return result;
     };
     const auto original = discover("Before");
     const auto renamed = discover("Café \"Nord\"\\");
+    const auto base = std::string("homeassistant/button/") + device;
+    assert(renamed.at(base + "/confirm_mode_timed/config").find(R"("payload_press":"example-ticket:4294967295")") != std::string::npos);
+    assert(renamed.at(base + "/reset_usage/config").find(R"("payload_press":"example-ticket:PRESS")") != std::string::npos);
     assert(original.size() == renamed.size());
     size_t resets = 0;
     for (const auto &[topic, config] : renamed)

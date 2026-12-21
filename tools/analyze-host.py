@@ -37,7 +37,8 @@ if args.check == 'tidy':
     groups = [
         [*sorted(Path('src').glob('*.cpp')), *core, '--', *flags],
         [*scales, '--', *scale_flags],
-        ['src/network/Network.cpp', 'src/network/Maintenance.cpp', '--', '-Itests/network', '-Itests/ota', *flags],
+        ['src/network/Network.cpp', 'src/network/Maintenance.cpp', '--', '-Itests/network', '-Itests/ota',
+         '-idirafter', 'tests/ble', *flags],
         ['src/network/Lan.cpp', 'src/network/LanCommands.cpp', '--', '-Itests/lan', *mbedtls, *flags],
         ['src/ble/FirmwareSignature.cpp', 'src/ble/FirmwareUpdate.cpp', '--',
          '-Itests/ota', *mbedtls, *flags],

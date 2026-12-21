@@ -63,6 +63,10 @@ std::string &appendNumber(std::string &value, Integer n)
 std::string groupKey(unsigned group) { return std::string("group").append(1, char('0' + group)); }
 std::string groupName(unsigned group) { return std::string("Group ").append(1, char('0' + group)); }
 constexpr std::string_view press = "PRESS";
+constexpr Label modeActions[] = {{"confirm_mode_volumetric", "Confirm Volumetric (clears all targets)"},
+                                 {"confirm_mode_weight", "Confirm Brew by Weight (clears all targets)"},
+                                 {"confirm_mode_timed", "Confirm Timed (clears all targets)"}};
+static_assert(unsigned(DoseMode::Volumetric) == 0 && unsigned(DoseMode::BrewByWeight) == 1 && unsigned(DoseMode::Timed) == 2);
 constexpr auto diagnostic = R"(,"entity_category":"diagnostic","enabled_by_default":false)";
 constexpr auto problem = R"(,"device_class":"problem")";
 } // namespace
@@ -242,7 +246,8 @@ std::string configJson(std::string_view id, std::string_view displayName, std::s
     return json;
 }
 
-bool discoverMaintenance(std::string_view id, std::string_view displayName, const PublishConfig &publish)
+bool discoverMaintenance(std::string_view id, std::string_view displayName, const PublishConfig &publish,
+                         std::string_view ticket, uint32_t revision)
 {
     const auto config = [&](std::string_view component, const std::string &key, std::string_view name,
                             std::string_view properties, bool command = false, bool state = true) {
@@ -253,9 +258,10 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
         json.append(properties) += '}';
         return publish(topic.c_str(), json.c_str());
     };
-    const auto reset = [&](const std::string &key, const std::string &name) {
-        return config("button", key, name,
-                      R"(,"payload_press":"PRESS","entity_category":"config","enabled_by_default":false)", true, false);
+    const auto action = [&](const std::string &key, std::string_view name, std::string_view payload = press) {
+        const auto props = join({R"(,"payload_press":")", ticket, ":", payload,
+                                 R"(","entity_category":"config","enabled_by_default":false)"});
+        return config("button", key, name, props, true, false);
     };
     const auto setting = [&](const Range &r) {
         std::string props = R"(,"entity_category":"config","mode":"box","step":1,"min":)";
@@ -270,7 +276,7 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
     for (const auto &counter : machineCounters)
     {
         const auto key = join({"usage_", counter.key});
-        if (!config("sensor", key, counter.name, "") || !reset(join({"reset_", key}), join({"Reset ", counter.name})))
+        if (!config("sensor", key, counter.name, "") || !action(join({"reset_", key}), join({"Reset ", counter.name})))
             return false;
     }
     for (unsigned group = firstGroup; group < firstGroup + groupCount; ++group)
@@ -287,13 +293,13 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
                 attributes = join({R"(,"json_attributes_topic":"brewpilot/)", id,
                                   R"(/maintenance","json_attributes_template":"{{ {'dose_name': value_json.name_)", counter.key,
                                   R"(} | to_json }}")"});
-            if (!config("sensor", key, name, attributes) || !reset(join({"reset_", key}), join({"Reset ", name})))
+            if (!config("sensor", key, name, attributes) || !action(join({"reset_", key}), join({"Reset ", name})))
                 return false;
         }
         if (!config("sensor", join({prefix, "_since_cleaning"}), join({title, " qualifying pours since cleaning"}), "") ||
             !config("binary_sensor", join({prefix, "_cleaning_due"}), join({title, " cleaning due"}), problem) ||
-            !reset(join({"reset_", prefix, "_cleaning"}), join({"Reset ", title, " cleaning count"})) ||
-            !reset(join({"reset_usage_", prefix}), join({"Reset ", title, " usage"})) ||
+            !action(join({"reset_", prefix, "_cleaning"}), join({"Reset ", title, " cleaning count"})) ||
+            !action(join({"reset_usage_", prefix}), join({"Reset ", title, " usage"})) ||
             !config("sensor", join({prefix, "_flow_total"}), join({title, " flowmeter pulses since boot"}), diagnostic) ||
             !config("sensor", join({prefix, "_flow_edge_ms"}), join({title, " last flowmeter edge (ms since boot)"}), diagnostic) ||
             !config("button", join({"calibrate_", prefix}), join({"Arm ", title, " calibration"}),
@@ -314,9 +320,16 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
     for (const auto &field : healthFields)
         if (!config("sensor", field.key, field.name, diagnostic))
             return false;
+    std::string revisionText;
+    appendNumber(revisionText, revision);
+    for (const auto &mode : modeActions)
+        if (!action(mode.key, mode.name, revisionText))
+            return false;
     return config("binary_sensor", "cleaning_unreliable", "Usage and cleaning counts unreliable", problem) &&
            config("binary_sensor", "cleaning_concurrent", "Brewing during backflush", problem) &&
            config("sensor", "dose_mode", "Active dose mode", "") &&
+           config("text", "machine_name", "Machine display name (empty restores factory name)",
+                  R"(,"entity_category":"config","min":0,"max":32)", true) &&
            config("text", "scale_assignment", "Assigned scale (address/type/driver)",
                   R"(,"entity_category":"config","max":21)", true) &&
            config("sensor", "calibration_status", "Calibration status", "") &&
@@ -326,11 +339,25 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
            config("sensor", "diagnostic_events", "Diagnostic history",
                   join({diagnostic, R"(,"json_attributes_topic":"brewpilot/)", id,
                         R"(/maintenance","json_attributes_template":"{{ value_json.diagnostic_history | to_json }}")"})) &&
-           reset("reset_usage", "Reset all usage") && reset("clear_diagnostics", "Clear diagnostic history");
+           action("reset_usage", "Reset all usage") && action("clear_diagnostics", "Clear diagnostic history");
 }
 
 network::Command maintenanceCommand(std::string_view key, std::string_view value)
 {
+    for (uint8_t i = 0; i < std::size(modeActions); ++i)
+        if (key == modeActions[i].key)
+        {
+            const auto revision = number(value, 0, UINT32_MAX);
+            return revision ? network::Command{Kind::ConfirmMode, i, *revision} : network::Command{};
+        }
+    if (key == "machine_name")
+    {
+        network::Command result{Kind::MachineName};
+        if (!DoseSettings::validName(value))
+            return {};
+        std::copy(value.begin(), value.end(), result.text.begin());
+        return result;
+    }
     if (key == "scale_assignment")
         return assignScale(value);
     for (uint8_t i = 0; i < std::size(cleaningControls); ++i)
@@ -391,10 +418,11 @@ network::Command maintenanceCommand(std::string_view key, std::string_view value
     return {};
 }
 
-void maintenanceState(const Maintenance &snapshot, std::string &json)
+void maintenanceState(const Maintenance &snapshot, std::string &json, std::string_view displayName)
 {
     json = '{';
     Json fields{json};
+    fields.text("machine_name", displayName);
     for (size_t i = 0; i < std::size(cleaningControls); ++i)
         fields.number(cleaningControls[i].label.key, snapshot.settings.*cleaningFields[i]);
     for (size_t i = 0; i < std::size(machineCounters); ++i)

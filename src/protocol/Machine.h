@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
+class DoseControl;
 class PreferenceHelper;
 class ShotHistory;
 class StateHandler;
@@ -55,6 +56,8 @@ struct Machine
 uint32_t token(const Request &request);
 Reply hello(uint32_t session);
 Reply replyTo(const Request &request, Result result);
+uint32_t doseRevision(const DoseControl &dose);
+Result setMode(Machine machine, uint8_t mode, uint32_t expectedRevision);
 // The adapter authenticates before enqueueing. Execute only on the machine task.
 Reply execute(const Machine &machine, Session &session, const Request &request);
 } // namespace protocol

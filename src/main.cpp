@@ -221,10 +221,19 @@ void loop()
             journal.clear();
             break;
         case Kind::DoseName:
+        case Kind::MachineName:
         {
             const auto end = std::find(command.text.begin(), command.text.end(), '\0');
-            dose.setName(command.index, {command.text.data(), size_t(end - command.text.begin())}, false);
+            const std::string_view name(command.text.data(), size_t(end - command.text.begin()));
+            if (command.kind == Kind::MachineName)
+                network::setDisplayName(name);
+            else
+                dose.setName(command.index, name, false);
         }
+            break;
+        case Kind::ConfirmMode:
+            protocol::setMode({volumetricsHelper, stateHandler, shotHistory, preferenceHelper, busy || programming()},
+                              command.index, command.value);
             break;
         case Kind::TimedDose:
         {
@@ -272,7 +281,8 @@ void loop()
     if constexpr (FLOWMETERS_ACTIVE && GROUP_TWO_ACTIVE)
         journal.condition(Code::NoFlow, 2, snapshot.two.noFlow, snapshot.two.current);
     const auto scaleStatus = volumetricsHelper.scaleStatus();
-    publishSnapshot({snapshot, scaleStatus, volumetricsHelper.doseStatus(), dose.settings().names});
+    publishSnapshot({snapshot, scaleStatus, volumetricsHelper.doseStatus(), dose.settings().names,
+                     protocol::doseRevision(dose)});
     if (network::maintenanceRequested())
         network::publishMaintenance({volumetricsHelper.cleaning(), stateHandler.cleaningStatus(), stateHandler.usageCounters().values(),
                                      diagnostics::health(), journal.entries(), dose.settings(), control.scaleIdentity(),

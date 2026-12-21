@@ -381,13 +381,20 @@ vertrauenswürdigen lokalen Netz verwenden. Beim Wechsel von TLS zu unverschlüs
 MQTT muss ein benötigtes MQTT-Passwort neu eingegeben werden. Die Bedientasten
 funktionieren auch ohne WLAN und Broker.
 In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
-mit dem Standardpräfix `homeassistant` aktivieren. Die bestehende MQTT-ID leitet
-sich von der Hardware ab und bleibt bei einer Umbenennung gleich. Home Assistant
+mit dem Standardpräfix `homeassistant` aktivieren. **Machine display name** ändert
+den HA-Anzeigenamen dauerhaft; ein leeres Feld stellt den Werksnamen wieder her.
+MQTT-ID, Themen und Entitäts-IDs leiten sich weiter von der Hardware ab. Home Assistant
 zeigt Maschinenzustand, den letzten Bezug, Dosennamen, Nutzung und Reinigungswarnungen.
 Nutzungszähler und Reinigung lassen sich getrennt zurücksetzen. Die Reset-Tasten
 und die optionalen Diagnose-Entitäten sind ab Werk deaktiviert. Die Entität
 **Diagnostic history** enthält die letzten Ereignisse und die Summen je Fehlercode
 in ihren Attributen. Unbekannte Zeitstempel und nicht verfügbare Messwerte sind `null`.
+
+**Active dose mode** zeigt den gespeicherten Modus. Die drei deaktivierten
+**Confirm**-Tasten ersetzen den alten Wahlschalter. Einen Moduswechsel an der
+passenden Taste ausdrücklich bestätigen: Er löscht die vier Ziele und laufende
+Korrekturen, aber keine Namen oder Zähler. Hat sich die Dosis-Konfiguration
+seit der angezeigten Bestätigung geändert, wird der Tastendruck verworfen.
 
 Home Assistant kann die Waage zuweisen und eine Kalibrierung oder Program by Weight
 für Impulsdosen vorbereiten. Erst ein Tastendruck an der Maschine startet den Vorgang.
@@ -398,22 +405,30 @@ keine laufende Programmierung. Weder Bezug noch Rückspülen lassen sich aus der
 Unter `brewpilot/<Hardware-ID>/` veröffentlicht die Maschine `state` und `maintenance`
 als JSON sowie `availability` als `online` oder `offline` (Retain und Last Will).
 Befehle gehen an `brewpilot/<Hardware-ID>/<Schlüssel>/set`, **ohne Retain**.
-Die Maschine ignoriert Nachrichten, die der Broker als retained zustellt. MQTT 3.1.1
-entfernt dieses Kennzeichen bei der direkten Zustellung an bestehende Abonnenten.
-Auch eigene Automationen dürfen daher Befehle nie mit Retain senden.
+Die Maschine ignoriert als retained zugestellte Nachrichten. Sie verwendet eine
+Clean Session mit Befehls-QoS 0 und verwirft ausstehende Befehle der alten Verbindung.
+Reset, Diagnose-Löschen und Moduswechsel brauchen ein Einmal-Ticket aus der aktuellen
+Discovery-Konfiguration. Nach einem Versuch oder einer neuen Verbindung gilt das
+alte Ticket nicht mehr. Für aufeinanderfolgende Aktionen auf die neue Discovery warten.
+MQTT 3.1.1 entfernt das Retain-Kennzeichen bei Live-Zustellung an bestehende Abonnenten.
+Ein solcher erstmaliger Befehl mit gültigem Ticket kann einmal ausgeführt werden;
+spätere retained Zustellungen und Wiederholungen desselben Tickets bleiben wirkungslos.
+Auch eigene Automationen dürfen daher Befehle nie mit Retain senden. Wenn bereits
+der erste Retain-gesendete Befehl verhindert werden muss, muss der Broker ihn ablehnen.
 
 | Schlüssel | Inhalt |
 | --- | --- |
 | `backflush` | Rückspülzyklen, ganze Zahl 1–10 |
 | `dose_left_single`, `dose_left_double`, `dose_right_single`, `dose_right_double` | Dosis in Impulsen, positive ganze Zahl (u32) |
 | `scale_left_single`, `scale_left_double`, `scale_right_single`, `scale_right_double` | Zielgewicht in g, 1–100, ganze Zahl oder eine Nachkommastelle wie `36.5` |
-| `scale_mode` | Alter Wahlschalter: kann den Modus nicht wechseln, weil dafür eine Bestätigung nötig ist |
+| `machine_name` | Anzeigename, bis zu 32 UTF-8-Bytes ohne ASCII-Steuerzeichen; leer für den Werksnamen |
+| `confirm_mode_volumetric`, `confirm_mode_weight`, `confirm_mode_timed` | Das veröffentlichte `payload_press` mit Einmal-Ticket und Dosis-Revision |
 | `name_<Taste>` | Bis zu 32 UTF-8-Bytes ohne ASCII-Steuerzeichen, leer für die Tastenbeschriftung |
 | `timed_<Taste>` | Positive ganze Millisekunden, nur im bereits aktiven Timed-Modus |
 | `scale_assignment` | BLE-Adresse im Format `06:05:04:03:02:01/1/1` (Adresse/Adresstyp/Treiber). Treiber: 0 Acaia, 1 Bookoo, 2 Felicita |
 | `program_weight`, `calibrate_group1`, `calibrate_group2` | Zielgewicht in g bzw. `PRESS` zur Vorbereitung an einer vorhandenen Gruppe |
 | `cleaning_pump_ms`, `cleaning_pause_ms`, `cleaning_cycles`, `cleaning_reminder_every` | Reinigungsparameter; Intervall `0` schaltet die Erinnerung ab |
-| `reset_*`, `clear_diagnostics` | `PRESS` auf dem jeweiligen von Discovery veröffentlichten Befehlsthema |
+| `reset_*`, `clear_diagnostics` | Das veröffentlichte `payload_press` mit Einmal-Ticket |
 
 Alles andere ignoriert die Maschine. Der nächste Status zeigt den
 tatsächlich gespeicherten Wert. Bei Verbindungsaufbau sendet die Maschine die

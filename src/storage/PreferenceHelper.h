@@ -1,6 +1,8 @@
 #pragma once
 
 #include <stdint.h>
+#include <string>
+#include <string_view>
 
 #include <Preferences.h>
 #include "ble/Scale.h"
@@ -46,6 +48,8 @@ private:
 public:
     static network::Packet readNetwork(Read *result = nullptr);
     static bool writeNetwork(const network::Packet &packet);
+    static void readMachineName(std::string &name);
+    static bool writeMachineName(std::string_view name);
 
     Read readDiagnostics(diagnostics::Log &log, size_t &length);
     bool writeDiagnostics(const diagnostics::Log &log);

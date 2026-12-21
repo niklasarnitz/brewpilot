@@ -12,14 +12,12 @@
 
 namespace homeAssistant
 {
-enum class EntityKind { Sensor, Binary, Problem, Weight, Duration, Pulses, Cycles, Mode, Target, Dose };
+enum class EntityKind { Sensor, Binary, Problem, Weight, Duration, Pulses, Cycles, Target, Dose };
 
 inline const char *component(EntityKind kind)
 {
     if (kind == EntityKind::Binary || kind == EntityKind::Problem)
         return "binary_sensor";
-    if (kind == EntityKind::Mode)
-        return "select";
     return kind >= EntityKind::Cycles ? "number" : "sensor";
 }
 
@@ -51,13 +49,12 @@ inline void legacyProperties(std::string &json, EntityKind kind, std::string_vie
         range(scale::minTarget / 10, scale::maxTarget / 10, R"(,"step":0.1,"mode":"box")");
     if (kind == Kind::Dose)
         range(1, UINT32_MAX, R"(,"step":1,"mode":"box")");
-    if (kind == Kind::Mode)
-        json += R"(,"options":["Volumetric","Brew by weight"])";
     json += '}';
 }
 
 // The caller publishes each config retained, before the first state message.
-inline bool discovery(const char *device, const char *displayName, const PublishConfig &publish)
+inline bool discovery(const char *device, const char *displayName, const PublishConfig &publish,
+                      std::string_view ticket = {}, uint32_t revision = 0)
 {
     using Kind = EntityKind;
     struct Entity
@@ -92,7 +89,6 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"group2_pulses", "Group 2 pulses", Kind::Sensor},
         {"group2_target", "Group 2 target pulses", Kind::Sensor},
         {"group2_calibration", "Group 2 pulses per litre", Kind::Sensor},
-        {"scale_mode", "Scale mode", Kind::Mode},
         {"scale_link", "Scale connection", Kind::Sensor},
         {"scale_left_single", "Left single target", Kind::Target},
         {"scale_left_double", "Left double target", Kind::Target},
@@ -116,12 +112,20 @@ inline bool discovery(const char *device, const char *displayName, const Publish
     const std::string base = std::string("brewpilot/") + device;
     std::string topic;
     topic.reserve(100);
+    // Replace the old unconfirmed selector without changing the device or any other entity ID.
+    for (const auto *kind : {"select", "sensor"})
+    {
+        topic = "homeassistant/";
+        topic.append(kind).append("/").append(device).append("/scale_mode/config");
+        if (!publish(topic.c_str(), ""))
+            return false;
+    }
     for (const auto &entity : entities)
     {
         topic = "homeassistant/";
         topic.append(component(entity.kind)).append("/").append(device).append("/").append(entity.key).append("/config");
-        // Firmware 0.1 announced the scale mode and targets as sensors; an empty retained config removes those.
-        if (entity.kind == Kind::Mode || entity.kind == Kind::Target)
+        // Firmware 0.1 announced targets as sensors; an empty retained config removes those.
+        if (entity.kind == Kind::Target)
         {
             const std::string retired = std::string("homeassistant/sensor/") + device + "/" + entity.key + "/config";
             if (!publish(retired.c_str(), ""))
@@ -133,7 +137,7 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         if (json.size() >= 1400 || !publish(topic.c_str(), json.c_str()))
             return false;
     }
-    return discoverMaintenance(device, displayName, publish);
+    return discoverMaintenance(device, displayName, publish, ticket, revision);
 }
 
 // The key of a command topic <prefix><key>/set, where prefix is brewpilot/<device>/; empty for any other topic.

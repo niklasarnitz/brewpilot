@@ -58,6 +58,7 @@ static bool sampleMaintenance;
 static homeAssistant::Maintenance maintenance;
 bool network::maintenanceRequested() { return std::exchange(sampleMaintenance, false); }
 void network::publishMaintenance(const homeAssistant::Maintenance &snapshot) { maintenance = snapshot; }
+void network::setDisplayName(std::string_view name) { PreferenceHelper::writeMachineName(name); }
 bool network::takeCommand(network::Command &command)
 {
     busyAtDequeue = commandsBusy;
@@ -196,6 +197,18 @@ void homeAssistantMaintenance(PreferenceHelper &store)
 
     auto &dose = volumetricsHelper.dose;
     const auto oldTargets = dose.settings().targets;
+    std::string storedName;
+    command("machine_name", "Bar Café");
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName == "Bar Café", "renaming persists through a fresh NVS handle");
+    testFailWriteKey = "MACHINE_NAME";
+    command("machine_name", "Not saved");
+    testFailWriteKey.clear();
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName == "Bar Café", "a failed rename leaves the persisted name alone");
+    command("machine_name", "");
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName.empty(), "empty input restores the factory display name on reboot");
     command("timed_right_double", "27435");
     require(maintenance.doses.targets == oldTargets, "an inactive Timed entity cannot change volumetric targets");
     command("name_right_double", "Café");
@@ -214,7 +227,15 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     require(control.calibrationState() == doses::Calibration::Armed, "arming cannot take over calibration");
     doseRequest = {2, 72, 0, 1};
     loop();
-    require(dose.setMode(DoseMode::Timed, true, false) == 0, "select Timed via the internal confirmed path");
+    const auto stale = std::to_string(protocol::doseRevision(dose));
+    require(volumetricsHelper.setDose(0, 849, false) == 0, "a keypad edit changes the dose revision");
+    command("confirm_mode_timed", stale.c_str());
+    require(maintenance.doses.mode == DoseMode::Volumetric && maintenance.doses.targets[0] == 849,
+            "a stale HA confirmation cannot clear the changed targets");
+    const auto current = std::to_string(protocol::doseRevision(dose));
+    command("confirm_mode_timed", current.c_str());
+    require(maintenance.doses.mode == DoseMode::Timed && maintenance.doses.targets == DoseValues{} &&
+            std::string_view(maintenance.doses.names[3].data()) == "Café", "fresh confirmation clears only targets");
     command("timed_right_double", "27435");
     require(maintenance.doses.targets == DoseValues{0, 0, 0, 27435}, "HA edits only the selected duration in Timed mode");
     command("program_weight", "26.4");

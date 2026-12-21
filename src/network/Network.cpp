@@ -9,10 +9,13 @@
 #include "storage/PreferenceHelper.h"
 #include <algorithm>
 #include <WiFi.h>
+#include <cstdio>
 #include <ctime>
 #include <esp_crt_bundle.h>
+#include <esp_random.h>
 #include <esp_timer.h>
 #include <mqtt_client.h>
+#include <mutex>
 
 // The pinned ESP-IDF bundle exports its chain verifier, but its prebuilt mbedTLS
 // omits validity-date checks. Wrap that verifier rather than replacing trust checks.
@@ -32,6 +35,7 @@ struct QueuedCommand
     Command command;
     uint32_t epoch;
     uint32_t generation;
+    uint32_t connection;
 };
 // A save takes effect on the machine loop before the network task replaces the client.
 std::atomic<uint32_t> savedGeneration{0};
@@ -169,12 +173,65 @@ public:
 std::string device;
 std::string deviceId;
 std::string displayName;
+std::mutex nameLock;
+std::atomic<bool> nameChanged{false};
 std::string commandPrefix;
 std::string availability;
-std::atomic<bool> connected{false};
-std::atomic<bool> announce{false};
+// Odd epochs identify live sessions; disconnect retires their commands immediately.
+std::atomic<uint32_t> connectionEpoch{0};
+std::atomic<uint32_t> actionSerial{0};
 std::atomic<bool> sampleMaintenance{false};
 QueueHandle_t maintenance;
+
+auto actionTicket(uint32_t connection, uint32_t serial)
+{
+    // First use follows MQTT setup with Wi-Fi up, when ESP RNG has a live entropy source.
+    static const std::array bootNonce{esp_random(), esp_random()};
+    std::array<char, 33> ticket{};
+    snprintf(ticket.data(), ticket.size(), "%08lx%08lx%08lx%08lx", static_cast<unsigned long>(bootNonce[0]),
+             static_cast<unsigned long>(bootNonce[1]), static_cast<unsigned long>(connection), static_cast<unsigned long>(serial));
+    return ticket;
+}
+
+bool destructiveKey(std::string_view key)
+{
+    return key.substr(0, 6) == "reset_" || key == "clear_diagnostics" || key.substr(0, 13) == "confirm_mode_";
+}
+
+void queueSetting(const esp_mqtt_event_handle_t message)
+{
+    const auto connection = connectionEpoch.load();
+    const auto generation = clientGeneration.load();
+    if (!(connection & 1) || paused.load() || generation != savedGeneration.load())
+        return;
+    const auto cycles = cycleEpoch.load();
+    const auto settings = settingEpoch.load();
+    const auto key = homeAssistant::topicKey({message->topic, size_t(message->topic_len)}, commandPrefix);
+    if (key.empty())
+        return;
+    // Slice 20 can route its independent offer here, before HA maintenance parsing.
+    std::string_view value{message->data_len ? message->data : "", size_t(message->data_len)};
+    const bool destructive = destructiveKey(key);
+    if (destructive)
+    {
+        const auto ticket = actionTicket(connection, actionSerial.load());
+        const auto size = ticket.size() - 1;
+        if (value.size() <= size || value[size] != ':' || value.substr(0, size) != ticket.data())
+            return;
+        value.remove_prefix(size + 1);
+    }
+    const auto setting = homeAssistant::command(key, value.data(), value.size());
+    const QueuedCommand queued{setting, setting.kind == Command::Kind::Cycles ? cycles : settings, generation, connection};
+    if (setting.kind == Command::Kind::None)
+        return;
+    // MQTT invokes these callbacks serially. A valid press spends the ticket even if busy or the queue is full.
+    if (destructive)
+        ++actionSerial;
+    if (queued.epoch & 1)
+        return;
+    if (!xQueueSend(commands, &queued, 0))
+        appLog("MQTT", "Setting %s dropped; machine busy", key.c_str());
+}
 
 void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
 {
@@ -182,30 +239,16 @@ void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
     if (type == MQTT_EVENT_CONNECTED)
     {
         tlsIssue = TlsIssue::None;
-        announce = true;
-        connected = true;
+        connectionEpoch = (connectionEpoch.load() | 1u) + 2;
         appLog("MQTT", "Broker connected");
     }
     else if (type == MQTT_EVENT_DISCONNECTED)
     {
-        connected = false;
+        connectionEpoch.fetch_and(~1u);
         appLog("MQTT", "Broker disconnected");
     }
     else if (type == MQTT_EVENT_DATA && !message->retain && message->data_len == message->total_data_len)
-    {
-        const auto generation = clientGeneration.load();
-        if (generation != savedGeneration.load())
-            return;
-        const auto cycles = cycleEpoch.load();
-        const auto settings = settingEpoch.load();
-        const auto key = homeAssistant::topicKey({message->topic, size_t(message->topic_len)}, commandPrefix);
-        if (key.empty())
-            return;
-        const auto setting = homeAssistant::command(key, message->data_len ? message->data : "", size_t(message->data_len));
-        const QueuedCommand queued{setting, setting.kind == Command::Kind::Cycles ? cycles : settings, generation};
-        if (setting.kind != Command::Kind::None && !(queued.epoch & 1) && !xQueueSend(commands, &queued, 0))
-            appLog("MQTT", "Setting %s dropped; machine busy", key.c_str());
-    }
+        queueSetting(message);
 }
 
 int verifyBrokerCertificate(void *context, mbedtls_x509_crt *cert, int depth, uint32_t *flags)
@@ -269,6 +312,7 @@ esp_mqtt_client_handle_t startBroker(const Settings &settings)
     config.session.last_will.topic = availability.c_str();
     config.session.last_will.msg = "offline";
     config.session.last_will.retain = true;
+    config.session.disable_clean_session = false; // Drop broker-side subscriptions and queued deliveries on reconnect.
     config.session.keepalive = 30;
     config.network.timeout_ms = 3000;
     config.task.priority = 1; // The SDK default (5) can preempt the Arduino control loop during TLS handshakes.
@@ -288,11 +332,16 @@ struct Connection
     Settings settings;
     uint32_t retry = 0;
     uint32_t lastPublish = 0;
+    uint32_t announcedConnection = 0;
+    uint32_t announcedSerial = 0;
+    uint32_t announcedRevision = 0;
+    bool retryDiscovery = false;
+    std::string name;
     std::array<uint8_t, 10> previous{};
 
     bool publishRetained(const char *topic, const char *payload) const
     {
-        return connected && esp_mqtt_client_publish(client, topic, payload, 0, 0, true) >= 0;
+        return (connectionEpoch.load() & 1) && esp_mqtt_client_publish(client, topic, payload, 0, 0, true) >= 0;
     }
 
     void connectWifi()
@@ -307,9 +356,10 @@ struct Connection
         if (client)
         {
             publishRetained(availability.c_str(), "offline");
+            connectionEpoch.fetch_and(~1u);
             esp_mqtt_client_destroy(client);
             client = nullptr;
-            connected = false;
+            connectionEpoch.fetch_and(~1u);
             xQueueReset(commands);
         }
         tlsIssue = TlsIssue::None;
@@ -357,21 +407,41 @@ struct Connection
             return false;
         if (!client)
             client = startBroker(settings);
-        if (!connected)
+        const auto connection = connectionEpoch.load();
+        if (!(connection & 1))
         {
             link = Link::Broker;
             return false;
         }
-        if (announce.exchange(false))
+        const bool reconnect = connection != announcedConnection;
+        const bool renamed = nameChanged.exchange(false);
+        const auto serial = actionSerial.load();
+        Published latest;
+        const auto revision = latestSnapshot(latest) ? latest.doseRevision : announcedRevision;
+        if (reconnect || renamed || retryDiscovery || serial != announcedSerial || revision != announcedRevision)
         {
-            const auto publish = [this](const char *topic, const char *payload) { return publishRetained(topic, payload); };
-            if (esp_mqtt_client_subscribe(client, subscription.c_str(), 0) < 0 ||
-                !homeAssistant::discovery(device.c_str(), displayName.c_str(), publish) || !publishRetained(availability.c_str(), "online"))
+            if (reconnect || renamed)
             {
-                announce = true;
+                std::lock_guard guard(nameLock);
+                name = displayName;
+            }
+            const auto ticket = actionTicket(connection, serial);
+            const auto publish = [this, connection](const char *topic, const char *payload) {
+                return connection == connectionEpoch.load() && publishRetained(topic, payload);
+            };
+            if ((reconnect && esp_mqtt_client_subscribe(client, subscription.c_str(), 0) < 0) ||
+                !homeAssistant::discovery(device.c_str(), name.c_str(), publish, ticket.data(), revision) ||
+                (reconnect && !publish(availability.c_str(), "online")))
+            {
+                retryDiscovery = true;
                 return false;
             }
-            lastPublish = millis() - 1000;
+            retryDiscovery = false;
+            announcedConnection = connection;
+            announcedSerial = serial;
+            announcedRevision = revision;
+            if (reconnect)
+                lastPublish = millis() - 1000;
         }
         link = Link::Online;
         return true;
@@ -405,7 +475,7 @@ struct Connection
         if (xQueueReceive(maintenance, &snapshot, 0))
         {
             static std::string payload; // Reuse the JSON buffer when diagnostic history is large.
-            homeAssistant::maintenanceState(snapshot, payload);
+            homeAssistant::maintenanceState(snapshot, payload, name);
             esp_mqtt_client_publish(client, topic, payload.c_str(), int(payload.size()), 0, false);
         }
     }
@@ -465,7 +535,9 @@ void start(NimBLEService *service, const char *name, const char *factoryId)
 {
     device = name;
     deviceId = factoryId;
-    displayName = name;
+    PreferenceHelper::readMachineName(displayName);
+    if (displayName.empty())
+        displayName = device;
     configurations = xQueueCreate(1, sizeof(Settings));
     commands = xQueueCreate(commandDepth, sizeof(QueuedCommand));
     maintenance = xQueueCreate(1, sizeof(homeAssistant::Maintenance));
@@ -485,6 +557,24 @@ void start(NimBLEService *service, const char *name, const char *factoryId)
 
 bool maintenanceRequested() { return sampleMaintenance.exchange(false); }
 void publishMaintenance(const homeAssistant::Maintenance &snapshot) { xQueueOverwrite(maintenance, &snapshot); }
+
+void setDisplayName(std::string_view name)
+{
+    const std::string_view resolved = name.empty() ? std::string_view(device) : name;
+    {
+        std::lock_guard guard(nameLock);
+        if (displayName == resolved)
+            return;
+    }
+    if (!PreferenceHelper::writeMachineName(name))
+    {
+        appLog("MQTT", "Display name was not saved");
+        return;
+    }
+    std::lock_guard guard(nameLock);
+    displayName = resolved;
+    nameChanged = true;
+}
 
 void disconnected() { transfer = {}; }
 void pause(bool value) { paused = value; }
@@ -506,7 +596,8 @@ bool takeCommand(Command &command)
     for (int i = 0; i < commandDepth && xQueueReceive(commands, &queued, 0) == pdTRUE; ++i)
     {
         const auto &epoch = queued.command.kind == Command::Kind::Cycles ? cycleEpoch : settingEpoch;
-        if (queued.generation == savedGeneration.load() && queued.epoch == epoch.load())
+        if (!paused.load() && queued.connection == connectionEpoch.load() &&
+            queued.generation == savedGeneration.load() && queued.epoch == epoch.load())
         {
             command = queued.command;
             return true;
