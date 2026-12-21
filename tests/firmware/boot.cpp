@@ -38,7 +38,7 @@ bool network::takeCommand(network::Command &command)
     return command.kind != network::Command::Kind::None;
 }
 static scale::Sample scaleSample{};
-scale::Sample scale::pollClient(bool enabled, uint32_t)
+scale::Sample scale::pollClient(bool enabled, uint32_t, bool)
 {
     scaleWanted = enabled;
     return scaleSample;
@@ -187,7 +187,7 @@ void tareTransitions()
             if (scan == 9 && zero == Zero::OldToken)
                 scaleSample.tareId = tare - 1;
             if (scan == 9 && zero == Zero::Peak)
-                scaleSample.high = 2; // A nonzero notification before zero in the same poll.
+                scaleSample.high = scale::zeroTenths + 1; // A nonzero notification before zero in the same poll.
             model.advance(key, scan == cancel, scaleSample, tare);
             loop();
             const bool water = model.water;
