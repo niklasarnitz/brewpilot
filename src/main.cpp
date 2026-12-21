@@ -199,13 +199,13 @@ void loop()
     const bool wasProgramming = state.programming.busy();
     auto &control = volumetricsHelper.scale;
     auto &dose = volumetricsHelper.dose;
-    const auto armedGroup = [&] {
-        return control.calibrationState() == doses::Calibration::Armed ? control.calibrationTarget() : 0;
+    const auto armedGroup = [](const ScaleControl &scale) {
+        return scale.calibrationState() == doses::Calibration::Armed ? scale.calibrationTarget() : 0;
     };
-    const int beforePoll = armedGroup();
+    const int beforePoll = armedGroup(control);
     // The radio belongs to the firmware update while one runs.
     control.poll(volumetricsHelper.scaleEnabled() && !state.updatingFirmware);
-    inputHandler.readInputs(state, {beforePoll, armedGroup()}, volumetricsHelper.dose.intent());
+    inputHandler.readInputs(state, {beforePoll, armedGroup(control)}, volumetricsHelper.dose.intent());
     stateHandler.handleState();
     stateHandler.applyOutputs(stateActor);
     if (stateHandler.persist(preferenceHelper, firmwareUpdate::canWriteNewShotSlots()))
