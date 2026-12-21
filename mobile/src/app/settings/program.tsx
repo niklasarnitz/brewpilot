@@ -14,8 +14,8 @@ import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { isBusy } from '@/lib/activities';
 import { formatDose } from '@/lib/doses';
 import {
-  canArmWeight, doneStep, learnedDose, learnedDuration, programStep, programSteps, supportsWeightLearning,
-  timedTargets, weightBar,
+  canArmWeight, doneStep, endWeightLearning, learnedDose, learnedDuration, programFailure, programStep,
+  programSteps, supportsWeightLearning, timedTargets, weightBar,
 } from '@/lib/program-progress';
 import { tenths } from '@/lib/shot-format';
 
@@ -210,7 +210,6 @@ export default function ProgramByWeight() {
   const session = use(MachineContext)!;
   const balance = session.balance;
   const state = balance?.programState ?? 'idle';
-  const timed = balance?.mode === 2;
   const supported = supportsWeightLearning(balance?.mode ?? -1, !!balance?.program, supportsCommands(session));
   // The snapshot reports keypad programming only. Opening a scale session does not make it busy.
   const blocked = !supported || !!balance?.monitorLost || isBusy(session);
@@ -228,6 +227,7 @@ export default function ProgramByWeight() {
   const [reached, setReached] = useState(-1);
   const [before, setBefore] = useState<number[]>();
   const [timedBefore, setTimedBefore] = useState<TimedBaseline>();
+  const timed = !!timedBefore;
   const [group, setGroup] = useState(0);
   const connected = balance?.link === 3 && !balance.monitorLost;
   const live = connected ? balance.grams : null;
@@ -239,7 +239,7 @@ export default function ProgramByWeight() {
   const latest = useRef({ session, blocked });
   const mounted = useRef(false);
   const inFlight = useRef(false);
-  const end = useRef<NonNullable<Session['balance']>['end']>(undefined);
+  const owner = useRef<Session['request']>(undefined);
   useEffect(() => {
     latest.current = { session, blocked };
   });
@@ -248,7 +248,7 @@ export default function ProgramByWeight() {
     const current = latest.current;
     const { balance, request, dosing } = current.session;
     const arming = command === 'arm';
-    if (current.blocked || inFlight.current || !balance?.program) return;
+    if ((owner.current ?? request) !== request || current.blocked || inFlight.current || !balance?.program) return;
     if (arming && !canArmWeight(balance, false)) return;
     const sameConnection = () => mounted.current && latest.current.session.request === request &&
       latest.current.session.balance?.program === balance.program;
@@ -264,7 +264,7 @@ export default function ProgramByWeight() {
       if (targets && !canArmWeight(live.balance, timedBlocked)) {
         throw new Error('The machine or scale changed. Wait until it is ready and try again.');
       }
-      end.current = balance.end;
+      owner.current = request;
       await balance.program(command, targetTenths);
       if (!sameConnection()) return;
       if (arming) {
@@ -285,31 +285,20 @@ export default function ProgramByWeight() {
 
   useEffect(() => {
     mounted.current = true;
-    const initial = latest.current.session.balance?.programState;
-    if (initial === 'running' || initial === 'saving') end.current = latest.current.session.balance?.end;
+    const { balance, request } = latest.current.session;
+    const initial = balance?.programState;
+    if (initial === 'running' || initial === 'saving') owner.current = request;
     else void send('open');
     // Leaving before a dose key was pressed ends the session and releases the scale.
     // end() queues behind a write still in flight and checks the machine's own state.
     return () => {
       mounted.current = false;
-      void end.current?.().catch(() => {});
+      void endWeightLearning(owner.current, latest.current.session)?.catch(() => {});
     };
     // Runs once per visit; send reads the latest session through the ref.
   }, []);
 
   const finished = state === 'saved' || state === 'failed';
-
-  // Where the shot stopped narrows down why the machine kept the old dose.
-  function failure() {
-    if (reached < 1) return 'Two minutes passed without a dose key, or the session was canceled.';
-    if (reached === 1) return 'The scale did not read zero within three seconds after the tare, or STOP was pressed.';
-    if (reached === 2) return 'STOP was pressed, the pour timed out, the scale stopped reporting, the cup was lifted or the weight jumped.';
-    if (reached === 3 && timed)
-      return 'The final weight did not settle within the allowed range or the scale stopped reporting.';
-    if (reached === 3)
-      return 'The cup was lifted, more than 5 g dripped in after the stop, the scale stopped reporting or no flow was measured near the target.';
-    return 'The machine could not write the dose.';
-  }
 
   function stepHint() {
     if (progress.step === 1) return 'Taring the scale…';
@@ -377,10 +366,10 @@ export default function ProgramByWeight() {
       {state === 'failed' && (
         <Card className="gap-2">
           <Text className="font-medium" tone="error">
-            Not saved
+            {timed && reached === 4 ? 'Save not confirmed' : 'Not saved'}
           </Text>
           <Text variant="detail" tone="muted">
-            {`${failure()} The key keeps its previous amount.`}
+            {programFailure(reached, timed)}
           </Text>
         </Card>
       )}

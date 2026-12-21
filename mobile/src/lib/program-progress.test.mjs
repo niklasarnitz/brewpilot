@@ -4,7 +4,7 @@ import { machineCommands } from '../ble/machine-settings.ts';
 import { capabilities, decode, decodeScale, scale } from '../ble/protocol.ts';
 import { isBusy } from './activities.ts';
 import {
-  canArmWeight, doneStep, learnedDose, learnedDuration, programStep, programSteps,
+  canArmWeight, doneStep, endWeightLearning, learnedDose, learnedDuration, programFailure, programStep, programSteps,
   supportsWeightLearning, timedTargets, weightBar,
 } from './program-progress.ts';
 
@@ -40,6 +40,24 @@ test('the learned dose is the key whose count changed', () => {
   assert.equal(learnedDose([10, 20, 30, 40], [10, 20, 30, 40]), undefined);
 });
 
+test('leaving ends programming through the reconnected balance only for the owning request', async () => {
+  const request = async () => new Uint8Array();
+  const calls = [];
+  await endWeightLearning(request, { request, balance: { end: async () => calls.push('reconnected') } });
+  await endWeightLearning(request, { request: async () => new Uint8Array(), balance: { end: async () => calls.push('other machine') } });
+  await endWeightLearning(undefined, { request, balance: { end: async () => calls.push('no ownership') } });
+  assert.deepEqual(calls, ['reconnected']);
+});
+
+test('Timed failures distinguish an aborted shot from an unconfirmed save', () => {
+  assert.match(programFailure(3, true), /cup was lifted, more than 5 g/);
+  assert.match(programFailure(3, true), /keeps its previous amount/);
+  assert.doesNotMatch(programFailure(3, true), /settle|flow was measured/);
+  assert.match(programFailure(3, false), /no flow was measured/);
+  assert.match(programFailure(4, true), /Check Dose settings/);
+  assert.doesNotMatch(programFailure(4, true), /keeps its previous amount/);
+});
+
 test('Timed learning can arm without meters, but needs live writable Bluetooth and Settings', () => {
   const characteristic = { uuid: scale, isReadable: true, isWritableWithResponse: true, isNotifiable: true };
   const { program } = capabilities([characteristic], 3);
@@ -49,6 +67,8 @@ test('Timed learning can arm without meters, but needs live writable Bluetooth a
   const legacy = capabilities([characteristic], 2).program;
   assert.equal(supportsWeightLearning(2, legacy, false), false);
   assert.equal(supportsWeightLearning(0, legacy, false), true);
+  assert.equal(supportsWeightLearning(0, capabilities([characteristic], 1).program, false), false);
+  assert.equal(supportsWeightLearning(0, capabilities([{ ...characteristic, isWritableWithResponse: false }], 2).program, false), false);
   assert.equal(supportsWeightLearning(1, program, true), false);
 
   const frame = Buffer.alloc(20);

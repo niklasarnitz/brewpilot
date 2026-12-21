@@ -1,5 +1,6 @@
 import type { programStates } from '@/ble/protocol';
 import type { MachineSettings } from '@/ble/machine-settings';
+import type { Session } from '@/context/machine';
 
 // The steps of one program-by-weight shot as the page lists them.
 export const programSteps = ['Arm', 'Tare', 'Pour', 'Measure drip', 'Save', 'Done'] as const;
@@ -42,6 +43,30 @@ export function weightBar(grams: number | null, target: number) {
 
 export function supportsWeightLearning(mode: number, hasProgram: boolean, hasSettings: boolean) {
   return hasProgram && (mode === 0 || (mode === 2 && hasSettings));
+}
+
+// BLE reconnects replace the command queue, but keep the selected request. The current end()
+// reads firmware state and cancels only an open or armed session.
+export function endWeightLearning(
+  owner: Session['request'] | undefined,
+  { request, balance }: { request: Session['request']; balance?: Pick<NonNullable<Session['balance']>, 'end'> },
+) {
+  if (owner === request) return balance?.end();
+}
+
+export function programFailure(step: number, timed: boolean) {
+  const keep = 'The key keeps its previous amount.';
+  if (step < 1) return `Two minutes passed without a dose key, or the session was canceled. ${keep}`;
+  if (step === 1) return `The scale did not read zero within three seconds after the tare, or STOP was pressed. ${keep}`;
+  if (step === 2) return `STOP was pressed, the pour timed out, the scale stopped reporting, the cup was lifted or the weight jumped. ${keep}`;
+  if (step === 3) {
+    const cause = timed
+      ? 'The cup was lifted, more than 5 g dripped in after the stop, or the scale lost its reading.'
+      : 'The cup was lifted, more than 5 g dripped in after the stop, the scale stopped reporting or no flow was measured near the target.';
+    return `${cause} ${keep}`;
+  }
+  return timed ? 'The machine rejected the duration or could not confirm the save. Check Dose settings.'
+    : `The machine could not write the dose. ${keep}`;
 }
 
 export function canArmWeight(

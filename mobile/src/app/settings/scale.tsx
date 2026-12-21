@@ -8,9 +8,10 @@ import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { MachineContext, supportsCommands } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { isBusy } from '@/lib/activities';
+import { supportsWeightLearning } from '@/lib/program-progress';
 
 const descriptions = [
   'The machine uses saved flow meter pulses. The scale stays off.',
@@ -29,6 +30,8 @@ export default function ScaleSettings() {
   const [edits, setEdits] = useState<Record<number, string>>({});
   const allowsUnset = balance.version === 2;
   const mode = draftMode ?? balance.mode;
+  const canProgram = supportsWeightLearning(mode, !!balance.program, supportsCommands(session)) &&
+    (mode === 2 || !!session.snapshot?.meters);
   const values = balance.targets.map((t, i) => edits[i] ?? (t || !allowsUnset ? (t / 10).toFixed(1) : ''));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -123,7 +126,7 @@ export default function ScaleSettings() {
       <Text variant="detail" tone="muted">
         Brew by weight supports Acaia, Bookoo and Felicita Arc scales.
       </Text>
-      {(mode === 2 || !!session.snapshot?.meters) && mode !== 1 && !!balance.program && (
+      {canProgram && (
         <Card className="gap-3">
           <Text className="font-medium">Program by weight</Text>
           <Text variant="detail" tone="muted">
@@ -133,7 +136,7 @@ export default function ScaleSettings() {
           </Text>
           <Action
             label="Program by weight"
-            off={saving || changed}
+            off={saving || changed || busy || balance.monitorLost}
             run={() => router.push('/settings/program')}
           />
         </Card>
