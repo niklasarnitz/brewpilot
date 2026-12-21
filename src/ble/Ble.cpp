@@ -301,14 +301,15 @@ void publishTelemetry(const NimBLEServer &server, const Subscription &streams)
     static uint32_t announced = UINT32_MAX;
     xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
     const auto uptime = esp_timer_get_time() / 1000000;
-    const auto publishStatus = [&](NimBLECharacteristic &stream, uint16_t peer, telemetry::StatusVersion version) {
+    const auto publishStatus = [&](NimBLECharacteristic *stream, uint16_t peer, telemetry::StatusVersion version) {
+        // Startup publishes before statusV2 exists, and nobody can subscribe until advertising.
         if (peer == noPeer)
             return;
         const auto bytes = telemetry::encode(snapshot.machine, uptime, version);
-        notify(server, stream, peer, bytes.data(), bytes.size());
+        notify(server, *stream, peer, bytes.data(), bytes.size());
     };
-    publishStatus(*streams.status, statusPeer.load(), telemetry::StatusVersion::Legacy);
-    publishStatus(*streams.statusV2, statusV2Peer.load(), telemetry::StatusVersion::FullCycles);
+    publishStatus(streams.status, statusPeer.load(), telemetry::StatusVersion::Legacy);
+    publishStatus(streams.statusV2, statusV2Peer.load(), telemetry::StatusVersion::FullCycles);
     notify(server, *streams.scaleSetting, scalePeer.load(), snapshot.scale.data(), snapshot.scale.size());
     if (const auto peer = activityPeer.load(); peer != noPeer)
     {
@@ -351,9 +352,7 @@ void runBle(void *)
     auto *tx = service->createCharacteristic(txId, NIMBLE_PROPERTY::NOTIFY);
     tx->setCallbacks(&callbacks);
     callbacks.status = service->createCharacteristic(statusId, secureRead | NIMBLE_PROPERTY::NOTIFY);
-    callbacks.statusV2 = service->createCharacteristic(statusV2Id, secureRead | NIMBLE_PROPERTY::NOTIFY);
     callbacks.status->setCallbacks(&callbacks);
-    callbacks.statusV2->setCallbacks(&callbacks);
     service->createCharacteristic(infoId, NIMBLE_PROPERTY::READ)->setValue(std::string_view(telemetry::info(mac).data()));
     service->addCharacteristic(new BackflushSetting());
     auto *scaleSetting = new ScaleSetting();
@@ -373,9 +372,12 @@ void runBle(void *)
     scaleActivity->setCallbacks(&callbacks);
     callbacks.commands = new MachineCommands();
     service->addCharacteristic(callbacks.commands);
-    publishTelemetry(*server, callbacks); // Wait for the first machine snapshot before advertising.
+    publishTelemetry(*server, callbacks); // Wait for the first snapshot before starting OTA and network.
     firmwareUpdate::start(service);
     network::start(service, name.data(), telemetry::factoryId(mac).data());
+    // Append new characteristics so bonded clients keep their cached handles.
+    callbacks.statusV2 = service->createCharacteristic(statusV2Id, secureRead | NIMBLE_PROPERTY::NOTIFY);
+    callbacks.statusV2->setCallbacks(&callbacks);
     auto *advertising = NimBLEDevice::getAdvertising();
     advertising->addServiceUUID(serviceId);
     advertising->enableScanResponse(true);

@@ -206,6 +206,13 @@ void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
     assert(NimBLEDevice::bonding && !NimBLEDevice::mitm && NimBLEDevice::secureConnections);
     assert((started == std::vector<std::string>{"ota", "network", "advertising", "scale"}));
     assert(logs == std::vector<std::string>{std::string("Advertising as ") + name});
+    const auto &registered = NimBLEDevice::server.service.characteristics;
+    const std::array expected{"6E400003", "6E400004", "6E400005", "6E400006", "6E400007", "6E40000C",
+                              "6E40000D", "6E40000E", "6E40000F", "6E400008", "6E400009", "6E40000A",
+                              "6E40000B", "6E400011", "6E400010", "6E400012"};
+    assert(registered.size() == expected.size());
+    for (size_t i = 0; i < expected.size(); ++i)
+        assert(registered[i].get() == &characteristic(expected[i]));
     NimBLEConnInfo guest{0x235, false};
     auto &publicInfo = characteristic("6E400005");
     const auto info = publicInfo.read(guest);
@@ -219,6 +226,9 @@ void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
 
     assert((status().read(peer) == Bytes{1, 0x5A, 2, 4, 0xA1, 3, 5, model,
                                          0x34, 0x12, 0xFF, 0xFF, 0x11, 0x47, 0x21, 0x82, 4, 3, 2, 1}));
+    auto initialV2 = status().value;
+    initialV2[0] = 2;
+    assert(statusV2().read(peer) == initialV2);
     Bytes scaleStatus(first.scale.begin(), first.scale.end());
     assert(scaleSetting().read(peer) == scaleStatus);
     scaleStatus.insert(scaleStatus.end(), {2, 3});
@@ -436,6 +446,8 @@ void appLog(const char *subsystem, const char *format, ...)
 void firmwareUpdate::start(NimBLEService *service)
 {
     assert(service->uuid == serviceId && !NimBLEDevice::advertising.started);
+    service->createCharacteristic("6E400008-B5A3-F393-E0A9-E50E24DCCA9E", NIMBLE_PROPERTY::READ);
+    service->createCharacteristic("6E400009-B5A3-F393-E0A9-E50E24DCCA9E", NIMBLE_PROPERTY::WRITE);
     started.emplace_back("ota");
 }
 
@@ -443,6 +455,9 @@ void network::start(NimBLEService *service, const char *deviceName, const char *
 {
     assert(service->uuid == serviceId && !NimBLEDevice::advertising.started && std::string(deviceName) == name);
     assert(std::string(factoryId) == "12A004BC00FE");
+    for (const auto *uuid : {"6E40000A-B5A3-F393-E0A9-E50E24DCCA9E", "6E40000B-B5A3-F393-E0A9-E50E24DCCA9E",
+                             "6E400011-B5A3-F393-E0A9-E50E24DCCA9E", "6E400010-B5A3-F393-E0A9-E50E24DCCA9E"})
+        service->createCharacteristic(uuid, NIMBLE_PROPERTY::READ);
     started.emplace_back("network");
 }
 
