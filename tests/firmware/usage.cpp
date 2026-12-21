@@ -263,16 +263,20 @@ void usageLoadRetry()
     constexpr std::array<uint64_t, 2> cleaningCounts{7, 19};
     const auto previousUptime = count(c, Machine::UptimeMs);
 
-    // Reboot the usage owner with the old snapshot intact but Preferences unavailable.
+    // Reboot with the old snapshot intact but the blob itself temporarily inaccessible.
+    const auto baseline = blob;
     testFailOpen = true;
     testMillis = 1;
     c.load(m.preferences);
+    testFailOpen = false;
+    testFailReadKey = "USAGE";
     for (unsigned i = 0; i < 10; ++i)
         shortPour(m);
     m.tick(Event::NONE, Event::NONE, false, 5000 - testMillis); // Retry while still unavailable.
-    require(!c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) && !c.resetGroup(1),
-            "partial totals do not accept scoped resets before their baseline is loaded");
-    testFailOpen = false;
+    require(!c.countsReliable() && !c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) &&
+                !c.resetGroup(1) && !c.resetCleaning(1) && testBlobs.at("USAGE") == baseline,
+            "another failed read keeps the original record and rejects every partial reset");
+    testFailReadKey.clear();
     m.tick(Event::CONTINUOUS, Event::NONE, false, 4999);
     m.tick(Event::NONE, Event::NONE, false, 1);
     usage::Counters reboot;
@@ -290,6 +294,72 @@ void usageLoadRetry()
     m.save();
     reboot.load(m.preferences);
     require(reboot.values().sinceCleaning == cleaningCounts, "usage writes and resets preserve both cleaning counters");
+
+    for (const bool resetAll : {false, true})
+    {
+        testBlobs["USAGE"] = baseline;
+        testFailReadKey = "USAGE";
+        c.load(m.preferences);
+        c.extraction(1, uint8_t(Group::Continuous), false, 5000);
+        if constexpr (GROUP_TWO_ACTIVE)
+            c.extraction(2, uint8_t(Group::Continuous), false, 5000);
+        if (resetAll)
+            c.resetAll();
+        c.backflush(1);
+        c.extraction(1, uint8_t(Group::Continuous), false, 5000);
+        c.sample(5000, false, false, 61);
+        c.persist(m.preferences, true);
+        require(!c.countsReliable() && testBlobs.at("USAGE") == baseline,
+                "a wash and even a full usage reset wait for the stored cleaning baseline while NVS is unavailable");
+        testFailReadKey.clear();
+        c.sample(10000, false, false, 37);
+        c.persist(m.preferences, true);
+        reboot.load(m.preferences);
+        require(c.countsReliable() && count(reboot, 1, Group::Extractions) == (resetAll ? 1u : 12u) &&
+                    count(reboot, 2, Group::Extractions) == (!resetAll && GROUP_TWO_ACTIVE ? 1u : 0u) &&
+                    count(reboot, 1, Group::Backflushes) == 1 && count(reboot, Machine::PumpMs) == (resetAll ? 98u : 408u) &&
+                    reboot.values().sinceCleaning == std::array<uint64_t, 2>{1, 19u + GROUP_TWO_ACTIVE},
+                "recover untouched cleaning and post-wash counts, and discard only pre-reset usage when requested");
+    }
+
+    auto unsupported = baseline;
+    unsupported[0] = 2;
+    testBlobs["USAGE"] = unsupported;
+    testFailReadKey = "USAGE";
+    c.load(m.preferences);
+    c.extraction(1, uint8_t(Group::Continuous), false, 5000);
+    c.sample(5000, false, true, 43);
+    testFailReadKey.clear();
+    c.persist(m.preferences, true);
+    c.sample(300000, false, false, 0);
+    c.persist(m.preferences, true);
+    require(!c.countsReliable() && !c.resetCleaning(1) && testBlobs.at("USAGE") == unsupported,
+            "a retry that uncovers an unsupported snapshot cannot replace it or accept a partial reset");
+    c.resetAll();
+    testFailWriteKey = "USAGE";
+    c.persist(m.preferences, true);
+    require(!c.countsReliable() && testBlobs.at("USAGE") == unsupported,
+            "authorizing a full repair does not make counts reliable until the replacement commits");
+    testFailWriteKey.clear();
+    c.sample(305000, false, false, 0);
+    c.persist(m.preferences, true);
+    reboot.load(m.preferences);
+    require(c.countsReliable() && count(reboot, 1, Group::Extractions) == 0 && count(reboot, Machine::Tea) == 0 &&
+                reboot.values().sinceCleaning == std::array<uint64_t, 2>{1, 0},
+            "repair drops invalid durable data and keeps the qualifying cleaning count collected in RAM");
+
+    testBlobs["USAGE"] = unsupported;
+    testFailReadKey = "USAGE";
+    c.load(m.preferences);
+    c.resetAll();
+    c.extraction(1, uint8_t(Group::Continuous), false, 5000);
+    testFailReadKey.clear();
+    c.sample(5000, false, false, 0);
+    c.persist(m.preferences, true);
+    reboot.load(m.preferences);
+    require(c.countsReliable() && count(reboot, 1, Group::Extractions) == 1 &&
+                reboot.values().sinceCleaning == std::array<uint64_t, 2>{1, 0},
+            "a full reset authorized before the retry repairs a corrupt baseline and keeps post-reset activity");
 }
 
 void usageWeightOutcomes()

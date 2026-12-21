@@ -54,6 +54,7 @@ inline uint32_t testStoredDose(unsigned index)
 inline constexpr int ESP_ERR_NVS_NOT_FOUND = 1;
 inline constexpr int ESP_ERR_NVS_TYPE_MISMATCH = 2;
 inline constexpr int ESP_ERR_NVS_INVALID_LENGTH = 3;
+inline int testBlobReadError = -1;
 inline int nvs_find_key(unsigned handle, const char *key, void *)
 {
     const auto ns = testNvsHandles.find(handle);
@@ -79,6 +80,8 @@ inline int nvs_get_blob(unsigned handle, const char *key, void *out, size_t *siz
 {
     if (testMissingBlobKey == key)
         return ESP_ERR_NVS_NOT_FOUND;
+    if (testFailReadKey == key)
+        return testBlobReadError;
     const auto result = nvs_find_key(handle, key, nullptr);
     if (result != 0)
         return result;

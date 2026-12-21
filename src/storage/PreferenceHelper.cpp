@@ -31,6 +31,26 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readBytes(
     return Read::Unreadable;
 }
 
+PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readSnapshot(const char *key, void *record, size_t size)
+{
+    size_t length = size;
+    const auto error = nvs_get_blob(_handle, key, record, &length);
+    if (error == ESP_OK && length == size)
+        return Read::Loaded;
+    if (error == ESP_ERR_NVS_NOT_FOUND)
+    {
+        // NVS can report a typed lookup as missing when the key holds another type.
+        const auto found = nvs_find_key(_handle, key, nullptr);
+        if (found == ESP_ERR_NVS_NOT_FOUND)
+            return Read::Missing;
+        if (found != ESP_OK)
+            return Read::Unavailable;
+    }
+    appLog("NVS", "Unreadable record: %s", key);
+    return error == ESP_OK || error == ESP_ERR_NVS_INVALID_LENGTH || error == ESP_ERR_NVS_TYPE_MISMATCH ||
+                   error == ESP_ERR_NVS_NOT_FOUND ? Read::Unreadable : Read::Unavailable;
+}
+
 PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readULong(const char *key, uint32_t &value)
 {
     const auto error = nvs_get_u32(_handle, key, &value);
@@ -101,11 +121,11 @@ bool PreferenceHelper::writeMachineName(std::string_view name)
     return saved;
 }
 
-PreferenceHelper::Read PreferenceHelper::readDiagnostics(diagnostics::Log &log, size_t &length)
+PreferenceHelper::Read PreferenceHelper::readDiagnostics(diagnostics::Log &log)
 {
     if (!open())
-        return Read::Unreadable;
-    const auto result = preferences.readBytes("DIAG", reinterpret_cast<uint8_t *>(&log), sizeof(log), &length);
+        return Read::Unavailable;
+    const auto result = preferences.readSnapshot("DIAG", &log, sizeof(log));
     close();
     return result;
 }
@@ -123,7 +143,7 @@ PreferenceHelper::Read PreferenceHelper::readUsage(usage::Record &record)
 {
     if (!open())
         return Read::Unavailable;
-    const auto result = preferences.readBytes("USAGE", reinterpret_cast<uint8_t *>(&record), sizeof(record));
+    const auto result = preferences.readSnapshot("USAGE", &record, sizeof(record));
     close();
     return result;
 }

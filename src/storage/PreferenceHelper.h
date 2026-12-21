@@ -34,6 +34,7 @@ private:
     struct CheckedPreferences : Preferences
     {
         Read readBytes(const char *key, uint8_t *bytes, size_t capacity, size_t *length = nullptr);
+        Read readSnapshot(const char *key, void *record, size_t size);
         Read readULong(const char *key, uint32_t &value);
         Read readDoseRecord(DoseSettings &settings);
         Read readCleaningRecord(cleaning::Settings &settings);
@@ -51,7 +52,7 @@ public:
     static void readMachineName(std::string &name);
     static bool writeMachineName(std::string_view name);
 
-    Read readDiagnostics(diagnostics::Log &log, size_t &length);
+    Read readDiagnostics(diagnostics::Log &log);
     bool writeDiagnostics(const diagnostics::Log &log);
 
     Read readUsage(usage::Record &record);
