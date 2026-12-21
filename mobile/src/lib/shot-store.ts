@@ -1,8 +1,10 @@
 import * as SQLite from 'expo-sqlite';
+import { createShotHistory } from '@/lib/shot-history';
 import type { Shot } from '@/lib/shots';
 
 // Shot history per machine name. Rows hold the merged shot as JSON, so live curves survive restarts.
 let opened: Promise<SQLite.SQLiteDatabase> | undefined;
+let history: ReturnType<typeof createShotHistory> | undefined;
 
 function db() {
   opened ??= SQLite.openDatabaseAsync('shots.db').then(async (database) => {
@@ -18,6 +20,14 @@ function db() {
     return database;
   });
   return opened;
+}
+
+export function openShotHistory() {
+  history ??= db().then(createShotHistory).catch((error: unknown) => {
+    history = undefined;
+    throw error;
+  });
+  return history;
 }
 
 export async function loadShots(machine: string) {
