@@ -121,7 +121,7 @@ void stream(RemoteScales &driver)
         while (wanted && driver.isConnected())
         {
             const auto last = lastReport.load();
-            // Check that the request still applies after checking report freshness.
+            // Snapshot before reading the clock so handleTare can reject a request canceled during the freshness check.
             const auto request = requestedTare.load();
             const auto age = uint32_t(millis() - last);
             const auto result = age >= 5000 ? TareResult::Disconnect : handleTare(driver, request, age);

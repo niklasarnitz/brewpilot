@@ -345,10 +345,11 @@ int main()
     removed[19] = 0x12;
     deliver(removed);
     assert(!authorized.current()); // -100 g must revoke before another poll.
-    assert(pollClient(true, 199).interrupted); // Negative pre-tare samples interrupt the session.
-    deliver(removed);
     deliver(zero);
-    assert(!authorized.current() && pollClient(true).low == -1000);
+    const auto preTare = pollClient(true, 199);
+    // The guard cuts water, but a negative offset without a preceding load does not interrupt tare.
+    assert(preTare.link == Link::Ready && preTare.low == -1000 && preTare.tareId == 0 && !preTare.interrupted);
+    assert(!authorized.current());
     uint8_t cup[20] = {3, 0x0b, 0, 0, 0, 0, '+', 0, 1, 244};
     cup[19] = 0xd6;
     // The Ultra reports its display unit in byte 5 (01 gram, 02 ounce). Bytes 7-9 stay grams * 100.
