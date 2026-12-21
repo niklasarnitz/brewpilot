@@ -58,6 +58,18 @@ private class ModernTlsSockets(private val delegate: SSLSocketFactory) : SSLSock
     restrict(delegate.createSocket(host, port, local, localPort))
 }
 
+private fun readReply(connection: HttpsURLConnection, limit: Int): String = connection.inputStream.use { stream ->
+  val buffer = ByteArray(limit + 1)
+  var length = 0
+  while (length < buffer.size) {
+    val count = stream.read(buffer, length, buffer.size - length)
+    if (count == -1) break
+    length += count
+  }
+  check(length <= limit) { "LAN reply too large" }
+  Base64.encodeToString(buffer, 0, length, Base64.NO_WRAP)
+}
+
 // The legacy resolver allows only one active resolution at a time. Keep the queue on the main thread.
 @Suppress("DEPRECATION")
 private class BonjourScan(private val manager: NsdManager, private val promise: Promise) : NsdManager.DiscoveryListener {
@@ -158,14 +170,19 @@ class BrewPilotLanModule : Module() {
     }
 
     AsyncFunction("exchange") { host: String, route: String, pin: String, bearer: String, payload: String ->
+      val install = route == "firmwareInstall"
+      val read = route == "status" || route == "firmware"
       val digest = Base64.decode(pin, Base64.NO_WRAP)
       val body = Base64.decode(payload, Base64.NO_WRAP)
       require(digest.size == 32 && bearer.matches(Regex("[0-9a-f]{64}")) && body.size <= 172)
-      require(host.matches(Regex("[a-zA-Z0-9.-]+")) && route in setOf("session", "command", "status"))
+      require(host.matches(Regex("[a-zA-Z0-9.-]+")) && (read || install || route == "session" || route == "command"))
+      require(!read || body.isEmpty())
+      require(!install || (body.size == 32 && body.all { it in 48..57 || it in 97..102 }))
       val pinned = PinnedServer(digest)
       val tls = if (Build.VERSION.SDK_INT >= 29) SSLContext.getInstance("TLSv1.3") else SSLContext.getInstance("TLSv1.2")
       tls.init(null, arrayOf(pinned), null)
-      val connection = URL("https", host, 443, "/v3/$route").openConnection(Proxy.NO_PROXY) as HttpsURLConnection
+      val path = if (install) "/v3/firmware" else "/v3/$route"
+      val connection = URL("https", host, 443, path).openConnection(Proxy.NO_PROXY) as HttpsURLConnection
       connection.sslSocketFactory = ModernTlsSockets(tls.socketFactory)
       // The exact enrolled certificate identifies the machine regardless of its current IP.
       connection.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, session ->
@@ -175,28 +192,25 @@ class BrewPilotLanModule : Module() {
       connection.useCaches = false
       connection.connectTimeout = 4000
       connection.readTimeout = 4000
-      connection.requestMethod = if (route == "status") "GET" else "POST"
+      connection.requestMethod = if (read) "GET" else "POST"
       connection.setRequestProperty("Connection", "close")
       connection.setRequestProperty("Authorization", "Bearer $bearer")
-      connection.setRequestProperty("Content-Type", "application/octet-stream")
+      connection.setRequestProperty("Content-Type", if (install) "text/plain" else "application/octet-stream")
       try {
-        if (route != "status") {
+        if (!read) {
           connection.doOutput = true
           connection.setFixedLengthStreamingMode(body.size)
           connection.outputStream.use { it.write(body) }
         }
-        check(connection.responseCode == 200) { "LAN request failed" }
-        connection.inputStream.use { stream ->
-          val buffer = ByteArray(245)
-          var length = 0
-          while (length < buffer.size) {
-            val count = stream.read(buffer, length, buffer.size - length)
-            if (count == -1) break
-            length += count
-          }
-          check(length < buffer.size) { "LAN reply too large" }
-          Base64.encodeToString(buffer, 0, length, Base64.NO_WRAP)
+        val status = connection.responseCode
+        val expectedStatus = if (install) 202 else 200
+        val limit = when (route) {
+          "firmwareInstall" -> 0
+          "firmware" -> 4096
+          else -> 244
         }
+        val responseBody = if (status == expectedStatus) readReply(connection, limit) else ""
+        mapOf("status" to status, "body" to responseBody)
       } finally {
         connection.disconnect()
       }

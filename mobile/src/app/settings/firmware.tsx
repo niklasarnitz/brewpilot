@@ -1,23 +1,25 @@
 import { use } from 'react';
-import { ScrollView } from 'react-native';
+import { Alert, ScrollView } from 'react-native';
 import { Stack } from 'expo-router';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { Installation } from '@/components/update-progress';
 import { MachineContext } from '@/context/machine';
+import type { useLanFirmware } from '@/hooks/use-lan-firmware';
 import { isBusy } from '@/lib/activities';
 
 export default function FirmwareSettings() {
   const session = use(MachineContext)!;
-  const { snapshot, updating, wash, firmware } = session;
-  const board = session.board!;
+  const { snapshot, updating, wash, firmware, lanFirmware, board } = session;
   const { release, checking, error, setError, check } = firmware;
   const checkLabel = error ? 'Retry' : 'Check for updates';
   const busy = isBusy(session) || !snapshot || snapshot.uptime < 30 || !!wash?.saving;
+  const lanWorking = lanFirmware.state?.phase === 'installing' || lanFirmware.state?.phase === 'restarting' ||
+    lanFirmware.attempt?.stage === 'sending' || lanFirmware.attempt?.stage === 'accepted';
 
   async function install() {
-    if (!board.install || !release || busy) return;
+    if (!board?.install || !release || busy || lanWorking) return;
     setError('');
     try {
       await board.install(release);
@@ -26,7 +28,8 @@ export default function FirmwareSettings() {
     }
   }
 
-  const development = !/^v\d+\.\d+\.\d+$/.test(board.firmware);
+  const development = board && !/^v\d+\.\d+\.\d+$/.test(board.firmware);
+  const installed = lanFirmware.state?.installed || board?.firmware;
   if (updating && release)
     return (
       <>
@@ -41,12 +44,13 @@ export default function FirmwareSettings() {
     >
       <Card className="gap-1">
         <Text variant="headline">{snapshot?.model}</Text>
-        <Text selectable variant="detail" tone="muted">
-          PCB {board.pcb} · Installed {board.firmware}
-        </Text>
+        {installed && <Text selectable variant="detail" tone="muted">Installed {installed}</Text>}
+        {board && <Text variant="detail" tone="muted">PCB {board.pcb}</Text>}
       </Card>
+      <WifiFirmware busy={busy} />
       {release ? (
         <Card className="gap-3">
+          <Text variant="detail" tone="muted">Bluetooth · Phone downloads the update</Text>
           <Text variant="headline">
             {development ? 'Stable firmware' : 'Update available'} · {release.version}
           </Text>
@@ -54,7 +58,7 @@ export default function FirmwareSettings() {
           <Text selectable>{release.notes}</Text>
         </Card>
       ) : (
-        board.install &&
+        board?.install &&
         !error && (
           <Text tone="muted">
             {checking ? 'Checking for updates…' : 'No compatible update available.'}
@@ -79,9 +83,9 @@ export default function FirmwareSettings() {
         </Text>
       )}
       {release && (
-        <Action primary label={`Install ${release.version}`} off={busy} run={() => void install()} />
+        <Action label={`Install ${release.version} over Bluetooth`} off={busy || lanWorking} run={() => void install()} />
       )}
-      {board.install && !release && (
+      {board?.install && !release && (
         <Action
           primary
           label={checking ? 'Checking…' : checkLabel}
@@ -91,4 +95,60 @@ export default function FirmwareSettings() {
       )}
     </ScrollView>
   );
+}
+
+function WifiFirmware({ busy }: Readonly<{ busy: boolean }>) {
+  const { lanFirmware: wifi } = use(MachineContext)!;
+  const { state, offer, attempt } = wifi;
+  if (!wifi.connected && !attempt) return null;
+
+  const messages = {
+    sending: 'Sending your install request…',
+    accepted: 'Install accepted. Waiting for machine status…',
+    installing: 'The machine is installing the update.',
+    restarting: 'Waiting for the machine to restart…',
+    installed: `${attempt?.offer.version} booted. The machine handles firmware validation after startup.`,
+    unconfirmed: 'Could not confirm the install. BrewPilot will check again without resending it.',
+    failed: 'The machine reported that the install failed.',
+    declined: 'The machine rejected the install. Wait for a new offer before trying again.',
+  };
+
+  async function submit() {
+    if (offer && !(await wifi.install(offer))) {
+      Alert.alert('Install request not sent', 'The Wi-Fi offer or machine readiness changed. Check the current status before trying again.');
+    }
+  }
+
+  return (
+    <Card className="gap-3">
+      <Text variant="headline">Install over Wi-Fi</Text>
+      <Text variant="detail" tone="muted">The machine downloads the update using its own internet connection.</Text>
+      <Text accessibilityLiveRegion="polite">{wifiStatus(wifi)}</Text>
+      {offer && !!state?.summary && <Text selectable>{state.summary}</Text>}
+      {attempt && <Text variant="detail" tone="muted">{messages[attempt.stage]}</Text>}
+      {offer && (
+        <Action primary label={`Install ${offer.version} over Wi-Fi`} off={busy} run={() => {
+          Alert.alert(`Install ${offer.version} over Wi-Fi?`,
+            'The machine will download this version and restart. Keep it powered on.', [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Install over Wi-Fi', onPress: () => void submit() },
+            ]);
+        }} />
+      )}
+    </Card>
+  );
+}
+
+function wifiStatus({ connected, unsupported, error, state, offer }: ReturnType<typeof useLanFirmware>) {
+  if (!connected) return 'Waiting for the machine to reconnect over Wi-Fi.';
+  if (unsupported) return 'This firmware does not support updates over Wi-Fi.';
+  if (error) return error;
+  if (!state) return 'Reading firmware status…';
+  if (state.phase === 'checking') return 'The machine is checking for updates…';
+  if (state.phase === 'installing') return state.percentage === null ? 'Installing…' : `Installing · ${state.percentage}%`;
+  if (state.phase === 'restarting') return 'The machine is restarting…';
+  if (offer) return `Available · ${offer.version}`;
+  if (state.checkFailed) return 'The machine could not check for updates. You can use Bluetooth if it has no internet.';
+  if (state.latest && state.latest !== state.installed) return `${state.latest} is not ready to install.`;
+  return 'No compatible Wi-Fi update available.';
 }

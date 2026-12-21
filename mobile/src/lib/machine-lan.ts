@@ -2,6 +2,7 @@ import { fromByteArray, toByteArray } from 'base64-js';
 import { PermissionsAndroid } from 'react-native';
 import * as storage from 'expo-secure-store';
 import native from '../../modules/brewpilot-lan/src/BrewPilotLanModule';
+import { FirmwareHttpError } from '@/lib/lan-firmware';
 import { machineLanRequests } from '@/lib/machine-commands';
 import { decodeSavedLanEnrollment, hardwareId, lanIPv4, type LanCredential } from '@/lib/machine-identity';
 
@@ -38,7 +39,11 @@ export async function discoverLan() {
 export function lanConnection(id: string, address: string, credential: LanCredential, signal: AbortSignal) {
   return connect(id, signal, async (route, body) => {
     if (!native) throw new Error('LAN connection ended');
-    const value = await native.exchange(address, route, credential.pin, credential.bearer, fromByteArray(body));
-    return toByteArray(value);
+    const reply = await native.exchange(address, route, credential.pin, credential.bearer, fromByteArray(body));
+    if (reply.status !== (route === 'firmwareInstall' ? 202 : 200)) {
+      if (route === 'firmware' || route === 'firmwareInstall') throw new FirmwareHttpError(reply.status);
+      throw new Error('LAN request failed');
+    }
+    return toByteArray(reply.body);
   });
 }
