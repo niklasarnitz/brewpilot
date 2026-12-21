@@ -1,11 +1,12 @@
 import { use, useState } from 'react';
 import { ScrollView, View } from 'react-native';
-import { Host, Picker, TextInput } from '@expo/ui';
+import { Host, Picker } from '@expo/ui';
 import { router, Stack } from 'expo-router';
 import { buttons, errorText, scaleModes } from '@/ble/protocol';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
@@ -91,20 +92,16 @@ export default function ScaleSettings() {
                 <Text variant="detail" tone="muted" className="text-center">
                   Dose {i + 1}
                 </Text>
-                <View className="min-h-12 justify-center rounded-xl bg-page">
-                  <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
-                    <TextInput
-                      key={balance.targets[i]}
-                      textAlign="center"
-                      accessibilityLabel={`${buttons[i]} in grams`}
-                      keyboardType="decimal-pad"
-                      editable={!saving}
-                      selectTextOnFocus
-                      defaultValue={v}
-                      onChangeText={(text) => setEdits((old) => ({ ...old, [i]: text }))}
-                    />
-                  </Host>
-                </View>
+                <Field
+                  key={balance.targets[i]}
+                  textAlign="center"
+                  accessibilityLabel={`${buttons[i]} in grams`}
+                  keyboardType="decimal-pad"
+                  editable={!saving}
+                  selectTextOnFocus
+                  defaultValue={v}
+                  onChangeText={(text) => setEdits((old) => ({ ...old, [i]: text }))}
+                />
               </View>
             ))}
           </View>
