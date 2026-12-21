@@ -14,57 +14,28 @@ namespace scale
 {
 namespace
 {
-std::atomic wanted{false};
 constexpr unsigned capacity = 16;
-std::atomic<QueueHandle_t> samples{nullptr};
-std::atomic overflow{false};
-std::atomic guarded{true};
 constexpr int32_t noReading = INT32_MIN;
-std::atomic lastWeight{noReading};
-std::atomic loadLosses{uint32_t{0}};
-std::atomic lastReport{uint32_t{0}};
-std::atomic requestedTare{uint32_t{0}};
-std::atomic sentTare{uint32_t{0}};
-// The worker consumes each request once, even if a new stream begins before the loop clears it.
-uint32_t attemptedTare = 0;
 
 bool lostLoad(int32_t previous, int32_t current)
 {
     return previous > 1 && current <= 1;
 }
 
-void publish(Sample sample)
-{
-    // The final zero can authorize water before the next poll switches to Running.
-    if (sample.link != Link::Ready)
-        invalidateScale();
-    else if (const bool afterTare = sample.tareId && sample.tareId == requestedTare;
-             (afterTare || guarded) && sample.tenths < minimumTenths)
-    {
-        invalidateScale();
-        // The negative reading itself is still evidence. A later loss must invalidate it too.
-        ++sample.receivedGeneration;
-    }
-    if (!xQueueSend(samples.load(), &sample, 0))
-    {
-        invalidateScale();
-        overflow = true;
-    }
-}
-
 class Discovery : public NimBLEScanCallbacks
 {
 public:
+    // NimBLE exposes one scanner and one connection initiation procedure.
+    // Release this lease before servicing a connected scale.
+    std::mutex radio;
     std::mutex mutex;
     std::optional<Identity> selection;
     std::optional<DiscoveredDevice> peer;
-    bool scanning = false;
-    bool busy = false;
 
     void onResult(const NimBLEAdvertisedDevice *device) override
     {
         const std::lock_guard lock(mutex);
-        if (!scanning || peer || !device->isConnectable()) return;
+        if (!selection || peer || !device->isConnectable()) return;
         const auto address = device->getAddress();
         if (address.getType() == selection->addressType &&
             std::equal(selection->address.begin(), selection->address.end(), address.getVal()))
@@ -74,7 +45,79 @@ public:
 
 Discovery discovery;
 
-void reportWeight(float grams)
+enum class TareResult { Proceed, Retry, Disconnect };
+
+class Client
+{
+public:
+    explicit Client(ClientSlot slot) : slot(slot), latest(reading(Link::Scanning)) {}
+    void start();
+    bool select(std::optional<Identity> identity, const Client &other);
+    bool selectPair(std::optional<Identity> first, Client &other, std::optional<Identity> second);
+    void cancelTare() { requestedTare = 0; }
+    Sample poll(bool enabled, uint32_t tareId, bool guarding);
+
+private:
+    const ClientSlot slot;
+    std::atomic<bool> wanted{false};
+    std::atomic<QueueHandle_t> samples{nullptr};
+    std::atomic<bool> overflow{false};
+    std::atomic<bool> guarded{true};
+    std::atomic<int32_t> lastWeight{noReading};
+    std::atomic<uint32_t> loadLosses{0};
+    std::atomic<uint32_t> lastReport{0};
+    std::atomic<uint32_t> requestedTare{0};
+    std::atomic<uint32_t> sentTare{0};
+    // Consume a tare once even when the stream restarts before the loop clears it.
+    uint32_t attemptedTare = 0;
+    Sample latest;
+
+    // Protected by discovery.mutex. A handoff must wait for this slot's
+    // worker, never the other slot's connection or cleanup.
+    std::optional<Identity> selection;
+    bool busy = false;
+    bool available() const { return !wanted && !busy; }
+    void replace(std::optional<Identity> identity);
+
+    Sample reading(Link link, int32_t tenths = 0, uint32_t at = 0, uint32_t tareId = 0) const;
+    void publish(Sample sample);
+    void reportWeight(float grams);
+    TareResult handleTare(RemoteScales &driver, uint32_t request, uint32_t age);
+    void stream(RemoteScales &driver, std::unique_lock<std::mutex> &radio);
+    void scanOnce(NimBLEScan &scan, Driver selectedDriver, std::unique_lock<std::mutex> &radio,
+                  std::unique_ptr<RemoteScales> &closing);
+    void run();
+};
+
+Client primary{ClientSlot::Primary};
+Client secondary{ClientSlot::Secondary};
+
+Sample Client::reading(Link link, int32_t tenths, uint32_t at, uint32_t tareId) const
+{
+    return {link, tenths, at, tareId, tenths, tenths,
+            slot == ClientSlot::Primary ? &Sample::primaryValidity : &Sample::secondaryValidity};
+}
+
+void Client::publish(Sample sample)
+{
+    // The final zero can authorize water before the next poll switches to Running.
+    if (sample.link != Link::Ready)
+        invalidateScale(slot);
+    else if (const bool afterTare = sample.tareId && sample.tareId == requestedTare;
+             (afterTare || guarded) && sample.tenths < minimumTenths)
+    {
+        invalidateScale(slot);
+        // The negative reading itself is still evidence. A later loss must invalidate it too.
+        ++sample.receivedGeneration;
+    }
+    if (!xQueueSend(samples.load(), &sample, 0))
+    {
+        invalidateScale(slot);
+        overflow = true;
+    }
+}
+
+void Client::reportWeight(float grams)
 {
     const uint32_t tareId = sentTare.load();
     if (!wanted) return;
@@ -82,7 +125,7 @@ void reportWeight(float grams)
     {
         lastWeight = noReading;
         ++loadLosses;
-        publish({Link::Stale, 0, 0});
+        publish(reading(Link::Stale));
         return;
     }
     const int32_t tenths = std::lround(grams * 10);
@@ -90,12 +133,10 @@ void reportWeight(float grams)
     // A negative weight without a load before it is only an offset for the tare to clear.
     if (lostLoad(lastWeight.exchange(tenths), tenths)) ++loadLosses;
     lastReport = now;
-    publish({Link::Ready, tenths, now, tareId});
+    publish(reading(Link::Ready, tenths, now, tareId));
 }
 
-enum class TareResult { Proceed, Retry, Disconnect };
-
-TareResult handleTare(RemoteScales &driver, uint32_t request, uint32_t age)
+TareResult Client::handleTare(RemoteScales &driver, uint32_t request, uint32_t age)
 {
     const auto before = loadLosses.load();
     // A negative weight is tared like any other: the valve stays closed until fresh zero readings follow.
@@ -111,15 +152,17 @@ TareResult handleTare(RemoteScales &driver, uint32_t request, uint32_t age)
     return TareResult::Proceed;
 }
 
-void stream(RemoteScales &driver)
+void Client::stream(RemoteScales &driver, std::unique_lock<std::mutex> &radio)
 {
     sentTare = 0;
     lastWeight = noReading;
-    publish({Link::Connecting, 0, 0});
-    driver.setDisconnectCallback([] { publish({Link::Scanning, 0, 0}); });
+    publish(reading(Link::Connecting));
+    driver.setDisconnectCallback([this] { publish(reading(Link::Scanning)); });
     // Unchanged readings are also proof that the scale is still reporting.
-    driver.setWeightUpdatedCallback(reportWeight, false);
-    if (driver.connect())
+    driver.setWeightUpdatedCallback([this](float grams) { reportWeight(grams); });
+    const bool connected = driver.connect();
+    radio.unlock();
+    if (connected)
     {
         lastReport = millis();
         while (wanted && driver.isConnected())
@@ -138,22 +181,11 @@ void stream(RemoteScales &driver)
         }
     }
     driver.disconnect();
-    publish({Link::Scanning, 0, 0});
+    publish(reading(Link::Scanning));
 }
 
-using ClosingDrivers = std::vector<std::unique_ptr<RemoteScales>>;
-
-void cleanupDrivers(ClosingDrivers &closing)
-{
-    for (auto it = closing.begin(); it != closing.end();)
-    {
-        (*it)->disconnect();
-        if ((*it)->cleanupPending()) ++it;
-        else it = closing.erase(it);
-    }
-}
-
-void scanOnce(NimBLEScan &scan, Driver selectedDriver, ClosingDrivers &closing)
+void Client::scanOnce(NimBLEScan &scan, Driver selectedDriver, std::unique_lock<std::mutex> &radio,
+                      std::unique_ptr<RemoteScales> &closing)
 {
     if (scan.start(5000))
     {
@@ -170,7 +202,7 @@ void scanOnce(NimBLEScan &scan, Driver selectedDriver, ClosingDrivers &closing)
     std::optional<DiscoveredDevice> peer;
     {
         const std::lock_guard lock(discovery.mutex);
-        discovery.scanning = false;
+        discovery.selection.reset();
         peer.swap(discovery.peer);
     }
     if (!peer || !wanted) return;
@@ -184,66 +216,79 @@ void scanOnce(NimBLEScan &scan, Driver selectedDriver, ClosingDrivers &closing)
     case Driver::Felicita: driver.reset(new FelicitaScale(*peer)); break;
     }
     if (!driver) return;
-    stream(*driver);
+    stream(*driver, radio);
+    // Don't compete with the phone or the other scale for a new controller
+    // link until this slot's previous handle has actually been retired.
     if (driver->cleanupPending())
-        closing.push_back(std::move(driver));
+        closing = std::move(driver);
 }
 
-void runClient(void *)
+void Client::run()
 {
-    // At most one retained driver per NimBLE client slot. A stuck peer must
-    // neither block scanning nor leave notifications pointing at freed memory.
-    ClosingDrivers closing;
-    auto *scan = NimBLEDevice::getScan();
-    scan->setScanCallbacks(&discovery);
-    scan->setActiveScan(true);
-    scan->setMaxResults(0);
+    std::unique_ptr<RemoteScales> closing;
     for (;;)
     {
-        cleanupDrivers(closing);
+        if (closing)
+        {
+            closing->disconnect();
+            if (!closing->cleanupPending()) closing.reset();
+        }
         std::optional<Driver> selectedDriver;
         {
-            const std::lock_guard lock(discovery.mutex);
-            if (wanted && discovery.selection)
-                selectedDriver = discovery.selection->driver;
-            discovery.scanning = selectedDriver.has_value();
-            discovery.busy = discovery.scanning || !closing.empty();
+            std::unique_lock radio(discovery.radio, std::try_to_lock);
+            {
+                const std::lock_guard lock(discovery.mutex);
+                if (radio.owns_lock() && !closing && wanted && selection)
+                {
+                    discovery.selection = selection;
+                    selectedDriver = selection->driver;
+                }
+                busy = selectedDriver.has_value() || closing != nullptr;
+            }
+            if (selectedDriver)
+                scanOnce(*NimBLEDevice::getScan(), *selectedDriver, radio, closing);
         }
-        if (selectedDriver)
-            scanOnce(*scan, *selectedDriver, closing);
-        vTaskDelay(pdMS_TO_TICKS(!selectedDriver && closing.empty() ? 100 : 500));
+        // Back off after an attempt so the other worker can take the scanner.
+        vTaskDelay(pdMS_TO_TICKS(!selectedDriver && !closing ? 100 : 500));
     }
 }
-} // namespace
 
-void startClient()
+void Client::start()
 {
     samples = xQueueCreate(capacity, sizeof(Sample));
     if (samples.load())
-        xTaskCreatePinnedToCore(runClient, "scale", 6144, nullptr, 1, nullptr, 0);
+        xTaskCreatePinnedToCore([](void *arg) { static_cast<Client *>(arg)->run(); }, "scale", 6144, this, 1, nullptr, 0);
 }
 
-bool selectClientScale(std::optional<Identity> selection)
+bool Client::select(std::optional<Identity> identity, const Client &other)
 {
     const std::lock_guard lock(discovery.mutex);
-    if (wanted || discovery.busy) return false;
-    if (auto queue = samples.load()) xQueueReset(queue);
-    overflow = false;
-    discovery.selection = selection;
+    if (!available() || (identity && other.selection && samePeer(*identity, *other.selection))) return false;
+    replace(identity);
     return true;
 }
 
-void cancelTare()
+bool Client::selectPair(std::optional<Identity> first, Client &other, std::optional<Identity> second)
 {
-    requestedTare = 0;
+    const std::lock_guard lock(discovery.mutex);
+    if (!available() || !other.available() || (first && second && samePeer(*first, *second))) return false;
+    replace(first);
+    other.replace(second);
+    return true;
 }
 
-Sample pollClient(bool enabled, uint32_t tareId, bool guarding)
+void Client::replace(std::optional<Identity> identity)
+{
+    if (auto queue = samples.load()) xQueueReset(queue);
+    overflow = false;
+    selection = identity;
+}
+
+Sample Client::poll(bool enabled, uint32_t tareId, bool guarding)
 {
     guarded = guarding;
     requestedTare = enabled ? tareId : 0;
     wanted = enabled;
-    static Sample latest{Link::Scanning, 0, 0};
     auto queue = samples.load();
     bool interrupted = false;
     Sample next{};
@@ -270,15 +315,51 @@ Sample pollClient(bool enabled, uint32_t tareId, bool guarding)
     }
     const bool lostSamples = overflow.exchange(false);
     if (lostSamples)
-        latest = {Link::Stale, 0, 0};
+        latest = reading(Link::Stale);
     if (!enabled)
     {
-        latest = {Link::Scanning, 0, 0};
-        return {Link::Off, 0, 0};
+        latest = reading(Link::Scanning);
+        return reading(Link::Off);
     }
     Sample result = latest;
     result.interrupted = interrupted || lostSamples;
     latest.low = latest.high = latest.tenths;
     return result;
+}
+} // namespace
+
+void startClient(bool dual)
+{
+    auto *scan = NimBLEDevice::getScan();
+    scan->setScanCallbacks(&discovery);
+    scan->setActiveScan(true);
+    scan->setMaxResults(0);
+    primary.start();
+    if (dual) secondary.start();
+}
+
+bool selectClientScale(ClientSlot slot, std::optional<Identity> selection)
+{
+    return slot == ClientSlot::Primary ? primary.select(selection, secondary) : secondary.select(selection, primary);
+}
+
+bool selectClientScale(std::optional<Identity> selection) { return selectClientScale(ClientSlot::Primary, selection); }
+
+bool selectClientScales(std::optional<Identity> first, std::optional<Identity> second)
+{
+    return primary.selectPair(first, secondary, second);
+}
+
+void cancelTare(ClientSlot slot) { (slot == ClientSlot::Primary ? primary : secondary).cancelTare(); }
+void cancelTare() { cancelTare(ClientSlot::Primary); }
+
+Sample pollClient(ClientSlot slot, bool enabled, uint32_t tareId, bool guarding)
+{
+    return (slot == ClientSlot::Primary ? primary : secondary).poll(enabled, tareId, guarding);
+}
+
+Sample pollClient(bool enabled, uint32_t tareId, bool guarding)
+{
+    return pollClient(ClientSlot::Primary, enabled, tareId, guarding);
 }
 } // namespace scale

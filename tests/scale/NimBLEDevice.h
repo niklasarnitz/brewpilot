@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Arduino.h"
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <utility>
@@ -38,6 +39,8 @@ struct NimBLEScanCallbacks
     virtual void onResult(const NimBLEAdvertisedDevice *) = 0;
 };
 
+inline bool initiatingConnection = false;
+
 struct NimBLEScan
 {
     NimBLEScanCallbacks *callbacks = nullptr;
@@ -46,7 +49,7 @@ struct NimBLEScan
     void setScanCallbacks(NimBLEScanCallbacks *cb, bool = false) { callbacks = cb; }
     void setActiveScan(bool) {}
     void setMaxResults(int) {}
-    bool start(int) { return scanning = !failStart; }
+    bool start(int) { assert(!scanning && !initiatingConnection); return scanning = !failStart; }
     bool isScanning() const { return scanning; }
     void stop() { scanning = false; }
 };
@@ -68,7 +71,7 @@ struct NimBLERemoteCharacteristic : NimBLERemoteDescriptor
     bool canWriteNoResponse() const { return !responseOnly; }
     bool writeValue(const uint8_t *bytes, size_t length, bool response)
     {
-        assert(!fake::worker.joinable() || std::this_thread::get_id() == fake::worker.get_id());
+        assert(!fake::taskCount || fake::worker);
         lastWrite.assign(bytes, bytes + length);
         if (stallWrite)
             fake::block();
@@ -116,10 +119,13 @@ struct NimBLEClient
     void setClientCallbacks(NimBLEClientCallbacks *cb, bool = true) { callbacks = cb; }
     bool connect(bool = true, bool = false, bool exchange = true)
     {
+        assert(!initiatingConnection);
+        initiatingConnection = true;
         exchangeMtu = exchange;
         connecting = true;
-        if (fake::worker.joinable()) fake::block();
+        if (fake::worker) fake::block();
         connecting = false;
+        initiatingConnection = false;
         connected = !failConnect && !retiring;
         return !failConnect;
     }
@@ -140,20 +146,27 @@ namespace NimBLEDevice
 {
 inline NimBLEScan scan;
 inline NimBLEClient *client = nullptr;
+inline std::vector<NimBLEClient *> clients;
+inline bool phoneConnected = false;
+constexpr size_t linkCapacity = 3;
 inline NimBLEClient nextClient;
 inline bool failCreateClient = false;
 inline NimBLEScan *getScan() { return &scan; }
 inline NimBLEClient *createClient(NimBLEAddress address)
 {
-    assert(!client);
-    if (failCreateClient) return nullptr;
+    assert(!scan.isScanning());
+    if (failCreateClient || clients.size() + phoneConnected == linkCapacity) return nullptr;
+    assert(std::none_of(clients.begin(), clients.end(), [&](const auto *p) { return p->address == address; }));
     client = new NimBLEClient(std::exchange(nextClient, {}));
     client->address = address;
+    clients.push_back(client);
     return client;
 }
 inline void deleteClient(NimBLEClient *p)
 {
+    assert(p->getConnHandle() == BLE_HS_CONN_HANDLE_NONE);
+    std::erase(clients, p);
+    client = clients.empty() ? nullptr : clients.back();
     delete p;
-    client = nullptr;
 }
 } // namespace NimBLEDevice

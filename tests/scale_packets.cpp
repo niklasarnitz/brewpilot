@@ -9,12 +9,14 @@
 
 using NimBLEDevice::client;
 using NimBLEDevice::scan;
+using scale::ClientSlot;
 using scale::Driver;
 using scale::Link;
 using scale::pollClient;
 using scale::selectClientScale;
+using scale::selectClientScales;
 
-void scale::invalidateScale() { ++Sample::generation; }
+void scale::invalidateScale(ClientSlot slot) { ++readingValidity(slot).generation; }
 
 static constexpr char acaiaService[] = "49535343-fe7d-4ae5-8fa9-9fafd205e455";
 static constexpr char acaiaWeight[] = "49535343-1e4d-4bd9-ba61-23c647249616";
@@ -29,12 +31,12 @@ static void advertise(const char *name, NimBLEAddress address, bool connectable 
     scan.callbacks->onResult(&device);
 }
 
-static void runUntil(auto done)
+static void runUntil(auto done, unsigned worker = 0)
 {
     for (int steps = 0; !done(); ++steps)
     {
         assert(steps < 1000);
-        fake::step();
+        fake::step(worker);
     }
 }
 
@@ -71,10 +73,10 @@ static void disconnectScale()
     assert(pollClient(true).link == Link::Scanning);
 }
 
-static void deliver(std::span<uint8_t> packet)
+static void deliver(std::span<uint8_t> packet, NimBLEClient *peer = client)
 {
     ++fake::now;
-    auto &weight = client->service.weight;
+    auto &weight = peer->service.weight;
     weight.notify(&weight, packet.data(), packet.size(), true);
 }
 
@@ -208,16 +210,134 @@ static void driverContracts()
     }
 }
 
+static void dualRadioContracts()
+{
+    constexpr auto second = ClientSlot::Secondary;
+    const scale::Identity shared{primary.bytes, primary.type, Driver::Felicita};
+    const scale::Identity right{other.bytes, other.type, Driver::Bookoo};
+    auto &peers = NimBLEDevice::clients;
+    NimBLEDevice::phoneConnected = true;
+
+    pollClient(false);
+    runUntil([&] { return selectClientScales(std::nullopt, right); });
+    assert(!selectClientScales(shared, shared));
+    pollClient(second, true);
+    assert(!selectClientScales(shared, std::nullopt));
+    pollClient(second, false);
+    assert(selectClientScales(shared, std::nullopt));
+    assign(Driver::Felicita);
+    assert(!selectClientScale(second, shared));
+    // A different driver name must not turn one physical peer into two connections.
+    assert(!selectClientScale(second, scale::Identity{primary.bytes, primary.type, Driver::Acaia}));
+    // BLE public and random addresses remain distinct even when their bytes match.
+    assert(selectClientScale(second, scale::Identity{publicAlias.bytes, publicAlias.type, Driver::Bookoo}));
+    assert(selectClientScale(second, std::nullopt));
+    pollClient(second, true);
+    fake::step(1);
+    assert(!scan.isScanning() && peers.empty());
+    connectScale("Arc", "FFE0", "FFE1");
+    auto *leftPeer = client;
+    assert(!selectClientScales(right, shared));
+    fake::step(1);
+    assert(peers.size() == 1 && leftPeer->isConnected()); // Shared assignment uses one link.
+    assert(pollClient(second, false).link == Link::Off);
+    assert(selectClientScale(second, right)); // The primary connection doesn't block assignment on the spare slot.
+
+    pollClient(second, true);
+    runUntil([] { return scan.isScanning(); }, 1);
+    advertise("Bookoo", primary);
+    fake::step(1);
+    assert(peers.size() == 1 && scan.isScanning());
+    advertise("Bookoo", other);
+    runUntil([&] { return peers.size() == 2 && client->connecting; }, 1);
+    auto *rightPeer = client;
+    assert(rightPeer->address == other);
+    rightPeer->service = {"0FFE", "FF11", "FF12", {}, {}};
+    runUntil([&] { return bool(rightPeer->service.weight.notify); }, 1);
+    assert(leftPeer->isConnected() && rightPeer->isConnected() && NimBLEDevice::phoneConnected);
+    assert(!NimBLEDevice::createClient(publicAlias)); // Three occupied controller links.
+
+    uint8_t leftWeight[18] = {1, 2, '+', '0', '0', '4', '7', '0', '0', ' ', 'g'}; // 47.00 g
+    uint8_t rightWeight[20] = {3, 0x0b, 0, 0, 0, 0, '+', 0, 1, 244}; // 5.00 g
+    rightWeight[19] = 0xd6;
+    deliver(leftWeight, leftPeer);
+    deliver(rightWeight, rightPeer);
+    assert(pollClient(true, 77).tenths == 470);
+    assert(pollClient(second, true, 123).tenths == 50);
+    leftPeer->service.weight.stallWrite = true;
+    fake::step(); // The primary tare is still waiting for GATT.
+    fake::step(1);
+    deliver(rightWeight, rightPeer);
+    assert(pollClient(second, true, 123).tareId == 123);
+    assert(pollClient(true, 77).tareId == 0);
+    scale::cancelTare(second);
+    fake::step();
+    leftPeer->service.weight.stallWrite = false;
+    deliver(leftWeight, leftPeer);
+    const auto leftBefore = pollClient(true, 77);
+    const auto rightBefore = pollClient(second, true);
+    assert(leftBefore.tareId == 77 && leftBefore.current() && rightBefore.current());
+
+    // Overflow and disconnect on the right revoke only its readings.
+    for (size_t i = 0; i <= capacity; ++i) deliver(rightWeight, rightPeer);
+    assert(!rightBefore.current() && leftBefore.current());
+    assert(pollClient(second, true).link == Link::Stale);
+    deliver(rightWeight, rightPeer);
+    const auto rightReady = pollClient(second, true);
+    assert(rightReady.link == Link::Ready && rightReady.current());
+    rightPeer->disconnect();
+    assert(!rightReady.current() && leftBefore.current());
+    assert(pollClient(second, true).link == Link::Scanning);
+
+    // The phone and left scale stay connected while the right scans and its connect blocks.
+    runUntil([] { return scan.isScanning(); }, 1);
+    advertise("Bookoo", other);
+    runUntil([&] { return peers.size() == 2 && client->connecting; }, 1);
+    assert(client->address == other && leftPeer->isConnected() && NimBLEDevice::phoneConnected);
+    client->service = {"0FFE", "FF11", "FF12", {}, {}};
+    deliver(leftWeight, leftPeer);
+    fake::step();
+    const auto leftStillReady = pollClient(true, 77);
+    assert(leftStillReady.link == Link::Ready && leftStillReady.current() && leftStillReady.tareId == 77);
+    fake::step(1);
+    assert(pollClient(second, true).link == Link::Connecting);
+    deliver(rightWeight, client);
+    const auto reconnected = pollClient(second, true);
+    assert(reconnected.link == Link::Ready && reconnected.tenths == 50 && reconnected.tareId == 0 && reconnected.current());
+    leftPeer->disconnect();
+    assert(!leftStillReady.current() && reconnected.current());
+
+    // With the secondary already scanning, a primary scan cannot replace its filter.
+    pollClient(second, false);
+    runUntil([&] { return peers.size() == 1; }, 1);
+    pollClient(second, true);
+    runUntil([] { return scan.isScanning(); }, 1);
+    fake::step();
+    fake::step();
+    advertise("Arc", primary);
+    fake::step(1);
+    assert(peers.empty() && scan.isScanning());
+    pollClient(false);
+    pollClient(second, false);
+    fake::step(1);
+    assert(peers.empty() && !scan.isScanning() && NimBLEDevice::phoneConnected);
+    runUntil([&] {
+        fake::step(1);
+        return selectClientScales(right, shared);
+    });
+    assert(selectClientScales(std::nullopt, std::nullopt));
+}
+
 static void scanAndSelection()
 {
     failQueueCreate = true;
     scale::startClient();
-    assert(!fake::worker.joinable());
+    assert(!fake::taskCount);
     assert(pollClient(false).link == Link::Off);
     failQueueCreate = false;
     // The assignment may be loaded before the worker starts.
     assert(selectClientScale(std::nullopt));
-    scale::startClient();
+    scale::startClient(true);
     assert(pollClient(false).link == Link::Off);
     assert(pollClient(true).link == Link::Scanning);
     assert(!selectClientScale(scale::Identity{primary.bytes, primary.type, Driver::Acaia}));
@@ -416,8 +536,8 @@ int main()
     client->stallDisconnect = true;
     runUntil([] { return pollClient(true).link == Link::Scanning; });
     assert(millis() - lastReport >= 5000 && millis() - lastReport < 5100);
-    runUntil([] { return scan.isScanning(); });
-    assert(notify(cup).link == Link::Scanning); // Late notification on the retiring client.
+    fake::step();
+    assert(!scan.isScanning() && notify(cup).link == Link::Scanning); // Late notification on the retiring client.
     assert(pollClient(false).link == Link::Off);
     fake::step();
     fake::step();
@@ -556,5 +676,6 @@ int main()
     assert(pollClient(true).link == Link::Scanning);
     fake::step();
     assert(!scan.isScanning() && !client);
+    dualRadioContracts();
     fake::stop();
 }

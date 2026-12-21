@@ -49,12 +49,15 @@ void StateHandler::handleState()
 void StateHandler::applyOutputs(StateActor &actor)
 {
     uint32_t pumpMs;
-    if (const int denied = actor.applyWater(state, volumes.scale, pumpMs))
+    const auto denied = actor.applyWater(state, volumes.scale, pumpMs);
+    for (size_t i = 0; i < groupCount; ++i)
     {
-        groups[denied - firstGroup].abort();
-        diagnostics::journal.record(diagnostics::Code::ScaleAborted, uint8_t(denied),
+        if (!(denied & (1u << i))) continue;
+        const int group = firstGroup + int(i);
+        groups[i].abort();
+        diagnostics::journal.record(diagnostics::Code::ScaleAborted, uint8_t(group),
                                     int32_t(diagnostics::ScaleAbort::WaterInterlock));
-        appLog("SCALE", "Group %d: weight dose stopped, scale lost", denied);
+        appLog("SCALE", "Group %d: weight dose stopped, scale lost", group);
     }
     for (auto &group : groups)
         group.outputsApplied();
@@ -76,7 +79,13 @@ bool StateHandler::persist(PreferenceHelper &preferences)
         for (auto &group : groups)
             group.saveCompleted();
     }
-    const bool committed = volumes.scale.settled() && history.commit(volumes.scale.lastShotWeight());
+    std::array<std::optional<int16_t>, 2> weights{};
+    for (size_t i = firstGroup - 1; i < firstGroup - 1 + groupCount; ++i)
+    {
+        const auto &channel = volumes.scale.forGroup(int(i) + 1);
+        if (channel.settled()) weights[i] = channel.lastShotWeight();
+    }
+    const bool committed = history.commit(weights);
     const bool restored = idle && history.save(preferences);
     const bool settingsIdle = !state.backflushSettingBusy() && !state.programming.busy();
     if (settingsIdle)

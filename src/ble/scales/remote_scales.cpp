@@ -1,4 +1,10 @@
 #include "remote_scales.h"
+#include <mutex>
+
+namespace {
+// NimBLE-Arduino does not serialize writes to its client pointer table.
+std::mutex clientsMutex;
+}
 
 // ---------------------------------------------------------------------------------------
 // ------------------------   Common RemoteScales methods    ------------------------------
@@ -19,16 +25,19 @@ void RemoteScales::setWeight(float newWeight) {
   weightCallback(newWeight);
 }
 
-void RemoteScales::setWeightUpdatedCallback(void (*callback)(float), bool onlyChanges) {
+void RemoteScales::setWeightUpdatedCallback(std::function<void(float)> callback, bool onlyChanges) {
   weightCallbackOnlyChanges = onlyChanges;
-  this->weightCallback = callback;
+  weightCallback = std::move(callback);
 }
 
 bool RemoteScales::clientConnect(bool exchangeMtu) {
   clientCleanup();
   if (cleanupPending()) return false;
   closing = false;
-  client = NimBLEDevice::createClient(device.getAddress());
+  {
+    const std::lock_guard lock(clientsMutex);
+    client = NimBLEDevice::createClient(device.getAddress());
+  }
   if (!client) return false;
   client->setConnectTimeout(4000);
   client->setClientCallbacks(this, false);
@@ -45,6 +54,7 @@ void RemoteScales::clientCleanup() {
     if (client->isConnected()) client->disconnect();
     return;
   }
+  const std::lock_guard lock(clientsMutex);
   NimBLEDevice::deleteClient(client);
   client = nullptr;
 }

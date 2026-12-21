@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <algorithm>
 #include <cstdlib>
+#include <utility>
 
 namespace
 {
@@ -24,12 +25,19 @@ uint32_t perLitre(uint32_t pulses, int32_t tenths)
 }
 } // namespace
 
-ScaleControl::ScaleControl(Programming &reservation) : reservation(reservation) {}
+ScaleControl::ScaleControl(Programming &reservation)
+    : reservation(reservation), channels{{{*this, scale::ClientSlot::Primary},
+#if GROUP_TWO_ACTIVE && GROUP_ONE_ACTIVE
+                                           {*this, scale::ClientSlot::Secondary},
+#endif
+                                          }} {}
+
+ScaleControl::Channel::Channel(ScaleControl &control, scale::ClientSlot slot) : control(control), slot(slot) {}
 
 void ScaleControl::loadSelection(PreferenceHelper &preferences)
 {
     scale::Identity identity{};
-    selectionRead = preferences.readScaleIdentity(identity);
+    selectionRead = preferences.readScaleIdentity(identity, secondarySelection);
     if (selectionRead == Read::Loaded)
     {
         selection = identity;
@@ -50,18 +58,37 @@ void ScaleControl::recoverSelection(PreferenceHelper &preferences)
 
 uint8_t ScaleControl::setScaleIdentity(const scale::Identity &identity, bool busy, PreferenceHelper &preferences)
 {
-    if (!scale::validIdentity(identity))
+    return setScaleAssignments(identity, std::nullopt, busy, preferences);
+}
+
+uint8_t ScaleControl::setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
+                                          bool busy, PreferenceHelper &preferences)
+{
+    if (!scale::validIdentity(primary))
         return 3;
-    if (selection && *selection == identity)
-        return 0;
-    if (busy || owner || reservation.busy() || learning)
+    if (secondary)
+    {
+        if constexpr (groupCount == 1)
+            return 3;
+        else if (!scale::validIdentity(*secondary) || scale::samePeer(primary, *secondary))
+            return 3;
+    }
+    if (selection == primary)
+    {
+        if constexpr (groupCount == 1)
+            return 0;
+        else if (secondarySelection == secondary)
+            return 0;
+    }
+    if (busy || activeGroup() || reservation.busy() || !settled())
         return 1;
-    if (!preferences.writeScaleIdentity(identity))
+    if (!preferences.writeScaleIdentity(primary, secondary))
     {
         journal.record(Code::SettingsWrite, selectionContext);
         return 2;
     }
-    selection = identity;
+    selection = primary;
+    secondarySelection = secondary;
     selectionSince = millis();
     selectionRead = Read::Loaded;
     journal.condition(Code::SettingsUnreadable, selectionContext, false);
@@ -70,14 +97,43 @@ uint8_t ScaleControl::setScaleIdentity(const scale::Identity &identity, bool bus
 
 const std::optional<scale::Identity> &ScaleControl::scaleIdentity() const { return selection; }
 
+unsigned ScaleControl::channelIndex(int group) const
+{
+    if constexpr (groupCount == 2)
+        return secondarySelection && group == 2 ? 1 : 0;
+    else
+        return 0;
+}
+
+const ScaleControl::Channel &ScaleControl::forGroup(int group) const { return channels[channelIndex(group)]; }
+ScaleControl::Channel &ScaleControl::forGroup(int group) { return channels[channelIndex(group)]; }
+
+const ScaleControl::Channel &ScaleControl::reportedChannel() const
+{
+    if constexpr (groupCount == 2)
+    {
+        if (channels.front().activeGroup()) return channels.front();
+        if (channels.back().activeGroup()) return channels.back();
+        if (calibration && session == scale::Program::Armed) return forGroup(sessionTarget);
+    }
+    return channels.front();
+}
+
 void ScaleControl::poll(bool enabled)
 {
     const bool connect = enabled && selection && !selectionSince.has_value();
-    update(scale::pollClient(connect, tareRequest(), requiresLiveScale() && !taring));
+    auto &primary = channels.front();
+    primary.update(scale::pollClient(connect, primary.tareRequest(), primary.requiresLiveScale() && !primary.taring));
+    if constexpr (groupCount == 2)
+    {
+        auto &secondary = channels.back();
+        secondary.update(scale::pollClient(scale::ClientSlot::Secondary, connect && secondarySelection.has_value(),
+                                          secondary.tareRequest(), secondary.requiresLiveScale() && !secondary.taring));
+    }
     // Keep polling disabled until the radio task has shut down the old peer and cleared its samples.
     if (selectionSince.has_value())
     {
-        if (scale::selectClientScale(selection))
+        if (scale::selectClientScales(selection, secondarySelection))
         {
             selectionSince.reset();
             journal.condition(Code::ScaleHandoffTimeout, 0, false);
@@ -94,11 +150,16 @@ uint16_t ScaleControl::armedWeight() const
 
 void ScaleControl::invalidateCorrection(const std::array<bool, 4> &changed)
 {
-    if (learning && changed[learning->dose])
-        cancelCorrection();
+    for (auto &channel : channels)
+        if (channel.learning && changed[channel.learning->dose])
+            channel.learning.reset();
 }
 
-void ScaleControl::cancelCorrection() { learning.reset(); }
+void ScaleControl::cancelCorrection()
+{
+    for (auto &channel : channels)
+        channel.learning.reset();
+}
 
 uint8_t ScaleControl::program(scale::Program command, uint16_t weight)
 {
@@ -125,7 +186,7 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
         return 0;
     }
     // The other kind's open session, and any session shot until its result is saved, come first.
-    if (owner || (session >= Program::Open && session <= Program::Saving &&
+    if (activeGroup() || (session >= Program::Open && session <= Program::Saving &&
                   (calibration != calibrating || session >= Program::Running)))
         return 1;
     if (!reservesProgramming())
@@ -140,16 +201,17 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
     session = state;
     sessionTarget = weightOrGroup;
     sessionAt = millis();
-    calibrationReady = calibration && link(sessionAt) == scale::Link::Ready;
+    calibrationReady = calibration && forGroup(sessionTarget).link(sessionAt) == scale::Link::Ready;
     return 0;
 }
 
 bool ScaleControl::enabled() const
 {
-    return session == scale::Program::Open || session == scale::Program::Armed || sessionShot;
+    return session == scale::Program::Open || session == scale::Program::Armed || reportedChannel().sessionShot;
 }
 
-uint32_t ScaleControl::tareRequest() const { return taring ? tareId : 0; }
+uint32_t ScaleControl::Channel::tareRequest() const { return taring ? tareId : 0; }
+uint32_t ScaleControl::tareRequest() const { return reportedChannel().tareRequest(); }
 
 bool ScaleControl::required(GroupHeadButtonEvent dose, int group) const
 {
@@ -164,8 +226,10 @@ bool ScaleControl::savingForGroup(int group) const
     return session == scale::Program::Saving && group == sessionResult.group;
 }
 
-uint32_t ScaleControl::estimatePulses() const
+uint32_t ScaleControl::Channel::estimatePulses() const
 {
+    const auto &history = control.history;
+    const auto points = control.points;
     const Point stop = history[points - 1];
     const int excess = sample.tenths - cutoff;
     if (excess <= 0)
@@ -206,18 +270,22 @@ int ScaleControl::calibrationTarget() const
     return calibration && session != scale::Program::Idle ? sessionTarget : 0;
 }
 
-bool ScaleControl::calibrating() const { return sessionShot && calibration; }
+bool ScaleControl::Channel::calibrating() const { return sessionShot && control.calibration; }
+bool ScaleControl::calibrating() const { return reportedChannel().calibrating(); }
 
-bool ScaleControl::programming() const { return sessionShot && !calibration; }
+bool ScaleControl::Channel::programming() const { return sessionShot && !control.calibration; }
 
-uint8_t ScaleControl::activeGroup() const { return uint8_t(owner); }
+uint8_t ScaleControl::Channel::activeGroup() const { return uint8_t(owner); }
+uint8_t ScaleControl::activeGroup() const { return reportedChannel().activeGroup(); }
 
-scale::Phase ScaleControl::phase() const
+scale::Phase ScaleControl::Channel::phase() const
 {
     if (!owner) return scale::Phase::Idle;
     if (taring) return scale::Phase::Taring;
-    return session == scale::Program::Saving ? scale::Phase::Settling : scale::Phase::Running;
+    return sessionShot && control.session == scale::Program::Saving ? scale::Phase::Settling : scale::Phase::Running;
 }
+
+scale::Phase ScaleControl::phase() const { return reportedChannel().phase(); }
 
 bool ScaleControl::reservesProgramming() const
 {
@@ -225,36 +293,45 @@ bool ScaleControl::reservesProgramming() const
 }
 
 // A calibration weighs no shot.
-bool ScaleControl::settled() const { return !learning && (calibration || session != scale::Program::Saving); }
+bool ScaleControl::Channel::settled() const
+{
+    return !learning && (control.calibration || !saving());
+}
 
-int16_t ScaleControl::lastShotWeight() const
+bool ScaleControl::Channel::saving() const
+{
+    if (control.session != scale::Program::Saving) return false;
+    if constexpr (groupCount == 2)
+        return sessionShot || (control.sessionResult.group && this == &control.forGroup(control.sessionResult.group));
+    else
+        return true;
+}
+
+bool ScaleControl::settled() const
+{
+    return std::all_of(channels.begin(), channels.end(), [](const auto &channel) { return channel.settled(); });
+}
+
+int16_t ScaleControl::Channel::lastShotWeight() const
 {
     return int16_t(std::clamp(shotWeight, int(shots::unknownWeight), int(INT16_MAX)));
 }
 
-uint16_t ScaleControl::lastShotTarget() const { return shotTarget; }
+uint16_t ScaleControl::Channel::lastShotTarget() const { return shotTarget; }
 
-int16_t ScaleControl::lastShotCorrection() const { return int16_t(shotCorrection); }
+int16_t ScaleControl::Channel::lastShotCorrection() const { return int16_t(shotCorrection); }
 
 void ScaleControl::update(scale::Sample reading)
+{
+    channels.front().update(reading);
+}
+
+void ScaleControl::Channel::update(scale::Sample reading)
 {
     const uint32_t now = millis();
     const auto previousGeneration = sample.receivedGeneration;
     sample = reading;
-    if ((session == scale::Program::Open || session == scale::Program::Armed) &&
-        uint32_t(now - sessionAt) >= scale::sessionTimeoutMs)
-        finishSession(false);
-    else if (calibration && session == scale::Program::Armed)
-    {
-        // Allow initial discovery, but never carry an arm across a disconnect between polls.
-        const bool ready = link(now) == scale::Link::Ready;
-        if (sample.interrupted || (calibrationReady && (!ready || previousGeneration != sample.receivedGeneration)))
-        {
-            journal.record(Code::ScaleSessionFailed, uint8_t(sessionTarget), 2); // Disconnected while armed.
-            finishSession(false);
-        }
-        calibrationReady = ready;
-    }
+    control.updateSession(*this, now, previousGeneration);
     if (!learning)
         return;
     const auto state = plateau(now);
@@ -264,10 +341,31 @@ void ScaleControl::update(scale::Sample reading)
         learning->settings.recordCorrection(learning->group, learning->dose, sample.tenths, cutoff);
     }
     if (state != Plateau::Waiting)
-        cancelCorrection();
+        learning.reset();
 }
 
-ScaleControl::Plateau ScaleControl::plateau(uint32_t now)
+void ScaleControl::updateSession(const Channel &channel, uint32_t now, uint32_t previousGeneration)
+{
+    if ((session == scale::Program::Open || session == scale::Program::Armed) &&
+        uint32_t(now - sessionAt) >= scale::sessionTimeoutMs)
+        finishSession(false);
+    else if (calibration && session == scale::Program::Armed)
+    {
+        if constexpr (groupCount == 2)
+            if (&channel != &forGroup(sessionTarget)) return;
+        // Allow initial discovery, but never carry an arm across a disconnect between polls.
+        const auto &sample = channel.sample;
+        const bool ready = channel.link(now) == scale::Link::Ready;
+        if (sample.interrupted || (calibrationReady && (!ready || previousGeneration != sample.receivedGeneration)))
+        {
+            journal.record(Code::ScaleSessionFailed, uint8_t(sessionTarget), 2); // Disconnected while armed.
+            finishSession(false);
+        }
+        calibrationReady = ready;
+    }
+}
+
+ScaleControl::Channel::Plateau ScaleControl::Channel::plateau(uint32_t now)
 {
     // Observe after the valve closes without keeping the group busy. Reject
     // a removed cup, a changed connection or an implausible late addition.
@@ -289,7 +387,7 @@ ScaleControl::Plateau ScaleControl::plateau(uint32_t now)
     return programming() ? Plateau::Stable : Plateau::Invalid;
 }
 
-scale::Link ScaleControl::link(uint32_t now) const
+scale::Link ScaleControl::Channel::link(uint32_t now) const
 {
     if (sample.link == scale::Link::Ready && (!sample.current() || uint32_t(now - sample.at) >= scale::staleAfterMs))
         return scale::Link::Stale;
@@ -298,33 +396,41 @@ scale::Link ScaleControl::link(uint32_t now) const
 
 ScaleControl::Reading ScaleControl::reading(bool enabled) const
 {
-    const auto state = enabled ? link(millis()) : scale::Link::Off;
-    return {state, calibration ? scale::Program::Idle : session, sample.tenths};
+    const auto &channel = reportedChannel();
+    const auto state = enabled ? channel.link(millis()) : scale::Link::Off;
+    return {state, calibration ? scale::Program::Idle : session, channel.sample.tenths};
 }
 
 bool ScaleControl::begin(int group, GroupHeadButtonEvent dose, uint32_t now, bool byWeight)
 {
     if (group < 1 || group > 2)
         return false;
+    return forGroup(group).begin(group, dose, now, byWeight);
+}
+
+bool ScaleControl::Channel::begin(int group, GroupHeadButtonEvent dose, uint32_t now, bool byWeight)
+{
+    const auto session = control.session;
     // A negative weight is tared away before any water flows.
-    if (owner || session == scale::Program::Saving || (!byWeight && !enabled()) ||
-        link(now) != scale::Link::Ready || sample.interrupted)
+    if (owner || saving() || link(now) != scale::Link::Ready || sample.interrupted)
         return false;
     const bool continuous = dose == GroupHeadButtonEvent::CONTINUOUS;
     const bool startsSession = session == scale::Program::Armed &&
-                               (calibration ? group == sessionTarget && continuous : !continuous);
-    if (continuous && !startsSession)
+                               (control.calibration ? group == control.sessionTarget && continuous : !continuous);
+    if ((!byWeight || continuous) && !startsSession)
         return false;
     owner = group;
     shotGeneration = sample.receivedGeneration;
     interrupted = false;
-    points = 0;
     shotTarget = 0;
     shotCorrection = 0;
     sessionShot = startsSession;
     if (sessionShot)
-        session = scale::Program::Running;
-    cancelCorrection();
+    {
+        control.session = scale::Program::Running;
+        control.points = 0;
+    }
+    learning.reset();
     ++tareId;
     taring = true;
     nearZero = false;
@@ -332,29 +438,33 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent dose, uint32_t now, boo
     return true;
 }
 
-bool ScaleControl::owns(int group) const { return owner == group; }
+bool ScaleControl::Channel::owns(int group) const { return owner == group; }
+bool ScaleControl::owns(int group) const { return forGroup(group).owns(group); }
 
-bool ScaleControl::requiresLiveScale() const { return sessionShot; }
+bool ScaleControl::Channel::requiresLiveScale() const { return sessionShot; }
 
-uint32_t ScaleControl::sampleTime() const { return sample.at; }
+uint32_t ScaleControl::Channel::sampleTime() const { return sample.at; }
+scale::ClientSlot ScaleControl::Channel::clientSlot() const { return slot; }
 
-bool ScaleControl::permitsWater() const
+bool ScaleControl::Channel::permitsWater() const
 {
     // The candidate frame already passed tare/session checks in progress(). A loss or
     // staleness can still race the GPIO commit.
     return link(millis()) == scale::Link::Ready;
 }
 
-void ScaleControl::release(int group)
+void ScaleControl::release(int group) { forGroup(group).release(group); }
+
+void ScaleControl::Channel::release(int group)
 {
     if (owns(group))
     {
-        if (taring) scale::cancelTare();
+        if (taring) scale::cancelTare(slot);
         // A weight that settles after the valve closed replaces this one.
         if (settled())
             shotWeight = link(millis()) == scale::Link::Ready ? sample.tenths : shots::unknownWeight;
-        if (sessionShot && session != scale::Program::Failed && !sessionResult.group)
-            finishSession(false);
+        if (sessionShot && control.session != scale::Program::Failed && !control.sessionResult.group)
+            control.finishSession(false);
         journal.condition(Code::ScaleReadingLost, uint8_t(group), false);
         sessionShot = false;
         owner = 0;
@@ -362,7 +472,7 @@ void ScaleControl::release(int group)
     }
 }
 
-void ScaleControl::confirmClosure(uint32_t now, uint32_t pulses)
+void ScaleControl::Channel::confirmClosure(uint32_t now, uint32_t pulses)
 {
     closedPulses = pulses;
     closedAt = now;
@@ -370,13 +480,13 @@ void ScaleControl::confirmClosure(uint32_t now, uint32_t pulses)
     stableWeight = sample.tenths;
 }
 
-ScaleControl::Progress ScaleControl::abortShot(ScaleAbort cause) const
+ScaleControl::Progress ScaleControl::Channel::abortShot(ScaleAbort cause) const
 {
     journal.record(Code::ScaleAborted, uint8_t(owner), int32_t(cause));
     return Progress::Abort;
 }
 
-ScaleControl::Progress ScaleControl::settleSession(GroupHeadButtonEvent dose, uint32_t now)
+ScaleControl::Progress ScaleControl::Channel::settleSession(GroupHeadButtonEvent dose, uint32_t now)
 {
     const auto state = plateau(now);
     if (state == Plateau::Waiting)
@@ -384,22 +494,22 @@ ScaleControl::Progress ScaleControl::settleSession(GroupHeadButtonEvent dose, ui
     if (state == Plateau::Invalid)
         return abortShot(ScaleAbort::InvalidSettlement);
     shotWeight = sample.tenths;
-    const auto learned = calibration ? perLitre(closedPulses, sample.tenths) : estimatePulses();
-    if (calibration && learned < 2)
+    const auto learned = calibrating() ? perLitre(closedPulses, sample.tenths) : estimatePulses();
+    if (calibrating() && learned < 2)
         return abortShot(ScaleAbort::NoLearnableFlow);
-    sessionResult = {dose, owner, learned};
+    control.sessionResult = {dose, owner, learned};
     return Progress::Reached;
 }
 
-ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings)
+ScaleControl::Progress ScaleControl::Channel::progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings)
 {
     if (!owner || unsigned(dose) > unsigned(GroupHeadButtonEvent::CONTINUOUS) ||
         (dose == GroupHeadButtonEvent::CONTINUOUS && !calibrating()))
         return Progress::Abort;
-    if (session == scale::Program::Saving)
+    if (sessionShot && control.session == scale::Program::Saving)
         return settleSession(dose, now);
     const auto elapsed = uint32_t(now - started);
-    if (sessionShot && session == scale::Program::Failed)
+    if (sessionShot && control.session == scale::Program::Failed)
         return Progress::Abort; // The user canceled the session from the app.
     const bool ready = link(now) == scale::Link::Ready;
     const bool gap = sample.interrupted || sample.receivedGeneration != shotGeneration;
@@ -441,7 +551,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         {
             const auto index = unsigned(dose);
             const auto &config = settings.settings();
-            shotTarget = sessionShot ? sessionTarget : uint16_t(config.targets[index]);
+            shotTarget = sessionShot ? control.sessionTarget : uint16_t(config.targets[index]);
             shotCorrection = sessionShot ? 0 : config.corrections[owner - 1][index].offsetTenths(shotTarget);
             cutoff = shotTarget - shotCorrection;
         }
@@ -454,7 +564,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
     return progressPour(dose, pulses, now, settings);
 }
 
-ScaleControl::Progress ScaleControl::progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings)
+ScaleControl::Progress ScaleControl::Channel::progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings)
 {
     if (calibrating())
     {
@@ -463,10 +573,12 @@ ScaleControl::Progress ScaleControl::progressPour(GroupHeadButtonEvent dose, uin
         if (pulses < 2) // A single edge cannot establish a flow interval.
             return abortShot(ScaleAbort::InsufficientPulses);
         cutoff = doses::calibrationTenths;
-        session = scale::Program::Saving;
+        control.session = scale::Program::Saving;
         return Progress::Settling;
     }
     // A batch whose peak crossed the target ends at that peak: the pulses of this pass are the closest match.
+    auto &points = control.points;
+    auto &history = control.history;
     if (const int weight = sessionShot && sample.high >= cutoff ? sample.high : sample.tenths;
         sessionShot && weight > 1 && (!points || weight > history[points - 1].weight))
     {
@@ -485,7 +597,7 @@ ScaleControl::Progress ScaleControl::progressPour(GroupHeadButtonEvent dose, uin
     shotWeight = sample.tenths;
     if (sessionShot)
     {
-        session = scale::Program::Saving;
+        control.session = scale::Program::Saving;
         return Progress::Settling;
     }
     if (!interrupted)

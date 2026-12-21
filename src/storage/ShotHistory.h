@@ -1,6 +1,7 @@
 #pragma once
 
 #include <time.h>
+#include <optional>
 
 #include "ble/Shots.h"
 #include "storage/PreferenceHelper.h"
@@ -10,7 +11,8 @@ class ShotHistory
     shots::Log log{};
     // Cutoff order, including repeated closures on the same group. The first `ready`
     // records have settled but may still be waiting for the startup read.
-    std::array<shots::Record, shots::capacity> pending{};
+    struct Pending { shots::Record record; bool settled; };
+    std::array<Pending, shots::capacity> pending{};
     unsigned count = 0, ready = 0;
     int64_t retryLoadAt = 0;
     // A slot known to exist stays suspect until it reads successfully, even if NVS drops it.
@@ -28,6 +30,7 @@ public:
     void abortSettlement(unsigned group);
     // Moves the finished shots into the log in RAM, save() writes them to flash. True when the log changed.
     bool commit(int16_t weight);
+    bool commit(const std::array<std::optional<int16_t>, 2> &weights);
     // Attempts at most one dirty record per idle pass. True if a startup retry restored the log for publication.
     bool save(PreferenceHelper &preferences);
     bool storageFault() const;

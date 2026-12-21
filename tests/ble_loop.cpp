@@ -1,6 +1,7 @@
 #include "ble/Ble.h"
 #include "Log.h"
 #include "NimBLEDevice.h"
+#include "config/SelectedMachine.h"
 #include "esp_mac.h"
 #include "network/Network.h"
 
@@ -359,7 +360,11 @@ void firmwareUpdate::advertising() { started.emplace_back("advertising"); }
 void firmwareUpdate::publishPending() { updatePolls.push_back(fake::now); }
 void firmwareUpdate::disconnected(uint16_t connection) { otaDisconnects.push_back(connection); }
 void network::disconnected() { ++networkDisconnects; }
-void scale::startClient() { started.emplace_back("scale"); }
+void scale::startClient(bool dual)
+{
+    assert(dual == (groupCount == 2));
+    started.emplace_back("scale");
+}
 
 int main()
 {

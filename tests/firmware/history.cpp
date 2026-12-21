@@ -228,6 +228,23 @@ void startupHistoryRecovery()
                 testStorage.at("BOOTS") == 5,
             "recovery publishes once and leaves the unsettled shot for the next commit");
 
+    ShotHistory overlapping;
+    overlapping.load(m.preferences);
+    overlapping.submit(shot);
+    auto second = shot;
+    second.group = 2;
+    overlapping.submit(second);
+    require(!overlapping.commit({std::nullopt, 271}), "the second weight may settle before the first without publishing");
+    overlapping.abortSettlement(2);
+    overlapping.abortSettlement(1);
+    require(overlapping.commit({180, 500}), "closing the first gap publishes both records");
+    const auto &ended = overlapping.entries();
+    const auto last = shots::newest(ended);
+    require(ended.records[(last - 1) % shots::capacity].outcome == uint8_t(shots::Outcome::Aborted) &&
+                ended.records[last % shots::capacity].outcome == uint8_t(shots::Outcome::Target) &&
+                ended.records[last % shots::capacity].weight == 271,
+            "a pending abort cannot change the weight or outcome of an already settled record");
+
     ShotHistory outage;
     testFailOpen = true;
     outage.load(m.preferences);

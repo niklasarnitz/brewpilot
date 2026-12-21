@@ -7,8 +7,9 @@
 void appLog(const char *, const char *, ...) {}
 // This harness injects scale loss at the relay; scale_packets exercises the radio.
 scale::Sample scale::pollClient(bool, uint32_t, bool) { return {Link::Off, 0, 0}; }
-bool scale::selectClientScale(std::optional<Identity>) { return false; }
-void scale::cancelTare() {}
+scale::Sample scale::pollClient(ClientSlot, bool, uint32_t, bool) { return {Link::Off, 0, 0}; }
+bool scale::selectClientScales(std::optional<Identity>, std::optional<Identity>) { return false; }
+void scale::cancelTare(ClientSlot) {}
 
 namespace
 {

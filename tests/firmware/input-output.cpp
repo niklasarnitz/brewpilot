@@ -351,6 +351,15 @@ void scaleRelayInterlock()
     for (int group : activeGroups)
     {
         const int valve = group == 1 ? 4 : 2;
+        {
+            StateMachineFixture m;
+            prepareCalibration(m, group);
+            m.handler.applyOutputs(m.actor);
+            m.actor.scaleLost(scale::ClientSlot::Secondary);
+            require(testPins[valve] && testPins[5], "an unrelated slot cannot cut a guarded shared-scale valve");
+            m.actor.scaleLost(scale::ClientSlot::Primary);
+            require(!testPins[valve] && !testPins[5], "the owning slot cuts guarded water immediately");
+        }
         for (int edge : {1, 2})
         for (bool expire : {false, true})
         for (bool fill : {false, true})

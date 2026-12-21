@@ -60,9 +60,9 @@ diagnostics::Health diagnostics::health()
     return snapshot;
 }
 
-void scale::invalidateScale()
+void scale::invalidateScale(ClientSlot slot)
 {
-    stateActor.scaleLost();
+    stateActor.scaleLost(slot);
 }
 
 static void IRAM_ATTR flowMeterHandler(void *context)

@@ -27,6 +27,7 @@ public:
     {
         const std::atomic<unsigned> &inhibitors;
         uint32_t issuedAt, lifetimeMs;
+        const Permit *alternate = nullptr; // Any valid demand may run the shared pump.
     };
     void setActive(bool newState, const Permit *permit = nullptr);
 
