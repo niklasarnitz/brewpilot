@@ -2,6 +2,7 @@
 #include "ble/FirmwareUpdate.h"
 #include "ble/Telemetry.h"
 #include <Arduino.h>
+#include <Preferences.h>
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
 #include <freertos/task.h>
@@ -10,6 +11,7 @@
 #include <cassert>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <thread>
 #include <utility>
 
@@ -22,6 +24,7 @@ struct Reply
     int64_t length;
     std::string body;
     std::string location;
+    std::string link{};
 };
 std::deque<Reply> replies;
 size_t offset;
@@ -32,80 +35,98 @@ bool failTask;
 bool progressLocked;
 bool busyWhenAssetCloses;
 bool reconnectWhenPageCloses;
+bool brokerRestartWhenAssetCloses;
 ota::Result result = ota::Result::Timeout;
 ota::Progress progress{};
 constexpr auto root = "https://github.com/niklasarnitz/brewpilot/releases/download/fw-v1.1.0/";
-constexpr auto api = "https://api.github.com/repos/niklasarnitz/brewpilot/releases?per_page=4&page=";
+constexpr auto api = "https://api.github.com/repos/niklasarnitz/brewpilot/releases?per_page=1&page=";
+constexpr auto nextLink = R"(<https://api.github.com/repositories/885340920/releases?per_page=1&page=2>; rel="next", <https://api.github.com/repositories/885340920/releases?per_page=1&page=6>; rel="last")";
 const std::string image = std::string("BrewPilot-") + telemetry::machine + "-pcb-0.3-fw-v1.1.0.bin";
 const std::string longUrl = "https://release-assets.githubusercontent.com/a?x=" + std::string(1100, 's');
 constexpr std::string_view wrongUrl = "https://release-assets.githubusercontent.com.example/firmware";
 
-void testGitHubFailures()
+void testGitHub(const char *fixture)
 {
     using namespace firmware_releases;
     const auto trust = esp_crt_bundle_attach;
     const auto first = std::string(api) + "1";
+    const auto second = std::string(api) + "2";
     auto scan = [&] {
         Selector selector("v1.0.0", telemetry::machine, "0.3");
         unsigned requests;
-        const bool complete = scanGitHub(selector, trust, requests, [] { return true; });
+        const auto complete = scanGitHub(selector, trust, requests, [] { return true; });
         assert(replies.empty() && !selector.latest());
         return complete;
     };
     fake::httpInitFails = true;
-    assert(!scan());
+    assert(scan() == ScanResult::Transport);
     fake::httpInitFails = false;
     for (auto *error : {&fake::httpHeaderResult, &fake::httpOpenResult})
     {
         *error = -1;
         replies.push_back({first, 200, 0, {}, {}});
-        assert(!scan());
+        assert(scan() == ScanResult::Transport);
         *error = ESP_OK;
     }
     for (const auto &reply : {Reply{first, 403, 0, {}, {}}, Reply{first, 200, -1, {}, {}},
-                              Reply{first, 200, 32769, {}, {}}, Reply{first, 200, 0, std::string(32769, 'x'), {}}})
+                              Reply{first, 200, 3, "[]", {}}})
     {
         replies.push_back(reply);
-        assert(!scan());
+        assert(scan() == ScanResult::Transport);
+    }
+    constexpr size_t limit = 24 * 1024;
+    for (const auto &reply : {Reply{first, 200, limit + 1, {}, {}}, Reply{first, 200, 0, std::string(limit + 1, 'x'), {}},
+                              Reply{first, 200, 0, "[]", {}, std::string(4097, 'x')}})
+    {
+        replies.push_back(reply);
+        assert(scan() == ScanResult::Format);
     }
     auto read = fake::httpRead;
     fake::httpRead = [](char *, int) { return -1; };
     replies.push_back({first, 200, 2, "[]", {}});
-    assert(!scan());
+    assert(scan() == ScanResult::Transport);
     fake::httpRead = [&](char *out, int count) {
         fake::now += 15001;
         return read(out, count);
     };
     replies.push_back({first, 200, 2, "[]", {}});
-    assert(!scan());
+    assert(scan() == ScanResult::Transport);
     fake::httpRead = std::move(read);
     fake::httpComplete = [] { return false; };
-    replies.push_back({first, 200, 2, "[]", {}});
-    assert(!scan());
+    replies.push_back({first, 200, 0, "[]", {}});
+    assert(scan() == ScanResult::Transport);
     fake::httpComplete = [] { return true; };
 
-    const auto malformed = R"([{"draft":true},{"draft":false,"prerelease":true},)"
-                           R"({"draft":false,"prerelease":false,"assets":null},)"
-                           R"({"tag_name":"fw-v2.0.0","draft":false,"prerelease":false,"assets":[)"
-                           R"({"size":"64"},{"size":0},{"size":4294967296},{"size":3.2},{"size":64,"state":"new"}]},)"
-                           R"({"draft":false,"prerelease":false,"assets":[]}])";
-    // An overfull response isn't accepted as a terminal page. No candidate is usable.
-    replies.push_back({first, 200, 0, malformed, {}});
-    replies.push_back({std::string(api) + "2", 200, 0, "[]", {}});
-    assert(scan());
-    for (unsigned count : {31u, 32u, 33u})
+    for (const char *candidate : {R"([{"draft":true}])", R"([{"draft":false,"prerelease":true}])",
+                                  R"([{"draft":false,"prerelease":false,"assets":null}])",
+                                  R"([{"tag_name":"fw-v2.0.0","draft":false,"prerelease":false,"assets":[)"
+                                  R"({"size":"64"},{"size":0},{"size":4294967296},{"size":3.2},{"size":64,"state":"new"}]}])"})
     {
-        for (unsigned i = 1; i <= count / 4; ++i)
-            replies.push_back({std::string(api) + std::to_string(i), 200, 0, "[null,null,null,null]", {}});
-        replies.push_back({std::string(api) + std::to_string(count / 4 + 1), 200, 0, count % 4 == 3 ? "[null,null,null]" :
-                                                                                     count % 4 == 1 ? "[null]" : "[]", {}});
-        assert(scan());
+        replies.push_back({first, 200, 0, candidate, {}});
+        assert(scan() == ScanResult::Complete);
     }
-    replies.push_back({first, 200, 32768, "[]" + std::string(32766, ' '), {}});
-    assert(scan());
-    for (unsigned i = 1; i <= 40; ++i)
-        replies.push_back({std::string(api) + std::to_string(i), 200, 0, "[null,null,null,null]", {}});
-    assert(!scan());
+    std::string dense = "[0";
+    for (unsigned i = 0; i < 384; ++i)
+        dense.append(",0");
+    dense += ']';
+    std::string containers = "[[]";
+    for (unsigned i = 0; i < 193; ++i)
+        containers.append(",[]");
+    containers += ']';
+    for (const auto &invalid : {dense, containers, std::string(25, '['), std::string("]"),
+                                std::string("[]\0[]", 5), std::string("[null,null]"), std::string("not JSON")})
+    {
+        replies.push_back({first, 200, 0, invalid, {}});
+        assert(scan() == ScanResult::Format);
+    }
+    replies.push_back({first, 200, limit, "[]" + std::string(limit - 2, ' '), {}});
+    assert(scan() == ScanResult::Complete);
+    for (const bool hasMore : {false, true})
+    {
+        for (unsigned i = 1; i <= 40; ++i)
+            replies.push_back({std::string(api) + std::to_string(i), 200, 0, "[null]", {}, i < 40 || hasMore ? nextLink : ""});
+        assert(scan() == (hasMore ? ScanResult::Incomplete : ScanResult::Complete));
+    }
     read = fake::httpRead;
     fake::httpRead = [&](char *out, int count) {
         const auto bytes = read(out, count);
@@ -114,9 +135,28 @@ void testGitHubFailures()
         return bytes;
     };
     for (unsigned i = 1; i <= 3; ++i)
-        replies.push_back({std::string(api) + std::to_string(i), 200, 0, "[null,null,null,null]", {}});
-    assert(!scan()); // Several slow pages exhaust the scan budget, before opening a fourth connection.
+        replies.push_back({std::string(api) + std::to_string(i), 200, 0, "[null]", {}, nextLink});
+    assert(scan() == ScanResult::Incomplete);
     fake::httpRead = std::move(read);
+
+    Selector expired("v1.0.0", telemetry::machine, "0.3");
+    unsigned requests = 0;
+    assert(scanGitHub(expired, trust, requests, [] { fake::now += 30001; return true; }) == ScanResult::Incomplete);
+    assert(requests == 0);
+
+    // Captured GitHub page, replayed both as fixed-length and as decoded chunked data (IDF returns 0).
+    std::ifstream file(fixture, std::ios::binary);
+    const std::string captured((std::istreambuf_iterator<char>(file)), {});
+    assert(captured.size() > 13'000);
+    for (const int64_t length : {int64_t(captured.size()), int64_t(0)})
+    {
+        Selector selector("v0.1.3", telemetry::machine, "0.3");
+        unsigned requests = 0;
+        replies.push_back({first, 200, length, captured, {}, nextLink});
+        replies.push_back({second, 200, 0, "[null]", {}, R"(<https://api.github.com/repositories/885340920/releases?per_page=1&page=1>; rel="prev")"});
+        assert(scanGitHub(selector, trust, requests, [] { return true; }) == ScanResult::Complete);
+        assert(replies.empty() && requests == 2 && selector.latest() && selector.latest()->tag == "fw-v0.1.4");
+    }
 
     const auto asset = std::string(root) + image;
     const auto sig = asset + ".sig";
@@ -173,9 +213,9 @@ void runWorker(bool online = true, uint64_t now = 1)
     poll(online, now);
 }
 
-void page(unsigned number, std::string body)
+void page(unsigned number, std::string body, bool next = false)
 {
-    replies.push_back({std::string(api) + std::to_string(number), 200, 0, std::move(body), {}});
+    replies.push_back({std::string(api) + std::to_string(number), 200, 0, std::move(body), {}, next ? nextLink : ""});
 }
 
 void prepare(bool unsafe = false)
@@ -195,6 +235,7 @@ std::string ticket()
 }
 
 bool statusContains(const std::string &payload) { return releaseService::lanStatus().find(payload) != std::string::npos; }
+bool haContains(const std::string &payload) { return releaseService::mqttStatus().attributes.find(payload) != std::string::npos; }
 
 unsigned long bootId()
 {
@@ -206,9 +247,9 @@ unsigned long bootId()
 }
 } // namespace
 
-int xTaskCreatePinnedToCore(FakeTask launch, const char *, int stack, void *data, int, void *, int)
+int xTaskCreatePinnedToCore(FakeTask launch, const char *, int stack, void *data, int priority, void *, int core)
 {
-    assert(!task && stack >= 8192);
+    assert(!task && stack == 12288 && priority == 1 && core == 0);
     if (failTask)
         return 0;
     task = launch;
@@ -250,14 +291,49 @@ ota::Result firmwareUpdate::download(const char *url, uint32_t size,
     return result;
 }
 
-int main(int argc, char **)
+int main(int argc, char **argv)
 {
     if (argc > 1)
     {
+        bool recorded = false;
+        if (argc == 4)
+        {
+            // Seed the single NVS blob as seen after power loss. A fresh process
+            // runs the real status serializer and never sees old RAM or tickets.
+            std::string record(35, '\0');
+            record[0] = char(argv[1][0] - '0');
+            record.replace(1, std::strlen(argv[2]), argv[2]);
+            if (record[0] == 9)
+            {
+                record[0] = 2;
+                record.back() = 'x';
+            }
+            if (record[0] == 8)
+                record.pop_back();
+            Preferences store;
+            assert(store.begin("brewpilot", false));
+            assert(store.putBytes("OTA_ATTEMPT", record.data(), record.size()) == record.size());
+            recorded = std::string_view(argv[3]) != "none";
+        }
+        testFailOpen = std::string_view(argv[1]) == "closed";
+        poll(false);
+        testFailOpen = false;
         assert(statusContains(R"("request_id":null)"));
         assert(statusContains(R"("boot_confirmed":false)") && bootId() <= UINT32_MAX);
         assert(statusContains(R"("installed_version":")" BREWPILOT_FIRMWARE_VERSION "\""));
         assert(statusContains(R"("update_percentage":null)"));
+        releaseService::setMachineReady(true, true);
+        if (recorded)
+        {
+            if (argv[1][0] <= '2')
+                assert(haContains(R"("boot_outcome":"pending")"));
+            assert(!statusContains("boot_outcome")); // HA evidence does not change the mobile contract.
+            poll(false);
+            assert(haContains(std::string(R"("boot_outcome":")") + argv[3] + '"'));
+            assert(haContains(std::string(R"("boot_target":")") + argv[2] + '"'));
+        }
+        else
+            assert(haContains(R"("boot_outcome":"none")"));
         return 0;
     }
     fake::httpHeaders = [] {
@@ -274,6 +350,11 @@ int main(int argc, char **)
         config.event_handler(&other);
         esp_http_client_event_t event{HTTP_EVENT_ON_HEADER, "location", reply.location.c_str(), config.user_data};
         config.event_handler(&event);
+        if (!reply.link.empty())
+        {
+            event = {HTTP_EVENT_ON_HEADER, "link", reply.link.c_str(), config.user_data};
+            config.event_handler(&event);
+        }
         offset = 0;
     };
     fake::httpRead = [](char *out, int capacity) {
@@ -288,14 +369,16 @@ int main(int argc, char **)
     fake::httpCleanup = [] {
         if (busyWhenAssetCloses && replies.front().location == longUrl)
             releaseService::setMachineReady(false, true);
+        if (brokerRestartWhenAssetCloses && replies.front().location == longUrl)
+            releaseService::resetMqtt();
         if (reconnectWhenPageCloses)
         {
-            poll(false, 271);
-            poll(true, 271);
+            poll(false, 391);
+            poll(true, 391);
         }
         replies.pop_front();
     };
-    testGitHubFailures();
+    testGitHub(BREWPILOT_RELEASE_FIXTURE);
 
     poll(false);
     const auto initialBoot = bootId();
@@ -316,13 +399,18 @@ int main(int argc, char **)
     assert(!task);
     fake::largestBlock = 50 * 1024;
     poll();
-    // Ignore a PCB entry and an Android-only newer release; select the signed pair on page 2.
-    page(1, R"([{"tag_name":"v0.3","draft":false,"prerelease":false,"assets":[]},{"tag_name":"fw-v9.0.0","draft":false,"prerelease":false,"assets":[{"name":"app.apk","size":1024,"state":"uploaded"}]},null,null])");
+    releaseService::mqttCommand("firmware_check", "check");
+    assert(haContains(R"("command_status":"busy")"));
+    // Ignore a PCB entry and an Android-only newer release; select the signed pair on page 3.
+    page(1, R"([{"tag_name":"v0.3","draft":false,"prerelease":false,"assets":[]}])", true);
+    page(2, R"([{"tag_name":"fw-v9.0.0","draft":false,"prerelease":false,"assets":[{"name":"app.apk","size":1024,"state":"uploaded"}]}])", true);
     const auto compatible = R"([{"tag_name":"fw-v1.1.0","draft":false,"prerelease":false,"body":"Release notes","assets":[{"name":")" + image +
                             R"(","size":1024,"state":"uploaded"},{"name":")" + image + R"(.sig","size":64,"state":"uploaded"}]}])";
-    page(2, compatible);
+    page(3, compatible);
     runWorker();
     assert(statusContains(R"("latest_version":"v1.1.0")") && statusContains(R"("ready":true)"));
+    releaseService::mqttCommand("firmware_check", "wrong-payload");
+    assert(haContains(R"("command_status":"busy")"));
     releaseService::setMachineReady(true, true); // Stable samples from the machine loop do not change the epoch.
     const auto busy = ticket();
     releaseService::setMachineReady(false, true);
@@ -335,6 +423,12 @@ int main(int argc, char **)
     assert(previous != fresh && !releaseService::lanInstall(previous));
     const auto oldMqtt = releaseService::mqttStatus().ticket;
     assert(oldMqtt != fresh && oldMqtt == releaseService::mqttStatus().ticket);
+    releaseService::setMachineReady(false, true);
+    assert(releaseService::mqttStatus().ticket == oldMqtt && haContains(R"("ready":false)"));
+    releaseService::setMachineReady(true, true);
+    fake::largestBlock = 32 * 1024;
+    assert(releaseService::mqttStatus().ticket == oldMqtt && haContains(R"("ready":false)"));
+    fake::largestBlock = 50 * 1024;
     releaseService::resetMqtt();
     releaseService::mqttCommand("firmware_install", oldMqtt);
     assert(!task && statusContains(R"("request_id":null)"));
@@ -359,6 +453,8 @@ int main(int argc, char **)
     const auto lostResponse = ticket();
     assert(releaseService::lanInstall(lostResponse));
     assert(statusContains(R"("request_id":")" + lostResponse + "\"") && !releaseService::lanInstall(lostResponse));
+    releaseService::mqttCommand("firmware_check", "check");
+    assert(haContains(R"("command_status":"busy")"));
     poll();
     prepare(true);
     runWorker();
@@ -366,7 +462,12 @@ int main(int argc, char **)
     const auto rejected = ticket();
     releaseService::setMachineReady(false, true);
     assert(!releaseService::lanInstall(rejected) && statusContains(R"("install_result":5)"));
+    const auto busyMqtt = releaseService::mqttStatus().ticket;
+    releaseService::mqttCommand("firmware_install", busyMqtt);
+    assert(haContains(R"("command_status":"busy")") && haContains(R"("install_result":5)"));
     releaseService::setMachineReady(true, true);
+    releaseService::mqttCommand("firmware_install", busyMqtt);
+    assert(haContains(R"("command_status":"stale")") && !task);
     const auto lowHeap = ticket();
     fake::freeHeap = 48 * 1024;
     assert(!releaseService::lanInstall(lowHeap) && statusContains(R"("install_result":5)"));
@@ -376,7 +477,15 @@ int main(int argc, char **)
     poll();
     releaseService::resetMqtt();
     runWorker();
-    assert(!downloads && statusContains(R"("install_result":1)"));
+    assert(!downloads && statusContains(R"("install_result":5)"));
+
+    releaseService::mqttCommand("firmware_install", releaseService::mqttStatus().ticket);
+    poll();
+    prepare();
+    brokerRestartWhenAssetCloses = true;
+    runWorker();
+    brokerRestartWhenAssetCloses = false;
+    assert(!downloads && statusContains(R"("install_result":5)"));
 
     assert(releaseService::lanInstall(ticket()));
     poll();
@@ -394,6 +503,32 @@ int main(int argc, char **)
     assert(!downloads && statusContains(R"("install_result":1)"));
     releaseService::setMachineReady(true, true);
 
+    for (const bool namespaceUnavailable : {false, true})
+    {
+        assert(releaseService::lanInstall(ticket()));
+        poll();
+        prepare();
+        testFailOpen = namespaceUnavailable;
+        testFailWriteKey = namespaceUnavailable ? "" : "OTA_ATTEMPT";
+        runWorker();
+        testFailOpen = false;
+        testFailWriteKey.clear();
+        assert(!downloads && statusContains(R"("install_result":7)"));
+    }
+
+    assert(releaseService::lanInstall(ticket()));
+    poll();
+    prepare();
+    testBeforeFlashCommit = [](const char *key) {
+        if (std::string_view(key) == "OTA_ATTEMPT")
+            releaseService::setMachineReady(false, true);
+    };
+    runWorker();
+    testBeforeFlashCommit = nullptr;
+    assert(!downloads && statusContains(R"("install_result":1)"));
+    assert(haContains(R"("boot_outcome":"failed")"));
+    releaseService::setMachineReady(true, true);
+
     assert(releaseService::lanInstall(ticket()));
     poll();
     prepare();
@@ -405,6 +540,7 @@ int main(int argc, char **)
     poll();
     poll();
     assert(!task && downloads == 1 && statusContains(R"("install_result":6)"));
+    assert(haContains(R"("boot_outcome":"failed")")); // A failed launch cannot erase durable evidence.
     failTask = false;
 
     const auto preDisconnect = ticket();
@@ -414,47 +550,58 @@ int main(int argc, char **)
     poll(false);
     assert(!releaseService::lanInstall(preDisconnect) && releaseService::mqttStatus().ticket.empty());
     runWorker(false);
-    assert(downloads == 1 && statusContains(R"("install_result":1)"));
-    poll(true, 180);
-    assert(!task);
-    poll(true, 181);
-    fake::freeHeap = 48 * 1024;
-    runWorker(true, 181);
-    fake::freeHeap = 100 * 1024;
-    assert(statusContains(R"("check_failed":true)"));
+    assert(downloads == 1 && statusContains(R"("install_result":5)"));
     poll(true, 270);
     assert(!task);
     poll(true, 271);
+    fake::freeHeap = 48 * 1024;
+    runWorker(true, 271);
+    fake::freeHeap = 100 * 1024;
+    assert(statusContains(R"("check_failed":true)") && haContains(R"("check_status":"transport")"));
+    poll(true, 390);
+    assert(!task);
+    poll(true, 391);
     page(1, compatible);
     reconnectWhenPageCloses = true;
-    runWorker(true, 271);
+    runWorker(true, 391);
     reconnectWhenPageCloses = false;
     assert(statusContains(R"("check_failed":true)") && statusContains(R"("ticket":null)"));
     releaseService::mqttCommand("firmware_check", "check");
-    poll(true, 360);
-    assert(!task);
-    poll(true, 361);
-    page(1, "not JSON");
-    runWorker(true, 361);
-    poll(true, 451);
-    releaseService::setMachineReady(false, true);
-    runWorker(true, 451);
-    releaseService::setMachineReady(true, true);
-    assert(statusContains(R"("check_failed":true)"));
-    poll(true, 541);
-    page(1, compatible);
-    runWorker(true, 541);
-    assert(!task);
-    releaseService::mqttCommand("firmware_check", "check");
+    assert(haContains(R"("command_status":"rate_limited")"));
     poll(true, 630);
     assert(!task);
     poll(true, 631);
-    page(1, compatible);
+    page(1, "not JSON");
     runWorker(true, 631);
+    assert(haContains(R"("check_status":"format")") && statusContains(R"("latest_version":"v1.1.0")"));
+    poll(true, 4230);
+    assert(!task);
+    poll(true, 4231);
+    page(1, compatible);
+    runWorker(true, 4231);
+    assert(!task);
+    poll(true, 4321);
+    releaseService::setMachineReady(false, true);
+    releaseService::mqttCommand("firmware_check", "check");
+    assert(haContains(R"("command_status":"busy")"));
+    releaseService::setMachineReady(true, true);
+    poll(true, 4322);
+    assert(!task);
+    releaseService::mqttCommand("firmware_check", "check");
+    releaseService::setMachineReady(false, true);
+    poll(true, 4323);
+    releaseService::setMachineReady(true, true);
+    poll(true, 4324);
+    assert(!task);
+    releaseService::mqttCommand("firmware_check", "check");
+    poll(true, 4325);
+    assert(haContains(R"("command_status":"accepted")"));
+    page(1, compatible);
+    runWorker(true, 4325);
     assert(statusContains(R"("check_failed":false)"));
     releaseService::mqttCommand("firmware_install", preDisconnectMqtt);
     assert(statusContains(R"("phase":"idle")") && !releaseService::lanInstall(preDisconnect));
-    poll(true, 721);
+    poll(true, 4415);
     assert(!task); // Reaching the request budget alone does not trigger an early periodic check.
 
     releaseService::mqttCommand("firmware_install", releaseService::mqttStatus().ticket);
@@ -465,5 +612,8 @@ int main(int argc, char **)
     runWorker();
     assert(downloads == 2 && statusContains(R"("phase":"restarting")") && statusContains(R"("update_percentage":100)"));
     assert(statusContains(R"("installed_version":"v1.0.0")") && statusContains(R"("ticket":null)"));
+    assert(statusContains(R"("install_result":10)") && haContains(R"("install_result":0)"));
+    assert(haContains(R"("boot_outcome":"pending")") && haContains(R"("boot_target":"v1.1.0")"));
+    assert(testBlobs.at("OTA_ATTEMPT").substr(0, 7) == "\x02v1.1.0");
     assert(bootId() == initialBoot);
 }

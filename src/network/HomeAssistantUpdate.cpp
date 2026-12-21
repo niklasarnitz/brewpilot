@@ -159,7 +159,7 @@ std::string Controller::stateJson() const
     return json.append("}");
 }
 
-std::string Controller::attributesJson(bool online, bool settled) const
+std::string Controller::attributesJson(bool online, bool settled, bool reportBootSelection) const
 {
     constexpr const char *phases[] = {"idle", "checking", "installing", "restarting"};
     std::string json = R"({"phase":)";
@@ -168,7 +168,8 @@ std::string Controller::attributesJson(bool online, bool settled) const
     json += R"(,"check_failed":)";
     json += checkFailed ? "true" : "false";
     json += R"(,"install_result":)";
-    return json.append(std::to_string(unsigned(installResult))).append("}");
+    const auto result = !reportBootSelection && phase == Phase::Restarting ? ota::Result::None : installResult;
+    return json.append(std::to_string(unsigned(result))).append("}");
 }
 
 bool Controller::ready(bool online, bool settled) const

@@ -126,10 +126,23 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     # shellcheck disable=SC2086 # The include path is passed as part of the adapter flags.
     adapter release_update_loop -pthread -I "$project_dir/tests/release" -I "$project_dir/tests/ota" \
         -I "$project_dir/tests/firmware" -isystem "$cjson_include" \
+        "-DBREWPILOT_RELEASE_FIXTURE=\"$project_dir/tests/release/fixtures/github-page-1.json\"" \
         "$project_dir/src/network/ReleaseService.cpp" "$project_dir/src/network/GitHubFirmware.cpp" \
         "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/network/FirmwareReleases.cpp" \
         "-L$cjson_prefix/lib" -lcjson
     "$out/release_update_loop" reboot
+    "$out/release_update_loop" 2 v1.1.0 failed
+    "$out/release_update_loop" 2 v1.0.0 confirmed
+    "$out/release_update_loop" 1 v1.0.0 unconfirmed
+    "$out/release_update_loop" 1 v1.1.0 failed
+    "$out/release_update_loop" 3 v1.1.0 failed
+    "$out/release_update_loop" 0 v1.0.0 none
+    "$out/release_update_loop" 6 v1.0.0 none
+    "$out/release_update_loop" 2 invalid none
+    "$out/release_update_loop" 2 v1.0.0! none
+    "$out/release_update_loop" 8 v1.0.0 none
+    "$out/release_update_loop" 9 v1.0.0 none
+    "$out/release_update_loop" closed
     adapter network_settings
     adapter home_assistant "$project_dir/src/network/Maintenance.cpp" "$project_dir/src/storage/DoseSettings.cpp"
     python3 -c 'import json, sys; [json.loads(line) for line in sys.stdin]' < "$build_dir/$variant/home_assistant.jsonl"

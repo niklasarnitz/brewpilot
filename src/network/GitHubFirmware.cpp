@@ -13,10 +13,10 @@ namespace firmware_releases
 {
 namespace
 {
-constexpr auto api = "https://api.github.com/repos/niklasarnitz/brewpilot/releases?per_page=4&page=";
+constexpr auto api = "https://api.github.com/repos/niklasarnitz/brewpilot/releases?per_page=1&page=";
 constexpr auto assets = "https://github.com/niklasarnitz/brewpilot/releases/download/";
 constexpr unsigned maxPages = 40;
-constexpr size_t maxPageBytes = 32 * 1024;
+constexpr size_t maxPageBytes = 24 * 1024;
 constexpr size_t maxLocationBytes = 4096;
 constexpr int requestTimeoutMs = 3000;
 constexpr int64_t responseTimeoutUs = 15000000;
@@ -25,18 +25,32 @@ constexpr int64_t scanTimeoutUs = 30000000;
 using Client = std::unique_ptr<std::remove_pointer_t<esp_http_client_handle_t>, decltype(&esp_http_client_cleanup)>;
 using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 
+struct Headers
+{
+    std::string location;
+    bool next = false;
+    bool invalidLink = false;
+};
+
 esp_err_t header(esp_http_client_event_t *event)
 {
-    if (event->event_id == HTTP_EVENT_ON_HEADER && !strcasecmp(event->header_key, "Location"))
+    if (event->event_id == HTTP_EVENT_ON_HEADER)
     {
-        auto &location = *static_cast<std::string *>(event->user_data);
+        auto &headers = *static_cast<Headers *>(event->user_data);
         const std::string_view value(event->header_value);
-        location = value.size() <= maxLocationBytes ? value : std::string_view{};
+        if (!strcasecmp(event->header_key, "Location"))
+            headers.location = value.size() <= maxLocationBytes ? value : std::string_view{};
+        else if (!strcasecmp(event->header_key, "Link"))
+        {
+            headers.invalidLink |= value.size() > maxLocationBytes;
+            // GitHub emits one relation per link. Only use the relation, never the returned URL.
+            headers.next |= value.find(">; rel=\"next\"") != std::string_view::npos;
+        }
     }
     return ESP_OK;
 }
 
-Client open(const std::string &url, AttachTrust trust, std::string &location)
+Client open(const std::string &url, AttachTrust trust, Headers &headers)
 {
     esp_http_client_config_t config{};
     config.url = url.c_str();
@@ -45,7 +59,7 @@ Client open(const std::string &url, AttachTrust trust, std::string &location)
     config.buffer_size_tx = int(std::max<size_t>(1024, url.size() + 512));
     config.disable_auto_redirect = true;
     config.event_handler = header;
-    config.user_data = &location;
+    config.user_data = &headers;
     Client client(esp_http_client_init(&config), esp_http_client_cleanup);
     if (client && esp_http_client_set_header(client.get(), "User-Agent", "BrewPilot") == ESP_OK &&
         esp_http_client_open(client.get(), 0) == ESP_OK)
@@ -53,29 +67,73 @@ Client open(const std::string &url, AttachTrust trust, std::string &location)
     return Client(nullptr, esp_http_client_cleanup);
 }
 
-std::optional<std::string> readBody(esp_http_client_handle_t client, int64_t length, size_t limit)
+ScanResult readBody(esp_http_client_handle_t client, int64_t length, size_t limit, std::string &body)
 {
-    if (length < 0 || uint64_t(length) > limit || esp_http_client_get_status_code(client) != 200)
-        return std::nullopt;
-    std::string body;
-    body.reserve(size_t(length));
+    if (length < 0)
+        return ScanResult::Transport;
+    if (uint64_t(length) > limit)
+        return ScanResult::Format;
+    // IDF returns zero for chunked and close-delimited bodies. Drain and require parser completion.
+    if (length > 0)
+        limit = size_t(length);
+    body.reserve(limit);
     const auto started = esp_timer_get_time();
     char buffer[768];
     // Fetching headers can already receive the entire body and leave it in the read buffer.
     while (esp_timer_get_time() - started < responseTimeoutUs)
     {
         const auto count = esp_http_client_read(client, buffer, sizeof(buffer));
-        if (count < 0 || size_t(count) > limit - body.size())
-            return std::nullopt;
+        if (count < 0)
+            break;
+        if (size_t(count) > limit - body.size())
+            return ScanResult::Format;
         if (count == 0)
         {
-            if (esp_http_client_is_complete_data_received(client))
-                return body;
+            if (esp_http_client_is_complete_data_received(client) && (length == 0 || body.size() == size_t(length)))
+                return ScanResult::Complete;
             break;
         }
         body.append(buffer, size_t(count));
     }
-    return std::nullopt;
+    return ScanResult::Transport;
+}
+
+// Bound cJSON's allocations and recursion even for a page made of tiny values. A
+// valid document needs at most one node per comma or open container, plus the root.
+bool withinJsonBudget(std::string_view body)
+{
+    unsigned nodes = 1, depth = 0;
+    bool quoted = false, escaped = false;
+    for (const char byte : body)
+    {
+        if (byte == '\0')
+            return false;
+        if (quoted)
+        {
+            if (escaped)
+                escaped = false;
+            else if (byte == '\\')
+                escaped = true;
+            else if (byte == '"')
+                quoted = false;
+        }
+        else if (byte == '"')
+            quoted = true;
+        else if (byte == '[' || byte == '{')
+        {
+            if (++depth > 24 || ++nodes > 384)
+                return false;
+        }
+        else if (byte == ']' || byte == '}')
+        {
+            if (!depth)
+                return false;
+            --depth;
+        }
+        else if (byte == ',' && ++nodes > 384)
+            return false;
+    }
+    return true;
 }
 
 const cJSON *get(const cJSON *object, const char *key) { return cJSON_GetObjectItemCaseSensitive(object, key); }
@@ -92,7 +150,8 @@ void consider(Selector &selector, const cJSON *candidate)
     const auto *files = get(candidate, "assets");
     if (!cJSON_IsFalse(draft) || !cJSON_IsFalse(prerelease) || !cJSON_IsArray(files))
         return;
-    Release release{text(get(candidate, "tag_name")), false, false, text(get(candidate, "body")), {}};
+    // Keep only enough of the notes for the wire limit and UTF-8 boundary check.
+    Release release{text(get(candidate, "tag_name")), false, false, text(get(candidate, "body")).substr(0, 256), {}};
     for (const cJSON *file = files->child; file; file = file->next)
     {
         const auto *size = get(file, "size");
@@ -105,14 +164,18 @@ void consider(Selector &selector, const cJSON *candidate)
     selector.consider(release);
 }
 
-std::optional<std::string> page(unsigned number, AttachTrust trust)
+ScanResult page(unsigned number, AttachTrust trust, Headers &headers, std::string &body)
 {
     const auto url = std::string(api) + std::to_string(number);
-    std::string unusedLocation;
-    const auto client = open(url, trust, unusedLocation);
+    const auto client = open(url, trust, headers);
     if (!client)
-        return std::nullopt;
-    return readBody(client.get(), esp_http_client_fetch_headers(client.get()), maxPageBytes);
+        return ScanResult::Transport;
+    const auto length = esp_http_client_fetch_headers(client.get());
+    if (esp_http_client_get_status_code(client.get()) != 200)
+        return ScanResult::Transport;
+    if (headers.invalidLink)
+        return ScanResult::Format;
+    return readBody(client.get(), length, maxPageBytes, body);
 }
 
 bool assetLocation(std::string_view url)
@@ -139,8 +202,8 @@ std::optional<Response> asset(std::string url, uint32_t size, bool read, AttachT
     bool redirected = false;
     for (;;)
     {
-        std::string location;
-        const auto client = open(url, trust, location);
+        Headers headers;
+        const auto client = open(url, trust, headers);
         if (!client)
             return std::nullopt;
         const auto length = esp_http_client_fetch_headers(client.get());
@@ -149,42 +212,50 @@ std::optional<Response> asset(std::string url, uint32_t size, bool read, AttachT
         {
             if (!read)
                 return Response{std::move(url), {}};
-            auto body = readBody(client.get(), length, size);
-            if (body && body->size() == size)
-                return Response{std::move(url), std::move(*body)};
+            std::string body;
+            if (readBody(client.get(), length, size, body) == ScanResult::Complete)
+                return Response{std::move(url), std::move(body)};
             return std::nullopt;
         }
-        if (redirected || length < 0 || (status != 302 && status != 307) || !assetLocation(location))
+        if (redirected || length < 0 || (status != 302 && status != 307) || !assetLocation(headers.location))
             return std::nullopt;
         if (!read)
-            return Response{std::move(location), {}}; // Slice 19 validates the final response before admission.
-        url = std::move(location);
+            return Response{std::move(headers.location), {}}; // Slice 19 validates the final response before admission.
+        url = std::move(headers.location);
         redirected = true;
     }
 }
 } // namespace
 
-bool scanGitHub(Selector &selector, AttachTrust trust, unsigned &requests, const std::function<bool()> &canContinue)
+ScanResult scanGitHub(Selector &selector, AttachTrust trust, unsigned &requests, const std::function<bool()> &canContinue)
 {
     requests = 0;
     const auto started = esp_timer_get_time();
     for (unsigned i = 1; i <= maxPages; ++i)
     {
-        if (!canContinue() || esp_timer_get_time() - started >= scanTimeoutUs)
-            return false;
+        if (!canContinue())
+            return ScanResult::Transport;
+        if (esp_timer_get_time() - started >= scanTimeoutUs)
+            return ScanResult::Incomplete;
         ++requests;
-        const auto body = page(i, trust);
-        if (!body)
-            return false;
-        const Json releases(cJSON_ParseWithOpts(body->c_str(), nullptr, true), cJSON_Delete);
-        if (!cJSON_IsArray(releases.get()))
-            return false;
-        for (const cJSON *release = releases->child; release; release = release->next)
-            consider(selector, release);
-        if (cJSON_GetArraySize(releases.get()) < 4)
-            return true;
+        Headers headers;
+        std::string body;
+        const auto result = page(i, trust, headers, body);
+        if (result != ScanResult::Complete)
+            return result;
+        if (esp_timer_get_time() - started >= scanTimeoutUs)
+            return ScanResult::Incomplete;
+        if (!withinJsonBudget(body))
+            return ScanResult::Format;
+        const Json releases(cJSON_ParseWithOpts(body.c_str(), nullptr, true), cJSON_Delete);
+        if (!cJSON_IsArray(releases.get()) || cJSON_GetArraySize(releases.get()) > 1)
+            return ScanResult::Format;
+        if (releases->child)
+            consider(selector, releases->child);
+        if (!headers.next)
+            return ScanResult::Complete;
     }
-    return false;
+    return ScanResult::Incomplete;
 }
 
 std::optional<Download> prepareGitHubDownload(const Update &update, AttachTrust trust)

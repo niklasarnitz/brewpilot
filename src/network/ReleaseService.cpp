@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <Preferences.h>
 #include <esp_heap_caps.h>
 #include <esp_random.h>
 #include <esp_timer.h>
@@ -20,6 +21,7 @@ namespace
 using homeAssistant::firmware::Controller;
 using homeAssistant::firmware::Command;
 using firmware_releases::Selector;
+using firmware_releases::ScanResult;
 using firmware_releases::Update;
 std::atomic<uint32_t> readiness{1}; // Odd while busy. Only the machine loop writes it.
 std::atomic<bool> confirmedBoot{false};
@@ -28,6 +30,46 @@ std::atomic<uint32_t> wifiEpoch{0};
 constexpr int64_t lanTicketLifetimeUs = 60000000;
 constexpr unsigned secondsPerGitHubRequest = 90; // Sustained budget: 40 release-list requests per hour.
 constexpr int workerStackBytes = 12288; // TLS and the shared verifier run on this task.
+constexpr auto attemptKey = "OTA_ATTEMPT";
+
+enum class BootOutcome : uint8_t { None, Prepared, Selected, Failed, Confirmed, Unconfirmed };
+
+struct Attempt
+{
+    BootOutcome outcome = BootOutcome::None;
+    // A stable tag without fw-: v plus three uint32_t components and two dots.
+    std::array<char, 34> version{};
+
+    static Attempt load()
+    {
+        Preferences store;
+        Attempt value;
+        if (!store.begin("brewpilot", true) || store.getBytes(attemptKey, &value, sizeof(value)) != sizeof(value))
+            return {};
+        if (value.outcome < BootOutcome::Prepared || value.outcome > BootOutcome::Unconfirmed ||
+            value.version.back() != '\0' || value.version.front() != 'v' ||
+            std::string_view(value.version.data() + 1).find_first_not_of("0123456789.") != std::string_view::npos)
+            return {};
+        return value;
+    }
+
+    bool save() const
+    {
+        Preferences store;
+        return store.begin("brewpilot", false) && store.putBytes(attemptKey, this, sizeof(*this)) == sizeof(*this);
+    }
+
+    void reconcile()
+    {
+        if (outcome != BootOutcome::Prepared && outcome != BootOutcome::Selected)
+            return;
+        if (std::string_view(version.data()) != BREWPILOT_FIRMWARE_VERSION)
+            outcome = BootOutcome::Failed;
+        else
+            outcome = outcome == BootOutcome::Selected ? BootOutcome::Confirmed : BootOutcome::Unconfirmed;
+        save();
+    }
+};
 
 bool releaseHeapAvailable()
 {
@@ -42,9 +84,13 @@ struct Admission
     uint32_t wifi;
     std::optional<uint32_t> broker;
 
-    bool valid() const
+    ota::Result refusal() const
     {
-        return !(machine & 1) && readiness == machine && wifiEpoch == wifi && (!broker || brokerEpoch == *broker);
+        if (wifiEpoch != wifi || (broker && brokerEpoch != *broker))
+            return ota::Result::Disconnected;
+        if ((machine & 1) || readiness != machine || !releaseHeapAvailable())
+            return ota::Result::Busy;
+        return ota::Result::None;
     }
 };
 
@@ -55,36 +101,55 @@ struct Work
     firmware_releases::AttachTrust trust = nullptr;
     std::optional<Selector> scan;
     unsigned requests = 0;
+    ScanResult scanResult = ScanResult::Transport;
     ota::Result outcome = ota::Result::None;
+    Attempt attempt;
     std::atomic<bool> downloading{false};
     std::atomic<bool> done{false};
 };
+
+ota::Result install(Work &work)
+{
+    if (const auto refusal = work.admission.refusal(); refusal != ota::Result::None)
+        return refusal;
+    const auto download = firmware_releases::prepareGitHubDownload(*work.install, work.trust);
+    if (!download)
+        return ota::Result::Disconnected;
+    if (const auto refusal = work.admission.refusal(); refusal != ota::Result::None)
+        return refusal;
+
+    // Write before the OTA session can change flash. A reset before recording selection
+    // must never be advertised as a confirmed install, even if the target boots.
+    Attempt attempt{BootOutcome::Prepared};
+    std::copy(work.install->tag.begin() + 3, work.install->tag.end(), attempt.version.begin());
+    if (!attempt.save())
+        return ota::Result::FlashError;
+    auto result = work.admission.refusal();
+    if (result == ota::Result::None)
+    {
+        work.downloading = true;
+        result = firmwareUpdate::download(download->url.c_str(), work.install->imageSize, download->signature);
+        work.downloading = false;
+    }
+    attempt.outcome = result == ota::Result::Installed ? BootOutcome::Selected : BootOutcome::Failed;
+    // If writing selection fails, the durable Prepared record cannot confirm this boot.
+    attempt.save();
+    work.attempt = attempt;
+    return result;
+}
 
 void run(void *argument)
 {
     auto &work = *static_cast<Work *>(argument);
     if (work.install)
-    {
-        work.outcome = ota::Result::Busy;
-        if (work.admission.valid() && releaseHeapAvailable())
-        {
-            const auto download = firmware_releases::prepareGitHubDownload(*work.install, work.trust);
-            if (!download)
-                work.outcome = ota::Result::Disconnected;
-            else if (work.admission.valid())
-            {
-                work.downloading = true;
-                work.outcome = firmwareUpdate::download(download->url.c_str(), work.install->imageSize, download->signature);
-                work.downloading = false;
-            }
-        }
-    }
+        work.outcome = install(work);
     else
     {
         work.scan.emplace(BREWPILOT_FIRMWARE_VERSION, telemetry::machine, BREWPILOT_PCB_REV, firmwareUpdate::slotCapacity());
-        if (!firmware_releases::scanGitHub(*work.scan, work.trust, work.requests, [&work] {
-                return work.admission.valid() && releaseHeapAvailable();
-            }))
+        work.scanResult = firmware_releases::scanGitHub(*work.scan, work.trust, work.requests, [&work] {
+            return work.admission.refusal() == ota::Result::None;
+        });
+        if (work.scanResult != ScanResult::Complete)
             work.scan.reset();
     }
     work.done = true;
@@ -114,8 +179,13 @@ struct Service
     bool wifi = false;
     bool internet = false;
     bool manual = false;
+    uint64_t operatingSeconds = 0;
     uint64_t checkAfter = 0;
-    bool retry = false;
+    unsigned failedChecks = 0;
+    std::optional<ScanResult> catalog;
+    std::string_view commandStatus = "idle";
+    std::optional<Attempt> recovered;
+    Attempt lastAttempt;
     uint32_t issuedBrokerEpoch = 0;
     std::string mqttTicket;
     std::string lanTicket;
@@ -142,15 +212,21 @@ struct Service
             return false;
         const auto ticket = std::exchange(expected, {});
         const Admission admission{readiness.load(), wifiEpoch.load(), mqtt ? std::optional{issuedBrokerEpoch} : std::nullopt};
-        auto install = controller.requestInstall(internet, admission.valid() && releaseHeapAvailable());
+        auto install = controller.requestInstall(internet, admission.refusal() == ota::Result::None);
         if (!install)
             return false;
         requestId = mqtt ? std::string{} : ticket;
         work.install = std::move(install);
         work.admission = admission;
+        work.attempt = {};
         mqttTicket.clear();
         lanTicket.clear();
         return true;
+    }
+
+    bool canCheck() const
+    {
+        return wifi && !working && !work.install && !(readiness.load() & 1) && releaseHeapAvailable();
     }
 
     void expireLanTicket()
@@ -177,14 +253,26 @@ struct Service
             if (work.install)
             {
                 controller.finishInstall(work.outcome);
+                if (work.attempt.outcome != BootOutcome::None)
+                    lastAttempt = work.attempt;
                 work.install.reset();
             }
             else
             {
                 internet = work.scan.has_value() && work.admission.wifi == wifiEpoch;
                 controller.finishCheck(internet ? &*work.scan : nullptr);
-                retry = !internet;
-                checkAfter = now + secondsPerGitHubRequest * std::max(1u, work.requests);
+                catalog = !internet && work.scanResult == ScanResult::Complete ? ScanResult::Transport : work.scanResult;
+                const auto requestDelay = secondsPerGitHubRequest * std::max(1u, work.requests);
+                unsigned backoff = 0;
+                if (internet)
+                    failedChecks = 0;
+                else
+                {
+                    const unsigned base = *catalog == ScanResult::Transport ? 120 : 900;
+                    backoff = std::min(3600u, base << failedChecks);
+                    failedChecks = std::min(failedChecks + 1, 5u);
+                }
+                checkAfter = now + std::max(requestDelay, backoff);
                 work.scan.reset();
             }
             working = false;
@@ -232,9 +320,18 @@ void mqttCommand(std::string_view key, std::string_view payload)
     updates.syncBroker();
     const auto action = homeAssistant::firmware::command(key, payload, false, updates.mqttTicket);
     if (action == Command::Install)
-        updates.claim(payload, true);
+        updates.commandStatus = updates.claim(payload, true) ? "accepted" : "busy";
     else if (action == Command::Check)
-        updates.manual = true;
+    {
+        if (!updates.canCheck())
+            updates.commandStatus = "busy";
+        else if (updates.operatingSeconds < updates.checkAfter)
+            updates.commandStatus = "rate_limited";
+        else
+            updates.manual = true; // Handoff to the next network poll only.
+    }
+    else if (key == homeAssistant::firmware::installKey)
+        updates.commandStatus = "stale";
 }
 
 bool lanInstall(std::string_view ticket)
@@ -277,6 +374,14 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
     auto &updates = service();
     std::lock_guard lock(updates.lock);
     updates.syncBroker();
+    updates.operatingSeconds = seconds;
+    if (!updates.recovered)
+        updates.recovered = Attempt::load();
+    if (confirmedBoot)
+        updates.recovered->reconcile();
+    const bool manual = std::exchange(updates.manual, false);
+    if (manual)
+        updates.commandStatus = "busy"; // A state change before this poll drops the press.
     if (updates.wifi && !wifi)
     {
         ++wifiEpoch;
@@ -295,23 +400,26 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
     updates.work.trust = trust;
     if (updates.work.install)
     {
-        if (updates.work.admission.valid())
+        const auto refusal = updates.work.admission.refusal();
+        if (refusal == ota::Result::None)
             updates.launch();
         else
         {
-            updates.controller.finishInstall(ota::Result::Busy);
+            updates.controller.finishInstall(refusal);
             updates.work.install.reset();
         }
     }
-    else if (wifi && seconds >= updates.checkAfter && !(readiness.load() & 1) && releaseHeapAvailable())
+    else if (seconds >= updates.checkAfter && updates.canCheck())
     {
-        if (updates.controller.beginCheck(seconds, true, updates.manual || updates.retry))
+        if (updates.controller.beginCheck(seconds, true, manual || updates.failedChecks))
         {
             updates.work.admission = {readiness.load(), wifiEpoch.load(), std::nullopt};
             updates.work.requests = 0;
+            updates.work.scanResult = ScanResult::Transport;
             updates.mqttTicket.clear();
             updates.lanTicket.clear();
-            updates.manual = false;
+            if (manual)
+                updates.commandStatus = "accepted";
             updates.launch();
         }
     }
@@ -323,10 +431,22 @@ Publication mqttStatus()
     std::lock_guard lock(updates.lock);
     updates.syncBroker();
     const bool settled = !(readiness.load() & 1) && releaseHeapAvailable();
-    if (!updates.controller.ready(updates.internet, settled))
-        updates.mqttTicket.clear();
-    else if (updates.mqttTicket.empty())
+    if (updates.controller.ready(updates.internet, true) && updates.mqttTicket.empty())
         updates.mqttTicket = freshTicket();
-    return {updates.controller.stateJson(), updates.controller.attributesJson(updates.internet, settled), updates.mqttTicket};
+
+    constexpr std::string_view scanStatus[] = {"complete", "transport", "format", "incomplete"};
+    constexpr std::string_view outcomes[] = {"none", "pending", "pending", "failed", "confirmed", "unconfirmed"};
+    const auto &attempt = updates.lastAttempt.outcome != BootOutcome::None ? updates.lastAttempt : updates.recovered.value_or(Attempt{});
+    auto attributes = updates.controller.attributesJson(updates.internet, settled, false);
+    attributes.pop_back();
+    attributes.append(R"(,"check_status":")").append(updates.catalog ? scanStatus[unsigned(*updates.catalog)] : "idle");
+    attributes.append(R"(","command_status":")").append(updates.commandStatus);
+    attributes.append(R"(","boot_outcome":")").append(outcomes[unsigned(attempt.outcome)]);
+    attributes.append(R"(","boot_target":)");
+    if (attempt.outcome == BootOutcome::None)
+        attributes.append("null}");
+    else
+        attributes.append("\"").append(attempt.version.data()).append("\"}");
+    return {updates.controller.stateJson(), std::move(attributes), updates.mqttTicket};
 }
 } // namespace releaseService
