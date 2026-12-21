@@ -68,11 +68,31 @@ int main()
         assert(empty.find(expected) != std::string::npos);
     puts(stale.c_str());
 
+    machine.programming = 255;
+    machine.flags = 32;
+    machine.one.cycle = 1;
+    machine.two.button = 255;
+    status[3] = status[4] = 255;
+    history.records[20 % shots::capacity].button = 255;
+    const auto unknown = homeAssistant::state(machine, status, doseStatus, history, 0, 1);
+    for (const auto *expected : {R"("programming":"Unknown")", R"("scale_mode":"Unknown")",
+                                 R"("scale_link":"Unknown")", R"("last_shot_button":"Unknown")",
+                                 R"("group2_button":"Unknown")", R"("group2_enabled":"OFF")",
+                                 R"("group1_taring":"OFF")", R"("group2_taring":"OFF")"})
+        assert(unknown.find(expected) != std::string::npos);
+    machine.one.cycle = 0;
+    machine.one.button = 5; // Continuous held is not taring.
+    assert(homeAssistant::state(machine, status, doseStatus, history, 0, 1).find(R"("group1_taring":"OFF")") != std::string::npos);
+
     std::set<std::string, std::less<>> keys;
     std::set<std::string, std::less<>> cleared;
-    unsigned numbers = 0, selects = 0;
-    auto publish = [&device, &keys, &cleared, &base, &state, &numbers, &selects](std::string_view topic, const char *payload) {
+    unsigned numbers = 0, selects = 0, attempts = 0;
+    const char *failTopic = nullptr;
+    auto publish = [&](std::string_view topic, const char *payload) {
+        ++attempts;
         const std::string_view json(payload);
+        if (failTopic && topic == failTopic)
+            return false;
         if (json.empty())
         {
             // An empty retained config removes the sensor an older firmware announced under this key.
@@ -101,9 +121,22 @@ int main()
     for (auto key : {"scale_mode", "scale_left_single", "scale_left_double", "scale_right_single", "scale_right_double"})
         retired.insert("homeassistant/sensor/" + device + "/" + key + "/config");
     assert(cleared == retired);
-    int attempts = 0;
-    assert(!homeAssistant::discovery(device.c_str(), [&](const char *, const char *) { return ++attempts != 3; }));
-    assert(attempts == 3);
+    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 1u}, {"sensor", 26u}})
+    {
+        keys.clear();
+        cleared.clear();
+        attempts = 0;
+        const auto topic = std::string("homeassistant/") + suffix + "/" + device +
+                           (count == 1 ? "/filling/config" : "/scale_mode/config");
+        failTopic = topic.c_str();
+        assert(!homeAssistant::discovery(device.c_str(), publish));
+        assert(attempts == count);
+    }
+    failTopic = nullptr;
+    attempts = 0;
+    // The generic discovery API refuses an oversized document before publishing it.
+    assert(!homeAssistant::discovery(std::string(1400, 'x').c_str(), publish));
+    assert(!attempts);
 
     using Kind = network::Command::Kind;
     auto parse = [](const char *key, const char *value) { return homeAssistant::command(key, value, strlen(value)); };
@@ -119,6 +152,7 @@ int main()
                               {"backflush", ""}, {"scale_mode", "volumetric"}, {"scale_left_single", "0.9"},
                               {"scale_left_single", "100.1"}, {"scale_left_single", "36.55"}, {"scale_left_single", "36.50"}, {"scale_left_single", "36."},
                               {".5", ".5"}, {"scale_left_single", ".5"}, {"scale_left_single", "-1"}, {"dose_left_single", "0"},
+                              {"scale_left_single", "36./"}, {"scale_left_single", "36.:"}, {"dose_left_single", "10000000000"},
                               {"dose_left_single", "4294967296"}, {"dose_left_single", "12.0"}, {"dose_left_single", "3x"},
                               {"group1_pulses", "3"}, {"dose_middle", "3"}})
         assert(parse(key, value).kind == Kind::None);

@@ -11,11 +11,12 @@ constexpr int WIFI_OFF = 0;
 struct FakeWiFi
 {
     unsigned starts = 0;
+    bool available = true;
     std::string ssid;
     void persistent(bool) const {}
     void mode(int mode) { assert(mode == WIFI_OFF); ssid.clear(); }
     void begin(const char *name, const char *) { ++starts; ssid = name; }
-    bool isConnected() const { return !ssid.empty(); }
+    bool isConnected() const { return available && !ssid.empty(); }
 };
 inline FakeWiFi WiFi;
 
@@ -23,9 +24,15 @@ using QueueHandle_t = const size_t *;
 constexpr int pdPASS = 1;
 constexpr TickType_t pdMS_TO_TICKS(uint32_t ms) { return ms; }
 inline size_t commandSize, capacity;
+enum class QueueAllocation { None, Settings, Transfer, Commands };
+inline QueueAllocation failQueue;
 inline QueueHandle_t xQueueCreate(int count, size_t size)
 {
     static constexpr size_t settings = sizeof(network::Settings), transfer = sizeof(network::Transfer);
+    const auto kind = size == settings ? QueueAllocation::Settings :
+                      size == transfer ? QueueAllocation::Transfer : QueueAllocation::Commands;
+    if (failQueue == kind)
+        return nullptr;
     if (size == settings || size == transfer)
         return size == settings ? &settings : &transfer;
     commandSize = size;
@@ -33,8 +40,11 @@ inline QueueHandle_t xQueueCreate(int count, size_t size)
     return &commandSize;
 }
 inline void (*networkTask)(void *);
+inline bool failNetworkTask;
 inline int xTaskCreatePinnedToCore(void (*task)(void *), const char *, int, void *, int, void *, int)
 {
+    if (failNetworkTask)
+        return 0;
     networkTask = task;
     return pdPASS;
 }

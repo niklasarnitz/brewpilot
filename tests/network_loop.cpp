@@ -4,17 +4,24 @@
 #include "ble/Ble.h"
 #include "network/Network.h"
 #include "storage/PreferenceHelper.h"
+#include <initializer_list>
+#include <string_view>
+#include <vector>
 
 backflush::Mailbox backflushMailbox;
 void appLog(const char *, const char *, ...) {}
-bool latestSnapshot(Published &) { return false; }
-bool latestHistory(shots::Log &) { return false; }
+static Published snapshot{};
+static bool snapshotReady, historyReady;
+bool latestSnapshot(Published &out) { out = snapshot; return snapshotReady; }
+bool latestHistory(shots::Log &out) { out = {}; return historyReady; }
 static auto stored = network::encode({1883, "first", "password", "old", "u", "secret"});
-static bool failRead;
+static bool failRead, failWrite;
 static unsigned writes;
 network::Packet PreferenceHelper::readNetwork() { return failRead ? network::Packet{} : stored; }
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
 {
+    if (failWrite)
+        return false;
     ++writes;
     stored = packet;
     return true;
@@ -26,12 +33,16 @@ struct Finished {};
 network::Settings saved;
 NimBLEService service;
 
+void sendCommandTopic(std::string_view topic, const char *value, bool retained = false, bool fragmented = false)
+{
+    const int length = int(strlen(value));
+    FakeEvent event{retained, length, length + fragmented, int(topic.size()), topic.data(), value};
+    broker.event(nullptr, nullptr, MQTT_EVENT_DATA, &event);
+}
+
 void sendSetting(const char *key, const char *value)
 {
-    const auto topic = std::string("brewpilot/test/") + key + "/set";
-    const int length = int(strlen(value));
-    FakeEvent event{false, length, length, int(topic.size()), topic.c_str(), value};
-    broker.event(nullptr, nullptr, MQTT_EVENT_DATA, &event);
+    sendCommandTopic(std::string("brewpilot/test/") + key + "/set", value);
 }
 
 void submit(bool wifi, bool mqtt, uint8_t expected)
@@ -87,10 +98,17 @@ void testCommandBurst()
     using namespace network;
     Command command;
     setCommandBusy(false, false);
+    broker.event(nullptr, nullptr, MQTT_EVENT_ANY, nullptr);
+    sendCommandTopic("brewpilot/test/backflush/set", "8", true);
+    sendCommandTopic("brewpilot/test/backflush/set", "8", false, true);
+    sendCommandTopic("brewpilot/test/backflush/state", "8");
+    sendSetting("backflush", "11");
+    assert(!takeCommand(command));
     sendSetting("backflush", "8");
     assert(takeCommand(command) && command.value == 8);
     for (int i = 0; i < 4; ++i)
         sendSetting("backflush", "9");
+    sendSetting("backflush", "10");
     assert(pending.size() == 4);
     setCommandBusy(true, false);
     setCommandBusy(false, false);
@@ -121,6 +139,50 @@ void testCommandBurst()
     sendSetting("scale_mode", "Volumetric");
     assert(takeCommand(command) && command.kind == Command::Kind::Mode);
 }
+
+void testBleSettings()
+{
+    using backflush::Result;
+    auto &setting = *service.characteristics[0];
+    auto &config = *service.characteristics[1];
+    NimBLEConnInfo connection(1);
+    auto status = [&](uint8_t id, Result result) {
+        setting.readEvent(connection);
+        assert((setting.getValue() == std::vector<uint8_t>{1, id, uint8_t(result), 3}));
+    };
+    auto write = [&](std::initializer_list<uint8_t> bytes) {
+        setting.writeEvent(bytes.begin(), bytes.size(), connection);
+    };
+    const auto before = writes;
+    network::processSettings(false);
+    config.readEvent(connection);
+    const std::vector<uint8_t> expected{1, 3, 0x5b, 7, 'f', 'i', 'r', 's', 't', 0, 'o', 'l', 'd', 0, 'u', 0};
+    assert(config.getValue() == expected);
+
+    write({1});
+    status(0, Result::Invalid);
+    write({1, 71, 0, 0});
+    status(0, Result::Invalid); // A partial transfer does not replace the last reply.
+    network::disconnected();
+    write({1, 71, 0x81, 0});
+    status(71, Result::Invalid);
+    write({1, 72, 0x80, 2});
+    network::processSettings(false);
+    status(72, Result::Invalid);
+    write({1, 73, 0x80, 0});
+    write({1, 74, 0x80, 0});
+    status(74, Result::Busy);
+    network::processSettings(true);
+    status(73, Result::Busy);
+    write({1, 75, 0x80, 0});
+    failWrite = true;
+    network::processSettings(false);
+    failWrite = false;
+    status(75, Result::StorageError);
+    assert(writes == before);
+    config.readEvent(connection);
+    assert(config.getValue() == expected);
+}
 }
 
 void xQueueOverwrite(QueueHandle_t queue, const network::Settings *settings)
@@ -142,6 +204,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         return true;
     case 1:
         assert(WiFi.ssid == "first" && broker.host == "old");
+        testBleSettings();
         testCommandBurst();
         testReconfiguration();
         *settings = saved;
@@ -181,8 +244,89 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         network::pause(true);
         *settings = {};
         return true;
-    default:
+    case 9:
+        // Re-enable the link and work through Wi-Fi, broker and discovery failures in order.
         assert(wait == portMAX_DELAY && WiFi.ssid.empty() && broker.host.empty());
+        network::pause(false);
+        WiFi.available = false;
+        *settings = saved;
+        return true;
+    case 10:
+        assert(wait == 1000 && WiFi.starts == 5 && broker.host.empty());
+        fake::now += 29999;
+        break;
+    case 11:
+        assert(wait == 1000 && WiFi.starts == 5);
+        ++fake::now;
+        break;
+    case 12:
+        assert(wait == 1000 && WiFi.starts == 6);
+        broker.destroys = 0;
+        broker.subscriptions = 0;
+        WiFi.available = true;
+        broker.failure = FakeBroker::Failure::Init;
+        break;
+    case 13:
+        assert(wait == 1000 && broker.host.empty() && !broker.destroys);
+        broker.failure = FakeBroker::Failure::Register;
+        break;
+    case 14:
+        assert(wait == 1000 && broker.host.empty() && !broker.event && broker.destroys == 1);
+        broker.failure = FakeBroker::Failure::Start;
+        break;
+    case 15:
+        assert(wait == 1000 && broker.host.empty() && !broker.event && broker.destroys == 2);
+        broker.failure = FakeBroker::Failure::Subscribe;
+        break;
+    case 16:
+        assert(wait == 1000 && broker.host == "ha" && broker.availability == "offline");
+        broker.failure = FakeBroker::Failure::None;
+        broker.failedTopic = "homeassistant/binary_sensor/test/filling/config";
+        break;
+    case 17:
+        assert(wait == 1000 && broker.availability == "offline");
+        broker.failedTopic = "homeassistant/sensor/test/scale_mode/config";
+        break;
+    case 18:
+        assert(wait == 1000 && broker.availability == "offline");
+        broker.failedTopic = "brewpilot/test/availability";
+        break;
+    case 19:
+        assert(wait == 1000 && broker.availability == "offline" && !broker.states);
+        broker.failedTopic.clear();
+        snapshotReady = true;
+        break;
+    case 20:
+        assert(wait == 100 && broker.availability == "online" && broker.subscriptions == 5 && !broker.states);
+        historyReady = true;
+        break;
+    case 21:
+        assert(wait == 100 && broker.states == 1 && broker.lastState.find(R"("pump":"OFF")") != std::string::npos);
+        fake::now += 999;
+        break;
+    case 22:
+        assert(wait == 100 && broker.states == 1);
+        ++fake::now;
+        break;
+    case 23:
+        assert(wait == 100 && broker.states == 2);
+        snapshot.machine.flags = 2;
+        break;
+    case 24:
+        assert(wait == 100 && broker.states == 3 && broker.lastState.find(R"("pump":"ON")") != std::string::npos);
+        WiFi.available = false;
+        break;
+    case 25:
+        assert(wait == 1000 && broker.states == 3);
+        WiFi.available = true;
+        broker.event(nullptr, nullptr, MQTT_EVENT_DISCONNECTED, nullptr);
+        break;
+    case 26:
+        assert(wait == 1000 && broker.states == 3);
+        network::pause(true);
+        break;
+    default:
+        assert(wait == 250 && broker.host.empty() && WiFi.ssid.empty() && broker.states == 3);
         throw Finished{};
     }
     return false;
@@ -190,8 +334,34 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
 
 int main()
 {
+    network::Command command;
+    network::processSettings(false);
+    assert(!network::takeCommand(command));
+    for (auto allocation : {QueueAllocation::Transfer, QueueAllocation::Settings, QueueAllocation::Commands})
+    {
+        failQueue = allocation;
+        network::start(&service, "test");
+        assert(!networkTask && service.characteristics.empty());
+    }
+    failQueue = QueueAllocation::None;
+    failNetworkTask = true;
     network::start(&service, "test");
-    assert(networkTask);
+    assert(!networkTask && service.characteristics.empty());
+    failNetworkTask = false;
+
+    NimBLEService inactive;
+    failRead = true;
+    network::start(&inactive, "test");
+    assert(networkTask && inactive.characteristics.size() == 2 && !saved.port);
+    failRead = false;
+    const auto enabled = stored;
+    stored = network::encode({});
+    NimBLEService disabled;
+    network::start(&disabled, "test");
+    assert(networkTask && disabled.characteristics.size() == 2 && !saved.port);
+    stored = enabled;
+    network::start(&service, "test");
+    assert(networkTask && service.characteristics.size() == 2 && saved.port == 1883);
     try { networkTask(nullptr); }
     catch (const Finished &)
     {

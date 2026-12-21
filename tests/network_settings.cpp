@@ -2,6 +2,7 @@
 #include <cassert>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace network;
 
@@ -21,6 +22,19 @@ int main()
     const uint8_t off[]{1, 8, 0x80, 0};
     assert(transfer.append(off, sizeof(off)) == Chunk::Complete);
     assert(transfer.packet.decode(config, {}) && !config.port && !config.password[0]);
+
+    for (const auto &invalid : {std::vector<uint8_t>{1, 8, 0}, std::vector<uint8_t>(21, 1),
+                                {2, 8, 0, 0}, {1, 0, 0, 0}, {1, 8, 2, 0}})
+        assert(transfer.append(invalid.data(), invalid.size()) == Chunk::Invalid);
+    uint8_t oversized[20]{1, 9};
+    for (unsigned i = 0; i < 24; ++i)
+    {
+        oversized[2] = i;
+        assert(transfer.append(oversized, sizeof(oversized)) == Chunk::More);
+    }
+    oversized[2] = 0x80 | 24;
+    assert(transfer.append(oversized, sizeof(oversized)) == Chunk::Invalid);
+    assert(transfer.packet.length == 408);
 
     auto valid = [&](const std::string &ssid, const std::string &wifi, const std::string &host,
                      const std::string &user, const std::string &password) {
@@ -44,15 +58,41 @@ int main()
     assert(config.port == 65535 && strlen(config.password) == 128);
     const auto full = encode(config);
     assert(full.length == sizeof(full.bytes) && full.bytes[full.length - 1] == 0);
-    assert(describe(config).length == 4 + 33 + 129 + 65);
+    const auto description = describe(config);
+    assert(description.length == 4 + 33 + 129 + 65 && description.bytes[1] == 3);
     assert(!valid(std::string(33, 'a'), "", "ha", "", ""));
+    assert(!valid("A", std::string(64, 'b'), "ha", "", ""));
+    assert(!valid("A", "", std::string(129, 'c'), "", ""));
+    assert(!valid("A", "", "ha", std::string(65, 'd'), ""));
+    assert(!valid("", "", "ha", "", ""));
+    assert(!valid("A", "", "", "", ""));
+    assert(!valid("A", "p", "ha", "", ""));
     assert(!valid("A", "short", "ha", "", ""));
     assert(!valid("A", "", "mqtt://ha", "", ""));
     assert(!valid("A", "", "ha", "", "secret"));
     assert(!valid("A", "", "ha", "u", std::string(129, 'e')));
+    for (size_t length = 1; length < full.length; ++length)
+    {
+        auto truncated = full;
+        truncated.length = length;
+        assert(!truncated.decode(config, {}));
+    }
+    auto malformed = full;
+    malformed.length++;
+    assert(!malformed.decode(config, {}));
+    malformed = full;
+    malformed.bytes[0] = 2;
+    assert(!malformed.decode(config, {}));
+    malformed = full;
+    malformed.bytes[1] = malformed.bytes[2] = 0;
+    assert(!malformed.decode(config, {}));
+    malformed = encode({1883, "A", "", "ha"});
+    malformed.length++;
+    assert(!malformed.decode(config, {}));
+
     // Kept passwords come from the saved settings, and validation applies to the merged result.
     Settings saved{1883, "Old", "oldsecret", "ha", "u", "mqttsecret"};
-    auto merge = [&](std::string_view wifi, std::string_view user, std::string_view password) {
+    auto merge = [&](std::string_view wifi, std::string_view user, std::string_view password, bool *missing = nullptr) {
         std::string bytes("\1\x5b\7", 3);
         bytes.append("New", 4).append(wifi).push_back('\0');
         bytes.append("ha", 3).append(user).push_back('\0');
@@ -60,12 +100,14 @@ int main()
         Packet packet;
         memcpy(packet.bytes, bytes.data(), bytes.size());
         packet.length = bytes.size();
-        return packet.decode(config, saved);
+        return packet.decode(config, saved, missing);
     };
     assert(merge("\xff", "u", "\xff"));
     assert(!strcmp(config.ssid, "New") && !strcmp(config.wifiPassword, "oldsecret") && !strcmp(config.password, "mqttsecret"));
     saved.port = 0;
     assert(!merge("\xff", "u", ""));
+    bool missing = false;
+    assert(!merge("", "u", "\xff", &missing) && missing);
     assert(!merge("", "u", "\xff"));
     saved.port = 1883;
     assert(merge("", "u", "") && !config.wifiPassword[0] && !config.password[0]);
@@ -77,7 +119,12 @@ int main()
     assert(merge("\xff", "u", "\xff") && config.wifiPassword == std::string(63, 'x'));
     saved.wifiPassword[0] = 0;
     assert(merge("\xff", "", "") && !config.wifiPassword[0]);
+    assert(merge("", "u", "p", &missing) && !missing && !strcmp(config.password, "p"));
+    memset(saved.password, 'y', sizeof(saved.password));
+    assert(!merge("", "u", "\xff", &missing) && !missing);
+    saved.password[sizeof(saved.password) - 1] = 0;
     assert(merge("\xff", "u", "\xff"));
+    assert(config.password == std::string(128, 'y'));
 
     // Only persisted fields round-trip. The broker generation belongs to the running machine.
     config.generation = 42;
