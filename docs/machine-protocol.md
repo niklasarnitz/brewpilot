@@ -94,3 +94,29 @@ HTTP 401 means the bearer is missing or incorrect; 400 means the body was too sh
 A request already claimed by the machine can complete after a timeout or disconnect. If the outcome of a write is uncertain, read back the affected setting or counter through LAN or BLE before deciding whether to write again. Never replay the original request automatically. `Duplicate` means the current request ID was consumed and carries no original result; `Stale` does not tell you whether an earlier write succeeded either.
 
 The network task withdraws discovery and stops HTTPS on Wi-Fi disconnect, reconfiguration, or radio pause. A station disconnect event latches until the task can act, even if Wi-Fi reconnects between polls. Shutdown is asynchronous; it drops unclaimed work and invalidates the LAN session when the listener stops. Open a new session after reconnect. MQTT availability does not control HTTPS or mDNS.
+
+## Install a compatible firmware release over LAN
+
+Both methods on `/v3/firmware` use the same pinned HTTPS and bearer as the binary routes. Neither needs a LAN session token. `GET` takes an empty body and returns `application/json` with `Cache-Control: no-store` and a body of at most 4096 bytes:
+
+| Members | Meaning |
+| --- | --- |
+| `installed_version`, `latest_version`, `release_summary`, `release_url` | Firmware running now, newest compatible stable release (or installed version if none), release notes excerpt, and GitHub release page. Decoded limits: 96, 96, 255, and 100 UTF-8 bytes, respectively. |
+| `phase`, `update_percentage`, `install_result` | `idle`, `checking`, `installing` or `restarting`; transfer percent or `null`; numeric result from the firmware update protocol, with 0 until a result is available. |
+| `ready`, `check_failed` | Whether an install can be admitted now and whether the last release check failed. |
+| `boot_id`, `boot_confirmed` | A random unsigned 32-bit JSON integer stable for the current boot, and a boolean that becomes true once probation passes. The boot ID is independent of the diagnostics counter. |
+| `ticket`, `request_id` | Lowercase 32-character hex strings or `null`. A ticket authorizes one install and expires after 60 seconds. `request_id` echoes the accepted LAN ticket and clears on reboot or HA admission. Rejected requests leave the current outcome unchanged. |
+
+`POST` takes exactly the 32 ASCII bytes of `ticket`, with no terminator, wrapper, URL, or signature. An empty `202` means the machine admitted the request; it does not mean the new firmware booted. `409` means the offer is stale, unavailable, or the machine is busy. Incorrect bodies get `400`, invalid authorization gets `401`, and incomplete reads get `408`. A new check, loss of Wi-Fi, or admission through LAN or Home Assistant revokes outstanding tickets. Reading an outstanding ticket does not extend its expiry.
+
+Record `boot_id` before `POST`. If the response is lost, a matching `request_id` on the same boot confirms admission. On a changed boot ID, wait for `boot_confirmed` and compare `installed_version` with the requested release. If an admitted attempt comes back on the old version, it did not complete; an uncertain `POST` with no admission evidence stays unconfirmed. Do not replay the `POST` automatically. The machine chooses and verifies the signed image itself; this route does not accept an upload or cancel an install.
+
+## Firmware discovery and Home Assistant status
+
+The machine scans GitHub one release per page in batches of at most 40 requests. It accepts fixed-length and chunked replies up to 24 KiB per page. A batch pauses between pages when the machine is busy, heap is low, or the batch has run for 30 seconds. It keeps the next page and best candidate and resumes when ready after a cooldown of 90 operating seconds per request.
+
+During the pause, tickets may authorize only the last fully checked offer, under normal install admission rules. Starting another batch revokes outstanding tickets. Admitting an install discards the paused scan. A disconnect, invalid response, or scan limit also discards the partial result and withdraws tickets while keeping the previous release details visible. The scan can read at most 160 pages and expires after six operating hours, including time spent paused. Failed scans add exponential backoff starting at two minutes for transport failures or 15 minutes for bad catalogs or exceeded limits, up to one hour. Manual checks respect the cooldown and are dropped when the machine is busy or a scan is already in progress.
+
+The MQTT update entity adds `check_status` (`idle`, `complete`, `transport`, `format`, `incomplete` for a paused scan, or `limit` for a scan that exceeded its budget) and `command_status` (`idle`, `accepted`, `busy`, `rate_limited`, or `stale`). The install command consumes its ticket once. Temporary machine activity or low heap does not change an unclaimed MQTT ticket, but the firmware still rejects a press if it cannot admit the install at that moment.
+
+`boot_target` names the last recorded install target. `boot_outcome` is `none`, `pending`, `confirmed`, `failed`, or `unconfirmed`. Selecting the new boot image can show `restarting` and 100%, but the outcome stays `pending`. After reboot, `confirmed` requires both selection evidence and the target version passing probation. If a different version passes probation, the attempt failed. A rollback image can publish this result only if it supports these attributes. If power fails before selection is recorded and the target passes probation, the attempt remains `unconfirmed`. The machine never retries the install automatically.

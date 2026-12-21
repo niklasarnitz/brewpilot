@@ -4,6 +4,7 @@
 #include "ble/ScaleClient.h"
 #include "network/Lan.h"
 #include "network/Network.h"
+#include "network/ReleaseService.h"
 #include "storage/Diagnostics.h"
 #include <NimBLEDevice.h>
 #include <esp_timer.h>
@@ -15,6 +16,8 @@ void startBle() { scale::startClient(); }
 bool firmwareUpdate::loop(bool, bool) { return false; }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 bool firmwareUpdate::needsBleRadio() { return false; }
+bool firmwareUpdate::bootConfirmed() { return true; }
+void releaseService::setMachineReady(bool, bool) {}
 bool lan::identityCorrupt() { return false; }
 void network::processSettings(bool) {}
 bool network::settingsUnreadable() { return false; }

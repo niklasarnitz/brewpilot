@@ -37,6 +37,7 @@ struct FakeBroker
     unsigned configs = 0, maintenance = 0, diagnostics = 0;
     std::string failedTopic, reconnectAfterTopic, lastState, lastMaintenance, availability;
     std::map<std::string, std::string> discovery;
+    std::string firmwareState, firmwareStatus;
     std::string host;
     unsigned plainClients = 0, tlsClients = 0;
     esp_err_t (*attachTrust)(void *) = nullptr;
@@ -130,6 +131,10 @@ inline int esp_mqtt_client_publish(FakeBroker *client, const char *topic, const 
         assert(retained);
         if (std::string(topic) == "brewpilot/test/availability")
             client->availability = payload;
+        else if (std::string_view(topic) == "brewpilot/test/firmware/state")
+            client->firmwareState = payload;
+        else if (std::string_view(topic) == "brewpilot/test/firmware/status")
+            client->firmwareStatus = payload;
         else
         {
             ++client->configs;

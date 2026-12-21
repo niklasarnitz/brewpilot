@@ -43,7 +43,7 @@ function machineRows({ balance, dosing, wash }: Session, modern: boolean): Row[]
 
 export default function Settings() {
   const session = use(MachineContext)!;
-  const { board, updating, firmware, snapshot, machineId, wash, mqtt, connection, renewLan, setRequest } = session;
+  const { board, updating, firmware, lanFirmware, snapshot, machineId, wash, mqtt, connection, renewLan, setRequest } = session;
   const c = useColors();
   const locked = !!wash?.saving || !!updating;
   const modern = supportsCommands(session);
@@ -54,12 +54,13 @@ export default function Settings() {
       value: networkStatus(mqtt.link, mqtt.config),
       href: '/settings/network',
     });
-  if (board)
+  const nextFirmware = lanFirmware.offer?.version ?? firmware.release?.version;
+  if (board || lanFirmware.connected || lanFirmware.attempt)
     rows.push({
       title: 'Firmware',
-      value: firmware.release ? `Update ${firmware.release.version}` : board.firmware,
+      value: nextFirmware ? `Update ${nextFirmware}` : lanFirmware.state?.installed || board?.firmware || 'View status',
       href: '/settings/firmware',
-      highlight: !!firmware.release,
+      highlight: !!nextFirmware,
     });
 
   function disconnect() {

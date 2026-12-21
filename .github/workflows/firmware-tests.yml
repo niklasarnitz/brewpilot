@@ -26,7 +26,7 @@ jobs:
       - name: Install test toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends clang-18 llvm-18 libclang-rt-18-dev libmbedtls-dev python3
+          sudo apt-get install --yes --no-install-recommends clang-18 llvm-18 libclang-rt-18-dev libmbedtls-dev libcjson-dev python3
 
       - name: Run firmware tests with sanitizers and coverage
         env:

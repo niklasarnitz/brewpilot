@@ -54,6 +54,18 @@ if [ "$mbedtls_prefix" != /usr ]; then
 fi
 mbedtls_ldflags="$mbedtls_ldflags -lmbedcrypto"
 
+# Exercise GitHub response parsing with the same JSON library as ESP-IDF.
+cjson_prefix=${CJSON_PREFIX:-$(brew --prefix cjson 2>/dev/null || true)}
+cjson_prefix=${cjson_prefix:-/usr}
+cjson_include="$cjson_prefix/include"
+if [ -f "$cjson_include/cjson/cJSON.h" ]; then
+    cjson_include="$cjson_include/cjson"
+fi
+if [ ! -f "$cjson_include/cJSON.h" ]; then
+    echo "Error: install cJSON development files (brew install cjson or apt install libcjson-dev), or set CJSON_PREFIX." >&2
+    exit 127
+fi
+
 # The real signature check on files; test_tooling.py runs it on signatures made by tools/sign-firmware.py.
 # shellcheck disable=SC2086 # The flags are lists.
 "$compiler" $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
@@ -75,7 +87,8 @@ unity="$project_dir/tests/vendor/unity"
 sources=$(find "$project_dir/src" -name '*.cpp' \
     ! -path '*/ble/Ble.cpp' ! -path '*/ble/FirmwareUpdate.cpp' ! -path '*/ble/FirmwareSignature.cpp' \
     ! -path '*/ble/ScaleClient.cpp' \
-    ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' ! -path '*/network/Lan.cpp' | LC_ALL=C sort)
+    ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' ! -path '*/network/Lan.cpp' \
+    ! -path '*/network/ReleaseService.cpp' ! -path '*/network/GitHubFirmware.cpp' | LC_ALL=C sort)
 firmware_tests=$(find "$project_dir/tests/firmware" -name '*.cpp' | LC_ALL=C sort)
 "${CC:-cc}" -std=c99 -DUNITY_EXCLUDE_SETJMP_H -c "$unity/unity.c" -o "$build_dir/unity.o"
 
@@ -84,7 +97,7 @@ adapter() {
     shift
     # shellcheck disable=SC2086
     "$compiler" $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-        -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
+        -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="v1.0.0"' \
         "$project_dir/tests/$test_name.cpp" "$@" -I "$project_dir/src" -o "$out/$test_name"
     "$out/$test_name" > "$out/$test_name.jsonl"
 }
@@ -108,7 +121,31 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         -include "$project_dir/tests/lan/CryptoFaults.h" "$project_dir/src/network/Lan.cpp" \
         "$project_dir/src/protocol/Envelope.cpp" -lmbedx509 $mbedtls_ldflags
     adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -idirafter "$project_dir/tests/ble" \
-        "$project_dir/src/network/Network.cpp" "$project_dir/src/network/Maintenance.cpp" "$project_dir/src/storage/DoseSettings.cpp"
+        "$project_dir/src/network/Network.cpp" "$project_dir/src/network/Maintenance.cpp" "$project_dir/src/storage/DoseSettings.cpp" \
+        "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/network/FirmwareReleases.cpp"
+    # shellcheck disable=SC2086 # The include path is passed as part of the adapter flags.
+    adapter release_update_loop -pthread -I "$project_dir/tests/release" -I "$project_dir/tests/ota" \
+        -I "$project_dir/tests/firmware" -isystem "$cjson_include" \
+        "-DBREWPILOT_RELEASE_FIXTURE=\"$project_dir/tests/release/fixtures/github-page-1.json\"" \
+        "$project_dir/src/network/ReleaseService.cpp" "$project_dir/src/network/GitHubFirmware.cpp" \
+        "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/network/FirmwareReleases.cpp" \
+        "-L$cjson_prefix/lib" -lcjson
+    "$out/release_update_loop" reboot
+    "$out/release_update_loop" 2 v1.1.0 failed
+    "$out/release_update_loop" 2 v1.0.0 confirmed
+    "$out/release_update_loop" 1 v1.0.0 unconfirmed
+    "$out/release_update_loop" 1 v1.1.0 failed
+    "$out/release_update_loop" 3 v1.1.0 failed
+    "$out/release_update_loop" 0 v1.0.0 none
+    "$out/release_update_loop" 6 v1.0.0 none
+    "$out/release_update_loop" 2 invalid none
+    "$out/release_update_loop" 2 v1.0.0! none
+    "$out/release_update_loop" 8 v1.0.0 none
+    "$out/release_update_loop" 9 v1.0.0 none
+    "$out/release_update_loop" closed
+    for catalog in terminal retained better invalid disconnect timed busy heap install age limit late; do
+        "$out/release_update_loop" pagination "$catalog"
+    done
     adapter network_settings
     adapter home_assistant "$project_dir/src/network/Maintenance.cpp" "$project_dir/src/storage/DoseSettings.cpp"
     python3 -c 'import json, sys; [json.loads(line) for line in sys.stdin]' < "$build_dir/$variant/home_assistant.jsonl"
@@ -168,7 +205,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         set -- "$binary" -instr-profile "$out/coverage.profdata" -object "$build_dir/scale_packets" \
             -object "$build_dir/ota_signature" -object "$out/firmware_update_loop" -object "$out/network_loop" \
             -object "$out/network_settings" -object "$out/home_assistant" -object "$out/ble_loop" \
-            -object "$out/lan_loop" "$project_dir/src"
+            -object "$out/lan_loop" -object "$out/release_update_loop" "$project_dir/src"
         "$llvm_cov" report "$@" > "$report_dir/summary.txt"
         cat "$report_dir/summary.txt"
         "$llvm_cov" show "$@" -show-branches=count -format=html -output-dir="$report_dir/html"

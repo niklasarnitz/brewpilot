@@ -28,7 +28,7 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends clang-18 libclang-rt-18-dev libmbedtls-dev
+          sudo apt-get install --yes --no-install-recommends clang-18 libclang-rt-18-dev libmbedtls-dev libcjson-dev
           ./tools/test-firmware.sh
       - name: Build all machine and PCB environments
         run: |

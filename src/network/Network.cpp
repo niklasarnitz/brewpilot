@@ -1,10 +1,12 @@
 #include "Network.h"
 #include "Settings.h"
 #include "HomeAssistant.h"
+#include "network/HomeAssistantUpdate.h"
 #include "Lan.h"
 #include "Log.h"
 #include "ble/Ble.h"
 #include "ble/NimBLE.h"
+#include "network/ReleaseService.h"
 #include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
 #include <algorithm>
@@ -211,8 +213,12 @@ void queueSetting(const esp_mqtt_event_handle_t message)
     const auto key = homeAssistant::topicKey({message->topic, size_t(message->topic_len)}, commandPrefix);
     if (key.empty())
         return;
-    // Slice 20 can route its independent offer here, before HA maintenance parsing.
     std::string_view value{message->data_len ? message->data : "", size_t(message->data_len)};
+    if (key == homeAssistant::firmware::installKey || key == homeAssistant::firmware::checkKey)
+    {
+        releaseService::mqttCommand(key, value);
+        return;
+    }
     const bool destructive = destructiveKey(key);
     if (destructive)
     {
@@ -245,12 +251,14 @@ void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
     if (type == MQTT_EVENT_CONNECTED)
     {
         tlsIssue = TlsIssue::None;
+        releaseService::resetMqtt();
         connectionEpoch = (connectionEpoch.load() | 1u) + 2;
         appLog("MQTT", "Broker connected");
     }
     else if (type == MQTT_EVENT_DISCONNECTED)
     {
         connectionEpoch.fetch_and(~1u);
+        releaseService::resetMqtt();
         appLog("MQTT", "Broker disconnected");
     }
     else if (type == MQTT_EVENT_DATA && !message->retain && message->data_len == message->total_data_len)
@@ -350,6 +358,7 @@ struct Connection
         uint32_t sentAt = 0;
     } maintenanceState, diagnosticState;
     std::array<uint8_t, 10> previous{};
+    releaseService::Publication publishedFirmware;
 
     bool publishRetained(const char *topic, const char *payload) const
     {
@@ -372,6 +381,7 @@ struct Connection
             esp_mqtt_client_destroy(client);
             client = nullptr;
             connectionEpoch.fetch_and(~1u);
+            releaseService::resetMqtt();
             xQueueReset(commands);
         }
         tlsIssue = TlsIssue::None;
@@ -387,11 +397,14 @@ struct Connection
         connectWifi();
     }
 
-    bool wifiReady()
+    bool wifiReady(uint64_t seconds)
     {
         // The event also catches a disconnect and reconnect between network task polls.
         if (wifiDisconnected.exchange(false))
+        {
+            releaseService::poll(false, seconds, attachBrokerTrust);
             lan::stop();
+        }
         if (!WiFi.isConnected())
         {
             lan::stop();
@@ -410,6 +423,27 @@ struct Connection
             configTime(0, 0, "pool.ntp.org", "time.google.com");
             link = settings.port ? Link::Broker : Link::Online;
         }
+        return true;
+    }
+
+    bool publishFirmware(bool announceUpdate, uint32_t connection)
+    {
+        const auto update = releaseService::mqttStatus();
+        const auto publish = [this, connection](const char *topic, const char *payload) {
+            return connection == connectionEpoch.load() && publishRetained(topic, payload);
+        };
+        using namespace homeAssistant::firmware;
+        if ((announceUpdate || update.ticket != publishedFirmware.ticket) &&
+            !discovery(device, name, availability, update.ticket, publish))
+            return false;
+        const auto base = commandPrefix.substr(0, commandPrefix.size() - 1);
+        if ((announceUpdate || update.state != publishedFirmware.state) &&
+            !publish((base + stateSuffix).c_str(), update.state.c_str()))
+            return false;
+        if ((announceUpdate || update.attributes != publishedFirmware.attributes) &&
+            !publish((base + attributesSuffix).c_str(), update.attributes.c_str()))
+            return false;
+        publishedFirmware = update;
         return true;
     }
 
@@ -447,7 +481,7 @@ struct Connection
             const auto scope = serial != announcedSerial ? homeAssistant::Discovery::Ticket : homeAssistant::Discovery::Revision;
             const bool discovered = full ? homeAssistant::discovery(device.c_str(), name.c_str(), publish, ticket.data(), revision)
                                          : homeAssistant::discoverMaintenance(device, name, publish, ticket.data(), revision, scope);
-            if (!discovered || (reconnect && !publish(availability.c_str(), "online")))
+            if (!discovered || (full && !publishFirmware(true, connection)) || (reconnect && !publish(availability.c_str(), "online")))
                 return false;
             fullDiscoveryPending = false;
             announcedConnection = connection;
@@ -460,6 +494,8 @@ struct Connection
                 diagnosticState.last.clear();
             }
         }
+        else
+            publishFirmware(false, connection);
         link = Link::Online;
         return true;
     }
@@ -537,9 +573,11 @@ struct Connection
     {
         const bool reconfigured = xQueueReceive(configurations, &connection.settings, wait);
         const bool pauseRequested = paused.load();
+        const auto seconds = uint64_t(esp_timer_get_time() / 1000000);
         if (reconfigured || held != pauseRequested)
         {
             held = pauseRequested;
+            releaseService::poll(false, seconds, attachBrokerTrust);
             connection.restart(held);
             appliedGeneration = connection.settings.generation;
         }
@@ -548,10 +586,13 @@ struct Connection
         if (!connection.settings.ssid[0] || held)
         {
             // BLE enrollment must run even with no Wi-Fi settings.
+            releaseService::poll(false, seconds, attachBrokerTrust);
             wait = pdMS_TO_TICKS(250);
             continue;
         }
-        if (!connection.wifiReady() || !connection.brokerReady(subscription))
+        const bool wifi = connection.wifiReady(seconds);
+        releaseService::poll(wifi, seconds, attachBrokerTrust);
+        if (!wifi || !connection.brokerReady(subscription))
         {
             wait = pdMS_TO_TICKS(1000);
             continue;
@@ -667,6 +708,7 @@ void processSettings(bool busy)
     {
         configFault = false;
         settings.generation = ++savedGeneration;
+        releaseService::resetMqtt();
         xQueueOverwrite(configurations, &settings);
         reply.store({received.id, Result::Saved});
     }

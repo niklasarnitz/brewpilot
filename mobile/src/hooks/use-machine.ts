@@ -93,10 +93,18 @@ export function useMachine() {
   const [transport, setTransport] = useState<Transport>();
   const [commandReady, setCommandReady] = useState(false);
   const [available, setAvailable] = useState<Transport[]>([]);
+  const [wifiFirmware, setWifiFirmware] = useState<{
+    id: string;
+    selection: Request;
+    active: () => boolean;
+    close: () => void;
+    firmware: ReturnType<typeof lanConnection>['firmware'];
+    installFirmware: ReturnType<typeof lanConnection>['installFirmware'];
+  }>();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [hasLogs, setHasLogs] = useState(false);
   const [board, setBoard] = useState<
-    Board & { name: string; install?: (release: Release) => Promise<void> }
+    Board & { name: string; infoReadAt: number; install?: (release: Release) => Promise<void> }
   >();
   const [updating, setUpdating] = useState<UpdateProgress>();
   const [mqtt, setMqtt] = useState<{
@@ -150,10 +158,13 @@ export function useMachine() {
 
   function setRequest(next?: Request) {
     commands.current?.router.close();
+    commands.current = undefined;
+    wifiFirmware?.close();
     shotSession.current = undefined;
     setTransport(undefined);
     setCommandReady(false);
     setAvailable([]);
+    setWifiFirmware(undefined);
     setNotice('');
     setNearby([]);
     setLines([]);
@@ -321,6 +332,7 @@ export function useMachine() {
       detachLan();
       if (!lanReady || !open()) return;
       lanReady = false;
+      setWifiFirmware(undefined);
       publishTransports();
       if (!bleReady) {
         setReconnecting(true);
@@ -377,6 +389,13 @@ export function useMachine() {
           if (!open()) return;
           detachLan = commandRouter.attach('lan', target.id, { request: send, failed: dropLan });
           lanReady = true;
+          setWifiFirmware({
+            id: target.id, selection: current,
+            active: () => open() && !signal.signal.aborted && commands.current?.router === commandRouter,
+            close: () => signal.abort(),
+            firmware: link.firmware,
+            installFirmware: link.installFirmware,
+          });
           publishTransports();
           acceptStatus(state, 'lan');
           if (target.ip && !target.attempt) bluetooth.start();
@@ -945,6 +964,7 @@ export function useMachine() {
           if (!active) return;
           const hasInfo = characteristics.some((item) => item.uuid.toLowerCase() === infoId && item.isReadable);
           let info: Board | undefined;
+          const infoReadAt = performance.now();
           if (hasInfo) {
             try {
               const value = await device.readCharacteristicForService(service, infoId);
@@ -1030,7 +1050,9 @@ export function useMachine() {
                       return fail('Machine information does not match its status.');
                     setBoard({
                       ...board,
+                      id: board.id === undefined ? undefined : peerId,
                       name,
+                      infoReadAt,
                       install: features.ota
                         ? (release) => install(device, board, release)
                         : undefined,
@@ -1177,6 +1199,7 @@ export function useMachine() {
     machineId,
     transport,
     available,
+    wifiFirmware: wifiFirmware?.selection === request ? wifiFirmware : undefined,
     snapshot: snapshot && withScalePhase(snapshot, balance?.monitorLost ? undefined : balance, dosing),
     board,
     hasLogs,

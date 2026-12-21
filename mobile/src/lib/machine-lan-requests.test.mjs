@@ -83,3 +83,43 @@ test('503 leaves a write uncertain without a LAN or BLE replay', async () => {
   assert.deepEqual(await router.request(1, bytes()), bytes(11));
   assert.deepEqual(ble, [1]);
 });
+
+test('a lost firmware POST holds the HTTPS queue through reconnect, then only GET runs', async () => {
+  const open = machineLanRequests();
+  const previous = new AbortController();
+  const installStarted = Promise.withResolvers();
+  const loseReply = Promise.withResolvers();
+  const calls = [];
+  const ticket = new TextEncoder().encode('0123456789abcdef'.repeat(2));
+  const old = open('machine', previous.signal, async (route, body) => {
+    calls.push(`old ${route}`);
+    assert.deepEqual(body, ticket);
+    installStarted.resolve();
+    await loseReply.promise;
+    throw new Error('Socket closed before 202');
+  });
+  const offered = ticket.slice();
+  const lost = assert.rejects(old.installFirmware(offered), /Socket closed before 202/);
+  offered.fill(0);
+  await installStarted.promise;
+  const abandoned = assert.rejects(old.firmware(), /connection ended/);
+  previous.abort();
+  const next = open('machine', new AbortController().signal, async (route, frame) => {
+    calls.push(`new ${route}`);
+    if (route === 'session') return hello(2);
+    if (route === 'command') return reply(frame, 0);
+    assert.equal(frame.length, 0);
+    return bytes(route === 'firmware' ? 31 : 41);
+  });
+  const read = next.firmware();
+  const status = next.status();
+  const commands = next.commands();
+  await Promise.resolve();
+  assert.deepEqual(calls, ['old firmwareInstall']);
+  loseReply.resolve();
+  assert.deepEqual(await read, bytes(31));
+  assert.deepEqual(await status, bytes(41));
+  assert.deepEqual(await (await commands)(1, bytes()), bytes());
+  await Promise.all([lost, abandoned]);
+  assert.deepEqual(calls, ['old firmwareInstall', 'new firmware', 'new status', 'new session', 'new command']);
+});

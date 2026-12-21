@@ -105,6 +105,7 @@ constexpr ota::Status busyStatus{1, uint8_t(ota::Phase::Idle), uint8_t(ota::Resu
 std::atomic statusPeer{noPeer};
 std::atomic<bool> statusPending{false}; // The loop changed BLE status.
 bool updateMode = false;                // Only the loop uses it.
+bool bootIsConfirmed = false;           // Only the loop uses it.
 bool bleRadioNeeded = false;            // Only the loop uses it.
 std::atomic<bool> reachable{false};     // BLE advertises; an image without that must not be kept.
 
@@ -626,7 +627,7 @@ bool loop(bool settled, bool boilerFilling)
     if (bootImage == BootImage::Unchecked)
         bootImage = readRunningImage();
     static ota::Probation probation;
-    const bool confirmed = probation.poll(settled && !boilerFilling, reachable, millis(), confirmRunningImage);
+    bootIsConfirmed = probation.poll(settled && !boilerFilling, reachable, millis(), confirmRunningImage);
 
     // Never wait on flash writes or TLS I/O. Only the BLE task sends notifications.
     auto &update = shared();
@@ -635,7 +636,7 @@ bool loop(bool settled, bool boilerFilling)
     // Read the clock under the lock, so it is never older than the latest write's progress time.
     const uint32_t now = millis();
     // An image still on probation must not be replaced; the next request is refused as busy.
-    update.ready = settled && confirmed && !boilerFilling;
+    update.ready = settled && bootIsConfirmed && !boilerFilling;
     if (update.session.poll(update.ready, now) && !update.session.isDownload())
         statusPending = true;
     updateMode = update.session.active();
@@ -649,4 +650,6 @@ bool loop(bool settled, bool boilerFilling)
 }
 
 bool needsBleRadio() { return bleRadioNeeded; }
+bool bootConfirmed() { return bootIsConfirmed; }
+uint32_t slotCapacity() { return updateCapacity(); }
 } // namespace firmwareUpdate
