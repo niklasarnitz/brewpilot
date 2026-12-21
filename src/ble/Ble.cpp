@@ -310,7 +310,8 @@ uint32_t takeProtocolRequest(protocol::Request &request)
 void publishProtocolReply(const protocol::Reply &reply)
 {
     // A disconnect may race a claimed request. The host ignores reply headers from the previous session.
-    xQueueOverwrite(protocolReplies, &reply);
+    if (protocolReplies)
+        xQueueOverwrite(protocolReplies, &reply);
 }
 
 void publishSnapshot(const Published &published)
@@ -339,5 +340,11 @@ void startBle()
     protocolReplies = xQueueCreate(1, sizeof(protocol::Reply));
     if (!lines || !snapshots || !histories || !protocolRequests || !protocolReplies ||
         xTaskCreatePinnedToCore(runBle, "ble", 8192, nullptr, 1, nullptr, 0) != pdPASS)
+    {
+        for (auto allocated : {lines, snapshots, histories, protocolRequests, protocolReplies})
+            if (allocated)
+                vQueueDelete(allocated);
+        lines = snapshots = histories = protocolRequests = protocolReplies = nullptr;
         appLog("BLE", "BLE unavailable; continuing with USB only");
+    }
 }

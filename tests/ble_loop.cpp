@@ -79,14 +79,17 @@ void bootFailures()
         fake::failTask = allocation == 6;
         startBle();
         assert(fake::taskCreates == (allocation == 6) && !fake::task);
+        assert(fake::queues.empty());
         assert(logs == std::vector<std::string>{"BLE unavailable; continuing with USB only"});
-        assert(!latestSnapshot(snapshot) && !latestHistory(log));
+        assert(started.empty() && !NimBLEDevice::advertising.started);
         protocol::Request request;
         assert(!takeProtocolRequest(request));
         publishSnapshot({});
         publishHistory({});
-        assert(latestSnapshot(snapshot) == (allocation != 2));
-        assert(latestHistory(log) == (allocation != 3));
+        publishProtocolReply({});
+        LogLine line{};
+        queueBleLog(line);
+        assert(!latestSnapshot(snapshot) && !latestHistory(log));
     }
 
     resetBoot();

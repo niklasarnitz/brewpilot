@@ -27,7 +27,16 @@ static std::string bleLine;
 void queueBleLog(LogLine &line) { bleLine.assign(line.bytes, line.length); }
 static bool bleStarted = false;
 static network::Command networkCommand{};
-void startBle() { bleStarted = true; }
+void startBle()
+{
+    require(testLoopWdtEnabled && (!FLOWMETERS_ACTIVE || (testInterrupts[16].callback &&
+                (!GROUP_TWO_ACTIVE || testInterrupts[35].callback))),
+            "BLE startup must follow watchdog and flow interrupt admission");
+    require(testPins[4] == outputOff && testPins[5] == outputOff && testPins[15] == outputOff &&
+                testPins[18] == outputOff && (!GROUP_TWO_ACTIVE || testPins[2] == outputOff),
+            "BLE startup must leave all installed relays inactive");
+    bleStarted = true;
+}
 static protocol::Request machineRequest;
 static protocol::Reply machineReply;
 uint32_t takeProtocolRequest(protocol::Request &request)
