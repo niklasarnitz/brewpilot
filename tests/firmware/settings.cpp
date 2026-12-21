@@ -445,6 +445,7 @@ void doseRecoveryAndRepair()
     require(m.volumes.dose.setTarget(Preset::LeftDouble, DoseMode::BrewByWeight, 0, false) == DoseControl::Invalid &&
                 m.volumes.dose.setTarget(Preset::LeftDouble, DoseMode::BrewByWeight, 1001, false) == DoseControl::Invalid &&
                 m.volumes.dose.setTarget(Preset::LeftDouble, DoseMode::Timed, 183, false) == DoseControl::Invalid &&
+                m.volumes.dose.setTargets(DoseMode::Timed, {0, 316, 0, 427}) == DoseControl::Invalid &&
                 m.volumes.dose.setTarget(Preset::LeftDouble, DoseMode::BrewByWeight, 185, true) == DoseControl::Busy &&
                 testBlobWrites == writes && m.volumes.dose.settings() == replacement,
             "zero, out-of-range, wrong-unit and busy edits preserve the saved target");
@@ -457,6 +458,10 @@ void doseRecoveryAndRepair()
     m.save();
     require(testBlobWrites == writes && m.volumes.dose.settings() == replacement,
             "a learned pulse or time cannot be stored as a weight target");
+    m.volumes.queueLearnedDose(Preset::None, 425);
+    m.save();
+    require(testBlobWrites == writes && m.volumes.dose.settings() == replacement && !m.state.programming.busy(),
+            "a missing preset cannot overwrite a saved slot or keep the reservation");
     require(m.volumes.dose.setTarget(Preset(1), DoseMode::BrewByWeight, 183, false) == 0 && m.volumes.dose.setName(Preset::LeftSingle, "Short", false) == 0 &&
                 testBlobWrites == writes, "unchanged targets and names skip flash");
     testFailAckKey = "DOSE_CFG";
@@ -517,19 +522,19 @@ void teaAndCalibrationRecovery()
         require(m.state.outputs().tea, "normal tea works after idle recovery without rebooting");
     }
 
-    for (const bool tea : {false, true})
+    for (const char *key : {"T_M", "FM_PPL_1", "FM_PPL_2"})
     {
         StateMachineFixture m;
-        testStorage = {{"T_M", 3100}, {"FM_PPL_1", 4321}, {"CLEANING", 1}}; // Cleaning has the wrong NVS type.
-        testFailReadKey = tea ? "T_M" : "FM_PPL_1";
+        testStorage = {{"T_M", 3100}, {"FM_PPL_1", 4321}, {"FM_PPL_2", 1234}, {"CLEANING", 1}}; // Wrong cleaning type.
+        testFailReadKey = key;
         m.volumes.setup();
         require(m.volumes.repairCleaning({8000, 123, 17, 12}, false) == cleaning::Result::Saved,
                 "repair the corrupt cleaning record while another setting is inaccessible");
         m.tick(Event::NONE, Event::NONE, false, 5000); // Only the scalar retry fails.
         testFailReadKey.clear();
         m.tick(Event::NONE, Event::NONE, false, 5000);
-        const auto calibration = m.volumes.activity(false).pulsesPerLitre[0];
-        require(m.volumes.getTeaWaterSetting() == 3100 && calibration == 4321 &&
+        const auto calibration = m.volumes.activity(false).pulsesPerLitre;
+        require(m.volumes.getTeaWaterSetting() == 3100 && calibration[0] == 4321 && calibration[1] == 1234 &&
                     m.volumes.cleaning().cycles == 17,
                 "a cleaning repair cannot mask an outstanding Tea or calibration read");
     }

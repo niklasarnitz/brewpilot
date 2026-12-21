@@ -52,8 +52,8 @@ void processCommand(VolumetricsHelper &settings, StateHandler &state, Preference
         cleaning::Settings values;
         values.*cleaning::fields[command.index] = command.value;
         settings.editCleaning(1u << command.index, values, false);
-        break;
     }
+    break;
     case Kind::ResetAll:
         state.usageCounters().resetAll();
         break;
@@ -87,9 +87,12 @@ void processCommand(VolumetricsHelper &settings, StateHandler &state, Preference
         settings.writeTeaWaterSetting(command.value);
         break;
     case Kind::ProgramWeight:
-        if (dose.ready() && dose.settings().mode != DoseMode::BrewByWeight &&
-            settings.teach(scale::Program::Open, 0, false) == 0)
+        if (dose.ready() && dose.settings().mode != DoseMode::BrewByWeight)
+        {
+            // Both transitions enforce the same scale reservation; Armed also requires Open.
+            settings.teach(scale::Program::Open, 0, false);
             settings.teach(scale::Program::Armed, command.value, false);
+        }
         break;
     case Kind::Calibrate:
         control.calibrate(1, command.index);
