@@ -29,10 +29,10 @@ bool discovery(const char *device, uint8_t groups, Publish publish)
         const char *key;
         const char *name;
         Kind kind;
-        // Firmware 0.1 announced this key as a sensor; an empty retained config removes it.
-        const char *retired = nullptr;
         // The group head this entity describes, or 0 for the whole machine.
         uint8_t group = 0;
+        // Firmware 0.1 announced this key as a sensor; an empty retained config removes it.
+        const char *retired = nullptr;
     };
     static constexpr Entity entities[] = {
         {"filling", "Boiler filling", Kind::Binary},
@@ -42,30 +42,30 @@ bool discovery(const char *device, uint8_t groups, Publish publish)
         {"meters", "Flow meters enabled", Kind::Binary},
         {"updating", "Firmware update in progress", Kind::Binary},
         {"programming", "Programming target", Kind::Sensor},
-        {"group1_enabled", "Group 1 enabled", Kind::Binary, nullptr, groupOne},
-        {"group1_extracting", "Group 1 extracting", Kind::Binary, nullptr, groupOne},
-        {"group1_no_flow", "Group 1 no flow", Kind::Problem, nullptr, groupOne},
-        {"group1_taring", "Group 1 taring", Kind::Binary, nullptr, groupOne},
-        {"group1_button", "Group 1 button", Kind::Sensor, nullptr, groupOne},
-        {"group1_cycle", "Group 1 backflush cycle", Kind::Sensor, nullptr, groupOne},
-        {"group1_pulses", "Group 1 pulses", Kind::Sensor, nullptr, groupOne},
-        {"group1_target", "Group 1 target pulses", Kind::Sensor, nullptr, groupOne},
-        {"group1_calibration", "Group 1 pulses per litre", Kind::Sensor, nullptr, groupOne},
-        {"group2_enabled", "Group 2 enabled", Kind::Binary, nullptr, groupTwo},
-        {"group2_extracting", "Group 2 extracting", Kind::Binary, nullptr, groupTwo},
-        {"group2_no_flow", "Group 2 no flow", Kind::Problem, nullptr, groupTwo},
-        {"group2_taring", "Group 2 taring", Kind::Binary, nullptr, groupTwo},
-        {"group2_button", "Group 2 button", Kind::Sensor, nullptr, groupTwo},
-        {"group2_cycle", "Group 2 backflush cycle", Kind::Sensor, nullptr, groupTwo},
-        {"group2_pulses", "Group 2 pulses", Kind::Sensor, nullptr, groupTwo},
-        {"group2_target", "Group 2 target pulses", Kind::Sensor, nullptr, groupTwo},
-        {"group2_calibration", "Group 2 pulses per litre", Kind::Sensor, nullptr, groupTwo},
-        {"scale_mode", "Scale mode", Kind::Mode, "scale_mode"},
+        {"group1_enabled", "Group 1 enabled", Kind::Binary, groupOne},
+        {"group1_extracting", "Group 1 extracting", Kind::Binary, groupOne},
+        {"group1_no_flow", "Group 1 no flow", Kind::Problem, groupOne},
+        {"group1_taring", "Group 1 taring", Kind::Binary, groupOne},
+        {"group1_button", "Group 1 button", Kind::Sensor, groupOne},
+        {"group1_cycle", "Group 1 backflush cycle", Kind::Sensor, groupOne},
+        {"group1_pulses", "Group 1 pulses", Kind::Sensor, groupOne},
+        {"group1_target", "Group 1 target pulses", Kind::Sensor, groupOne},
+        {"group1_calibration", "Group 1 pulses per litre", Kind::Sensor, groupOne},
+        {"group2_enabled", "Group 2 enabled", Kind::Binary, groupTwo},
+        {"group2_extracting", "Group 2 extracting", Kind::Binary, groupTwo},
+        {"group2_no_flow", "Group 2 no flow", Kind::Problem, groupTwo},
+        {"group2_taring", "Group 2 taring", Kind::Binary, groupTwo},
+        {"group2_button", "Group 2 button", Kind::Sensor, groupTwo},
+        {"group2_cycle", "Group 2 backflush cycle", Kind::Sensor, groupTwo},
+        {"group2_pulses", "Group 2 pulses", Kind::Sensor, groupTwo},
+        {"group2_target", "Group 2 target pulses", Kind::Sensor, groupTwo},
+        {"group2_calibration", "Group 2 pulses per litre", Kind::Sensor, groupTwo},
+        {"scale_mode", "Scale mode", Kind::Mode, 0, "scale_mode"},
         {"scale_link", "Scale connection", Kind::Sensor},
-        {"scale_left_single", "Left single target", Kind::Target, "scale_left_single"},
-        {"scale_left_double", "Left double target", Kind::Target, "scale_left_double"},
-        {"scale_right_single", "Right single target", Kind::Target, "scale_right_single"},
-        {"scale_right_double", "Right double target", Kind::Target, "scale_right_double"},
+        {"scale_left_single", "Left single target", Kind::Target, 0, "scale_left_single"},
+        {"scale_left_double", "Left double target", Kind::Target, 0, "scale_left_double"},
+        {"scale_right_single", "Right single target", Kind::Target, 0, "scale_right_single"},
+        {"scale_right_double", "Right double target", Kind::Target, 0, "scale_right_double"},
         {"scale_weight", "Scale weight", Kind::Weight},
         {"dose_left_single", "Left single dose", Kind::Dose},
         {"dose_left_double", "Left double dose", Kind::Dose},
