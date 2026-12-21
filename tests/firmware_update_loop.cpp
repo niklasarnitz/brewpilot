@@ -393,7 +393,8 @@ struct TransferTests
             fake::pollTimer(fake::now);
             check(fake::shutdownSocket == -1, "recently written progress keeps the socket open through 30 seconds");
             ++fake::now;
-            check(!firmwareUpdate::loop(true, false), "the machine loop expires a stalled worker without waiting");
+            check(!firmwareUpdate::loop(false, false, true),
+                  "an active download still expires at the stall deadline during a routine probe sample");
             fake::now += 100;
             fake::pollTimer(fake::now);
             check(fake::shutdownSocket == 17, "the timer interrupts a TLS read after the body stalls");
@@ -659,6 +660,7 @@ struct TransferTests
         check(firmwareUpdate::canWriteNewShotSlots() == !failedProbation,
               "USB, factory and confirmed images need not defer new shot slots");
         check(!firmwareUpdate::bootConfirmed(), "release offers still wait for OTA probation");
+        check(!firmwareUpdate::loop(false, false, true), "probe settling cannot bypass probation");
         check(download() == ota::Result::Busy && fake::httpClients == 0,
               "permission to persist shot slots does not bypass the OTA admission delay");
         ++fake::now;

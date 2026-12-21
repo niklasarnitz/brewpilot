@@ -468,6 +468,7 @@ int main()
     const auto poll = [&](uint32_t now) { lan::poll(name, id.data(), now); };
     uint32_t now = UINT32_MAX - 1000;
     poll(now);
+    persistIdentity(); // An idle machine pass without an enrollment must leave NVS alone.
     assert(!writes && !starts && !published);
     stop(); // Wi-Fi can go away before enrollment or a TLS listener exists.
     poll(now);
@@ -490,7 +491,8 @@ int main()
         cryptoFaults::skip = 1;
         assert(enroll(first) == EnrollmentState::Retry && !writes);
     }
-    for (auto fault : {Failure::ReadOpen, Failure::WriteOpen, Failure::Write, Failure::Mark, Failure::Commit, Failure::CommitPublished})
+    // A read outage after a failed write must also retain the unsaved candidate.
+    for (auto fault : {Failure::WriteOpen, Failure::ReadOpen, Failure::Write, Failure::Mark, Failure::Commit, Failure::CommitPublished})
     {
         fail = fault;
         assert(enroll(first) == EnrollmentState::Retry && !writes && first.bearer[0] == '\0' && !identityCorrupt());

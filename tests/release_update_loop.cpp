@@ -345,6 +345,12 @@ int main(int argc, char **argv)
         assert(statusContains(R"("boot_confirmed":false)") && bootId() <= UINT32_MAX);
         assert(statusContains(R"("installed_version":")" BREWPILOT_FIRMWARE_VERSION "\""));
         assert(statusContains(R"("update_percentage":null)"));
+        if (recorded && argv[1][0] <= '2')
+        {
+            const auto writes = testBlobWrites;
+            releaseService::persist(true, true);
+            assert(testBlobWrites == writes && haContains(R"("boot_outcome":"pending")"));
+        }
         releaseService::setMachineReady(true, true);
         if (recorded)
         {
@@ -651,6 +657,10 @@ int main(int argc, char **argv)
     const auto busy = ticket();
     releaseService::setMachineReady(false, true);
     assert(!releaseService::lanInstall(busy));
+    releaseService::setMachineReady(true, true);
+    const auto beforeSample = ticket();
+    releaseService::setMachineReady(true, true, true);
+    assert(!releaseService::lanInstall(beforeSample)); // The ticket was issued before the probe began settling.
     releaseService::setMachineReady(true, true);
     const auto previous = ticket();
     assert(previous == ticket());

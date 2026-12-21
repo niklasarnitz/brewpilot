@@ -33,6 +33,7 @@ bool tryProgress(ota::Progress &snapshot);
 
 // Call from every loop() before the state handlers. settled: nothing runs and the boiler is confirmed full.
 // boilerFilling delays the restart after an installed update until a safety fill has finished.
+// probeSettling is a routine sample on an otherwise ready machine, so it excludes boilerFilling.
 // Returns true while the machine is in firmware update mode. Also confirms a newly installed image
 // once settled, advertising() was called and uptime reached 30 s; until then any reset, including
 // switching the machine off, rolls back to the previous one.

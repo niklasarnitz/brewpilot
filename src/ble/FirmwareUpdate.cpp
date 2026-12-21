@@ -637,7 +637,7 @@ bool loop(bool settled, bool boilerFilling, bool probeSettling, bool directResta
     const uint32_t now = millis();
     // An image still on probation must not be replaced; the next request is refused as busy.
     const bool ready = settled && bootIsConfirmed && !boilerFilling;
-    const bool waitForProbe = probeSettling && bootIsConfirmed && !boilerFilling;
+    const bool waitForProbe = probeSettling && bootIsConfirmed;
     update.ready = ready || waitForProbe; // Direct HTTPS preflight cannot change flash.
     const bool direct = update.session.isDownload();
     const bool defer = waitForProbe && direct && update.session.progress().phase == ota::Phase::Waiting;
