@@ -290,3 +290,177 @@ void usageLoadRetry()
     require(reboot.values().sinceCleaning == std::array<uint64_t, 2>{7, 19} && blob.substr(208) == old.substr(208),
             "usage writes and resets preserve both reserved cleaning counters");
 }
+
+void usageWeightOutcomes()
+{
+    StateMachineFixture m;
+    auto &control = m.volumes.scale;
+    const auto &c = m.handler.usageCounters();
+    constexpr int group = activeGroups.back();
+    constexpr auto button = Event::RIGHT_SINGLE_ESPRESSO;
+    const auto &head = group == 1 ? m.state.groupOne : m.state.groupTwo;
+    const auto key = [&](Event event) { m.tick(group == 1 ? event : Event::NONE, group == 2 ? event : Event::NONE); };
+    const auto expect = [&](uint64_t beverages, uint64_t interrupted, const char *message) {
+        require(count(c, group, Group::RightSingle) == beverages && count(c, group, Group::Extractions) == beverages &&
+                    count(c, group, Group::Interrupted) == interrupted && !count(c, group, Group::Continuous), message);
+    };
+    control.configure({1, 42, 1, 10, 0, 105, 1, 240, 0, 232, 3}, false, m.preferences);
+    uint32_t tare = 0;
+    const auto reading = [&](int tenths) { control.update({scale::Link::Ready, tenths, millis(), tare}); };
+    const auto startTare = [&] {
+        reading(500);
+        key(button);
+        tare = control.tareRequest();
+        require(tare && !head.open(), "a weight preset never dispenses during tare");
+    };
+    const auto readyToOpen = [&] {
+        startTare();
+        reading(0);
+        m.tick(Event::NONE, Event::NONE, false, 0);
+        testMillis += 100;
+        reading(0);
+        m.handler.handleState();
+        require(head.open(), "a fresh tare prepares the wet frame");
+    };
+    const auto open = [&] {
+        readyToOpen();
+        m.handler.applyOutputs(m.actor);
+        const auto pin = group == 1 ? pins::RELAY_GROUP_ONE : pins::RELAY_GROUP_TWO;
+        const auto inverted = group == 1 ? machineConfig.relayConfig.groupOneInverted : machineConfig.relayConfig.groupTwoInverted;
+        require(testPins[pin] != inverted, "a valid weight pour opens the physical valve");
+    };
+    const auto dropScale = [&] {
+        control.update({scale::Link::Scanning, 0, millis()});
+        m.tick();
+        require(!head.open(), "scale state abort closes water");
+    };
+
+    startTare();
+    key(Event::CONTINUOUS);
+    expect(0, 0, "STOP during tare counts no beverage or interruption");
+
+    readyToOpen();
+    m.actor.scaleLost(); // Invalidate between state transition and relay application.
+    m.handler.applyOutputs(m.actor);
+    require(!head.open() && !count(c, Machine::PumpMs), "an interlock before opening must leave the pump off");
+    expect(0, 0, "an interlock before opening counts no beverage or interruption");
+
+    open();
+    reading(240);
+    m.tick();
+    require(!head.open() && !control.settled(), "target closes the valve before weight settles");
+    expect(1, 0, "a weight preset counts once at target closure");
+    dropScale();
+    expect(1, 0, "loss during post-close settlement neither recounts nor interrupts a beverage");
+
+    open();
+    key(Event::CONTINUOUS);
+    expect(2, 1, "manual STOP interrupts an open weight preset");
+
+    open();
+    dropScale();
+    expect(3, 2, "scale progress abort interrupts an open weight preset");
+
+    open();
+    m.actor.scaleLost();
+    // Apply the current open frame without letting the scale state machine process the loss first.
+    m.handler.applyOutputs(m.actor);
+    require(!head.open(), "the output interlock closes the active weight preset");
+    expect(4, 3, "the output interlock counts an already-open preset as interrupted");
+
+    require(control.setMode(scale::Mode::Off, false, m.preferences) == 0, "program a volumetric dose by weight");
+    const auto learn = [&](unsigned pulses) {
+        control.configure({2, 50, 1}, false, m.preferences);
+        control.configure({2, 51, 2, 181}, false, m.preferences);
+        open();
+        m.pulses(group, pulses);
+        reading(181);
+        m.tick();
+        require(!head.open() && control.phase() == scale::Phase::Settling, "program-by-weight closes at its own target");
+    };
+    learn(13);
+    expect(5, 3, "program-by-weight dispenses a beverage without an interruption");
+    testMillis += 1500;
+    reading(181);
+    m.tick(Event::NONE, Event::NONE, false, 0);
+    require(m.volumes.getFlowMeterSetting(button) == 13, "learn the dispensed pulses after weight settles");
+    expect(5, 3, "saving learned pulses does not recount a beverage");
+    learn(8);
+    expect(6, 3, "the second learning pour counts before settlement");
+    dropScale();
+    require(!control.owns(group) && m.volumes.getFlowMeterSetting(button) == 13, "a lost scale invalidates the pending result");
+    expect(6, 3, "loss during program-by-weight settlement neither recounts nor interrupts the closed pour");
+    if constexpr (GROUP_TWO_ACTIVE)
+        require(!count(c, 1, Group::Extractions), "weight usage belongs only to the dispensing group");
+}
+
+void usageConcurrentOperations()
+{
+    if constexpr (GROUP_TWO_ACTIVE)
+    {
+        StateMachineFixture m;
+        auto &c = m.handler.usageCounters();
+        m.volumes.saveBackflushCycles(1, false);
+        m.tick(Event::AUTO_BACKFLUSH);
+        m.tick(Event::NONE, Event::AUTO_BACKFLUSH, false, 200);
+        require(m.state.groupOne.open() && m.state.groupTwo.open(), "both groups can wash in parallel");
+        m.tick(Event::NONE, Event::NONE, false, 9800);
+        require(count(c, 1, Group::Backflushes) == 1 && !count(c, 2, Group::Backflushes),
+                "the first completed wash increments only its own counter");
+        m.tick(Event::NONE, Event::NONE, false, 200);
+        require(count(c, 2, Group::Backflushes) == 1 && !count(c, 1, Group::Extractions) && !count(c, 2, Group::Extractions) &&
+                    count(c, 1, Group::ValveMs) == 10000 && count(c, 2, Group::ValveMs) == 10000 &&
+                    count(c, Machine::PumpMs) == 10200, "overlapping washes share one pump interval but retain independent wear");
+    }
+    {
+        StateMachineFixture m;
+        auto &c = m.handler.usageCounters();
+        m.tick(Event::NONE, Event::NONE, true);
+        require(!count(c, Machine::Tea), "an unprogrammed tea key never starts water");
+        m.tick(Event::NONE, Event::NONE, false, 50, true);
+        m.tick(Event::NONE, Event::NONE, true);
+        require(m.state.outputs().tea && count(c, Machine::Tea) == 1, "tea learning counts at valve opening");
+        m.tick();
+        m.tick(Event::NONE, Event::NONE, true);
+        require(!m.state.outputs().tea && count(c, Machine::Tea) == 1 && !count(c, Machine::PumpMs),
+                "closing and saving the learning pour do not recount tea or run the pump");
+
+        shortPour(m);
+        require(c.reset(Machine::Tea), "queue a baseline snapshot");
+        m.save();
+        const auto saved = testBlobs.at("USAGE");
+        m.tick(Event::CONTINUOUS);
+        require(c.reset(1, Group::Continuous) && !count(c, 1, Group::Continuous) && count(c, 1, Group::Extractions) == 1,
+                "an open pour does not prevent an immediate scoped RAM reset");
+        m.tick();
+        require(testBlobs.at("USAGE") == saved, "the reset waits for idle before writing flash");
+        m.tick(Event::CONTINUOUS);
+        usage::Counters reboot;
+        reboot.load(m.preferences);
+        require(count(reboot, 1, Group::Continuous) == 1 && count(reboot, 1, Group::Extractions) == 2,
+                "the closing pour counts after the reset and persists in the same idle snapshot");
+    }
+    {
+        StateMachineFixture m;
+        const auto &c = m.handler.usageCounters();
+        m.state.updatingFirmware = true;
+        testProbe = 1200;
+        m.tick(Event::NONE, Event::NONE, false, 299950);
+        m.tick();
+        require(m.state.outputs().fill && count(c, Machine::Fills) == 1 && !testBlobs.count("USAGE"),
+                "fill starts and counts during update, but due usage cannot write");
+        testProbe = 0;
+        for (int i = 0; i < 2; ++i)
+        {
+            m.tick(Event::NONE, Event::NONE, false, 2001);
+            m.tick();
+        }
+        require(!m.state.outputs().fill && !testBlobs.count("USAGE"), "ending the fill does not end update's write block");
+        m.state.updatingFirmware = false;
+        m.tick();
+        usage::Counters reboot;
+        reboot.load(m.preferences);
+        require(count(reboot, Machine::Fills) == 1 && count(reboot, Machine::FillMs) == 4102 &&
+                    count(reboot, Machine::PumpMs) == 4102, "the next idle snapshot remembers the entire fill during update");
+    }
+}

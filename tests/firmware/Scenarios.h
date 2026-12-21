@@ -17,6 +17,8 @@ void usageDispensing();
 void usageBatchAndResets();
 void usageRecovery();
 void usageLoadRetry();
+void usageWeightOutcomes();
+void usageConcurrentOperations();
 
 // settings.cpp
 void settingsKeyMapping();
