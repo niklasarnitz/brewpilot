@@ -29,7 +29,7 @@ function groupDetail(group: Group) {
 }
 
 export default function Dashboard() {
-  const { snapshot, wash, balance, reconnecting, live, board } = use(MachineContext)!;
+  const { snapshot, wash, balance, reconnecting, live, board, transport, available } = use(MachineContext)!;
   const { fontScale } = useWindowDimensions();
   const state = snapshot!;
   const { groups, tea, filling, programming, pump, meters, uptime } = state;
@@ -67,6 +67,12 @@ export default function Dashboard() {
           Up {Math.floor(uptime / 3600)}h {Math.floor(uptime / 60) % 60}m
         </Text>
       </View>
+      {transport && (
+        <Text accessibilityLiveRegion="polite" variant="detail" tone="muted">
+          {transport === 'lan' ? 'Wi-Fi active' : 'Bluetooth active'}
+          {available.length > 1 ? ` · ${transport === 'lan' ? 'Bluetooth' : 'Wi-Fi'} available` : ''}
+        </Text>
+      )}
       {appOutdated && (
         <Card className="gap-2">
           <Text variant="headline">Update the app</Text>

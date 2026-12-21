@@ -1,0 +1,18 @@
+export function hardwareId(identity?: string | null) {
+  return /^(?:BrewPilot-(?:S27|M29)-)?([0-9a-f]{12})$/i.exec(identity ?? '')?.[1].toUpperCase();
+}
+
+export function lanIPv4(value: string) {
+  const address = value.trim();
+  const octets = address.split('.');
+  if (octets.length === 4 && octets.every((part) => /^(0|[1-9][0-9]{0,2})$/.test(part) && Number(part) <= 255))
+    return address;
+}
+
+export function decodeEnrollment(bytes: Uint8Array) {
+  if (bytes.length === 2 && bytes[0] === 1 && bytes[1] === 1) return undefined;
+  if (bytes.length !== 98 || bytes[0] !== 1 || bytes[1] !== 0) throw new Error('LAN enrollment unavailable');
+  const bearer = String.fromCharCode(...bytes.subarray(34));
+  if (!/^[0-9a-f]{64}$/.test(bearer)) throw new Error('Invalid LAN enrollment');
+  return { digest: bytes.slice(2, 34), bearer };
+}

@@ -10,7 +10,11 @@
     "backgroundColor": "#000000",
     "ios": {
       "buildNumber": "3",
-      "bundleIdentifier": "com.niklasarnitz.brewpilot"
+      "bundleIdentifier": "com.niklasarnitz.brewpilot",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Find your BrewPilot and connect directly on your Wi-Fi network.",
+        "NSBonjourServices": ["_brewpilot._tcp"]
+      }
     },
     "android": {
       "versionCode": 2,

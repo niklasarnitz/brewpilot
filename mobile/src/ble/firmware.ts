@@ -10,13 +10,18 @@ export type Board = {
   firmware: string;
   protocol: number;
   networkModes?: boolean;
+  id?: string;
+  name?: string;
 };
 
 export function decodeInfo(bytes: Uint8Array, name: string): Board {
   const info = JSON.parse(new TextDecoder().decode(bytes));
+  const model = /^BrewPilot-(S27|M29)-/i.exec(name)?.[1].toUpperCase();
   if (
-    info?.machine !==
-      (name.startsWith('BrewPilot-S27-') ? 'rancilio-s27' : 'la-cimbali-m29-select') ||
+    (info?.machine !== 'rancilio-s27' && info?.machine !== 'la-cimbali-m29-select') ||
+    (model && (model === 'S27') !== (info.machine === 'rancilio-s27')) ||
+    (info.id !== undefined && typeof info.id !== 'string') ||
+    (info.name !== undefined && typeof info.name !== 'string') ||
     typeof info.pcb !== 'string' ||
     !/^\d+(?:\.\d+)+$/.test(info.pcb) ||
     typeof info.firmware !== 'string' ||

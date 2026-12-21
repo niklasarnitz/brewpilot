@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  commandSession, MachineCommandRejected, machineCommands, pendingBleReply, UncertainMachineWrite,
+} from './machine-commands.ts';
+
+const bytes = (...values) => Uint8Array.of(...values);
+const token = [0x78, 0x56, 0x34, 0x92];
+const hello = bytes(1, 0, ...token, 0, 0, 0, 0, 0);
+const reply = (frame, result, ...payload) => bytes(...frame.slice(0, 10), result, ...payload);
+
+test('protocol 3 emits little-endian envelopes and consumes an ID even on dispatcher rejection', async () => {
+  let count = 0;
+  const send = commandSession(hello, async (frame) => {
+    count++;
+    if (count === 1) {
+      assert.deepEqual(frame, bytes(1, 9, ...token, 1, 0, 0, 0, 2, 0xc3, 0xa9));
+      return reply(frame, 1);
+    }
+    assert.deepEqual(frame, bytes(1, 5, ...token, 2, 0, 0, 0, 17));
+    return reply(frame, 0, 19, 0);
+  });
+  await assert.rejects(send(9, bytes(2, 0xc3, 0xa9)), { name: 'MachineCommandRejected', result: 1 });
+  assert.deepEqual(await send(5, bytes(17)), bytes(19, 0));
+});
+
+test('protocol 3 refuses a foreign session, wrong operation, pending HTTP reply and malformed hello', async () => {
+  const cases = [
+    () => bytes(1, 1, 0, ...token.slice(1), 1, 0, 0, 0, 0),
+    () => bytes(1, 2, ...token, 1, 0, 0, 0, 0),
+    (frame) => reply(frame, 6),
+    (frame) => reply(frame, 0, ...new Array(234).fill(0)),
+  ];
+  for (const exchange of cases)
+    await assert.rejects(commandSession(hello, async (frame) => exchange(frame))(1, bytes()));
+  assert.throws(() => commandSession(bytes(0), async () => hello));
+  assert.throws(() => commandSession(bytes(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), async () => hello));
+});
+
+test('BLE polls past an earlier reply and stops only on the matching definitive reply', async () => {
+  const send = commandSession(hello, async (frame) => {
+    assert.equal(pendingBleReply(hello, frame), true);
+    assert.equal(pendingBleReply(reply(frame, 6), frame), true);
+    assert.equal(pendingBleReply(reply(frame, 0), frame), false);
+    assert.throws(() => pendingBleReply(bytes(1, 0, 1, ...token.slice(1), 0, 0, 0, 0, 0), frame));
+    return reply(frame, 0);
+  });
+  await send(2, bytes());
+});
+
+test('an interrupted write is never replayed and a caller can reconcile on BLE', async () => {
+  const target = machineCommands('A0123456789B');
+  const writes = [];
+  const ble = [];
+  target.attach('lan', 'A0123456789B', {
+    request: async (op, payload) => { writes.push([op, ...payload]); throw new Error('reply lost'); }, failed: () => {},
+  });
+  target.attach('ble', 'A0123456789B', {
+    request: async (op) => { ble.push(op); return bytes(98); }, failed: () => {},
+  });
+  await assert.rejects(target.request(12, bytes(2, 1, 0, 1)), UncertainMachineWrite);
+  assert.deepEqual(writes, [[12, 2, 1, 0, 1]]);
+  assert.deepEqual(ble, []);
+  assert.deepEqual(await target.request(3, bytes()), bytes(98));
+  assert.deepEqual(ble, [3]);
+});
+
+test('read-only commands fall back on transport loss, but not on application rejection', async () => {
+  const target = machineCommands('A');
+  const calls = [];
+  target.attach('ble', 'A', { request: async () => { calls.push('ble'); return bytes(99); }, failed: () => {} });
+  target.attach('lan', 'A', { request: async () => { throw new MachineCommandRejected(1); }, failed: () => {} });
+  await assert.rejects(target.request(1, bytes()), MachineCommandRejected);
+  assert.deepEqual(calls, []);
+  target.attach('lan', 'A', { request: async () => { calls.push('lan'); throw new Error('lost'); }, failed: () => {} });
+  assert.deepEqual(await target.request(1, bytes()), bytes(99));
+  assert.deepEqual(calls, ['lan', 'ble']);
+});
+
+test('queued commands are isolated by machine and cannot run after a selection change', async () => {
+  const target = machineCommands('A');
+  let writes = 0;
+  target.attach('lan', 'B', { request: async () => { writes++; return bytes(); }, failed: () => {} });
+  await assert.rejects(target.request(1, bytes()), /selected machine/);
+  const started = Promise.withResolvers();
+  const first = Promise.withResolvers();
+  target.attach('ble', 'A', { request: async () => { writes++; started.resolve(); return first.promise; }, failed: () => {} });
+  const reading = target.request(1, bytes());
+  const queued = target.request(9, bytes(3, 65));
+  await started.promise;
+  assert.equal(writes, 1);
+  target.close();
+  first.resolve(bytes(3));
+  await assert.rejects(reading);
+  await assert.rejects(queued, /selected machine/);
+  assert.equal(writes, 1);
+});

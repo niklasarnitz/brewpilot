@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PermissionsAndroid, Platform } from 'react-native';
 import { BleATTErrorCode, BleError, BleManager, Device, State, Subscription } from 'react-native-ble-plx';
 import { fromByteArray, toByteArray } from 'base64-js';
 import * as storage from 'expo-secure-store';
 import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
 import { UpdateProgress, uploadFirmware } from '@/ble/ota';
+import { commandCharacteristic, enrollLan, enrollmentCharacteristic, openBleCommands } from '@/ble/machine-commands';
 import {
   backflush,
   buttons,
@@ -24,7 +25,6 @@ import {
   decodeScale,
   logReader,
   logs,
-  machineName,
   network,
   networkConfig,
   networkTlsIssue,
@@ -41,28 +41,28 @@ import {
   telemetry,
   withScalePhase,
 } from '@/ble/protocol';
+import { machineCommands, type MachineRequest } from '@/lib/machine-commands';
+import { machineDiscovery } from '@/lib/machine-discovery';
+import { hardwareId, lanIPv4 } from '@/lib/machine-identity';
+import { allowLan, discoverLan, lanConnection, loadEnrollment, saveEnrollment, type LanCredential } from '@/lib/machine-lan';
 import { loadShots, saveShots } from '@/lib/shot-store';
 import { shotRecorder, type LiveShot } from '@/lib/shot-recorder';
 import { fromRecord, mergeShots, type Shot } from '@/lib/shots';
 
-type Machine = { name: string; device: Device };
-// attempt counts automatic reconnects after a connected machine was lost.
-type Request = { scan: true } | { name: string; device?: Device; attempt?: number };
+type Machine = { id: string; name?: string };
+type Request = { scan: true } | (Machine & { ip?: string; attempt?: number });
+type Discovery = ReturnType<typeof machineDiscovery>;
+type Transport = 'lan' | 'ble';
 // Firmware lines read "[SOURCE] [task] message" (src/Log.cpp).
 export type LogLine = { time: string; source: string; text: string };
 const logFormat = /^\[([^\]]+)\] \[[^\]]*\] (.*)$/;
 const maxAttempts = 4;
-const savedKey = 'last-machine';
+const savedKey = 'machine-discovery-v3';
 let manager: BleManager | undefined;
 
 function matchesScale(mode: number, targets: number[]) {
   return (reply: ReturnType<typeof decodeScale>) =>
     reply.mode === mode && targets.every((value, i) => reply.targets[i] === value);
-}
-
-function addNearby(machine: Machine) {
-  return (old: Machine[]) =>
-    old.some((item) => item.name === machine.name) ? old : [...old, machine];
 }
 
 async function allowed() {
@@ -75,10 +75,17 @@ async function allowed() {
 }
 
 export function useMachine() {
-  const [saved, setSaved] = useState<string | null>(null);
+  const discovery = useRef(machineDiscovery());
+  const savedMachines = useRef(new Map<string, Machine>());
+  const commands = useRef<{ selection: Request; router: ReturnType<typeof machineCommands> }>(undefined);
+  const shotSession = useRef<{ id: string; recorder: ReturnType<typeof shotRecorder> }>(undefined);
+  const [saved, setSaved] = useState<Machine>();
+  const [remembered, setRemembered] = useState<Machine[]>([]);
+  const [restored, setRestored] = useState(false);
   const [request, changeRequest] = useState<Request>();
-  const [nearby, setNearby] = useState<Machine[]>([]);
-  const [matched, setMatched] = useState<string>();
+  const [nearby, setNearby] = useState<ReturnType<Discovery['list']>>([]);
+  const [transport, setTransport] = useState<Transport>();
+  const [available, setAvailable] = useState<Transport[]>([]);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [hasLogs, setHasLogs] = useState(false);
   const [board, setBoard] = useState<
@@ -126,11 +133,19 @@ export function useMachine() {
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
+  const send = useCallback<MachineRequest>((operation, payload) => {
+    const active = commands.current;
+    if (active && active.selection === request) return active.router.request(operation, payload);
+    return Promise.reject(new Error('No command connection to the selected machine'));
+  }, [request]);
 
   function setRequest(next?: Request) {
+    commands.current?.router.close();
+    shotSession.current = undefined;
+    setTransport(undefined);
+    setAvailable([]);
     setNotice('');
     setNearby([]);
-    setMatched(next && 'device' in next && next.device ? next.name : undefined);
     setLines([]);
     setHasLogs(false);
     setBoard(undefined);
@@ -147,20 +162,55 @@ export function useMachine() {
   }
 
   useEffect(() => {
-    storage
-      .getItemAsync(savedKey)
-      .then((name) => {
-        if (name && machineName.test(name)) setSaved(name);
-      })
-      .catch(() => setNotice('Could not load your last machine. Scan to connect.'));
+    let active = true;
+    async function restore() {
+      try {
+        const raw = await storage.getItemAsync(savedKey);
+        const legacy = raw ? null : await storage.getItemAsync('last-machine');
+        if (!active) return;
+        const id = hardwareId(legacy);
+        const remembered: ReturnType<Discovery['remember']> = raw ? JSON.parse(raw) : {
+          machines: id ? [{ id, name: legacy ?? undefined }] : [], lastSelectedId: id,
+        };
+        discovery.current = machineDiscovery(remembered);
+        savedMachines.current = new Map(remembered.machines.map((machine) => [machine.id, machine]));
+        setRemembered([...savedMachines.current.values()]);
+        setSaved(remembered.machines.find((machine) => machine.id === remembered.lastSelectedId));
+      } catch {
+        if (active) setNotice('Could not load your last machine. Scan to connect.');
+      } finally {
+        if (active) setRestored(true);
+      }
+    }
+    void restore();
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
     if (!request) return;
     const current: Request = request;
+    const selection = 'id' in current ? current : undefined;
+    const registry = discovery.current;
+    const lifetime = new AbortController();
+    const open = () => !lifetime.signal.aborted;
     let active = true;
+    let bleStarted = false;
     let scanning = false;
     let connecting: Device | undefined;
+    let bleReady = false;
+    let lanReady = false;
+    let connectedOnce = false;
+    let bleError = '';
+    let credential: LanCredential | undefined;
+    let lanTimer: ReturnType<typeof setTimeout>;
+    let outageTimer: ReturnType<typeof setTimeout> | undefined;
+    let lanAbort: AbortController | undefined;
+    let detachBle = () => {};
+    let detachLan = () => {};
+    const router = selection && machineCommands(selection.id);
+    // Keep the previously enrolled pin. A new advertisement or an ordinary reconnect cannot rotate it.
+    const enrollment = selection && loadEnrollment(selection.id).then((value) => ({ value }), () => undefined);
+    if (router) commands.current = { selection: current, router };
     const subscriptions: Subscription[] = [];
     let timer: ReturnType<typeof setTimeout>;
     let networkTimer: ReturnType<typeof setTimeout>;
@@ -172,8 +222,9 @@ export function useMachine() {
     let transferring = false;
     let installed = false;
     let refreshWash: (() => Promise<void>) | undefined;
-    let connectedName: string | undefined;
-    const recorder = shotRecorder(buttons);
+    if (selection && shotSession.current?.id !== selection.id)
+      shotSession.current = { id: selection.id, recorder: shotRecorder(buttons) };
+    const recorder = shotSession.current?.recorder ?? shotRecorder(buttons);
     // Latest values the shot recorder and history need between notifications.
     let uptime = 0;
     let boot: number | null = null;
@@ -207,34 +258,205 @@ export function useMachine() {
       if (scanning) void manager?.stopDeviceScan().catch(() => {});
       scanning = false;
     }
-    // A retryable failure of a connected machine keeps its last state on screen and
-    // scans for it again, up to maxAttempts times.
-    function fail(message: string, retry = false) {
-      if (!active) return;
-      active = false;
-      // A shot in progress cannot be followed across a reconnect.
-      setLive([]);
-      const name = connectedName ?? ('name' in current ? current.name : undefined);
-      const attempt = !connectedName && 'attempt' in current ? (current.attempt ?? 0) : 0;
-      if (retry && name && (connectedName || attempt > 0) && attempt < maxAttempts) {
-        // Drop what belongs to the dead session. Its writes can no longer finish.
+    function publishTransports() {
+      setAvailable([...(lanReady ? ['lan' as const] : []), ...(bleReady ? ['ble' as const] : [])]);
+      setTransport(lanReady ? 'lan' : bleReady ? 'ble' : undefined);
+    }
+
+    function retrySelection(message: string) {
+      if (!open() || bleReady || lanReady) return;
+      router?.close();
+      const attempt = connectedOnce ? 0 : selection?.attempt ?? 0;
+      if (selection && (connectedOnce || attempt > 0) && attempt < maxAttempts) {
         setReconnecting(true);
-        setWash((old) => old && { ...old, saving: false });
-        if (!installed) setUpdating(undefined);
-        setBalance((old) => old && { ...old, grams: null, monitorLost: true });
-        changeRequest({ name, attempt: attempt + 1 });
+        changeRequest({ ...selection, attempt: attempt + 1 });
         return;
       }
       setReconnecting(false);
       setNotice(message);
-      setMatched(undefined);
       setNearby([]);
       setSnapshot(undefined);
+      setLive([]);
       changeRequest(undefined);
     }
+
+    function closeBle() {
+      active = false;
+      session.abort();
+      clearTimeout(timer);
+      clearTimeout(networkTimer);
+      stopScan();
+      subscriptions.splice(0).forEach((sub) => sub.remove());
+      void connecting?.cancelConnection().catch(() => {});
+      connecting = undefined;
+      detachBle();
+    }
+
+    function fail(message: string, retry = false) {
+      if (!active) return;
+      bleError = message;
+      closeBle();
+      bleReady = false;
+      publishTransports();
+      setHasLogs(false);
+      setBalance((old) => old && { ...old, grams: null, monitorLost: true });
+      setWash((old) => old && { ...old, saving: false });
+      setBoard((old) => old && { ...old, install: undefined });
+      if (!installed) setUpdating(undefined);
+      if (lanReady) return;
+      if (!selection) {
+        setNotice(message);
+        return;
+      }
+      if (retry && connectedOnce) {
+        setReconnecting(true);
+        clearTimeout(outageTimer);
+        outageTimer = setTimeout(() => retrySelection(message), installed ? 5000 : 1500);
+      }
+    }
+
     function deadline(ms: number, message: string, retry = false) {
       clearTimeout(timer);
       timer = setTimeout(() => fail(message, retry), ms);
+    }
+
+    function publishNearby() {
+      if (!selection && open()) setNearby(registry.list(performance.now()).filter((item) => item.endpoints.length));
+    }
+
+    function lanEndpoint() {
+      return registry.list(performance.now()).find((item) => item.id === selection?.id)
+        ?.endpoints.find((item) => item.transport === 'lan');
+    }
+
+    function rememberMachine(name?: string) {
+      if (!selection) return;
+      registry.select(selection.id);
+      const machine = { id: selection.id, name: name ?? savedMachines.current.get(selection.id)?.name };
+      savedMachines.current.set(machine.id, machine);
+      const machines = [...savedMachines.current.values()];
+      setSaved(machine);
+      setRemembered(machines);
+      void storage.setItemAsync(savedKey, JSON.stringify({ machines, lastSelectedId: machine.id })).catch(() => {
+        if (open()) setNotice('Could not save this machine for next time.');
+      });
+    }
+
+    function acceptStatus(state: Snapshot, source: Transport, name?: string) {
+      if (!selection || !open()) return;
+      if (!connectedOnce) {
+        connectedOnce = true;
+        rememberMachine(name ?? selection.name);
+        setNotice('');
+      }
+      clearTimeout(outageTimer);
+      setReconnecting(false);
+      if (!machine) {
+        // Keep pre-slice-17 history visible under its original, factory-derived key.
+        const historyKey = `BrewPilot-${state.model === 'Rancilio S27' ? 'S27' : 'M29'}-${selection.id}`;
+        machine = historyKey;
+        stored = loadShots(historyKey).then((saved) => {
+          if (!open()) return;
+          persist = true;
+          list = mergeShots(saved, list);
+          setShots(list);
+        }, () => {
+          if (open()) setNotice('Could not load the shot history on this phone.');
+        });
+      }
+      if (source === 'lan' || !lanReady) {
+        setSnapshot(state);
+        track(state);
+      }
+    }
+
+    function dropLan() {
+      lanAbort?.abort();
+      detachLan();
+      if (!lanReady || !open()) return;
+      lanReady = false;
+      publishTransports();
+      if (!bleReady) {
+        setReconnecting(true);
+        clearTimeout(outageTimer);
+        outageTimer = setTimeout(() => retrySelection('Connection lost. Reconnect to resume.'), 1500);
+      }
+    }
+
+    async function scanLan() {
+      const now = performance.now();
+      const found = await discoverLan();
+      if (!open()) return;
+      for (const item of found)
+        registry.observe({ ...item, name: savedMachines.current.get(item.id)?.name ?? item.name, transport: 'lan', observedAt: now, expiresAt: now + 12000 });
+      publishNearby();
+    }
+
+    async function startLan() {
+      if (!(await allowLan()) || !open()) return;
+      if (!selection || !router) {
+        const browse = async () => {
+          await scanLan().catch(() => {});
+          if (open()) lanTimer = setTimeout(() => void browse(), 2000);
+        };
+        await browse();
+        return;
+      }
+      credential ??= (await enrollment)?.value;
+      if (!open()) return;
+      if (selection.ip && !credential) setNotice('Connect over Bluetooth once to enable Wi-Fi for this machine.');
+      const target = selection;
+      const commandRouter = router;
+      async function probe() {
+        if (!open()) return;
+        if (!credential) {
+          lanTimer = setTimeout(() => void probe(), 1500);
+          return;
+        }
+        const address = target.ip ?? lanEndpoint()?.address;
+        if (!address) {
+          await scanLan().catch(() => {});
+          if (open()) lanTimer = setTimeout(() => void probe(), 800);
+          return;
+        }
+        const signal = new AbortController();
+        lanAbort = signal;
+        const link = lanConnection(address, credential, signal.signal);
+        try {
+          const state = decode(await link.status());
+          if (!open()) return;
+          const send = await link.commands();
+          if (!open()) return;
+          detachLan = commandRouter.attach('lan', target.id, { request: send, failed: dropLan });
+          lanReady = true;
+          publishTransports();
+          acceptStatus(state, 'lan');
+          if (target.ip && !target.attempt) void startBle().catch(() => {});
+        } catch {
+          signal.abort();
+          if (open()) {
+            await scanLan().catch(() => {});
+            if (open()) lanTimer = setTimeout(() => void probe(), 1500);
+          }
+          return;
+        }
+        async function poll() {
+          if (!open()) return;
+          try {
+            const state = decode(await link.status());
+            if (!open() || signal.signal.aborted) throw new Error('LAN connection ended');
+            acceptStatus(state, 'lan');
+            lanTimer = setTimeout(() => void poll(), 600);
+          } catch {
+            if (!open()) return;
+            dropLan();
+            await scanLan().catch(() => {});
+            if (open()) lanTimer = setTimeout(() => void probe(), 1000);
+          }
+        }
+        lanTimer = setTimeout(() => void poll(), 600);
+      }
+      await probe();
     }
 
     function watchNetwork(device: Device, features: ReturnType<typeof capabilities>, networkModes: boolean) {
@@ -472,7 +694,7 @@ export function useMachine() {
       const name = machine;
       if (name)
         stored = stored.then(() => (persist ? saveShots(name, list) : undefined)).catch(() => {
-          if (active) setNotice('Could not save the shot history on this phone.');
+          if (open()) setNotice('Could not save the shot history on this phone.');
         });
     }
 
@@ -668,10 +890,9 @@ export function useMachine() {
       }
     }
 
-    async function connect({ device, name }: Machine) {
+    async function connect(device: Device, id: string, advertisedName: string) {
       stopScan();
       connecting = device;
-      setMatched(name);
       deadline(15000, 'Connection timed out. Move closer and try again.', true);
       try {
         await device.connect({ timeout: 10000 });
@@ -690,11 +911,17 @@ export function useMachine() {
         if (characteristics.some((item) => item.uuid.toLowerCase() === infoId && item.isReadable)) {
           try {
             const value = await device.readCharacteristicForService(service, infoId);
-            info = decodeInfo(toByteArray(value.value ?? ''), name);
+            info = decodeInfo(toByteArray(value.value ?? ''), advertisedName);
           } catch {
             if (active) setNotice('Machine information unavailable. Reconnect to retry.');
           }
         }
+        // Candidate firmware uses its factory identity as the uneditable BLE local name.
+        const peerId = hardwareId(info?.id ?? advertisedName);
+        if (peerId !== id) return fail('Bluetooth identity changed. Scan for the machine again.');
+        const name = info?.name || savedMachines.current.get(id)?.name || advertisedName;
+        const observedAt = performance.now();
+        registry.observe({ id, name, transport: 'ble', address: device.id, observedAt, expiresAt: observedAt + 30000 });
         // The discovered characteristic can trigger OS pairing even if public Info could not be decoded.
         if (active && characteristics.some((item) => item.uuid.toLowerCase() === telemetry && item.isReadable)) {
           try {
@@ -708,6 +935,9 @@ export function useMachine() {
             throw error;
           }
         }
+        if (!active) return;
+        if (info && info.protocol >= 3 && Platform.OS === 'android')
+          device = await device.requestMTU(247).catch(() => device);
         if (!active) return;
         const features = capabilities(characteristics, info?.protocol);
         setHasLogs(features.logs);
@@ -736,17 +966,12 @@ export function useMachine() {
                       : undefined,
                   });
                 }
-                connectedName = name;
-                setReconnecting(false);
+                if (connectedOnce && name !== savedMachines.current.get(id)?.name) rememberMachine(name);
+                bleReady = true;
+                publishTransports();
                 setUpdating(undefined);
-                setNotice('');
-                setSaved(name);
-                storage.setItemAsync(savedKey, name).catch(() => {
-                  if (active) setNotice('Could not save this machine for next time.');
-                });
               }
-              setSnapshot(state);
-              track(state);
+              acceptStatus(state, 'ble', name);
               if (!transferring) deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
             } catch {
               fail('Unsupported machine data. Check the firmware version.');
@@ -785,28 +1010,41 @@ export function useMachine() {
           void watchDoses(device).catch(() => {
             if (active) setNotice('Dose settings unavailable. Reconnect to retry.');
           });
-        machine = name;
-        stored = loadShots(name).then(
-          (saved) => {
-            if (!active) return;
-            persist = true;
-            list = mergeShots(saved, list);
-            setShots(list);
-          },
-          () => {
-            if (active) setNotice('Could not load the shot history on this phone.');
-          },
-        );
         if (features.history)
           void watchHistory(device).catch(() => {
             if (active) setNotice('Shot history unavailable. Reconnect to retry.');
           });
+        if (info?.protocol === 3 && manager && router) {
+          const ble = manager;
+          const has = (uuid: string) => characteristics.some((item) => item.uuid.toLowerCase() === uuid && item.isReadable);
+          if (has(commandCharacteristic)) {
+            void enqueue(() => openBleCommands(device, ble, session.signal)).then((send) => {
+              if (!active) return;
+              detachBle = router.attach('ble', peerId, { request: (op, bytes) => enqueue(() => send(op, bytes)), failed: () => {
+                fail('Bluetooth command connection stopped. Reconnecting…', true);
+              } });
+            }).catch(() => {
+              if (active && !lanReady) setNotice('Bluetooth commands unavailable. Reconnect to retry.');
+            });
+          }
+          if (has(enrollmentCharacteristic)) {
+            void enrollment?.then(async (saved) => {
+              if (!active || !saved || saved.value) return;
+              const enrolled = await enrollLan(device, ble, session.signal);
+              if (!active) return;
+              await saveEnrollment(peerId, enrolled);
+              if (open()) credential = enrolled;
+            }).catch(() => {}); // A machine can still be used over BLE without LAN enrollment.
+          }
+        }
       } catch {
         fail('Could not connect. Check that no other device is connected.', true);
       }
     }
 
-    async function start(request: Request) {
+    async function startBle() {
+      if (bleStarted) return;
+      bleStarted = true;
       if (!(await allowed())) return fail('Allow Bluetooth access in Settings, then try again.');
       if (!active) return;
       const ble = (manager ??= new BleManager());
@@ -820,52 +1058,52 @@ export function useMachine() {
             return fail('This device does not support Bluetooth LE.');
           if (state !== State.PoweredOn) return fail('Turn on Bluetooth and try again.');
           if (connecting || scanning) return;
-          if ('device' in request && request.device)
-            return void connect({ name: request.name, device: request.device });
           scanning = true;
-          let discovered = false;
-          deadline(
-            12000,
-            'Scan finished. Make sure the machine is on and running BLE firmware.',
-            'name' in request,
-          );
+          clearTimeout(timer);
+          if (!selection) timer = setTimeout(stopScan, 12000);
           void ble
             .startDeviceScan([service], null, (error, device) => {
               if (!active || !scanning) return;
               if (error) return fail('Scan failed. Check Bluetooth permissions and try again.');
               const name = device?.localName ?? device?.name;
-              if (!device || !name || !machineName.test(name)) return;
-              if ('name' in request) {
-                if (name === request.name) void connect({ name, device });
-              } else {
-                if (!discovered) {
-                  discovered = true;
-                  clearTimeout(timer);
-                  timer = setTimeout(stopScan, 8000);
-                }
-                setNearby(addNearby({ name, device }));
-              }
+              const id = hardwareId(name);
+              if (!device || !name || !id) return;
+              const observedAt = performance.now();
+              registry.observe({ id, name: savedMachines.current.get(id)?.name ?? name, transport: 'ble', address: device.id, observedAt, expiresAt: observedAt + 30000 });
+              if (id === selection?.id) void connect(device, id, name);
+              else publishNearby();
             })
             .catch(() => fail('Could not start scanning. Check Bluetooth permissions.'));
         }, true),
       );
     }
-    void start(request).catch(() => fail('Could not access Bluetooth. Check device settings.'));
+    if (selection) {
+      outageTimer = setTimeout(() => retrySelection(selection.ip
+        ? 'No verified Wi-Fi connection. Check the IP address or connect over Bluetooth to enroll.'
+        : bleError || 'Machine unavailable. Check its power, Wi-Fi or Bluetooth.'), 18000);
+    }
+    void startLan().catch(() => {});
+    if (!selection?.ip || selection.attempt)
+      void startBle().catch(() => fail('Could not access Bluetooth. Check device settings.'));
     return () => {
-      active = false;
-      session.abort();
-      clearTimeout(timer);
-      clearTimeout(networkTimer);
-      stopScan();
-      subscriptions.forEach((sub) => sub.remove());
-      void connecting?.cancelConnection().catch(() => {});
+      lifetime.abort();
+      router?.close();
+      lanAbort?.abort();
+      clearTimeout(lanTimer);
+      clearTimeout(outageTimer);
+      closeBle();
     };
   }, [request]);
 
   return {
     saved,
+    remembered,
+    restored,
     nearby,
-    matched,
+    // Consumers key their data to this factory ID, even while the transports reconnect.
+    machineId: request && 'id' in request ? request.id : undefined,
+    transport,
+    available,
     snapshot: snapshot && withScalePhase(snapshot, balance?.monitorLost ? undefined : balance, dosing),
     board,
     hasLogs,
@@ -880,7 +1118,15 @@ export function useMachine() {
     reconnecting,
     dismiss: () => setNotice(''),
     lines,
-    request,
+    connection: request,
+    // Protocol 3 operations. Mutations throw UncertainMachineWrite if the reply is lost;
+    // consumers must read back the affected state before retrying.
+    request: send,
+    connectByIp: (machine: Machine, input: string) => {
+      const ip = lanIPv4(input);
+      if (!ip) setNotice('Enter an IPv4 address, for example 192.168.1.20.');
+      else setRequest({ ...machine, ip });
+    },
     setRequest,
     clear: () => setLines([]),
   };
