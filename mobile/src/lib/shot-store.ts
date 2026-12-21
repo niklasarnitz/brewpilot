@@ -18,6 +18,9 @@ function db() {
       );
     `);
     return database;
+  }).catch((error: unknown) => {
+    opened = undefined;
+    throw error;
   });
   return opened;
 }
@@ -35,6 +38,13 @@ export async function loadShots(machine: string) {
     await db()
   ).getAllAsync<{ data: string }>('SELECT data FROM shots WHERE machine = ?', machine);
   return rows.map((row) => JSON.parse(row.data) as Shot);
+}
+
+export async function loadShotArchive() {
+  const rows = await (await db()).getAllAsync<{ machine: string; data: string }>(
+    'SELECT machine, data FROM shots ORDER BY machine',
+  );
+  return rows.map(({ machine, data }) => ({ machine, shot: JSON.parse(data) as Shot }));
 }
 
 // Replaces the machine's rows with the merged list, which can drop a live entry its record absorbed.

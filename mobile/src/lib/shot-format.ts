@@ -10,21 +10,23 @@ export function shotTime(shot: Shot) {
 }
 
 export function shotTitle(shot: Shot) {
-  return `Group ${shot.group} · ${buttons[shot.button]}`;
+  return `Group ${shot.group} · ${buttons[shot.button] || 'Shot'}`;
 }
 
 export const tenths = (value: number) => (value / 10).toFixed(1);
 
 // Flow meter pulses against their target, when there is one.
 export function pulseCount(pulses: number, target: number) {
-  return `${pulses}${target ? ` / ${target}` : ''} pulses`;
+  const amount = target ? `${pulses} / ${target}` : pulses;
+  return `${amount} pulses`;
 }
 
 // Final weight against its target, else pulses against theirs.
 export function shotAmount(shot: Shot) {
-  if (shot.weight !== null)
-    return `${tenths(shot.weight)}${shot.targetWeight ? ` / ${tenths(shot.targetWeight)}` : ''} g`;
-  return pulseCount(shot.pulses, shot.targetPulses);
+  if (shot.weight === null) return pulseCount(shot.pulses, shot.targetPulses);
+  const weight = tenths(shot.weight);
+  const amount = shot.targetWeight ? `${weight} / ${tenths(shot.targetWeight)}` : weight;
+  return `${amount} g`;
 }
 
 export function shotOutcome(shot: Shot) {
