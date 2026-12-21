@@ -1148,6 +1148,28 @@ void appliedFlowWindow(int number)
     }
 }
 
+void timedCutoffWithOldFlowSample(int number)
+{
+    GroupFixture f(number);
+    constexpr uint32_t duration = 7123;
+    require(f.volumes.scale.setMode(scale::Mode::Timed, true, false, f.preferences) == 0, "select Timed");
+    f.select();
+    f.step(doseKeys[0]);
+    f.step(Event::CONTINUOUS, duration);
+    f.save();
+
+    f.step(doseKeys[0]);
+    const auto openingSample = f.group.sample();
+    f.event = Event::NONE;
+    testMillis += duration - 1;
+    f.group.handleState(openingSample, millis());
+    require(f.observed.open(), "the timed preset stays open before its cutoff without a new meter sample");
+    ++testMillis;
+    f.group.handleState(openingSample, millis());
+    f.group.outputsApplied();
+    require(!f.observed.open(), "the group clock reaches the timed cutoff even with the original meter sample");
+}
+
 void noPulseContracts(int number)
 {
     require(machineConfig.hasFlowMeters && machineConfig.noPulseLimitMs == noPulseLimit,
@@ -1334,6 +1356,7 @@ void prolongedGroupExtractions()
     for (int number : activeGroups)
     {
         appliedFlowWindow(number);
+        timedCutoffWithOldFlowSample(number);
         noPulseContracts(number);
     }
 }

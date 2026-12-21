@@ -3,7 +3,13 @@
 #include "Log.h"
 #include "storage/Diagnostics.h"
 #include <algorithm>
+#include <esp_timer.h>
 #include <inttypes.h>
+
+namespace
+{
+uint64_t valveTimeMs() { return uint64_t(esp_timer_get_time() / 1000); }
+} // namespace
 
 GroupHeadStateHandler::GroupHeadStateHandler(GroupState &group, const GroupHeadButtonEvent &event,
                                              VolumetricsHelper &volumetricsHelper, ShotHistory &history,
@@ -25,11 +31,13 @@ void GroupHeadStateHandler::outputsApplied()
     if (shot.group)
     {
         const auto flow = meter.sample();
-        counters.groupWear(groupNumber, uint32_t(flow.at - wearSample.at), flow.count - wearSample.count);
+        counters.groupWear(groupNumber, flow.at - wearSample.at, flow.count - wearSample.count);
         wearSample = flow;
     }
     if (group.open() && !shot.group)
     {
+        if (timed)
+            valveOpenedAt = valveTimeMs();
         // Exclude interrupts during tare and while the opening frame was pending.
         baseline = meter.sample();
         wearSample = baseline;
@@ -49,31 +57,29 @@ void GroupHeadStateHandler::outputsApplied()
     }
     else if (!group.open() && shot.group)
     {
-        const auto flow = wearSample;
+        const auto pulses = wearSample.count - baseline.count;
+        const auto elapsed = timed ? valveTimeMs() - valveOpenedAt : wearSample.at - baseline.at;
         // Learn only from the applied valve-open interval.
         if (group.phase == Phase::ClosingDose)
         {
             const auto dose = group.active;
-            const auto value = timed ? flow.at - baseline.at : flow.count - baseline.count;
             stop();
-            volumetricsHelper.queueLearnedDose(dose, value);
+            volumetricsHelper.queueLearnedDose(dose, timed ? elapsed : pulses);
         }
         else if (group.phase == Phase::Settling)
-            scale.confirmClosure(uint32_t(flow.at), flow.count - baseline.count);
-        closeShot(flow);
+            scale.confirmClosure(wearSample.at, pulses);
+        closeShot(pulses, uint32_t(std::min<uint64_t>(elapsed, UINT32_MAX)));
     }
 }
 
-void GroupHeadStateHandler::closeShot(FlowMeter::Sample flow)
+void GroupHeadStateHandler::closeShot(uint32_t pulses, uint32_t elapsed)
 {
-    const auto elapsed = timed ? uint32_t(std::min<uint64_t>(flow.at - baseline.at, UINT32_MAX))
-                               : uint32_t(flow.at - baseline.at);
     if (recording && !programmingEntry)
         counters.extraction(groupNumber, shot.button, interrupted, elapsed);
     if (recording && elapsed >= shots::minimumMs)
     {
         shot.durationTenths = uint16_t(std::min<uint32_t>(elapsed / 100, UINT16_MAX));
-        shot.pulses = uint16_t(std::min<uint32_t>(flow.count - baseline.count, UINT16_MAX));
+        shot.pulses = uint16_t(std::min<uint32_t>(pulses, UINT16_MAX));
         shot.outcome = uint8_t(outcome);
         if (shot.flags & shots::ByWeight)
         {
@@ -166,7 +172,7 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
 void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
 {
     const auto currentPulses = flow.count - baseline.count;
-    const auto elapsed = flow.at - baseline.at;
+    const auto elapsed = timed ? valveTimeMs() - valveOpenedAt : 0;
     const bool isContinuous = group.active == GroupHeadButtonEvent::CONTINUOUS;
     const bool learning = programming.keypad() == ownTarget;
     if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programming.keypad() == ProgrammingTarget::NONE)
