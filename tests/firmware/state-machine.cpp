@@ -372,6 +372,9 @@ int main()
     SCENARIO(firmwareReleaseSelection);
     SCENARIO(firmwareReleaseAssetPair);
     SCENARIO(firmwareReleaseInstalledVersion);
+    SCENARIO(haFirmwareDiscovery);
+    SCENARIO(haFirmwareSchedule);
+    SCENARIO(haFirmwareInstall);
     SCENARIO(teaNormalOperation);
     SCENARIO(teaProgramming);
     SCENARIO(teaNormalRollover);

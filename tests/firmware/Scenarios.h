@@ -102,6 +102,11 @@ void firmwareReleaseSelection();
 void firmwareReleaseAssetPair();
 void firmwareReleaseInstalledVersion();
 
+// home-assistant-update.cpp
+void haFirmwareDiscovery();
+void haFirmwareSchedule();
+void haFirmwareInstall();
+
 // button-events.cpp
 void runButtonEventTests();
 
