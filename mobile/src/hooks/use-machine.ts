@@ -44,8 +44,11 @@ import {
 import { bleRecovery } from '@/lib/ble-recovery';
 import { machineCommands, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
-import { bleAdvertisedId, hardwareId, lanIPv4, updateLanEnrollment } from '@/lib/machine-identity';
-import { allowLan, discoverLan, lanConnection, loadEnrollment, saveEnrollment, type LanCredential } from '@/lib/machine-lan';
+import {
+  bleAdvertisedId, gattAuthorizationRejected, hardwareId, LanEnrollmentRejected,
+  lanIPv4, updateLanEnrollment, type LanCredential,
+} from '@/lib/machine-identity';
+import { allowLan, discoverLan, lanConnection, loadEnrollment, saveEnrollment } from '@/lib/machine-lan';
 import { loadShots, saveShots } from '@/lib/shot-store';
 import { shotRecorder, type LiveShot } from '@/lib/shot-recorder';
 import { fromRecord, mergeShots, type Shot } from '@/lib/shots';
@@ -59,6 +62,7 @@ export type LogLine = { time: string; source: string; text: string };
 const logFormat = /^\[([^\]]+)\] \[[^\]]*\] (.*)$/;
 const maxAttempts = 4;
 const savedKey = 'machine-discovery-v3';
+const enrollmentWarning = 'Saved Wi-Fi credentials are unreadable. Choose “Set up Wi-Fi access again” to replace them over Bluetooth.';
 let manager: BleManager | undefined;
 
 function matchesScale(mode: number, targets: number[]) {
@@ -200,13 +204,19 @@ export function useMachine() {
     let bleError = '';
     let credential: LanCredential | undefined;
     let renewLan = selection?.renewLan === true;
+    let enrollmentUnreadable = false;
+    let enrollmentBlocked = false;
     let lanTimer: ReturnType<typeof setTimeout>;
     let outageTimer: ReturnType<typeof setTimeout> | undefined;
     let lanAbort: AbortController | undefined;
     let detachLan = () => {};
     const router = selection && machineCommands(selection.id);
     // Keep the previously enrolled pin. A new advertisement or an ordinary reconnect cannot rotate it.
-    const enrollment = selection && loadEnrollment(selection.id).then((value) => ({ value }), () => undefined);
+    const enrollment = selection && loadEnrollment(selection.id).then((value) => ({ value }), () => {
+      enrollmentUnreadable = true;
+      if (open() && !renewLan) setNotice(enrollmentWarning);
+      return undefined;
+    });
     if (router) commands.current = { selection: current, router };
     if (selection && shotSession.current?.id !== selection.id)
       shotSession.current = { id: selection.id, recorder: shotRecorder(buttons) };
@@ -240,7 +250,7 @@ export function useMachine() {
         return;
       }
       setReconnecting(false);
-      setNotice(message);
+      setNotice(enrollmentUnreadable ? enrollmentWarning : message);
       setNearby([]);
       setSnapshot(undefined);
       setLive([]);
@@ -274,7 +284,7 @@ export function useMachine() {
       if (!connectedOnce) {
         connectedOnce = true;
         rememberMachine(name ?? selection.name);
-        setNotice('');
+        setNotice(enrollmentUnreadable && !renewLan ? enrollmentWarning : '');
       }
       clearTimeout(outageTimer);
       outageTimer = undefined;
@@ -333,13 +343,12 @@ export function useMachine() {
       const saved = await enrollment;
       if (!open()) return;
       if (!selection.renewLan) credential ??= saved?.value;
-      if (selection.ip && !credential) setNotice(saved
-        ? 'Connect over Bluetooth once to enable Wi-Fi for this machine.'
-        : 'Saved Wi-Fi credentials are unavailable. Set up Wi-Fi access again over Bluetooth.');
+      if (selection.ip && saved && !credential)
+        setNotice('Connect over Bluetooth once to enable Wi-Fi for this machine.');
       const target = selection;
       const commandRouter = router;
       async function probe() {
-        if (!open()) return;
+        if (!open() || enrollmentBlocked) return;
         if (!credential) {
           lanTimer = setTimeout(() => void probe(), 1500);
           return;
@@ -352,7 +361,7 @@ export function useMachine() {
         }
         const signal = new AbortController();
         lanAbort = signal;
-        const link = lanConnection(address, credential, signal.signal);
+        const link = lanConnection(target.id, address, credential, signal.signal);
         try {
           const state = decode(await link.status());
           if (!open()) return;
@@ -951,7 +960,7 @@ export function useMachine() {
             && characteristics.some((item) => item.uuid.toLowerCase() === enrollmentCharacteristic && item.isReadable);
           async function prepareLan(peer: Device, ble: BleManager, verifiedId: string) {
             const saved = await enrollment;
-            if (!active || credential) return;
+            if (!active || credential || enrollmentBlocked) return;
             const confirmed = renewLan;
             renewLan = false;
             if (!supportsEnrollment) {
@@ -964,12 +973,17 @@ export function useMachine() {
             try {
               const enrolled = await updateLanEnrollment(saved, confirmed, signal,
                 () => enrollLan(peer, ble, signal), (value) => saveEnrollment(verifiedId, value));
-              if (open() && enrolled) credential = enrolled;
-            } catch {
-              if (open() && confirmed) {
-                credential ??= saved?.value;
-                setNotice('Could not set up Wi-Fi access. Your previous credentials were not replaced.');
+              if (open() && enrolled) {
+                credential = enrolled;
+                enrollmentUnreadable = false;
+                setNotice((notice) => notice === enrollmentWarning ? '' : notice);
               }
+            } catch (error) {
+              if (!active) return;
+              enrollmentBlocked = error instanceof LanEnrollmentRejected && error.reason === 'identity';
+              if (confirmed && !enrollmentBlocked) credential ??= saved?.value;
+              if (error instanceof LanEnrollmentRejected) setNotice(error.message);
+              else if (confirmed) setNotice('Could not set up Wi-Fi access. Your previous credentials were not replaced.');
             }
           }
           const observedAt = performance.now();
@@ -1065,7 +1079,12 @@ export function useMachine() {
               });
             }
           }
-        } catch {
+        } catch (error) {
+          if (active && gattAuthorizationRejected(error)) {
+            const { message } = new LanEnrollmentRejected('unauthorized');
+            if (!lanReady) setNotice(message);
+            return fail(message);
+          }
           fail('Could not connect. Check that no other device is connected.', true);
         }
       }

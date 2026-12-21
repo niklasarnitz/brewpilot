@@ -73,6 +73,38 @@ export async function lanCommands(open: () => Promise<MachineRequest>): Promise<
   };
 }
 
+type LanRoute = 'status' | 'session' | 'command';
+type LanExchange = (route: LanRoute, body: Uint8Array) => Promise<Uint8Array>;
+
+export function machineLanRequests() {
+  const pending = new Map<string, Promise<void>>();
+  const empty = new Uint8Array(0);
+
+  return function connect(id: string, signal: AbortSignal, send: LanExchange) {
+    function exchange(route: LanRoute, body: Uint8Array = empty) {
+      const run = (pending.get(id) ?? Promise.resolve()).then(async () => {
+        if (signal.aborted) throw new Error('LAN connection ended');
+        const reply = await send(route, body);
+        if (signal.aborted) throw new Error('LAN connection ended');
+        return reply;
+      });
+      // An aborted link can still own the native HTTPS socket until its exchange settles.
+      const tail = run.then(() => {}, () => {});
+      pending.set(id, tail);
+      void tail.then(() => {
+        if (pending.get(id) === tail) pending.delete(id);
+      });
+      return run;
+    }
+
+    const open = async () => commandSession(await exchange('session'), (frame) => exchange('command', frame));
+    return {
+      status: () => exchange('status'),
+      commands: () => lanCommands(open),
+    };
+  };
+}
+
 export function pendingBleReply(bytes: Uint8Array, frame: Uint8Array) {
   const reply = readReply(bytes);
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
