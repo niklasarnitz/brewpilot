@@ -185,7 +185,7 @@ void loop()
     if (stateHandler.persist(preferenceHelper, firmwareUpdate::canWriteNewShotSlots()))
         publishHistory(shotHistory.entries());
     const bool busy = wasBusy || state.backflushSettingBusy();
-    network::pause(state.updatingFirmware);
+    network::pause(firmwareUpdate::needsBleRadio());
     network::processSettings(busy);
     // Protect the stop pass and re-evaluate ownership between independent request queues.
     const auto programming = [&] { return wasProgramming || state.programming.busy(); };

@@ -14,6 +14,7 @@ void queueBleLog(LogLine &) {}
 void startBle() { scale::startClient(); }
 bool firmwareUpdate::loop(bool, bool) { return false; }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
+bool firmwareUpdate::needsBleRadio() { return false; }
 bool lan::identityCorrupt() { return false; }
 void network::processSettings(bool) {}
 bool network::settingsUnreadable() { return false; }

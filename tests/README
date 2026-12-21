@@ -6,9 +6,12 @@ UndefinedBehaviorSanitizer. CC and CXX select the compilers. This host suite use
 ThrowTheSwitch/Unity v2.6.1 (unmodified C sources and MIT license in vendor/unity);
 it needs neither PlatformIO nor a network connection.
 
-The update tests check that only a signed image is selected for boot: a wrong signature, a
-signature of another image and the old unsigned request leave the flash untouched. The loop
-test links the real mbedTLS verifier against a throwaway key pair made in the test, and
+The update tests exercise BLE and HTTPS transfers with the same real mbedTLS verifier
+and a throwaway signing key. A wrong target, invalid signature, busy request, stall or
+interruption never selects the new image for boot. The HTTPS tests replace the SDK HTTP
+client to script partial reads, errors and late data without contacting a server. The
+boot tests check when the firmware leaves ESP-IDF rollback armed and when it confirms
+an image offline. They do not run the bootloader or write physical flash.
 test_tooling.py signs images with tools/sign-firmware.py (openssl) and lets the same
 verifier accept 40 of them and reject a changed image.
 

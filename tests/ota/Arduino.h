@@ -5,7 +5,12 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <stdexcept>
+
+#ifdef TEST_OTA_MACHINE_LOOP
+#include "../firmware/Arduino.h"
+#endif
 
 #define CONFIG_APP_ROLLBACK_ENABLE 1
 
@@ -16,18 +21,24 @@ struct WouldBlock : std::runtime_error
 
 namespace fake
 {
+#ifdef TEST_OTA_MACHINE_LOOP
+inline uint32_t &now = testMillis;
+#else
 inline uint32_t now = 1;
+#endif
 inline bool restarted = false;
 inline bool lockHeldByBle = false; // A BLE callback holds the update lock, e.g. while erasing flash.
+inline std::function<void()> onDelay;
 } // namespace fake
 
+#ifndef TEST_OTA_MACHINE_LOOP
 inline uint32_t millis() { return fake::now; }
-
 struct FakeSerial
 {
     void printf(const char *, ...) const {}
 };
 inline FakeSerial Serial;
+#endif
 
 struct FakeEsp
 {
@@ -39,6 +50,13 @@ using SemaphoreHandle_t = bool *;
 using TickType_t = uint32_t;
 constexpr int pdTRUE = 1;
 constexpr TickType_t portMAX_DELAY = UINT32_MAX;
+
+inline void vTaskDelay(TickType_t ticks)
+{
+    fake::now += ticks;
+    if (fake::onDelay)
+        fake::onDelay();
+}
 
 inline SemaphoreHandle_t xSemaphoreCreateMutex() { return new bool(false); }
 

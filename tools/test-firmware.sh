@@ -6,6 +6,7 @@ build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT HUP INT TERM
 
 coverage=0
+coverage_result=0
 profile_flags=
 case "${1:-}" in
     "") ;;
@@ -98,7 +99,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     adapter firmware_update_loop $mbedtls_cflags -I "$project_dir/tests/ota" -include "$project_dir/tests/ota/SignatureFaults.h" \
         "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/src/ble/FirmwareSignature.cpp" $mbedtls_ldflags
     # The default run covers a pending image. Each other boot needs fresh static state.
-    for boot in usb factory valid read-error mark-error no-slot; do
+    for boot in download usb factory valid read-error mark-error no-slot; do
         "$out/firmware_update_loop" "$boot"
     done
     adapter ble_loop -I "$project_dir/tests/ble" "$project_dir/src/ble/Ble.cpp" "$project_dir/src/protocol/Envelope.cpp"
@@ -141,9 +142,28 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     IFS=$old_ifs
     LLVM_PROFILE_FILE="$build_dir/$variant/tests.profraw" "$binary"
 
+    # Run the real OTA adapter through the machine loop and both protocol 3 command queues.
+    # shellcheck disable=SC2086 # Compiler flags are lists.
+    set -- $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+        -DTEST_OTA_MACHINE_LOOP -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
+        $mbedtls_cflags -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
+        "$project_dir/tests/firmware/boot.cpp" "$project_dir/tests/firmware/PanelModel.cpp" \
+        "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/src/ble/FirmwareSignature.cpp" \
+        $mbedtls_ldflags -o "$out/ota_machine_loop"
+    IFS='
+'
+    # shellcheck disable=SC2086 # Split source paths on newlines only.
+    "$compiler" "$@" $sources
+    IFS=$old_ifs
+    LLVM_PROFILE_FILE="$out/ota-machine-loop.profraw.tmp" "$out/ota_machine_loop"
+
     if [ "$coverage" = 1 ]; then
         report_dir="$coverage_dir/$variant"
         mkdir -p "$report_dir"
+        # Its hardware doubles produce different LLVM mappings for shared functions. Report this run separately.
+        "$llvm_profdata" merge -sparse "$out/ota-machine-loop.profraw.tmp" -o "$out/ota-machine-loop.profdata"
+        "$llvm_cov" report "$out/ota_machine_loop" -instr-profile "$out/ota-machine-loop.profdata" \
+            "$project_dir/src" > "$report_dir/ota-machine-loop.txt"
         "$llvm_profdata" merge -sparse "$build_dir"/*.profraw "$out"/*.profraw -o "$out/coverage.profdata"
         set -- "$binary" -instr-profile "$out/coverage.profdata" -object "$build_dir/scale_packets" \
             -object "$build_dir/ota_signature" -object "$out/firmware_update_loop" -object "$out/network_loop" \
@@ -153,6 +173,8 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         cat "$report_dir/summary.txt"
         "$llvm_cov" show "$@" -show-branches=count -format=html -output-dir="$report_dir/html"
         "$llvm_cov" export "$@" > "$report_dir/coverage.json"
-        python3 "$project_dir/tools/check-firmware-coverage.py" "$machine" < "$report_dir/coverage.json"
+        # Report both machines even when one misses the coverage gate.
+        python3 "$project_dir/tools/check-firmware-coverage.py" "$machine" < "$report_dir/coverage.json" || coverage_result=1
     fi
 done
+exit "$coverage_result"

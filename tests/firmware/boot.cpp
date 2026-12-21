@@ -16,6 +16,11 @@
 #include <initializer_list>
 #include <utility>
 
+#ifdef TEST_OTA_MACHINE_LOOP
+#include <Update.h>
+#include <esp_transport_ssl.h>
+#endif
+
 static std::string bleLine;
 void queueBleLog(LogLine &line) { bleLine.assign(line.bytes, line.length); }
 backflush::Mailbox backflushMailbox;
@@ -31,7 +36,11 @@ uint32_t takeProtocolRequest(protocol::Request &request)
     return protocol::token(request);
 }
 void publishProtocolReply(const protocol::Reply &reply) { machineReply = reply; }
-static bool updating = false, networkPaused = false, scaleWanted = false;
+static bool networkPaused = false;
+static bool scaleWanted = false;
+#ifndef TEST_OTA_MACHINE_LOOP
+static bool updating = false;
+static bool bleUpdate = true;
 static bool updatePolled = false, updateReady = false;
 static uint32_t updateWorkMs = 0;
 bool firmwareUpdate::loop(bool settled, bool)
@@ -42,6 +51,8 @@ bool firmwareUpdate::loop(bool settled, bool)
     return updating;
 }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
+bool firmwareUpdate::needsBleRadio() { return updating && bleUpdate; }
+#endif
 void network::processSettings(bool) {}
 static bool networkFault;
 bool network::settingsUnreadable() { return networkFault; }
@@ -73,11 +84,6 @@ static scale::Sample secondScaleSample{};
 static bool secondScaleWanted;
 static uint32_t secondRequestedTare;
 static unsigned scaleClosingPolls = 0;
-static bool matches(const std::optional<scale::Identity> &observed, const scale::Identity &expected)
-{
-    return observed && observed->address == expected.address && observed->addressType == expected.addressType &&
-           observed->driver == expected.driver;
-}
 bool scale::selectClientScales(std::optional<Identity> identity, std::optional<Identity> second)
 {
     require(!scaleWanted && !secondScaleWanted, "selection is only handed off after polling disabled");
@@ -134,8 +140,15 @@ extern VolumetricsHelper volumetricsHelper;
 void setup();
 void loop();
 
+#ifndef TEST_OTA_MACHINE_LOOP
 namespace
 {
+bool matches(const std::optional<scale::Identity> &observed, const scale::Identity &expected)
+{
+    return observed && observed->address == expected.address && observed->addressType == expected.addressType &&
+           observed->driver == expected.driver;
+}
+
 bool storedDoses(unsigned a, unsigned b, unsigned c, unsigned d)
 {
     return testStoredDose(0) == a && testStoredDose(1) == b && testStoredDose(2) == c && testStoredDose(3) == d;
@@ -1466,8 +1479,25 @@ void testFirmwareBoot()
         scaleRequest = {2, 41, 1};
         loop();
         require(publishedScale[2] == 1 && !state.programming.busy(), "OTA rejects a new program");
-        require(!scaleWanted && networkPaused, "a firmware update takes the radio from the scale and the network");
+        require(!scaleWanted && networkPaused, "BLE OTA takes the radio from the scale and the network");
+        bleUpdate = false;
+        lan::enableCommands(true);
+        machineRequest = {{1, uint8_t(protocol::Operation::SetTea), 29, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
+        require(lan::submit(29, machineRequest), "LAN can deliver a command during direct OTA");
+        loop();
+        require(commandsBusy && !scaleWanted && !networkPaused, "direct OTA locks operations and settings without pausing the network");
+        require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Busy) &&
+                    lanReply.bytes == machineReply.bytes,
+                "the same write returns Busy over authorized LAN and BLE sessions during direct OTA");
+        machineRequest = {{1, uint8_t(protocol::Operation::Health), 29, 0, 0, 0, 2}, 10};
+        require(lan::submit(29, machineRequest), "LAN can submit a health read during direct OTA");
+        loop();
+        require(lan::receive(lanReply) && lanReply.size > 11 && lanReply.bytes[10] == uint8_t(protocol::Result::Ok) &&
+                    lanReply.bytes == machineReply.bytes,
+                "read-only protocol 3 health remains available over both transports during direct OTA");
+        lan::enableCommands(false);
         updating = false;
+        bleUpdate = true;
         scaleRequest = {2, 42, 1};
         doseRequest = {1, 53, 51, 0, 52, 0, 53, 0, 54, 0};
         loop();
@@ -1840,3 +1870,41 @@ void testFirmwareBoot()
     }
     homeAssistantMaintenance(bootStore);
 }
+
+#else
+int main()
+{
+    testDigitalReadHook = readPanelPin;
+    setup();
+    firmwareUpdate::advertising();
+    for (const uint32_t time : {30000, 30050, 30060})
+    {
+        testMillis = time;
+        loop();
+    }
+    lan::enableCommands(true);
+    fake::onDelay = loop;
+    fake::httpLength = 512;
+    fake::httpRead = [](char *, int) {
+        machineRequest = {{1, uint8_t(protocol::Operation::SetTea), 29, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
+        require(lan::submit(29, machineRequest), "LAN can submit a write during the real direct transfer");
+        loop();
+        protocol::Reply reply;
+        require(fake::updateBegun == 1 && state.updatingFirmware && commandsBusy && !networkPaused &&
+                    lan::receive(reply) && reply.bytes[10] == uint8_t(protocol::Result::Busy) && reply.bytes == machineReply.bytes,
+                "real direct OTA blocks protocol 3 writes on both transports without pausing Wi-Fi");
+        require(busyAtDequeue && dosesBusy, "direct OTA closes HA command admission before the loop dequeues commands");
+
+        machineRequest = {{1, uint8_t(protocol::Operation::Health), 29, 0, 0, 0, 2}, 10};
+        require(lan::submit(29, machineRequest), "LAN can submit a read during the real direct transfer");
+        loop();
+        require(lan::receive(reply) && reply.size > 11 && reply.bytes[10] == uint8_t(protocol::Result::Ok) &&
+                    reply.bytes == machineReply.bytes, "real direct OTA keeps protocol 3 health available on both transports");
+        return -1; // Simulate a dropped connection; no image should be selected.
+    };
+    require(firmwareUpdate::download("https://releases.example/firmware.bin", 512, {}) == ota::Result::Disconnected,
+            "the real direct adapter reports interruption");
+    loop();
+    require(!state.updatingFirmware && !commandsBusy && !fake::updateEnded, "interruption unlocks settings without selecting an image");
+}
+#endif

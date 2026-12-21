@@ -6,8 +6,7 @@
 #include <cstdint>
 #include <cstring>
 
-// One firmware update over BLE, from the app's request to the restart. The caller serialises
-// every call (BLE host task and Arduino loop share one lock); this class does no locking itself.
+// One firmware update, from admission to restart. The caller serialises every call.
 namespace ota
 {
 enum class Phase : uint8_t
@@ -32,6 +31,18 @@ enum class Result : uint8_t
     Installed = 10, // 9 was ChecksumMismatch in protocol 1.
     BadSignature,   // The image is not signed by the BrewPilot firmware key; nothing was selected for boot.
 };
+
+struct Progress
+{
+    Phase phase;
+    Result result;
+    uint32_t received;
+    uint32_t size;
+    bool direct; // True only for a non-idle direct session.
+};
+
+// Outside the range of BLE connection handles.
+constexpr uint32_t downloadOwner = 0x10000;
 
 // Writes the image; FirmwareUpdate.cpp backs it with the Arduino Update library.
 class Flash
@@ -73,7 +84,9 @@ constexpr size_t maxPayload = 508;  // 512-byte attribute minus the offset.
 constexpr uint32_t targetOffset = 0x120;
 constexpr size_t targetSize = 64;
 constexpr uint32_t stallTimeoutMs = 30000;
+constexpr uint32_t downloadTimeoutMs = 5 * 60 * 1000;
 constexpr uint32_t restartDelayMs = 1000;
+constexpr uint32_t downloadRestartDelayMs = 10000;
 constexpr uint32_t progressStep = 4096;
 
 // [version 1][phase][result][0][u32 received][u32 size], little-endian.
@@ -120,18 +133,27 @@ public:
             return false; // One update at a time; nobody else can take it over.
         if (length != enterSize || data[0] != enterCommand)
             return report(Result::BadRequest);
-        const uint32_t requested = le32(data + 1);
-        if (requested < targetOffset + targetSize)
-            return report(Result::BadRequest); // Too small to be a BrewPilot image.
-        if (requested > capacity)
-            return report(Result::TooLarge);
-        std::memcpy(signature, data + 5, sizeof(signature));
-        size = requested;
-        received = 0;
-        owner = connection;
-        phase = Phase::Waiting;
-        result = Result::None;
+        const auto size = le32(data + 1);
+        const auto error = sizeError(size);
+        if (error != Result::None)
+            return report(error);
+        request(size, data + 5, connection);
         return true;
+    }
+
+    Result sizeError(uint32_t requested) const
+    {
+        if (requested < targetOffset + targetSize)
+            return Result::BadRequest;
+        return requested > capacity ? Result::TooLarge : Result::None;
+    }
+
+    // The worker holds an exclusive reservation and already checked the size.
+    void requestDownload(uint32_t size, const uint8_t *signedImage, uint32_t startedAt, uint32_t now)
+    {
+        downloadStartedAt = startedAt;
+        lastProgress = now;
+        request(size, signedImage, downloadOwner);
     }
 
     template <typename Clock> bool data(const uint8_t *data, size_t length, uint16_t connection, Clock now)
@@ -141,27 +163,38 @@ public:
         const size_t payload = length - offsetSize;
         if (le32(data) != received || payload > maxPayload || payload > size - received)
             return true; // Ignored; the status tells the app which offset comes next.
+        return append(data + offsetSize, payload, now);
+    }
+
+    // The adapter checks ownership and the remaining size under the session lock.
+    template <typename Clock> bool append(const uint8_t *chunk, size_t length, Clock now)
+    {
+        const auto writingAt = now();
+        if (downloadExpired(writingAt) || (isDownload() && stalled(writingAt)))
+            return stop(Result::Timeout);
         // Refuse a wrong image as soon as its target field is complete, before writing more of it.
-        capture(data + offsetSize, payload);
-        if (received + payload >= targetOffset + targetSize && std::memcmp(seen, target, targetSize) != 0)
+        capture(chunk, length);
+        if (received + length >= targetOffset + targetSize && std::memcmp(seen, target, targetSize) != 0)
             return stop(Result::WrongImage);
-        if (!flash.write(data + offsetSize, payload))
+        if (!flash.write(chunk, length))
             return stop(Result::FlashError);
-        verifier.update(data + offsetSize, payload);
+        verifier.update(chunk, length);
         const uint32_t before = received;
-        received += payload;
+        received += length;
         lastProgress = now();
         if (received < size)
             return received / progressStep != before / progressStep;
         // Only a signed image may be selected for boot, so this comes before flash.finish().
         if (!verifier.verify(signature))
             return stop(Result::BadSignature);
+        if (downloadExpired(now()))
+            return stop(Result::Timeout);
         if (!flash.finish())
             return stop(Result::FlashError);
         phase = Phase::Restarting;
         result = Result::Installed;
         // Verification and boot selection can themselves take longer than the notification grace.
-        restartAt = now() + restartDelayMs;
+        restartAt = now() + (isDownload() ? downloadRestartDelayMs : restartDelayMs);
         return true;
     }
 
@@ -175,8 +208,12 @@ public:
     // Called by the loop before the state handlers; settled means nothing runs and the boiler is full.
     bool poll(bool settled, uint32_t now)
     {
+        if ((phase == Phase::Waiting || phase == Phase::Receiving) && downloadExpired(now))
+            return stop(Result::Timeout);
         if (phase == Phase::Waiting)
         {
+            if (isDownload() && now - lastProgress >= stallTimeoutMs)
+                return stop(Result::Timeout);
             if (!settled)
                 return stop(Result::Busy);
             if (!flash.begin(size))
@@ -188,13 +225,28 @@ public:
             return true;
         }
         // Signed, so a loop timestamp taken just before the latest write never reads as a stall.
-        if (phase != Phase::Receiving || int32_t(now - lastProgress) <= int32_t(stallTimeoutMs))
+        if (phase != Phase::Receiving || !stalled(now))
             return false;
         return stop(Result::Timeout);
     }
 
     bool active() const { return phase == Phase::Receiving || phase == Phase::Restarting; }
+    bool isDownload() const { return owner == downloadOwner; }
     bool restartDue(uint32_t now) const { return phase == Phase::Restarting && int32_t(now - restartAt) >= 0; }
+    Progress progress() const { return {phase, result, received, size, phase != Phase::Idle && isDownload()}; }
+
+    Result finishDownload(Result outcome)
+    {
+        if (phase == Phase::Waiting || phase == Phase::Receiving)
+            stop(outcome);
+        if (phase == Phase::Restarting)
+            return result;
+        const auto terminal = result;
+        result = Result::None;
+        owner = 0;
+        size = received = 0;
+        return terminal;
+    }
 
     Status status() const
     {
@@ -208,6 +260,19 @@ public:
     }
 
 private:
+    void request(uint32_t requested, const uint8_t *signedImage, uint32_t source)
+    {
+        std::memcpy(signature, signedImage, sizeof(signature));
+        size = requested;
+        received = 0;
+        owner = source;
+        phase = Phase::Waiting;
+        result = Result::None;
+    }
+
+    bool stalled(uint32_t now) const { return int32_t(now - lastProgress) > int32_t(stallTimeoutMs); }
+    bool downloadExpired(uint32_t now) const { return isDownload() && now - downloadStartedAt >= downloadTimeoutMs; }
+
     static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | uint32_t(p[3]) << 24; }
 
     bool report(Result outcome)
@@ -240,10 +305,11 @@ private:
 
     Phase phase = Phase::Idle;
     Result result = Result::None;
-    uint16_t owner = 0;
+    uint32_t owner = 0;
     uint32_t size = 0;
     uint32_t received = 0;
     uint32_t lastProgress = 0;
+    uint32_t downloadStartedAt = 0;
     uint32_t restartAt = 0;
     uint8_t signature[Verifier::signatureSize]{};
     uint8_t seen[targetSize]{};
