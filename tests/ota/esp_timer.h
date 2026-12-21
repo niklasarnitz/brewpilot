@@ -26,7 +26,7 @@ inline void pollTimer(uint32_t now)
 {
     if (timerDurationMs && now - timerStartedAt >= timerDurationMs)
     {
-        timerDurationMs = 0;
+        timerStartedAt += ((now - timerStartedAt) / timerDurationMs) * timerDurationMs;
         timer.callback(timer.arg);
     }
 }
@@ -41,7 +41,7 @@ inline int esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handl
     return 0;
 }
 
-inline int esp_timer_start_once(esp_timer_handle_t, uint64_t microseconds)
+inline int esp_timer_start_periodic(esp_timer_handle_t, uint64_t microseconds)
 {
     if (fake::failTimerStart)
         return -1;
