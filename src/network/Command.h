@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <stdint.h>
 
 namespace network
@@ -7,9 +8,13 @@ namespace network
 // A setting changed from Home Assistant, applied by the machine loop.
 struct Command
 {
-    enum class Kind : uint8_t { None, Cycles, Mode, Target, Dose };
+    enum class Kind : uint8_t {
+        None, Cycles, Mode, Target, Dose, Cleaning, ResetAll, ResetGroup, ResetGroupCounter,
+        ResetMachineCounter, ResetCleaning, ClearDiagnostics, DoseName, TimedDose, ProgramWeight, Calibrate, AssignScale
+    };
     Kind kind = Kind::None;
-    uint8_t index = 0; // Dose button 0-3 for Target and Dose.
+    uint8_t index = 0;
     uint32_t value = 0;
+    std::array<char, 32> text{};
 };
 } // namespace network

@@ -15,6 +15,7 @@
 #include "ble/Ble.h"
 #include "network/Lan.h"
 #include "network/LanCommands.h"
+#include "network/Maintenance.h"
 #include "network/Network.h"
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
@@ -164,6 +165,7 @@ void loop()
     const bool wasBusy = state.backflushSettingBusy();
     const bool wasProgramming = state.programming.busy();
     auto &control = volumetricsHelper.scale;
+    auto &dose = volumetricsHelper.dose;
     const auto armedGroup = [&] {
         return control.calibrationState() == doses::Calibration::Armed ? control.calibrationTarget() : 0;
     };
@@ -196,6 +198,56 @@ void loop()
         case Kind::Target:
             volumetricsHelper.dose.setWeightTarget(command.index, command.value, busy || programming());
             break;
+        // The setting epoch blocks maintenance while busy and on the pass that closes the outputs.
+        case Kind::Cleaning:
+            volumetricsHelper.setCleaningField(homeAssistant::cleaningFields[command.index], command.value);
+            break;
+        case Kind::ResetAll:
+            stateHandler.usageCounters().resetAll();
+            break;
+        case Kind::ResetGroup:
+            stateHandler.usageCounters().resetGroup(command.index);
+            break;
+        case Kind::ResetGroupCounter:
+            stateHandler.usageCounters().reset(command.index, usage::Group(command.value));
+            break;
+        case Kind::ResetMachineCounter:
+            stateHandler.usageCounters().reset(usage::Machine(command.index));
+            break;
+        case Kind::ResetCleaning:
+            stateHandler.usageCounters().resetCleaning(command.index);
+            break;
+        case Kind::ClearDiagnostics:
+            journal.clear();
+            break;
+        case Kind::DoseName:
+        {
+            const auto end = std::find(command.text.begin(), command.text.end(), '\0');
+            dose.setName(command.index, {command.text.data(), size_t(end - command.text.begin())}, false);
+        }
+            break;
+        case Kind::TimedDose:
+        {
+            auto targets = dose.settings().targets;
+            targets[command.index] = command.value;
+            dose.setTargets(DoseMode::Timed, targets);
+        }
+            break;
+        case Kind::ProgramWeight:
+            if (dose.ready() && dose.settings().mode != DoseMode::BrewByWeight &&
+                control.program(scale::Program::Open, 0) == 0)
+                control.program(scale::Program::Armed, command.value);
+            break;
+        case Kind::Calibrate:
+            control.calibrate(1, command.index);
+            break;
+        case Kind::AssignScale:
+        {
+            scale::Identity next{{}, command.index, scale::Driver(command.value)};
+            std::copy_n(command.text.begin(), next.address.size(), next.address.begin());
+            control.setScaleIdentity(next, false, preferenceHelper);
+        }
+            break;
         default: // The network task queues only valid settings, never Kind::None.
             volumetricsHelper.setDose(command.index, command.value, busy || programming());
             break;
@@ -219,7 +271,12 @@ void loop()
         journal.condition(Code::NoFlow, 1, snapshot.one.noFlow, snapshot.one.current);
     if constexpr (FLOWMETERS_ACTIVE && GROUP_TWO_ACTIVE)
         journal.condition(Code::NoFlow, 2, snapshot.two.noFlow, snapshot.two.current);
-    publishSnapshot({snapshot, volumetricsHelper.scaleStatus(), volumetricsHelper.doseStatus()});
+    const auto scaleStatus = volumetricsHelper.scaleStatus();
+    publishSnapshot({snapshot, scaleStatus, volumetricsHelper.doseStatus(), dose.settings().names});
+    if (network::maintenanceRequested())
+        network::publishMaintenance({volumetricsHelper.cleaning(), stateHandler.cleaningStatus(), stateHandler.usageCounters().values(),
+                                     diagnostics::health(), journal.entries(), dose.settings(), control.scaleIdentity(),
+                                     scale::Program(scaleStatus[5]), control.calibrationState()});
     journal.persist(preferenceHelper, !busy && !programming());
     loopWorkUs = uint32_t(esp_timer_get_time() - startedAt);
     maxLoopWorkUs = std::max(maxLoopWorkUs, loopWorkUs);

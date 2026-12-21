@@ -4,9 +4,12 @@
 #include <stdint.h>
 
 class NimBLEService;
+namespace homeAssistant { struct Maintenance; }
 namespace network
 {
 void start(NimBLEService *service, const char *name, const char *factoryId);
+bool maintenanceRequested();
+void publishMaintenance(const homeAssistant::Maintenance &snapshot);
 void disconnected();
 void processSettings(bool busy);
 bool settingsUnreadable();

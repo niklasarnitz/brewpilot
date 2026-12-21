@@ -5,6 +5,7 @@
 #include "ble/Ble.h"
 #include "network/Lan.h"
 #include "network/LanCommands.h"
+#include "network/Maintenance.h"
 #include "network/Network.h"
 #include "state/BoilerStateHandler.h"
 #include "storage/Diagnostics.h"
@@ -53,6 +54,10 @@ void network::setCommandBusy(bool busy, bool programming)
     dosesBusy = busy || programming;
 }
 void network::pause(bool paused) { networkPaused = paused; }
+static bool sampleMaintenance;
+static homeAssistant::Maintenance maintenance;
+bool network::maintenanceRequested() { return std::exchange(sampleMaintenance, false); }
+void network::publishMaintenance(const homeAssistant::Maintenance &snapshot) { maintenance = snapshot; }
 bool network::takeCommand(network::Command &command)
 {
     busyAtDequeue = commandsBusy;
@@ -143,6 +148,82 @@ void sendCommands(std::initializer_list<network::Command> commands)
         networkCommand = command;
         loop();
     }
+}
+
+void homeAssistantMaintenance(PreferenceHelper &store)
+{
+    auto &counters = stateHandler.usageCounters();
+    auto &control = volumetricsHelper.scale;
+    using diagnostics::Code;
+    using diagnostics::journal;
+    const auto command = [](const char *key, const char *value = "PRESS") {
+        networkCommand = homeAssistant::maintenanceCommand(key, value);
+        require(networkCommand.kind != network::Command::Kind::None, "the HA adapter must parse the advertised command");
+        sampleMaintenance = true;
+        loop();
+        require(!state.groupValveOpen() && !state.outputs().pump(), "HA maintenance and arming commands must leave outputs off");
+    };
+    counters.backflush(1);
+    counters.extraction(1, 0, false, 5000);
+    counters.extraction(1, 1, true, 5000);
+    const auto fillTotal = counters.values().machine[size_t(usage::Machine::Fills)];
+    command("cleaning_reminder_every", "1");
+    require(maintenance.cleaning.reminder[0] && maintenance.cleaning.sinceCleaning[0] == 2,
+            "cleaning settings affect the live reminder, without clearing its independent count");
+    command("reset_usage_group1_left_single");
+    require(maintenance.usage.groups[0][0] == 0 && maintenance.usage.groups[0][1] != 0 &&
+            maintenance.usage.groups[0][size_t(usage::Group::Extractions)] >= 2,
+            "resetting one dose does not reset another dose or the parent extraction total");
+    command("reset_usage_group1");
+    require(maintenance.usage.groups[0] == decltype(maintenance.usage.groups)::value_type{} &&
+            maintenance.usage.machine[size_t(usage::Machine::Fills)] == fillTotal && maintenance.cleaning.reminder[0],
+            "a group usage reset leaves machine totals and cleaning alone");
+    command("reset_usage_uptime_ms");
+    require(!maintenance.usage.machine[size_t(usage::Machine::UptimeMs)], "machine counters can be reset separately");
+    command("reset_usage");
+    require(maintenance.usage.machine == decltype(maintenance.usage.machine){} && maintenance.cleaning.sinceCleaning[0] == 2,
+            "reset all usage preserves the cleaning reminder");
+    command("reset_group1_cleaning");
+    loop();
+    usage::Counters reloaded;
+    reloaded.load(store);
+    require(!maintenance.cleaning.reminder[0] && !reloaded.values().sinceCleaning[0], "cleaning reset persists on the next idle pass");
+
+    journal.condition(Code::BoilerFill, 0, true);
+    command("clear_diagnostics");
+    require(!maintenance.diagnostics.size && !maintenance.diagnostics.totals[unsigned(Code::NoFlow)].count,
+            "diagnostic clear removes the event ring and aggregates");
+
+    auto &dose = volumetricsHelper.dose;
+    const auto oldTargets = dose.settings().targets;
+    command("timed_right_double", "27435");
+    require(maintenance.doses.targets == oldTargets, "an inactive Timed entity cannot change volumetric targets");
+    command("name_right_double", "Café");
+    require(std::string_view(maintenance.doses.names[3].data()) == "Café" && maintenance.doses.targets == oldTargets,
+            "naming a dose must not rescale its target");
+    command("scale_assignment", "F6:05:04:03:02:01/1/2");
+    constexpr scale::Identity expected{{1, 2, 3, 4, 5, 0xf6}, 1, scale::Driver::Felicita};
+    require(matches(maintenance.scale, expected), "HA assigns the exact address, type, and driver");
+    command("program_weight", "26.4");
+    require(maintenance.program == scale::Program::Armed, "HA arms pulse learning without starting water");
+    scaleRequest = {2, 71, 0};
+    loop();
+    command("calibrate_group1");
+    require(maintenance.calibration == doses::Calibration::Armed, "calibration still waits for a physical press");
+    command("program_weight", "26.4");
+    require(control.calibrationState() == doses::Calibration::Armed, "arming cannot take over calibration");
+    doseRequest = {2, 72, 0, 1};
+    loop();
+    require(dose.setMode(DoseMode::Timed, true, false) == 0, "select Timed via the internal confirmed path");
+    command("timed_right_double", "27435");
+    require(maintenance.doses.targets == DoseValues{0, 0, 0, 27435}, "HA edits only the selected duration in Timed mode");
+    command("program_weight", "26.4");
+    require(maintenance.program == scale::Program::Armed, "HA arms Timed learning without starting water");
+    scaleRequest = {2, 73, 0};
+    loop();
+    dose.storageUnavailable();
+    command("program_weight", "26.4");
+    require(maintenance.program == scale::Program::Idle, "unavailable settings block arming");
 }
 
 // At scan zero the keypad first sees the disarm. BLE writes run after a scan,
@@ -1649,4 +1730,13 @@ void testFirmwareBoot()
         require(machineReply.size > 11 && machineReply.bytes[2] == session && !machineReply.bytes[10],
                 "the loop services health queries while busy and starts request IDs over on reconnect");
     }
+    testProbe = 0;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        testMillis += 2100;
+        loop();
+        testMillis += 50;
+        loop();
+    }
+    homeAssistantMaintenance(bootStore);
 }

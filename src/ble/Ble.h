@@ -7,6 +7,7 @@
 #include "ScaleClient.h"
 #include "Telemetry.h"
 #include "protocol/Machine.h"
+#include "storage/DoseSettings.h"
 
 extern backflush::Mailbox backflushMailbox;
 void startBle();
@@ -16,6 +17,7 @@ struct Published
     telemetry::Snapshot machine;
     scale::Status scale;
     doses::Status doses;
+    DoseNames names{}; // For HA labels; legacy BLE packets keep their wire format.
 };
 bool latestSnapshot(Published &published);
 // The shot log, published at boot and after every new shot. Only the machine loop writes it; the BLE and

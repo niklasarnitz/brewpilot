@@ -35,15 +35,7 @@ public:
     telemetry::Snapshot snapshot() const;
     // Read on the machine task, using an installed physical group number.
     const shots::LiveShot &liveShot(int group) const;
-    struct CleaningStatus
-    {
-        uint32_t reminderEvery;
-        std::array<uint64_t, 2> sinceCleaning;
-        std::array<bool, 2> reminder;
-        bool concurrentBrewing;
-        bool countsReliable; // No unresolved storage fault; normal writes are still batched.
-    };
-    CleaningStatus cleaningStatus() const;
+    cleaning::Status cleaningStatus() const;
     diagnostics::Probe probe() const;
     usage::Counters &usageCounters();
 

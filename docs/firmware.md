@@ -381,26 +381,39 @@ vertrauenswürdigen lokalen Netz verwenden. Beim Wechsel von TLS zu unverschlüs
 MQTT muss ein benötigtes MQTT-Passwort neu eingegeben werden. Die Bedientasten
 funktionieren auch ohne WLAN und Broker.
 In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
-mit dem Standardpräfix `homeassistant` aktivieren. Unter dem Bluetooth-Gerätenamen
-erscheinen die Maschinen- und Gruppenzustände, Waage, Zielgewichte, Dosen,
-Impulse pro Liter, der letzte Bezug (Gruppe, Taste, Dauer, Impulse, Gewicht), die Zahl
-der Bezüge, Laufzeit und Rückspülzyklen. Einstellbar sind die Rückspülzyklen,
-die vier Dosen, die vier Zielgewichte und der Waagenmodus. Die Maschine verwirft jede
-Änderung, solange der Kessel füllt, Tee oder ein Gruppenbezug läuft, gerade rückgespült
-oder aktualisiert wird. Dosen, Zielgewichte und Waagenmodus verwirft sie
-zusätzlich während des Programmierens. Sobald die Maschine neue Netzwerkeinstellungen
-bestätigt, verwirft sie auch ausstehende Befehle der alten Verbindung. Ein Fernstart ist nicht möglich.
+mit dem Standardpräfix `homeassistant` aktivieren. Die bestehende MQTT-ID leitet
+sich von der Hardware ab und bleibt bei einer Umbenennung gleich. Home Assistant
+zeigt Maschinenzustand, den letzten Bezug, Dosennamen, Nutzung und Reinigungswarnungen.
+Nutzungszähler und Reinigung lassen sich getrennt zurücksetzen. Die Reset-Tasten
+und die optionalen Diagnose-Entitäten sind ab Werk deaktiviert. Die Entität
+**Diagnostic history** enthält die letzten Ereignisse und die Summen je Fehlercode
+in ihren Attributen. Unbekannte Zeitstempel und nicht verfügbare Messwerte sind `null`.
 
-Unter `brewpilot/<Gerätename>/` veröffentlicht die Maschine `state` als JSON jede
-Sekunde und `availability` als `online` oder `offline` (Retain und Last Will).
-Befehle gehen an `brewpilot/<Gerätename>/<Schlüssel>/set`, ohne Retain:
+Home Assistant kann die Waage zuweisen und eine Kalibrierung oder Program by Weight
+für Impulsdosen vorbereiten. Erst ein Tastendruck an der Maschine startet den Vorgang.
+**Program by Weight status** und **Calibration status** zeigen, ob die Maschine bereit
+ist. Änderungen brauchen eine inaktive Maschine und, außer beim alten Rückspülbefehl,
+keine laufende Programmierung. Weder Bezug noch Rückspülen lassen sich aus der Ferne starten oder stoppen.
+
+Unter `brewpilot/<Hardware-ID>/` veröffentlicht die Maschine `state` und `maintenance`
+als JSON sowie `availability` als `online` oder `offline` (Retain und Last Will).
+Befehle gehen an `brewpilot/<Hardware-ID>/<Schlüssel>/set`, **ohne Retain**.
+Die Maschine ignoriert Nachrichten, die der Broker als retained zustellt. MQTT 3.1.1
+entfernt dieses Kennzeichen bei der direkten Zustellung an bestehende Abonnenten.
+Auch eigene Automationen dürfen daher Befehle nie mit Retain senden.
 
 | Schlüssel | Inhalt |
 | --- | --- |
 | `backflush` | Rückspülzyklen, ganze Zahl 1–10 |
 | `dose_left_single`, `dose_left_double`, `dose_right_single`, `dose_right_double` | Dosis in Impulsen, positive ganze Zahl (u32) |
 | `scale_left_single`, `scale_left_double`, `scale_right_single`, `scale_right_double` | Zielgewicht in g, 1–100, ganze Zahl oder eine Nachkommastelle wie `36.5` |
-| `scale_mode` | Text `Volumetric` oder `Brew by weight` |
+| `scale_mode` | Alter Wahlschalter: kann den Modus nicht wechseln, weil dafür eine Bestätigung nötig ist |
+| `name_<Taste>` | Bis zu 32 UTF-8-Bytes ohne ASCII-Steuerzeichen, leer für die Tastenbeschriftung |
+| `timed_<Taste>` | Positive ganze Millisekunden, nur im bereits aktiven Timed-Modus |
+| `scale_assignment` | BLE-Adresse im Format `06:05:04:03:02:01/1/1` (Adresse/Adresstyp/Treiber). Treiber: 0 Acaia, 1 Bookoo, 2 Felicita |
+| `program_weight`, `calibrate_group1`, `calibrate_group2` | Zielgewicht in g bzw. `PRESS` zur Vorbereitung an einer vorhandenen Gruppe |
+| `cleaning_pump_ms`, `cleaning_pause_ms`, `cleaning_cycles`, `cleaning_reminder_every` | Reinigungsparameter; Intervall `0` schaltet die Erinnerung ab |
+| `reset_*`, `clear_diagnostics` | `PRESS` auf dem jeweiligen von Discovery veröffentlichten Befehlsthema |
 
 Alles andere ignoriert die Maschine. Der nächste Status zeigt den
 tatsächlich gespeicherten Wert. Bei Verbindungsaufbau sendet die Maschine die

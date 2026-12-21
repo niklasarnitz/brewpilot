@@ -107,9 +107,9 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         -include "$project_dir/tests/lan/CryptoFaults.h" "$project_dir/src/network/Lan.cpp" \
         "$project_dir/src/protocol/Envelope.cpp" -lmbedx509 $mbedtls_ldflags
     adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" \
-        "$project_dir/src/network/Network.cpp"
+        "$project_dir/src/network/Network.cpp" "$project_dir/src/network/Maintenance.cpp"
     adapter network_settings
-    adapter home_assistant
+    adapter home_assistant "$project_dir/src/network/Maintenance.cpp"
     python3 -c 'import json, sys; [json.loads(line) for line in sys.stdin]' < "$build_dir/$variant/home_assistant.jsonl"
     # Integration check: actual machine loop and scale drivers, with only the hardware boundaries replaced.
     # The separately instrumented firmware and scale suites supply the coverage report.

@@ -132,9 +132,9 @@ const shots::LiveShot &StateHandler::liveShot(int group) const
     return groups[group - firstGroup].liveShot();
 }
 
-StateHandler::CleaningStatus StateHandler::cleaningStatus() const
+cleaning::Status StateHandler::cleaningStatus() const
 {
-    CleaningStatus status{volumes.cleaning().reminderEvery, counters.values().sinceCleaning, {}, false, counters.countsReliable()};
+    cleaning::Status status{volumes.cleaning().reminderEvery, counters.values().sinceCleaning, {}, false, counters.countsReliable()};
     for (size_t i = firstGroup - 1; i < firstGroup - 1 + groupCount; ++i)
         status.reminder[i] = status.reminderEvery != 0 && status.sinceCleaning[i] >= status.reminderEvery;
     if constexpr (GROUP_ONE_ACTIVE && GROUP_TWO_ACTIVE)

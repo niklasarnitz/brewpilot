@@ -3,7 +3,6 @@
 #include "HomeAssistant.h"
 #include "Lan.h"
 #include "Log.h"
-#include "config/SelectedMachine.h"
 #include "ble/Ble.h"
 #include "ble/NimBLE.h"
 #include "storage/Diagnostics.h"
@@ -14,7 +13,6 @@
 #include <esp_crt_bundle.h>
 #include <esp_timer.h>
 #include <mqtt_client.h>
-#include <sys/time.h>
 
 // The pinned ESP-IDF bundle exports its chain verifier, but its prebuilt mbedTLS
 // omits validity-date checks. Wrap that verifier rather than replacing trust checks.
@@ -29,8 +27,6 @@ enum class TlsIssue : uint8_t { None = 0, Clock = 1, Dates = 2, Certificate = 3,
 std::atomic<Link> link{Link::Off};
 std::atomic<TlsIssue> tlsIssue{TlsIssue::None};
 constexpr int commandDepth = 4;
-// Home Assistant shows only the group heads this machine has.
-constexpr uint8_t groups = (GROUP_ONE_ACTIVE ? homeAssistant::groupOne : 0) | (GROUP_TWO_ACTIVE ? homeAssistant::groupTwo : 0);
 struct QueuedCommand
 {
     Command command;
@@ -172,10 +168,13 @@ public:
 
 std::string device;
 std::string deviceId;
+std::string displayName;
 std::string commandPrefix;
 std::string availability;
 std::atomic<bool> connected{false};
 std::atomic<bool> announce{false};
+std::atomic<bool> sampleMaintenance{false};
+QueueHandle_t maintenance;
 
 void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
 {
@@ -202,7 +201,7 @@ void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
         const auto key = homeAssistant::topicKey({message->topic, size_t(message->topic_len)}, commandPrefix);
         if (key.empty())
             return;
-        const auto setting = homeAssistant::command(key, message->data, size_t(message->data_len));
+        const auto setting = homeAssistant::command(key, message->data_len ? message->data : "", size_t(message->data_len));
         const QueuedCommand queued{setting, setting.kind == Command::Kind::Cycles ? cycles : settings, generation};
         if (setting.kind != Command::Kind::None && !(queued.epoch & 1) && !xQueueSend(commands, &queued, 0))
             appLog("MQTT", "Setting %s dropped; machine busy", key.c_str());
@@ -289,7 +288,6 @@ struct Connection
     Settings settings;
     uint32_t retry = 0;
     uint32_t lastPublish = 0;
-    time_t boot = 0;
     std::array<uint8_t, 10> previous{};
 
     bool publishRetained(const char *topic, const char *payload) const
@@ -368,7 +366,7 @@ struct Connection
         {
             const auto publish = [this](const char *topic, const char *payload) { return publishRetained(topic, payload); };
             if (esp_mqtt_client_subscribe(client, subscription.c_str(), 0) < 0 ||
-                !homeAssistant::discovery(device.c_str(), groups, publish) || !publishRetained(availability.c_str(), "online"))
+                !homeAssistant::discovery(device.c_str(), displayName.c_str(), publish) || !publishRetained(availability.c_str(), "online"))
             {
                 announce = true;
                 return false;
@@ -377,18 +375,6 @@ struct Connection
         }
         link = Link::Online;
         return true;
-    }
-
-    // The wall clock at boot, fixed once SNTP has set the clock so the published value stays put; 0 until then.
-    time_t bootTime()
-    {
-        if (!boot)
-        {
-            timeval now{};
-            gettimeofday(&now, nullptr);
-            boot = homeAssistant::bootTime(int64_t(now.tv_sec) * 1000000 + now.tv_usec, esp_timer_get_time());
-        }
-        return boot;
     }
 
     void publishState(const char *topic)
@@ -409,8 +395,19 @@ struct Connection
         previous = current;
         lastPublish = millis();
         const auto payload = homeAssistant::state(machine, scaleStatus, latest.doses, history,
-                                                  uint32_t(esp_timer_get_time() / 1000000), bootTime(), count, groups);
+                                                  esp_timer_get_time() / 1000000, count, latest.names);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
+    }
+
+    void publishMaintenance(const char *topic) const
+    {
+        static homeAssistant::Maintenance snapshot; // Keep the journal off the network task stack.
+        if (xQueueReceive(maintenance, &snapshot, 0))
+        {
+            static std::string payload; // Reuse the JSON buffer when diagnostic history is large.
+            homeAssistant::maintenanceState(snapshot, payload);
+            esp_mqtt_client_publish(client, topic, payload.c_str(), int(payload.size()), 0, false);
+        }
     }
 };
 
@@ -423,7 +420,9 @@ struct Connection
     commandPrefix = base + "/";
     const auto subscription = base + "/+/set";
     const auto stateTopic = base + "/state";
+    const auto maintenanceTopic = base + "/maintenance";
     Connection connection;
+    uint32_t lastSample = millis() - 1000;
     TickType_t wait = pdMS_TO_TICKS(250);
     bool held = false;
     for (;;)
@@ -450,6 +449,13 @@ struct Connection
             continue;
         }
         connection.publishState(stateTopic.c_str());
+        connection.publishMaintenance(maintenanceTopic.c_str());
+        const auto now = millis();
+        if (now - lastSample >= 1000)
+        {
+            sampleMaintenance = true;
+            lastSample = now;
+        }
         wait = pdMS_TO_TICKS(100);
     }
 }
@@ -459,10 +465,13 @@ void start(NimBLEService *service, const char *name, const char *factoryId)
 {
     device = name;
     deviceId = factoryId;
+    displayName = name;
     configurations = xQueueCreate(1, sizeof(Settings));
     commands = xQueueCreate(commandDepth, sizeof(QueuedCommand));
+    maintenance = xQueueCreate(1, sizeof(homeAssistant::Maintenance));
     auto queue = xQueueCreate(1, sizeof(Transfer));
-    if (!queue || !configurations || !commands || xTaskCreatePinnedToCore(run, "network", 8192, nullptr, 1, nullptr, 0) != pdPASS)
+    if (!queue || !configurations || !commands || !maintenance ||
+        xTaskCreatePinnedToCore(run, "network", 8192, nullptr, 1, nullptr, 0) != pdPASS)
         return;
     Settings settings;
     if (loadSettings(settings) && settings.ssid[0])
@@ -473,6 +482,9 @@ void start(NimBLEService *service, const char *name, const char *factoryId)
     service->addCharacteristic(new NetworkTlsIssue());
     service->addCharacteristic(new LanEnrollment());
 }
+
+bool maintenanceRequested() { return sampleMaintenance.exchange(false); }
+void publishMaintenance(const homeAssistant::Maintenance &snapshot) { xQueueOverwrite(maintenance, &snapshot); }
 
 void disconnected() { transfer = {}; }
 void pause(bool value) { paused = value; }
