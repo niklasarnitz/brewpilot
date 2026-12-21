@@ -370,12 +370,12 @@ void runBle(void *)
     auto *scaleActivity = service->createCharacteristic(scaleActivityId, secureRead | NIMBLE_PROPERTY::NOTIFY);
     callbacks.scaleActivity = scaleActivity;
     scaleActivity->setCallbacks(&callbacks);
-    callbacks.commands = new MachineCommands();
-    service->addCharacteristic(callbacks.commands);
     publishTelemetry(*server, callbacks); // Wait for the first snapshot before starting OTA and network.
     firmwareUpdate::start(service);
     network::start(service, name.data(), telemetry::factoryId(mac).data());
-    // Append new characteristics so bonded clients keep their cached handles.
+    // Keep the protocol 2 handle prefix, including the OTA and network characteristics.
+    callbacks.commands = new MachineCommands();
+    service->addCharacteristic(callbacks.commands);
     callbacks.statusV2 = service->createCharacteristic(statusV2Id, secureRead | NIMBLE_PROPERTY::NOTIFY);
     callbacks.statusV2->setCallbacks(&callbacks);
     auto *advertising = NimBLEDevice::getAdvertising();
@@ -384,7 +384,11 @@ void runBle(void *)
     NimBLEAdvertisementData response;
     response.setName(name.data());
     advertising->setScanResponseData(response);
-    if (advertising->start())
+    const bool gattReady = server->start();
+    // NimBLE's automatic indication covers live changes, not a new database after reboot.
+    if (gattReady)
+        server->sendServiceChangedIndication();
+    if (gattReady && advertising->start())
     {
         firmwareUpdate::advertising();
         appLog("BLE", "Advertising as %s", name.data());

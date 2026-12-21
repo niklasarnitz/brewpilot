@@ -103,16 +103,21 @@ void bootFailures()
     assert(fake::taskDeleted && NimBLEDevice::name.empty() && started.empty());
     assert(logs == std::vector<std::string>{"Factory MAC unavailable; continuing with USB only"});
 
-    resetBoot();
-    NimBLEDevice::advertising.fail = true;
-    startBle();
-    publishHistory({});
-    publishSnapshot({});
-    stop(1);
-    runTask();
-    assert(!NimBLEDevice::advertising.started);
-    assert((started == std::vector<std::string>{"ota", "network", "scale"}));
-    assert(logs == std::vector<std::string>{"Advertising failed"});
+    for (const bool failGatt : {false, true})
+    {
+        resetBoot();
+        NimBLEDevice::server.failStart = failGatt;
+        NimBLEDevice::advertising.fail = !failGatt;
+        startBle();
+        publishHistory({});
+        publishSnapshot({});
+        stop(1);
+        runTask();
+        assert(!NimBLEDevice::advertising.started);
+        assert((NimBLEDevice::server.serviceChangedSize == 0) == failGatt);
+        assert((started == std::vector<std::string>{"ota", "network", "scale"}));
+        assert(logs == std::vector<std::string>{"Advertising failed"});
+    }
 }
 
 void settings(NimBLEConnInfo &peer)
@@ -207,10 +212,13 @@ void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
     assert((started == std::vector<std::string>{"ota", "network", "advertising", "scale"}));
     assert(logs == std::vector<std::string>{std::string("Advertising as ") + name});
     const auto &registered = NimBLEDevice::server.service.characteristics;
-    const std::array expected{"6E400003", "6E400004", "6E400005", "6E400006", "6E400007", "6E40000C",
-                              "6E40000D", "6E40000E", "6E40000F", "6E400008", "6E400009", "6E40000A",
-                              "6E40000B", "6E400011", "6E400010", "6E400012"};
+    const std::array expected{
+        // Original prefix from a032469: telemetry/settings, then OTA, then network.
+        "6E400003", "6E400004", "6E400005", "6E400006", "6E400007", "6E40000C", "6E40000D", "6E40000E",
+        "6E400008", "6E400009", "6E40000A", "6E40000B",
+        "6E400011", "6E400010", "6E40000F", "6E400012"};
     assert(registered.size() == expected.size());
+    assert(NimBLEDevice::server.serviceChangedSize == registered.size());
     for (size_t i = 0; i < expected.size(); ++i)
         assert(registered[i].get() == &characteristic(expected[i]));
     NimBLEConnInfo guest{0x235, false};
