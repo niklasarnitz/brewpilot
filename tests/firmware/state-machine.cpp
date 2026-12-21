@@ -318,6 +318,9 @@ int main()
     SCENARIO(flashWritesWaitForClosedValves);
     SCENARIO(rollingCorrection);
     SCENARIO(correctionPersistence);
+    SCENARIO(correctionWriteFaults);
+    SCENARIO(correctionPowerCuts);
+    SCENARIO(correctionSettlementDuringEdits);
     SCENARIO(correctionInvalidation);
     SCENARIO(calibration);
     SCENARIO(weightShotRecords);

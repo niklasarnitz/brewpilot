@@ -36,7 +36,8 @@ private:
     bool interrupted = false;
     uint32_t zeroAt = 0;
     uint32_t started = 0;
-    RollingCorrection *learning = nullptr;
+    struct CorrectionSlot { unsigned group, dose; };
+    std::optional<CorrectionSlot> learning;
     bool correctionDirty = false;
     std::optional<uint32_t> correctionWriteAt;
     int cutoff = 0, stableWeight = 0;

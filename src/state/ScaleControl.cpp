@@ -109,6 +109,7 @@ void ScaleControl::storageUnavailable()
 
 void ScaleControl::load(PreferenceHelper &preferences)
 {
+    learning.reset(); // An uncertain edit must not settle against a snapshot we have not reconciled.
     DoseSettings next;
     settingsRead = preferences.readDoseSettings(next);
     if (dosingAllowed())
@@ -172,10 +173,9 @@ void ScaleControl::applySettings(const DoseSettings &next)
 {
     // VolumetricsHelper tracks successful pulse edits. Recovery also changes the fault bit in doseIntent().
     if (next.mode != doses.mode || (next.mode != scale::Mode::Off && next.targets != doses.targets))
-    {
         ++settingsRevision;
-        learning = nullptr;
-    }
+    if (learning && (next.mode != doses.mode || next.targets[learning->dose] != doses.targets[learning->dose]))
+        learning.reset();
     doses = next;
     correctionDirty = false;
 }
@@ -191,7 +191,7 @@ void ScaleControl::persistCorrection(PreferenceHelper &preferences)
     correctionWriteAt = now;
     // Only learning is at stake if this write fails or its acknowledgment gets lost.
     // Keep the live window and retry at the same idle write rate.
-    correctionDirty = preferences.writeDoseSettings(doses) != DoseWrite::Saved;
+    correctionDirty = !preferences.writeDoseCorrection(doses);
 }
 
 uint8_t ScaleControl::commit(DoseSettings next, PreferenceHelper &preferences)
@@ -211,6 +211,7 @@ uint8_t ScaleControl::commit(DoseSettings next, PreferenceHelper &preferences)
         // Keep the last readback but block presets and partial edits pending an idle reload.
         settingsRead = Read::Unavailable;
         settingsLoadAttempt = millis();
+        learning.reset();
     }
     if (write != DoseWrite::Saved)
         return 2;
@@ -483,11 +484,11 @@ void ScaleControl::update(scale::Sample reading)
     if (state == Plateau::Stable)
     {
         shotWeight = sample.tenths;
-        learning->record(sample.tenths, cutoff);
+        doses.corrections[learning->group][learning->dose].record(sample.tenths, cutoff);
         correctionDirty = true;
     }
     if (state != Plateau::Waiting)
-        learning = nullptr;
+        learning.reset();
 }
 
 ScaleControl::Plateau ScaleControl::plateau(uint32_t now)
@@ -564,7 +565,7 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent dose, uint32_t now)
     sessionShot = startsSession;
     if (sessionShot)
         session = scale::Program::Running;
-    learning = nullptr;
+    learning.reset();
     ++tareId;
     taring = true;
     nearZero = false;
@@ -730,7 +731,7 @@ ScaleControl::Progress ScaleControl::progressPour(GroupHeadButtonEvent dose, uin
     if (!interrupted)
     {
         confirmClosure(now, pulses);
-        learning = &doses.corrections[owner - 1][unsigned(dose)];
+        learning = CorrectionSlot{unsigned(owner - 1), unsigned(dose)};
     }
     return Progress::Reached;
 }

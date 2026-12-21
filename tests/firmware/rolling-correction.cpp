@@ -1,5 +1,6 @@
 #include "state/RollingCorrection.h"
 #include "StateMachineFixture.h"
+#include "storage/Diagnostics.h"
 #include <initializer_list>
 #include <unity.h>
 
@@ -82,14 +83,18 @@ uint32_t reachCutoff(ScaleControl &scale, int group, Event button, int cutoff)
     return tare;
 }
 
-void learn(ScaleControl &scale, int group, Event button, int cutoff, int settled)
+void reportPlateau(ScaleControl &scale, uint32_t tare, int settled)
 {
-    const auto tare = reachCutoff(scale, group, button, cutoff);
     for (uint32_t wait : {600u, 900u})
     {
         testMillis += wait;
         scale.update({scale::Link::Ready, settled, millis(), tare});
     }
+}
+
+void learn(ScaleControl &scale, int group, Event button, int cutoff, int settled)
+{
+    reportPlateau(scale, reachCutoff(scale, group, button, cutoff), settled);
     require(scale.settled() && scale.lastShotWeight() == settled, "a fresh plateau records the final weight");
 }
 }
@@ -152,6 +157,135 @@ void correctionPersistence()
     testBlobs.at("DOSE_CFG")[0] = 1;
     reboot.setup();
     require(!reboot.scale.dosingAllowed(), "a v1 tag cannot reinterpret a longer record as valid settings");
+}
+
+void correctionWriteFaults()
+{
+    using diagnostics::Code;
+    using diagnostics::journal;
+    const auto errors = [] { return journal.entries().totals[unsigned(Code::SettingsWrite)].count; };
+    for (bool markerFault : {false, true})
+    {
+        StateMachineFixture m;
+        auto &scale = m.volumes.scale;
+        m.enableWeight(weightSettings);
+        journal.clear();
+        learn(scale, 1, first, 240, 250);
+        const auto before = testBlobWrites;
+        if (markerFault)
+            testFailReadKey = "DOSE_CFG_SEEN";
+        else
+            testFailWriteKey = "DOSE_CFG";
+        for (int minute = 0; minute < 60; ++minute)
+        {
+            testMillis += interval;
+            scale.persistCorrection(m.preferences);
+        }
+        require(errors() == 1 && scale.dosingAllowed(), "an hour of a sustained learning fault logs once and leaves presets usable");
+        require(testBlobWrites - before == (markerFault ? 1u : 60u),
+                "retry failed blobs once per minute and never rewrite a confirmed blob for an unreadable marker");
+        if (markerFault)
+        {
+            VolumetricsHelper reboot(m.preferences);
+            reboot.setup();
+            reachCutoff(reboot.scale, 1, first, 230);
+            require(scale.setTarget(1, 310, false, m.preferences) == 2 && !scale.dosingAllowed() &&
+                        scale.doseSettings().targets[1] == 240,
+                    "an explicit edit still needs the marker before applying or acknowledging its settings");
+            testFailReadKey.clear();
+            reboot.setup();
+            reachCutoff(reboot.scale, 1, first, 230);
+            reachCutoff(reboot.scale, 1, second, 310);
+        }
+        else
+        {
+            testFailWriteKey.clear();
+            testFailOpen = true;
+            testMillis += interval;
+            scale.persistCorrection(m.preferences);
+            testFailOpen = false;
+            require(errors() == 1 && testBlobWrites == before + 60, "a failed handle open is part of the same outage");
+            testMillis += interval;
+            scale.persistCorrection(m.preferences);
+            require(!journal.activeContexts(Code::SettingsWrite), "a successful retry clears the active fault");
+            learn(scale, 1, first, 230, 252);
+            testFailWriteKey = "DOSE_CFG";
+            testMillis += interval;
+            scale.persistCorrection(m.preferences);
+            testFailWriteKey.clear();
+            require(errors() == 2, "a new outage after a successful retry logs another event");
+        }
+    }
+}
+
+void correctionPowerCuts()
+{
+    for (const auto cut : {PowerCut::BeforeCommit, PowerCut::AfterCommit})
+    {
+        StateMachineFixture m;
+        auto &scale = m.volumes.scale;
+        m.enableWeight(weightSettings);
+        learn(scale, 1, first, 240, 250);
+        learn(scale, 2, first, 240, 257);
+        testMillis += interval;
+        m.save();
+        learn(scale, 1, first, 230, 252);
+        testMillis += interval;
+        testPowerCut = cut;
+        testPowerCutKey = "DOSE_CFG";
+        auto observed = PowerCut::None;
+        try { m.save(); }
+        catch (PowerCut boundary) { observed = boundary; }
+        testPowerCutKey.clear();
+        testPowerCut = PowerCut::None;
+        require(observed == cut, "interrupt the learning-only replacement at the selected boundary");
+
+        VolumetricsHelper reboot(m.preferences);
+        reboot.setup();
+        require(reboot.scale.dosingAllowed() && reboot.scale.doseSettings().targets == DoseValues{240, 240, 240, 240},
+                "both sides of the cut leave the original targets usable");
+        reachCutoff(reboot.scale, 1, first, cut == PowerCut::AfterCommit ? 222 : 230);
+        reachCutoff(reboot.scale, 2, first, 223);
+    }
+}
+
+void correctionSettlementDuringEdits()
+{
+    for (bool modeChange : {false, true})
+    {
+        StateMachineFixture m;
+        auto &scale = m.volumes.scale;
+        m.enableWeight(weightSettings);
+        const auto tare = reachCutoff(scale, 1, first, 240);
+        if (modeChange)
+        {
+            require(scale.setMode(scale::Mode::Off, true, false, m.preferences) == 0, "change mode while a shot is settling");
+            m.enableWeight(weightSettings);
+        }
+        else
+            require(scale.setTarget(1, 310, false, m.preferences) == 0, "edit a different button while a shot is settling");
+        reportPlateau(scale, tare, 252);
+        reachCutoff(scale, 1, first, modeChange ? 240 : 228);
+        reachCutoff(scale, 1, second, modeChange ? 240 : 310);
+    }
+
+    StateMachineFixture m;
+    auto &scale = m.volumes.scale;
+    m.enableWeight(weightSettings);
+    learn(scale, 1, first, 240, 250);
+    const auto tare = reachCutoff(scale, 1, first, 230);
+    require(scale.setTarget(0, 260, false, m.preferences) == 0, "edit the settling button's own target");
+    reportPlateau(scale, tare, 252);
+    learn(scale, 1, first, 260, 275);
+    testFailWriteKey = testFailReadKey = "DOSE_CFG";
+    require(scale.setTarget(1, 310, false, m.preferences) == 2 && !scale.dosingAllowed(),
+            "a failed edit with no readback cannot safely keep dosing");
+    testFailWriteKey.clear();
+    testFailReadKey.clear();
+    m.tick(Event::NONE, Event::NONE, false, 5000);
+    require(scale.dosingAllowed(), "recover the durable snapshot without rebooting");
+    reachCutoff(scale, 1, first, 260);
+    reachCutoff(scale, 1, second, 240);
 }
 
 void correctionInvalidation()

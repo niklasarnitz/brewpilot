@@ -251,6 +251,26 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseRecord(Dose
     return Read::Loaded;
 }
 
+bool PreferenceHelper::CheckedPreferences::putDoseRecord(const DoseSettings &settings)
+{
+    const bool learned = std::any_of(settings.corrections.begin(), settings.corrections.end(), [](const auto &group) {
+        return std::any_of(group.begin(), group.end(), [](const auto &window) { return !window.empty(); });
+    });
+    const DoseRecord record{{learned ? 2u : 1u, uint8_t(settings.mode), settings.targets, settings.names}, settings.corrections};
+    const auto length = learned ? sizeof(record) : sizeof(record.config);
+    return putBytes(doseKey, &record, length) == length;
+}
+
+bool PreferenceHelper::writeDoseCorrection(const DoseSettings &settings)
+{
+    CheckedPreferences store;
+    const bool saved = store.begin("brewpilot", false) && store.putDoseRecord(settings);
+    // Backfill the marker if possible, but do not rewrite a confirmed snapshot on its account.
+    diagnostics::journal.condition(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses),
+                                   !saved || !store.markDoseSettings());
+    return saved;
+}
+
 PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettings &settings,
                                                                 const DoseSettings *previous, bool repair)
 {
@@ -259,14 +279,9 @@ PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettin
     auto outcome = DoseWrite::Failed;
     if (store.begin("brewpilot", false))
     {
-        const bool learned = std::any_of(settings.corrections.begin(), settings.corrections.end(), [](const auto &group) {
-            return std::any_of(group.begin(), group.end(), [](const auto &window) { return !window.empty(); });
-        });
-        const DoseRecord record{{learned ? 2u : 1u, uint8_t(settings.mode), settings.targets, settings.names}, settings.corrections};
-        const auto length = learned ? sizeof(record) : sizeof(record.config);
         // Publish the marker only after a complete snapshot exists.
         outcome = DoseWrite::Uncertain;
-        if (store.putBytes(doseKey, &record, length) == length)
+        if (store.putDoseRecord(settings))
         {
             if (store.markDoseSettings(repair))
                 outcome = DoseWrite::Saved;
@@ -283,6 +298,8 @@ PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettin
     }
     if (outcome != DoseWrite::Saved)
         diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
+    else
+        diagnostics::journal.condition(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses), false);
     return outcome;
 }
 
