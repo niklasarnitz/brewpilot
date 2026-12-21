@@ -132,6 +132,7 @@ alle Zahlen ohne Vorzeichen, mehrbyteige Werte in Little-Endian.
 | 12, 14 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 2 |
 | 16 | u32 | Sekunden seit dem Start |
 
+Status v1 zeigt bei längeren Rückspülprogrammen ab Zyklus 10 weiterhin 10.
 Impulswerte sind auf 65535 begrenzt. Im Leerlauf und beim Rückspülen sind
 beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
 
@@ -165,13 +166,16 @@ bietet die App das Firmware-Update an.
 `6E400006-B5A3-F393-E0A9-E50E24DCCA9E` im selben Service gilt für beide Gruppen.
 Alle Felder sind einzelne Bytes ohne Vorzeichen. Die bisherige Schnittstelle
 liest und schreibt nur die Zykluszahl (1–10), siehe [Rückspülen](#rückspülen).
+Ist in den vollständigen Reinigungseinstellungen mehr als 10 gespeichert, zeigt
+READ nur 10 an, ohne den Wert zu ändern. Ein ausdrückliches WRITE mit 10 ersetzt
+den gespeicherten Wert durch 10.
 
 1. READ liefert `[1, requestId, committedCount, result]`, beim Start `[1, 0, Anzahl, 0]`.
 2. Verschlüsseltes WRITE **mit Antwort**: genau `[1, requestId, count]`.
    Eine ID von 1 bis 255 wählen, die sich von der zuletzt gelesenen unterscheidet.
    `count` muss zwischen 1 und 10 liegen. Die Schreibantwort bestätigt nur den Empfang.
 3. READ wiederholen, bis die ID übereinstimmt. Erst dann die nächste Änderung senden.
-   `committedCount` ist die gültige Anzahl, auch bei Fehlern. `result`: 0 gespeichert
+   `committedCount` ist die gültige Anzahl, auf 10 begrenzt, auch bei Fehlern. `result`: 0 gespeichert
    oder Anfangswert, 1 belegt, 2 Speicherfehler, 3 ungültige Anfrage (ohne ID: 0).
 
 Bei Kesselfüllung, Tee, Gruppenbezug oder laufender Rückspülung einschließlich
@@ -194,13 +198,16 @@ Einheit Gramm per BLE bestätigen.
   Dafür sind keine Flowmeter-Impulse nötig. Die Ziele werden in Millisekunden eingestellt.
 * **Brew by weight (1):** Tasse aufstellen, auf aktuelle Messwerte warten und
   die Dosistaste drücken. Ohne bereite Waage startet keine Gewichtsdosis.
-* **Program by weight:** In Volumetric unter **Scale assignment → Program by weight**
-  das Ziel eingeben und **Arm** drücken. Home Assistant kann sowohl Volumetric als
-  auch Timed vorbereiten. Tasse aufstellen und die gewünschte Dosistaste drücken.
+* **Program by weight:** In **Volumetric** oder, mit unterstützter Firmware, **Timed**
+  die App per Bluetooth verbinden. Unter **Scale assignment → Program by weight** das Zielgewicht
+  eingeben und **Arm** drücken. Alternativ in Home Assistant das Zielgewicht unter
+  **Arm Program by Weight** einstellen. Tasse aufstellen und die gewünschte
+  Dosistaste an der Maschine drücken.
   Solange keine Freigabe aktiv ist, gilt die normale Tastenfunktion. Nach zwei
   Minuten ohne Start verfällt die Freigabe. Continuous übernimmt das Ziel nicht.
-  STOP oder Abbrechen in der App vor Erreichen des Ziels beendet den
-  Lernbezug, ohne die Dosis zu ändern. Nach dem Schließen die Tasse bis zur
+  Vor Beginn lässt sich die Freigabe in der App oder in Home Assistant aufheben.
+  Während des Lernbezugs bricht **Continuous (STOP)** an der laufenden Gruppe ab,
+  ohne die Dosis zu ändern. Nach dem Schließen die Tasse bis zur
   Speicherbestätigung stehen lassen und die Waage nicht berühren. Die Gruppe
   ignoriert weitere Tastendrücke, bis der Vorgang abgeschlossen ist. Gespeichert
   wird erst, wenn alle Wasserausgänge geschlossen sind.
@@ -344,11 +351,13 @@ Programmierung nach Gewicht die Waage belegt.
 Kalibrieren: Waage verbinden, Tasse aufstellen, Befehl 1 senden und an der
 bereiten Gruppe **Continuous** neu drücken (die Waage tariert wie bei jedem Gewichtsbezug).
 War die Taste schon gedrückt, zuerst vollständig loslassen.
+Zum Abbrechen beim Wasserlauf **Continuous (STOP)** an der Gruppe drücken.
+Die Bluetooth-App bietet in diesem Kalibrierablauf auch **Cancel** an.
 Bei 200 g schließt das Ventil. Danach zählt nur noch das Gewicht, keine weiteren
 Impulse. Nach stabilem Gewicht speichert die Firmware
 `Impulse × 10000 / Gewicht in 0,1 g` als Impulse pro Liter (1 g zählt als 1 ml); Zustand
-4 bestätigt das. Zustand 5 meldet den Fehler: kein Bezug innerhalb von 120 Sekunden,
-Verbindungsverlust der Waage, Befehl 0 während des Bezugs, weniger als zwei Impulse bis zum Stopp, ein Ergebnis über 65535
+4 bestätigt das. Zustand 5 meldet den Fehler: kein Start innerhalb von 120 Sekunden,
+90 Sekunden Wasserlauf ohne Abschluss, Verbindungsverlust der Waage, Befehl 0 während des Bezugs, weniger als zwei Impulse bis zum Stopp, ein Ergebnis über 65535
 Impulse pro Liter. Befehl 0 vor dem Bezug setzt auf Zustand 0 zurück, nach dem
 Schließen bei 200 g lehnt die Firmware ihn mit Ergebnis 1 ab. Dosen und
 Kalibrierung speichert die Firmware erst, wenn alle Wasserventile geschlossen sind. Bis
@@ -419,6 +428,9 @@ Für den App-Zugriff im lokalen WLAN die Maschine einmal per Bluetooth koppeln.
 Die App bevorzugt danach lokales WLAN und wechselt bei Bedarf zurück zu Bluetooth.
 Ist eine gespeicherte Maschine nicht auffindbar, lässt sich ihre IP-Adresse
 über **Connect by IP address** eingeben. Der App-Zugriff braucht keinen MQTT-Broker.
+Über WLAN immer nur ein Handy gleichzeitig zum Bedienen verwenden. Die Maschine
+hat eine gemeinsame LAN-Befehlssitzung; ein zweites Handy kann die erste ablösen.
+Bei HTTP `503` oder `Duplicate` den betroffenen Wert neu lesen, bevor man erneut schreibt.
 
 Auf neuer Firmware schaltet **Use MQTT** den Broker ein oder aus. **Require TLS**
 prüft die Broker-Adresse gegen das Zertifikat, die Zertifikatskette gegen das
@@ -533,7 +545,26 @@ Gleiche Priorität garantiert keine Reaktionszeit. Der Netzwerk-Timeout beträgt
 TLS benötigt bereits für die Ein- und Ausgabepuffer rund 33 KB.
 Bedientasten und STOP dabei auch ohne erreichbaren Broker prüfen.
 
-## Firmware über Bluetooth aktualisieren
+## Firmware aktualisieren
+
+In der App unter **Settings → Firmware → Install over Wi-Fi** die angebotene
+Version wählen und bestätigen. Die Maschine lädt selbst übers Internet; das
+Handy braucht für die Anfrage eine lokale WLAN-Verbindung zur Maschine. MQTT ist
+dafür nicht nötig. Ohne Internet an der Maschine kann stattdessen das Handy das
+Image laden und mit **Install … over Bluetooth** übertragen. Dabei in Reichweite
+bleiben und die App geöffnet lassen.
+
+In Home Assistant beim BrewPilot-Gerät **Firmware** öffnen und **Installieren**
+wählen. **Check for firmware update** stößt die Suche an. Die Maschine lädt wie
+bei der App-WLAN-Installation selbst; ein Handy ist nicht nötig. WLAN und MQTT
+bleiben bei der direkten Übertragung für Status und Fortschritt verfügbar, soweit
+die Verbindungen bestehen. Beide direkten Wege bieten nur neuere passende stabile
+Releases an und installieren nicht automatisch. Ist die Maschine beschäftigt oder
+bricht der Download ab, den aktuellen Stand prüfen und einen neuen Versuch
+ausdrücklich starten. Die Annahme der Anfrage bestätigt die Installation noch nicht.
+Details für Clients stehen im [LAN-Protokoll](machine-protocol.md#install-a-compatible-firmware-release-over-lan).
+
+### Firmware über Bluetooth aktualisieren
 
 Einmal per USB geflasht, nimmt die Firmware signierte Updates über Bluetooth an.
 Vom Mac aus (vorher `ble-monitor.py` beenden; `ota-upload.py` startet über `uv`
@@ -562,7 +593,9 @@ another machine or PCB revision“, zeigt es den Klartext und endet mit Fehler.
 Eine Maschine mit Protokoll 1 kennt nur die alte, unsignierte Anfrage und antwortet
 „bad request“. Das erste Update auf Protokoll 2 erledigt die App oder USB.
 
-Den Update-Modus gibt es nur auf Anfrage über Bluetooth und nur bei ruhender
+### Während des Updates und beim Neustart
+
+Beide Übertragungswege starten nur auf Anfrage und bei ruhender
 Maschine: Kessel zuletzt als voll gemessen, keine Füllung, Pumpe aus, kein
 Bezug, kein Tee, kein Rückspülen, kein Programmieren, und die laufende Firmware
 ist mindestens 30 Sekunden alt. Sonst antwortet die Firmware mit „nicht
@@ -570,9 +603,9 @@ bereit“. **Während des Updates den Dampfhahn nicht öffnen.**
 
 Schon eine in der App geöffnete Programmierung oder eine bereitstehende
 Kalibrierung blockiert das Update. Im Update-Modus bleiben die Gruppen- und
-Teeventile geschlossen und die Tasten ohne Wirkung. WLAN,
-MQTT und die Suche nach der Waage pausieren, damit das Update den Funk für sich hat;
-nach einem abgebrochenen Update verbinden sie sich wieder. Nur wenn
+Teeventile geschlossen und die Tasten ohne Wirkung. Die Waagensuche pausiert.
+Bei Bluetooth-Übertragung pausieren auch WLAN und MQTT; nach einem Abbruch
+verbinden sie sich wieder. Nur wenn
 die Sonde „trocken“ meldet, füllt der Kessel wie gewohnt nach, damit das
 Heizelement nicht trocken läuft. Nach dem Start und nach dem Update zählen
 Tasten erst, wenn alle einmal losgelassen wurden; eine beim Einschalten
@@ -598,15 +631,17 @@ pcb=<Revision>`, mit Nullen aufgefüllt). Ein falsches Zielfeld bricht ab, sobal
 vollständig empfangen ist. Die Signatur prüft die Firmware nach dem letzten Byte. Erst nach allen Prüfungen wählt die Firmware das Image für den
 nächsten Start aus. Der Neustart wartet auf einen bestätigt vollen Kessel. Eine
 laufende Messung, eine trockene Sonde oder ein Lesefehler blockiert ihn auch
-bei geschlossenem Füllventil. Beim Neustart sind die Ausgänge etwa 1–2 Sekunden aus. Ein Abbruch
-durch die App, ein Verbindungsabbruch oder 30 Sekunden ohne Daten beenden den
-Update-Modus mit der alten Firmware. Die neue Firmware gilt als gut, sobald sie
+bei geschlossenem Füllventil. Beim Neustart sind die Ausgänge etwa 1–2 Sekunden aus.
+Nur bei Bluetooth kann die App die Übertragung abbrechen. Bei einem Verbindungsabbruch
+oder Übertragungs-Timeout läuft die alte Firmware weiter. Die neue Firmware gilt als gut, sobald sie
 mindestens 30 Sekunden läuft, per Bluetooth sichtbar ist und die Maschine mit
 bestätigt vollem Kessel im Leerlauf ist. Jeder Neustart davor startet
 wieder die alte: Absturz, Loop-Watchdog, aber auch Ausschalten der Maschine.
 **Nach einem Update mindestens 30 Sekunden warten und die Maschine bis zum Ende
 der Kesselfüllung eingeschaltet lassen.** Eine Firmware, die nie per Bluetooth sichtbar wird, bleibt auf Probe
-und wird beim nächsten Neustart verworfen.
+und wird beim nächsten Neustart verworfen. Bezüge während der Probe stehen
+bis zur Bestätigung nur im RAM. Jeder Neustart davor verliert diese Einträge,
+auch wenn die Maschine aus- und wieder eingeschaltet wird.
 
 ### Signierte Images
 

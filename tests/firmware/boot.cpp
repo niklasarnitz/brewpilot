@@ -3,7 +3,6 @@
 #include "StateMachineFixture.h"
 #include "Log.h"
 #include "ble/Ble.h"
-#include "network/HomeAssistant.h"
 #include "network/Lan.h"
 #include "network/LanCommands.h"
 #include "network/Maintenance.h"
@@ -1889,6 +1888,16 @@ protocol::Request acceptanceRequest(protocol::Operation op, uint8_t token, uint8
     return {{1, uint8_t(op), token, 0, 0, 0, id}, protocol::headerSize};
 }
 
+void seedLegacyDoses(uint8_t mode)
+{
+    testBlobs["DOSES"] = std::string("\1\7\0\0\0\0\0\0\0\0\0\0\0\23\0\0\0", 17);
+    testStorage["DOSES"] = 17;
+    testStorage["DOSES_SEEN"] = 1;
+    const scale::Request scale{1, 98, mode, 104, 1, 0, 0, 0, 0, 221, 0};
+    testScaleBytes.assign(scale.begin(), scale.end());
+    testStorage["SCALE"] = scale.size();
+}
+
 void offlinePanelControls()
 {
     const auto key = [](unsigned button) {
@@ -1897,8 +1906,11 @@ void offlinePanelControls()
         releasePanel();
         scans(3);
     };
+    bleLine.clear();
     key(1);
-    require(!testPins[4] && !testPins[5], "the migrated blank button stays closed offline");
+    require(!testPins[4] && !testPins[5] && bleLine.find("[NOTICE]") != std::string::npos &&
+                bleLine.find("dose 2 is unset") != std::string::npos,
+            "the migrated blank button emits a Notice without opening water offline");
     key(0);
     require(testPins[4] && testPins[5], "a migrated preset starts without a phone or network");
     for (int i = 0; i < 6; ++i)
@@ -1910,12 +1922,22 @@ void offlinePanelControls()
     require(!testPins[4] && !testPins[5], "the migrated preset reaches its target offline");
 
     panelTea = true;
-    scans(3);
+    uint32_t teaOpened = 0;
+    for (int i = 0; i < 3 && !testPins[15]; ++i)
+    {
+        teaOpened = testMillis;
+        loop();
+    }
     require(testPins[15] && !testPins[5], "the migrated Tea preset opens only the tea valve offline");
     releasePanel();
-    testMillis += 617;
     scans(3);
-    require(!testPins[15], "Tea ends at its saved time offline");
+    require(testPins[15], "releasing the Tea key does not stop the preset");
+    testMillis = teaOpened + 616;
+    loop();
+    require(testPins[15], "Tea is still open one millisecond before its saved duration");
+    testMillis = teaOpened + 617;
+    loop();
+    require(!testPins[15], "Tea closes at its saved duration offline");
 
     panelKeys[0][0] = true;
     panelKeys[0][machineConfig.backflushChord == BackflushChord::FirstDoseAndStop ? stopKey : 3] = true;
@@ -1950,39 +1972,48 @@ void trafficDuringStop()
     require(testPins[4] && testPins[5] && published.machine.one.noFlow && bool(testPins[2]) == bool(GROUP_TWO_ACTIVE),
             "presets keep pouring despite missing pulses; the M29 can pour from both groups");
 
-    // Feed the three ingress points in the same scan as a debounced physical STOP.
     lan::enableCommands(true);
+    auto tea = [](uint8_t token, uint8_t id, uint16_t ms) {
+        auto request = acceptanceRequest(Operation::SetTea, token, id);
+        request.bytes[10] = uint8_t(ms);
+        request.bytes[11] = uint8_t(ms >> 8);
+        request.size += 4;
+        return request;
+    };
+    auto queueWrites = [&](uint8_t id) {
+        machineRequest = tea(61, id, 918);
+        require(lan::submit(62, tea(62, id, 811)), "the LAN write enters its own mailbox");
+        // Exercise HA parsing and dispatch after the MQTT ingress boundary.
+        networkCommand = acceptanceBackflushCommand();
+        require(networkCommand.kind == network::Command::Kind::Cycles, "HA parses the cycle change");
+        sampleMaintenance = true;
+    };
+    protocol::Reply reply;
+    auto writesRejected = [&] {
+        require(busyAtDequeue && maintenance.teaMs == 617 && maintenance.settings.cycles == 3 &&
+                    !testBlobs.count("CLEANING") && machineReply.size == 11 &&
+                    machineReply.bytes[10] == uint8_t(Result::Busy) && lan::receive(reply) &&
+                    reply.bytes[10] == uint8_t(Result::Busy),
+                "BLE, LAN and HA cycle writes cannot change settings on the STOP pass");
+    };
     panelKeys[0][stopKey] = true;
     scans(2);
     require(testPins[4], "the contact has not debounced yet");
-    machineRequest = acceptanceRequest(Operation::Settings, 61, 1);
-    auto write = acceptanceRequest(Operation::SetTea, 62, 1);
-    write.bytes[10] = 0x2b;
-    write.bytes[11] = 0x03; // 811 ms, distinct from the stored 617 ms.
-    write.size += 4;
-    require(lan::submit(62, write), "the LAN write enters its own mailbox");
-    networkCommand = homeAssistant::command("backflush", "8", 1);
-    require(networkCommand.kind == network::Command::Kind::Cycles, "the MQTT payload decodes to a cycle change");
-    sampleMaintenance = true;
+    queueWrites(1);
     loop();
-    protocol::Reply reply;
     require(!testPins[4] && testPins[5] && !published.machine.one.noFlow &&
-                (GROUP_TWO_ACTIVE ? bool(testPins[2]) : bool(testPins[18])),
+                (GROUP_TWO_ACTIVE ? testPins[2] && published.machine.two.noFlow : bool(testPins[18])),
             "STOP closes only the requested group and clears its warning under traffic");
-    require(busyAtDequeue && maintenance.teaMs == 617 && maintenance.settings.cycles == 3 &&
-                machineReply.size > 11 && machineReply.bytes[10] == uint8_t(Result::Ok) &&
-                lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Busy),
-            "a BLE read still works while LAN and MQTT writes cannot change settings on the stop pass");
+    writesRejected();
 
     releasePanel();
+    machineRequest = acceptanceRequest(Operation::Settings, 61, 2);
+    require(lan::submit(62, tea(62, 1, 811)), "the client can deliver the just-rejected envelope again");
     scans(3);
-    if constexpr (GROUP_TWO_ACTIVE)
-    {
-        panelKeys[panelGroups - 1][stopKey] = true;
-        scans(3);
-        releasePanel();
-    }
-    else
+    require(machineReply.size > 11 && machineReply.bytes[10] == uint8_t(Result::Ok),
+            "the BLE settings read succeeds while the other demand is active");
+    require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Duplicate), "busy consumed the LAN request ID");
+    if constexpr (!GROUP_TWO_ACTIVE)
     {
         testProbe = 0;
         for (int i = 0; i < 2; ++i)
@@ -1990,15 +2021,36 @@ void trafficDuringStop()
             testMillis += 2100;
             scans(8);
         }
+        require(!testPins[18] && !testPins[5], "the boiler no longer requests the pump");
+        panelKeys[0][0] = true;
+        scans(20);
+        releasePanel();
+        testMillis += shots::minimumMs;
+        scans(3);
     }
-    scans(3);
-    require(!testPins[4] && !testPins[2] && !testPins[5], "the last demand releases the shared pump");
-    require(lan::submit(62, write), "the client can deliver a duplicate envelope");
+    panelKeys[panelGroups - 1][stopKey] = true;
+    scans(2);
+    require(testPins[5], "the last group still demands the pump before STOP debounces");
+    queueWrites(3);
     loop();
-    require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Duplicate), "busy consumed the LAN request ID");
+    require(!testPins[4] && !testPins[2] && !testPins[5], "the last demand releases the shared pump");
+    writesRejected();
+    releasePanel();
+
+    require(lan::submit(62, tea(62, 4, 811)), "a fresh write enters the LAN mailbox on the next idle pass");
+    loop();
+    require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Ok) && volumetricsHelper.getTeaWaterSetting() == 811,
+            "the same LAN write succeeds with a fresh ID once idle");
+    require(lan::submit(62, tea(62, 5, 617)), "restore the legacy duration through the same client");
+    loop();
+    require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Ok), "restore succeeds once idle");
+    const auto rejected = tea(62, 3, 811);
+    require(lan::submit(62, rejected), "the rejected STOP-pass envelope can arrive out of order");
+    loop();
+    require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Stale), "the older ID remains rejected once idle");
     lan::enableCommands(false);
     lan::enableCommands(true);
-    require(lan::submit(63, write), "the old envelope may reach the new session");
+    require(lan::submit(63, rejected), "the old envelope may reach the new session");
     loop();
     require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Stale) &&
                 volumetricsHelper.getTeaWaterSetting() == 617 && volumetricsHelper.backflushCycles() == 3,
@@ -2013,10 +2065,13 @@ void testIntegratedAcceptance()
     RestoreReadHook restore;
     testDigitalReadHook = readPanelPin;
     testMillis = 1;
-    testStorage = {{"FM_P_L_S", 7}, {"FM_P_R_D", 19}, {"T_M", 617}, {"FM_PPL_1", 1234}, {"BF_CYCLES", 3}};
+    testStorage = {{"FM_P_L_S", 42}, {"FM_P_R_D", 23}, {"T_M", 617}, {"FM_PPL_1", 1234}, {"BF_CYCLES", 3}};
+    seedLegacyDoses(2);
+    const auto oldDoses = testBlobs.at("DOSES");
+    const auto oldScale = testScaleBytes;
     if constexpr (GROUP_TWO_ACTIVE)
         testStorage["FM_PPL_2"] = 2234;
-    constexpr char oldNetwork[] = "\1\x5b\7" "Cafe\0wifi\0broker\0bar\0mqtt";
+    constexpr char oldNetwork[] = "\1\x5b\7" "Cafe\0wifi-pass\0broker\0bar\0mqtt";
     testNetworkBytes.assign(oldNetwork, sizeof(oldNetwork));
     shots::Record old{};
     old.seq = 7;
@@ -2026,21 +2081,17 @@ void testIntegratedAcceptance()
     const auto legacy = shots::encode(old);
     PreferenceHelper store;
     require(store.writeShot(7, legacy.data(), legacy.size()), "seed a legacy 30-byte history slot");
-    constexpr scale::Identity primary{{6, 5, 4, 3, 2, 1}, 0, scale::Driver::Acaia};
-    constexpr scale::Identity secondary{{1, 2, 3, 4, 5, 6}, 1, scale::Driver::Bookoo};
-    require(store.writeScaleIdentity(primary, GROUP_TWO_ACTIVE ? std::optional(secondary) : std::nullopt),
-            "seed saved assignments from a prior firmware");
 
     shotSlotsWritable = false; // The boot adapter reports an image still on probation.
     setup();
     scans(8);
     const auto &migrated = volumetricsHelper.dose.settings();
     const auto historyNamespace = testBlobs.at("SHOT_NAMESPACE");
-    require(updateReady && diagnostics::health().wifiRssi == 0, "a wet, idle boot is eligible for confirmation offline");
+    require(updateReady && diagnostics::health().wifiRssi == 0, "the machine reports full-boiler idle readiness to the OTA adapter offline");
     require(migrated.mode == DoseMode::Volumetric && migrated.targets == DoseValues{7, 0, 0, 19} &&
                 historyNamespace.size() == 8 && shots::newest(publishedHistory) == 7 &&
                 stateHandler.usageCounters().values().sinceCleaning == std::array<uint64_t, 2>{},
-            "the real boot loads partial doses and legacy history, and starts with new cleaning counts");
+            "the real boot maps retired mode 2 to partial pulse doses, loads legacy history and starts cleaning counts at zero");
     require(published.doses[13] == 0xd2 && published.doses[14] == 4 &&
                 (uint16_t(published.doses[16]) << 8 | published.doses[15]) == (GROUP_TWO_ACTIVE ? 2234 : 0),
             "the firmware publishes the preserved calibration for each installed group");
@@ -2049,12 +2100,15 @@ void testIntegratedAcceptance()
 
     // The target cannot boot another ESP32 image. Check what the old image can
     // read during probation, then reload the same NVS with fresh new readers.
-    const auto network = PreferenceHelper::readNetwork();
-    require(testStorage.at("FM_P_L_S") == 7 && testStorage.at("FM_P_R_D") == 19 &&
-                testStorage.at("T_M") == 617 && testStorage.at("BF_CYCLES") == 3 &&
-                network.length == sizeof(oldNetwork) && !memcmp(network.bytes, oldNetwork, sizeof(oldNetwork)) &&
+    const auto packet = PreferenceHelper::readNetwork();
+    require(acceptanceLegacyNetwork(packet),
+            "the real decoder recognizes the preserved legacy Wi-Fi and MQTT configuration");
+    require(testStorage.at("FM_P_L_S") == 42 && testStorage.at("FM_P_R_D") == 23 &&
+                testBlobs.at("DOSES") == oldDoses && testScaleBytes == oldScale && !testBlobs.count("SCALE_ID") &&
+                testStorage.at("T_M") == 617 && testStorage.at("BF_CYCLES") == 3 && !testBlobs.count("CLEANING") &&
+                packet.length == sizeof(oldNetwork) && !memcmp(packet.bytes, oldNetwork, sizeof(oldNetwork)) &&
                 testBlobs.at("SHOT07") == std::string_view(reinterpret_cast<const char *>(legacy.data()), legacy.size()) &&
-                !testBlobs.count("SHOT08") && shots::newest(publishedHistory) == (GROUP_TWO_ACTIVE ? 9u : 8u),
+                !testBlobs.count("SHOT08") && !testBlobs.count("SHOT09") && shots::newest(publishedHistory) == 9,
             "probation keeps the old image's data intact while the new shot history advances in RAM");
     VolumetricsHelper reloaded{store};
     reloaded.setup();
@@ -2062,25 +2116,68 @@ void testIntegratedAcceptance()
     reloadedHistory.load(store);
     const auto *storedNamespace = reinterpret_cast<const uint8_t *>(historyNamespace.data());
     require(reloaded.dose.settings().targets == DoseValues{7, 0, 0, 19} &&
-                matches(reloaded.scale.scaleIdentity(), primary) &&
-                (GROUP_TWO_ACTIVE ? matches(reloaded.scale.secondaryIdentity(), secondary) : !reloaded.scale.secondaryIdentity()) &&
+                !reloaded.scale.scaleIdentity() &&
                 reloadedHistory.historyNamespace() == shots::get<uint64_t>(storedNamespace) &&
                 shots::newest(reloadedHistory.entries()) == 7,
-            "re-upgrade restores assignments and durable history without importing unconfirmed RAM shots");
-    require(publishedHistory.records[8].outcome == uint8_t(shots::Outcome::Stopped), "traffic did not change the stopped shot's outcome");
+            "fresh readers load the migrated doses and durable history without importing unconfirmed RAM shots");
     shotSlotsWritable = true;
     scans(3);
-    shots::Record saved{};
-    require(store.open() && store.readShot(8, saved) == PreferenceHelper::Read::Loaded && saved.id &&
-                saved.outcome == uint8_t(shots::Outcome::Stopped),
-            "confirmation allows the stopped shot and its new ID to persist offline");
+    require(store.open(), "reopen storage to check the stopped shots");
+    for (unsigned slot : {8u, 9u})
+    {
+        const unsigned group = GROUP_TWO_ACTIVE && slot == 9 ? 2 : 1;
+        const auto &record = publishedHistory.records[slot];
+        shots::Record saved{};
+        require(record.group == group && record.outcome == uint8_t(shots::Outcome::Stopped) && record.id &&
+                    store.readShot(slot, saved) == PreferenceHelper::Read::Loaded && saved.id == record.id &&
+                    saved.group == group && saved.outcome == record.outcome,
+                "both STOP outcomes persist offline once the adapter reports slots writable");
+    }
     store.close();
+}
 
-    auto &dose = volumetricsHelper.dose;
-    require(dose.setMode(DoseMode::BrewByWeight, true, false) == 0 && dose.setWeightTarget(0, 360, false) == 0,
-            "prepare a weighed preset before exercising offline STOP");
+void testWeightUpgradeAcceptance()
+{
+    RestoreReadHook restore;
+    testDigitalReadHook = readPanelPin;
+    seedLegacyDoses(1);
+    setup();
     scans(3);
+    const auto &dose = volumetricsHelper.dose.settings();
+    require(dose.mode == DoseMode::BrewByWeight && dose.targets == DoseValues{360, 0, 0, 221} &&
+                !volumetricsHelper.scale.scaleIdentity(),
+            "legacy Brew by Weight keeps targets but does not infer a scale assignment");
     ScaleRig rig{1};
+    rig.key(0, true, 20);
+    rig.key(0, false);
+    require(!testPins[4] && !testPins[5] && !requestedTare, "an unassigned scale blocks the migrated weight preset");
+    rig.key(stopKey, true, 20);
+    rig.key(stopKey, false);
+    require(testPins[4] && testPins[5], "Continuous remains available without an assigned scale");
+    rig.key(stopKey, true);
+    rig.key(stopKey, false);
+    require(!testPins[4] && !testPins[5], "physical STOP ends Continuous without an assigned scale");
+
+    auto assign = acceptanceRequest(protocol::Operation::SetScale, 61, 1);
+    constexpr std::array<uint8_t, 8> primary{6, 5, 4, 3, 2, 1, 0, uint8_t(scale::Driver::Acaia)};
+    constexpr std::array<uint8_t, 9> secondary{1, 1, 2, 3, 4, 5, 6, 1, uint8_t(scale::Driver::Bookoo)};
+    std::copy(primary.begin(), primary.end(), assign.bytes.begin() + assign.size);
+    assign.size += primary.size();
+    if constexpr (GROUP_TWO_ACTIVE)
+    {
+        std::copy(secondary.begin(), secondary.end(), assign.bytes.begin() + assign.size);
+        assign.size += secondary.size();
+    }
+    machineRequest = assign;
+    scans(3);
+    PreferenceHelper store;
+    VolumetricsHelper reloaded{store};
+    reloaded.setup();
+    require(machineReply.size == 11 && machineReply.bytes[10] == uint8_t(protocol::Result::Ok) &&
+                matches(reloaded.scale.scaleIdentity(), {{6, 5, 4, 3, 2, 1}, 0, scale::Driver::Acaia}) &&
+                (GROUP_TWO_ACTIVE ? matches(reloaded.scale.secondaryIdentity(), {{1, 2, 3, 4, 5, 6}, 1, scale::Driver::Bookoo})
+                                  : !reloaded.scale.secondaryIdentity()),
+            "the BLE command assigns scales and the new configuration survives reload");
     rig.pour(0);
     rig.lose();
     testMillis += 91000;
@@ -2089,7 +2186,7 @@ void testIntegratedAcceptance()
     rig.key(stopKey, true);
     require(!testPins[4] && !testPins[5], "physical STOP closes water while the scale is still offline");
     rig.key(stopKey, false);
-    rig.report(390);
+    rig.report(100); // Below cutoff: a resumed shot would stay open and fail the assertion.
     require(!testPins[4] && !testPins[5] && !requestedTare, "a late scale reading cannot reopen the valve after STOP");
 }
 #else

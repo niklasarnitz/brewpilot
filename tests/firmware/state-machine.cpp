@@ -301,6 +301,11 @@ int main(int argc, char **argv)
         SCENARIO(testIntegratedAcceptance);
         return UNITY_END();
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--acceptance-weight")
+    {
+        SCENARIO(testWeightUpgradeAcceptance);
+        return UNITY_END();
+    }
     SCENARIO(testFirmwareBoot);
     SCENARIO(diagnosticJournal);
     SCENARIO(diagnosticJournalRecovery);

@@ -8,6 +8,12 @@ void boundedTransitionMatrix();
 // boot.cpp
 void testFirmwareBoot();
 void testIntegratedAcceptance();
+void testWeightUpgradeAcceptance();
+
+// AcceptanceNetwork.cpp
+namespace network { struct Command; struct Packet; }
+network::Command acceptanceBackflushCommand();
+bool acceptanceLegacyNetwork(const network::Packet &packet);
 
 // diagnostics.cpp
 void diagnosticJournal();
