@@ -311,8 +311,8 @@ static_assert(sizeof(ScaleIdentityRecord) == 9 && std::has_unique_object_represe
 PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &identity)
 {
     ScaleIdentityRecord record{};
-    const auto result = preferences.readBytes(scaleIdentityKey, reinterpret_cast<uint8_t *>(&record), sizeof(record));
-    if (result != Read::Loaded)
+    if (const auto result = preferences.readBytes(scaleIdentityKey, reinterpret_cast<uint8_t *>(&record), sizeof(record));
+        result != Read::Loaded)
         return result;
     if (record.version != 1 || !scale::validIdentity(record.identity))
         return Read::Unreadable;

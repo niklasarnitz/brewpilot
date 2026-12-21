@@ -66,17 +66,6 @@ public:
 
 Discovery discovery;
 
-std::unique_ptr<RemoteScales> makeDriver(Driver driver, const DiscoveredDevice &peer)
-{
-    switch (driver)
-    {
-    case Driver::Acaia: return std::make_unique<AcaiaScales>(peer);
-    case Driver::Bookoo: return std::make_unique<BookooScales>(peer);
-    case Driver::Felicita: return std::make_unique<FelicitaScale>(peer);
-    }
-    return nullptr;
-}
-
 void reportWeight(float grams)
 {
     const uint32_t tareId = sentTare.load();
@@ -177,7 +166,14 @@ void scanOnce(NimBLEScan &scan, Driver selectedDriver, ClosingDrivers &closing)
     }
     if (!peer || !wanted) return;
 
-    auto driver = makeDriver(selectedDriver, *peer);
+    // Build directly into the base owner. Xtensa GCC misanalyzes the conversion from a derived unique_ptr here.
+    std::unique_ptr<RemoteScales> driver;
+    switch (selectedDriver)
+    {
+    case Driver::Acaia: driver.reset(new AcaiaScales(*peer)); break;
+    case Driver::Bookoo: driver.reset(new BookooScales(*peer)); break;
+    case Driver::Felicita: driver.reset(new FelicitaScale(*peer)); break;
+    }
     if (!driver) return;
     stream(*driver);
     if (driver->cleanupPending())
