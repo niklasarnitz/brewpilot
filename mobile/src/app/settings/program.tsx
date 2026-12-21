@@ -9,6 +9,7 @@ import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
+import { tenths } from '@/lib/shot-format';
 
 // One weighed shot teaches a dose key its flow meter pulses. Nothing here is a saved setting.
 export default function ProgramByWeight() {
@@ -32,21 +33,22 @@ export default function ProgramByWeight() {
   const invalid = target < 10 || target > 1000;
 
   const ready = state === 'armed' && armed === target;
-  const inGrams = (tenths: number) => (tenths / 10).toFixed(1);
 
-  // The session opens with the page, but only Arm makes the next dose key a weighed shot.
+  // Editing the field never changes the target already armed on the machine.
   function hint() {
-    if (invalid) return 'Enter 1.0 to 100.0 g with at most one decimal.';
     if (ready)
-      return `Ready for ${inGrams(target)} g. Place the cup on the scale, then press the dose key you want to program.`;
-    if (state === 'armed')
-      return `Still armed for ${armed === undefined ? 'the previous' : inGrams(armed)} g. Tap Arm to switch to this weight.`;
-    return 'Not armed yet. Tap Arm, then press the dose key to program. Until then, dose keys pour their saved amount without the scale.';
+      return `Ready for ${tenths(target)} g. Place the cup on the scale, then press the dose key you want to program.`;
+    const validation = 'Enter 1.0 to 100.0 g with at most one decimal.';
+    if (state === 'armed') {
+      const active = armed === undefined ? 'the previous weight' : `${tenths(armed)} g`;
+      return `Still armed for ${active}. ${invalid ? validation : 'Tap Arm to switch to this weight.'}`;
+    }
+    return invalid ? validation : 'Not armed yet. Tap Arm to program the next dose key. Until then, dose keys work as usual.';
   }
 
   function label() {
-    if (ready) return `Armed for ${inGrams(target)} g`;
-    return invalid ? 'Arm' : `Arm for ${inGrams(target)} g`;
+    if (ready) return `Armed for ${tenths(target)} g`;
+    return invalid ? 'Arm' : `Arm for ${tenths(target)} g`;
   }
 
   async function send(command: keyof typeof programCommands, grams?: number) {
@@ -136,9 +138,9 @@ export default function ProgramByWeight() {
             {state === 'saving' ? 'Saving…' : 'Programming…'}
           </Text>
           <Text variant="detail" tone="muted">
-            {armed !== undefined
-              ? `The shot stops at ${(armed / 10).toFixed(1)} g. Press STOP to cancel.`
-              : 'Press STOP to cancel.'}
+            {state === 'saving' && 'Leave the cup on the scale until the dose is saved.'}
+            {state === 'running' && armed !== undefined && `The shot stops at ${tenths(armed)} g. `}
+            {state === 'running' && 'Press STOP to cancel.'}
           </Text>
         </Card>
       )}
@@ -147,7 +149,7 @@ export default function ProgramByWeight() {
         <Card className="gap-2">
           <Text className="font-medium">Dose saved</Text>
           <Text variant="detail" tone="muted">
-            The key now pours this amount with the flow meter, without the scale.
+            In volumetric mode, this key now pours the saved amount using the flow meter.
           </Text>
         </Card>
       )}
