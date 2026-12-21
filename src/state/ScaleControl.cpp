@@ -325,7 +325,7 @@ bool ScaleControl::anyActive() const
 
 scale::Phase ScaleControl::Channel::phase() const
 {
-    if (!owner) return scale::Phase::Idle;
+    if (!owner) return learning ? scale::Phase::Settling : scale::Phase::Idle;
     if (taring) return scale::Phase::Taring;
     return sessionShot && control.session == scale::Program::Saving ? scale::Phase::Settling : scale::Phase::Running;
 }
@@ -451,8 +451,13 @@ scale::Observation ScaleControl::observe(int group, uint32_t now, bool enabled) 
     const auto &channel = forGroup(group);
     const auto link = enabled && !selectionSince ? channel.link(now) : scale::Link::Off;
     if constexpr (groupCount == 2)
-        if (channel.activeGroup() && !channel.owns(group))
+    {
+        // A shared peer still belongs to one group's observation while learning its drip,
+        // even though either group can start a new shot.
+        const int observedGroup = channel.learning ? int(channel.learning->group) + 1 : channel.activeGroup();
+        if (observedGroup && observedGroup != group)
             return {link, scale::Phase::Idle, INT32_MIN};
+    }
     return {link, channel.phase(), link == scale::Link::Ready ? channel.sample.tenths : INT32_MIN};
 }
 

@@ -594,6 +594,11 @@ void weightRecovery()
         {
             token = rig.pour(0);
             rig.report(100, token);
+            const auto &observations = published.activity.groups;
+            require(!rig.control.anyActive() && observations[1].phase == scale::Phase::Settling &&
+                        observations[1].tenths == 100 && observations[0].phase == scale::Phase::Idle &&
+                        observations[0].tenths == INT32_MIN,
+                    "a shared scale publishes the drip only for the group that just closed");
             for (int i = 0; i < 3; ++i)
             {
                 testMillis += 500;
@@ -1008,6 +1013,27 @@ void DualScaleRig::ordinaryShots()
     weigh(100 - l + 8, 100 - r + 10);
     const auto &secondaryCorrection = volumetricsHelper.dose.settings().corrections[1][0];
     require(secondaryCorrection.offsetTenths(rightCutoff) == r, "the interrupted secondary shot cannot teach its correction");
+
+    openBoth();
+    weigh(100, 100);
+    require(!control.anyActive() && !state.groupValveOpen(), "ordinary shots release both groups at cutoff");
+    panelKeys[1][0] = true;
+    weigh(105, 113, 3);
+    const auto &activity = published.activity;
+    require(!control.owns(1) && control.owns(2) &&
+                activity.groups[0].phase == scale::Phase::Settling && activity.groups[0].tenths == 105 &&
+                activity.groups[1].phase == scale::Phase::Taring && activity.groups[1].tenths == 113,
+            "each channel publishes its own weight while the first settles and the second tares");
+    panelKeys[0][0] = true;
+    weigh(105, 113, 3);
+    require(control.owns(1) && activity.groups[0].phase == scale::Phase::Taring && !state.groupValveOpen(),
+            "settling must not block a fresh dose on its own group");
+    releasePanel();
+    weigh(105, 113, 3);
+    for (auto &panel : panelKeys) panel[stopKey] = true;
+    weigh(105, 113, 3);
+    releasePanel();
+    weigh(105, 113, 3);
 }
 
 void DualScaleRig::primaryOpeningVeto()
