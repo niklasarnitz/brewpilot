@@ -9,7 +9,8 @@ export function toPulses(ml: number, perLitre: number) {
 
 export function formatDose(pulses: number, perLitre: number | null) {
   // Above ten pulses per ml, rounding to tenths can change a saved dose on re-entry.
-  return perLitre ? toMl(pulses, perLitre).toFixed(perLitre > 10000 ? 2 : 1) : String(pulses);
+  if (!perLitre) return String(pulses);
+  return toMl(pulses, perLitre).toFixed(perLitre > 10000 ? 2 : 1);
 }
 
 // Zero means the input cannot be stored as a positive flow-meter count.
@@ -23,6 +24,11 @@ export function parseDose(text: string, perLitre: number | null) {
 // The text of each dose field: millilitres with a calibration, else pulses. Empty when unset.
 export function doseDrafts(pulses: number[], perLitre: number | null) {
   return pulses.map((p) => (p ? formatDose(p, perLitre) : ''));
+}
+
+// A read-back replaces only fields whose saved value actually changed.
+export function reconcileDoseFields(drafts: string[], previous: string[], current: string[]) {
+  return current.map((value, index) => value === previous[index] ? drafts[index] : value);
 }
 
 // Which flow meter calibrations the dose form uses: ml of the first calibrated active group

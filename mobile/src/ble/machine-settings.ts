@@ -63,12 +63,13 @@ class Reader {
 
 export type ScaleIdentity = { address: number[]; addressType: number; driver: number };
 export type Cleaning = { pumpMs: number; pauseMs: number; cycles: number; reminderEvery: number };
+const doseStates = ['loaded', 'unreadable', 'unavailable'] as const;
 
 export function decodeSettings(bytes: Uint8Array) {
   const r = new Reader(bytes);
   const revision = r.u32();
   const mode = r.byte(2);
-  const doseFault = r.flag();
+  const doseState = doseStates[r.byte(doseStates.length - 1)];
   const targets = Array.from({ length: 4 }, () => r.u32());
   const names = Array.from({ length: 4 }, () => r.text(32));
   const cleaning = { pumpMs: r.u32(), pauseMs: r.u32(), cycles: r.u32(), reminderEvery: r.u32() };
@@ -76,7 +77,7 @@ export function decodeSettings(bytes: Uint8Array) {
   const scale = r.flag()
     ? { address: Array.from({ length: 6 }, () => r.byte()), addressType: r.byte(3), driver: r.byte(2) }
     : undefined;
-  return r.end({ revision, mode, doseFault, targets, names, cleaning, teaMs, scale });
+  return r.end({ revision, mode, doseState, targets, names, cleaning, teaMs, scale });
 }
 
 export function decodeHealth(bytes: Uint8Array) {
@@ -127,6 +128,8 @@ export type MachineSettings = ReturnType<typeof decodeSettings>;
 export type MachineHealth = ReturnType<typeof decodeHealth>;
 export type MachineCounters = ReturnType<typeof decodeCounters>;
 export type DiagnosticEvent = NonNullable<ReturnType<typeof decodeEvent>['event']>;
+export type DiagnosticTotal = ReturnType<typeof decodeDiagnosticTotal>;
+export class MachineInputError extends Error {}
 
 export type CounterReset =
   | { scope: 'groupCounter'; group: number; counter: number }
@@ -166,27 +169,27 @@ export function validDoseName(name: string) {
 }
 
 function word(value: number) {
-  if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new Error('Enter a valid whole number.');
+  if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new MachineInputError('Enter a valid whole number.');
   return [value & 255, (value >>> 8) & 255, (value >>> 16) & 255, value >>> 24];
 }
 
 function modeByte(mode: number) {
-  if (![0, 1, 2].includes(mode)) throw new Error('Select a dose mode.');
+  if (![0, 1, 2].includes(mode)) throw new MachineInputError('Select a dose mode.');
   return mode;
 }
 
 function nameBytes(name: string) {
-  if (!validDoseName(name)) throw new Error('Dose names allow up to 32 UTF-8 bytes and no control characters.');
-  return new TextEncoder().encode(name);
+  if (!validDoseName(name)) throw new MachineInputError('Dose names allow up to 32 UTF-8 bytes and no control characters.');
+  return new TextEncoder().encode(name.trim() ? name : '');
 }
 
 function targetBytes(targets: readonly number[]) {
-  if (targets.length !== 4) throw new Error('Enter four dose targets.');
+  if (targets.length !== 4) throw new MachineInputError('Enter four dose targets.');
   return targets.flatMap(word);
 }
 
 function ordinal(value: number, min: number, max: number) {
-  if (!Number.isInteger(value) || value < min || value > max) throw new Error('Invalid selection.');
+  if (!Number.isInteger(value) || value < min || value > max) throw new MachineInputError('Invalid selection.');
   return value;
 }
 
@@ -217,13 +220,13 @@ export function machineCommands(request: MachineRequest) {
     setCleaning: ({ pumpMs, pauseMs, cycles, reminderEvery }: Cleaning) =>
       write(10, [...word(ordinal(pumpMs, 1, 0xffffffff)), ...word(pauseMs), ...word(ordinal(cycles, 1, 255)), ...word(reminderEvery)]),
     setScale: ({ address, addressType, driver }: ScaleIdentity) => {
-      if (address.length !== 6 || !address.some(Boolean)) throw new Error('Enter a Bluetooth address.');
+      if (address.length !== 6 || !address.some(Boolean)) throw new MachineInputError('Enter a Bluetooth address.');
       return write(11, [...address.map((byte) => ordinal(byte, 0, 255)), ordinal(addressType, 0, 3), ordinal(driver, 0, 2)]);
     },
     reset: (reset: CounterReset) => write(12, resetBytes(reset)),
     clearDiagnostics: () => write(13, [1]),
     repairDoses: (revision: number, mode: number, targets: readonly number[], names: readonly string[]) => {
-      if (names.length !== 4) throw new Error('Enter four dose names.');
+      if (names.length !== 4) throw new MachineInputError('Enter four dose names.');
       const encoded = names.flatMap((name) => {
         const bytes = nameBytes(name);
         return [bytes.length, ...bytes];
@@ -244,4 +247,12 @@ export async function readEvents(commands: Pick<MachineCommands, 'event'>) {
     if (index + 1 >= count) break;
   }
   return events;
+}
+
+export async function readDiagnosticTotals(commands: Pick<MachineCommands, 'total'>) {
+  const totals = [];
+  for (let code = 0; code < diagnosticCodes.length; code++) {
+    totals.push(await commands.total(code).catch(() => undefined));
+  }
+  return totals;
 }

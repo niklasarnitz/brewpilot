@@ -65,24 +65,21 @@ test('reconnecting at a new address waits for old HTTPS I/O before status, sessi
   assert.deepEqual(calls.slice(3), ['new status', 'new session', 'new command']);
 });
 
-test('503 and Duplicate both leave a write uncertain without a LAN or BLE replay', async () => {
-  for (const unavailable of [true, false]) {
-    const open = machineLanRequests();
-    const lan = [];
-    const ble = [];
-    const router = machineCommands('A');
-    const link = open('A', new AbortController().signal, async (route, frame) => {
-      lan.push(route);
-      if (route === 'session') return hello(1);
-      if (unavailable) throw new Error('HTTP 503');
-      return reply(frame, 5);
-    });
-    router.attach('lan', 'A', { request: await link.commands(), failed: () => {} });
-    router.attach('ble', 'A', { request: async (op) => { ble.push(op); return bytes(11); }, failed: () => {} });
-    await assert.rejects(router.request(9, bytes(2, 65)), UncertainMachineWrite);
-    assert.deepEqual(lan, ['session', 'command']);
-    assert.deepEqual(ble, []);
-    assert.deepEqual(await router.request(1, bytes()), bytes(11));
-    assert.deepEqual(ble, [1]);
-  }
+test('503 leaves a write uncertain without a LAN or BLE replay', async () => {
+  const open = machineLanRequests();
+  const lan = [];
+  const ble = [];
+  const router = machineCommands('A');
+  const link = open('A', new AbortController().signal, async (route) => {
+    lan.push(route);
+    if (route === 'session') return hello(1);
+    throw new Error('HTTP 503');
+  });
+  router.attach('lan', 'A', { request: await link.commands(), failed: () => {} });
+  router.attach('ble', 'A', { request: async (op) => { ble.push(op); return bytes(11); }, failed: () => {} });
+  await assert.rejects(router.request(9, bytes(2, 65)), UncertainMachineWrite);
+  assert.deepEqual(lan, ['session', 'command']);
+  assert.deepEqual(ble, []);
+  assert.deepEqual(await router.request(1, bytes()), bytes(11));
+  assert.deepEqual(ble, [1]);
 });

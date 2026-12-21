@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  machineCommands as commandRouter, MachineCommandRejected, UncertainMachineWrite,
+  machineLanRequests, machineCommands as commandRouter, MachineCommandRejected, UncertainMachineWrite,
 } from '../lib/machine-commands.ts';
 import {
-  decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal,
-  machineCommands, parseScaleAddress, formatScaleAddress, parseTarget, readEvents,
+  decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, MachineInputError,
+  machineCommands, parseScaleAddress, formatScaleAddress, parseTarget, readEvents, readDiagnosticTotals,
 } from './machine-settings.ts';
+import { reconcileDoseFields } from '../lib/doses.ts';
 
 const hex = (value) => Buffer.from(value.replaceAll(' ', ''), 'hex');
 const text = (value) => [Buffer.byteLength(value), ...Buffer.from(value)];
@@ -14,16 +15,17 @@ const settings = hex('78563412 0200 67452301 00000000 90010000 ffffffff 02c3a9 0
 
 test('settings decode named timed targets and one scale without losing zero or maximum targets', () => {
   assert.deepEqual(decodeSettings(settings), {
-    revision: 0x12345678, mode: 2, doseFault: false,
+    revision: 0x12345678, mode: 2, doseState: 'loaded',
     targets: [0x01234567, 0, 400, 0xffffffff], names: ['é', '', 'x', ''],
     cleaning: { pumpMs: 10000, pauseMs: 0, cycles: 255, reminderEvery: 100 }, teaMs: 1200,
     scale: { address: [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab], addressType: 1, driver: 2 },
   });
   const noScale = settings.subarray(0, -8).with(settings.length - 9, 0);
   assert.equal(decodeSettings(noScale).scale, undefined);
-  assert.equal(decodeSettings(noScale.with(5, 1)).doseFault, true);
+  assert.equal(decodeSettings(noScale.with(5, 1)).doseState, 'unreadable');
+  assert.equal(decodeSettings(noScale.with(5, 2)).doseState, 'unavailable');
   assert.throws(() => decodeSettings(settings.subarray(0, -1)));
-  assert.throws(() => decodeSettings(settings.with(5, 2)));
+  assert.throws(() => decodeSettings(settings.with(5, 3)));
   assert.throws(() => decodeSettings(settings.with(24, 0xff)));
   assert.throws(() => decodeSettings(Uint8Array.of(...settings, 0)));
 });
@@ -84,6 +86,7 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   await commands.setMode(0x12345678, 2);
   await commands.setTargets(0x78563412, [65536, 0, 3000, 0xffffffff]);
   await commands.setName(3, 'é');
+  await commands.setName(1, '   ');
   await commands.setCleaning({ pumpMs: 10000, pauseMs: 0, cycles: 255, reminderEvery: 0 });
   const address = parseScaleAddress('ab:cd:ef:12:34:56');
   assert.equal(formatScaleAddress(address), 'AB:CD:EF:12:34:56');
@@ -97,16 +100,16 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   await commands.repairDoses(0x12345678, 1, [255, 320, 0, 0], ['', 'é', 'x', '']);
   await commands.setTea(984);
   assert.deepEqual(calls, [
-    [7, hex('785634120201')], [8, hex('12345678 00000100 00000000 b80b0000 ffffffff')], [9, hex('03c3a9')],
+    [7, hex('785634120201')], [8, hex('12345678 00000100 00000000 b80b0000 ffffffff')], [9, hex('03c3a9')], [9, hex('01')],
     [10, hex('10270000 00000000 ff000000 00000000')], [11, hex('563412efcdab0102')],
     [12, hex('00020801')], [12, hex('01000401')], [12, hex('02020001')], [12, hex('03010001')], [12, hex('04000001')],
     [13, hex('01')], [14, hex('78563412 0101 ff000000 40010000 00000000 00000000 00 02c3a9 0178 00')], [15, hex('d8030000')],
   ]);
-  assert.throws(() => commands.setName(0, '☕'.repeat(11)));
-  assert.throws(() => commands.setName(0, 'a\nb'));
-  assert.throws(() => commands.setTea(0));
-  assert.throws(() => commands.reset({ scope: 'cleaning', group: 0 }));
-  assert.equal(calls.length, 13);
+  assert.throws(() => commands.setName(0, '☕'.repeat(11)), MachineInputError);
+  assert.throws(() => commands.setName(0, 'a\nb'), MachineInputError);
+  assert.throws(() => commands.setTea(0), MachineInputError);
+  assert.throws(() => commands.reset({ scope: 'cleaning', group: 0 }), MachineInputError);
+  assert.equal(calls.length, 14);
   assert.equal(parseScaleAddress('00:00:00:00:00:00'), undefined);
   assert.equal(parseTarget('25,3', 1), 253);
   assert.equal(parseTarget('100.1', 1), undefined);
@@ -156,4 +159,50 @@ test('settings read back the current revision after rejection and the applied va
     ['lan', 7, 0x79, 0x56, 0x34, 0x12, 0, 1],
     ['ble', 1],
   ]);
+});
+
+test('a payload-free LAN duplicate rejects the write and leaves the same session available for read-back', async () => {
+  const router = commandRouter('A0123456789B');
+  const commands = machineCommands(router.request);
+  const frames = [];
+  const routes = [];
+  const link = machineLanRequests()(router.machineId, new AbortController().signal, async (route, frame) => {
+    routes.push(route);
+    if (route === 'session') return hex('0100 78563412 00000000 00');
+    frames.push(Buffer.from(frame));
+    return frame[1] === 7 ? Uint8Array.of(...frame.slice(0, 10), 5)
+      : Uint8Array.of(...frame.slice(0, 10), 0, ...settings.with(0, 0x79));
+  });
+  router.attach('lan', router.machineId, { request: await link.commands(), failed: () => assert.fail('LAN was detached') });
+
+  await assert.rejects(commands.setMode(0x12345678, 0), { name: 'MachineCommandRejected', result: 5 });
+  const current = await commands.settings();
+  assert.equal(current.revision, 0x12345679);
+  assert.equal(current.mode, 2);
+  assert.deepEqual(routes, ['session', 'command', 'command']);
+  assert.deepEqual(frames, [hex('0107 78563412 01000000 78563412 0001'), hex('0101 78563412 02000000')]);
+});
+
+test('diagnostic totals keep later codes after a failed read and a latch with no occurrences', async () => {
+  const seen = [];
+  const commands = machineCommands(async (op, payload) => {
+    seen.push([op, ...payload]);
+    if (payload[1] === 2) throw new Error('Unavailable');
+    const bytes = Buffer.alloc(32);
+    bytes.writeUInt32LE(payload[1] ? 3 : 0);
+    bytes.writeUInt32LE(payload[1] ? 0 : 64, 4);
+    return bytes;
+  });
+  const totals = await readDiagnosticTotals(commands);
+  assert.deepEqual(seen, Array.from({ length: 16 }, (_, code) => [4, 1, code]));
+  assert.equal(totals[0].count, 0);
+  assert.equal(totals[0].active, 64);
+  assert.equal(totals[2], undefined);
+  assert.equal(totals[15].count, 3);
+});
+
+test('dose read-back updates only changed fields and preserves unrelated drafts', () => {
+  assert.deepEqual(reconcileDoseFields(['New name', 'Unsaved name'], ['Old name', ''], ['New name', '']),
+    ['New name', 'Unsaved name']);
+  assert.deepEqual(reconcileDoseFields(['234', '0'], ['250', ''], ['250', '120']), ['234', '120']);
 });

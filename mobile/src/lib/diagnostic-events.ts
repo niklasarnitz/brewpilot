@@ -5,6 +5,13 @@ const settings = [
   'Network', 'History boot', 'Usage counters', 'Shot identity',
 ];
 
+export function settingsFaults(active: number, events?: readonly DiagnosticEvent[]) {
+  const current = settings.filter((_, i) => active & (1 << i));
+  const recorded = [2, 4, 5].filter((i) => !(active & (1 << i)) &&
+    events?.some((event) => event.code === 0 && event.context === i)).map((i) => settings[i]);
+  return { current, recorded };
+}
+
 export function eventTitle(event: DiagnosticEvent) {
   const title = diagnosticCodes[event.code] ?? `Machine event ${event.code}`;
   if (event.code === 0 || event.code === 1) {

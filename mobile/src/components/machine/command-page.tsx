@@ -2,7 +2,7 @@ import { type ComponentType, use, useCallback, useMemo, useRef, useState } from 
 import { Alert, ScrollView, View } from 'react-native';
 import { Host, Picker } from '@expo/ui';
 import { useFocusEffect } from 'expo-router';
-import { machineCommands, type MachineCommands } from '@/ble/machine-settings';
+import { machineCommands, type MachineCommands, MachineInputError } from '@/ble/machine-settings';
 import { Action } from '@/components/ui/action';
 import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
@@ -30,6 +30,7 @@ export function CommandPage<T>(props: PageProps<T>) {
 }
 
 function writeIssue(error: unknown) {
+  if (error instanceof MachineInputError) return error.message;
   if (error instanceof UncertainMachineWrite)
     return 'The machine may have applied the change. Review its current values before trying again.';
   if (error instanceof MachineCommandRejected) {
@@ -37,7 +38,8 @@ function writeIssue(error: unknown) {
       case 1: return 'The machine is busy. Wait until it is idle before trying again.';
       case 2: return 'The machine could not confirm the save. Review the current values before trying again.';
       case 3: return 'The machine rejected these values. Check the settings before trying again.';
-      case 4: return 'These settings changed on the machine. Review the current values before trying again.';
+      case 4: return 'The machine declined an out-of-date request. Review the current values before trying again.';
+      case 5: return 'The machine reported a duplicate and did not confirm the change. Review the current values before trying again.';
     }
   }
   return 'Change not confirmed. Review the current values before trying again.';
@@ -91,16 +93,18 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
     setPending(true);
     setError('');
     setIssue('');
+    let readBack = true;
     try {
       await change(commands);
     } catch (error) {
+      readBack = !(error instanceof MachineInputError);
       // Keep the warning for this machine even if reconnecting replaces the request function.
       if (writeVersion.current === attempt) setIssue(writeIssue(error));
     }
     if (operation.current !== owner) return;
     // Never replay a write. A read may reconcile through the fallback transport.
     try {
-      store(owner, await load(commands));
+      if (readBack) store(owner, await load(commands));
     } catch {
       if (operation.current === owner) {
         owner.data = undefined;

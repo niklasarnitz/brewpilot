@@ -11,3 +11,9 @@ test('log search combines subsystem and known severity without classifying unkno
   assert.deepEqual(filterLogs(lines, 'BOILER', 1, ''), []);
   assert.equal(filterLogs(lines, '', 0, '').length, lines.length);
 });
+
+test('the error filter includes a failed update confirmation and leaves a successful one unclassified', () => {
+  const failed = { source: 'OTA', text: 'Confirming new image FAILED (0x103)' };
+  const success = { source: 'OTA', text: 'Confirming new image succeeded (0x0)' };
+  assert.deepEqual(filterLogs([failed, success], 'OTA', 3, ''), [failed]);
+});

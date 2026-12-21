@@ -12,7 +12,8 @@ export class MachineCommandRejected extends Error {
   readonly result: number;
 
   constructor(result: number) {
-    super(['', 'Machine is busy', 'Machine storage is unavailable', 'Invalid request', 'Stale request'][result] ?? 'Machine rejected the request');
+    super(['', 'Machine is busy', 'Machine storage is unavailable', 'Invalid request', 'Stale request',
+      'Duplicate request; original result unavailable'][result] ?? 'Machine rejected the request');
     this.name = 'MachineCommandRejected';
     this.result = result;
   }
@@ -50,8 +51,9 @@ export function commandSession(hello: Uint8Array, exchange: (frame: Uint8Array) 
 
     const bytes = await exchange(frame);
     const reply = readReply(bytes);
-    if (reply.token !== token || reply.id !== id || reply.operation !== operation || reply.result >= 5)
+    if (reply.token !== token || reply.id !== id || reply.operation !== operation || reply.result === 6)
       throw new Error('No definitive machine reply');
+    // Duplicate carries no original result. Surface it without dropping a link that can read back state.
     if (reply.result !== 0) throw new MachineCommandRejected(reply.result);
     return bytes.slice(replyHeader);
   };
@@ -123,15 +125,18 @@ export function machineCommands(machineId: string) {
   let closed = false;
   let tail: Promise<unknown> = Promise.resolve();
 
+  function detach(transport: Transport, link: Link) {
+    if (links[transport] !== link) return;
+    delete links[transport];
+    return link;
+  }
+
   return {
     machineId,
     attach(transport: Transport, peerId: string, link: Link) {
       if (closed || peerId !== machineId) return () => {};
       links[transport] = link;
-      return () => {
-        if (links[transport] !== link) return;
-        delete links[transport];
-      };
+      return () => { detach(transport, link); };
     },
     close() {
       closed = true;
@@ -153,10 +158,7 @@ export function machineCommands(machineId: string) {
             return reply;
           } catch (error) {
             if (error instanceof MachineCommandRejected) throw error;
-            if (!closed && links[transport] === link) {
-              delete links[transport];
-              link.failed();
-            }
+            detach(transport, link)?.failed();
             if (!readOnly) throw new UncertainMachineWrite(error);
           }
         }

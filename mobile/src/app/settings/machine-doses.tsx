@@ -7,6 +7,7 @@ import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
+import { reconcileDoseFields } from '@/lib/doses';
 
 const unit = ['pulses', 'g', 'ms'];
 const labels = buttons.slice(0, 4);
@@ -21,22 +22,38 @@ export default function MachineDoses() {
 }
 
 function DoseContent(form: CommandForm<MachineSettings>) {
-  const { revision, mode, doseFault, targets, names, teaMs } = form.data;
+  const { mode, doseState, teaMs } = form.data;
   return (
     <>
-      <DoseEditor key={JSON.stringify([revision, mode, doseFault, targets, names])} {...form} />
+      <DoseEditor key={`${mode}:${doseState === 'unreadable'}`} {...form} />
       <TeaEditor key={teaMs} {...form} />
       <Action label="Scale assignment" run={() => router.push('/settings/scale-assignment')} />
     </>
   );
 }
 
-function DoseEditor({ data, blocked, run }: CommandForm<MachineSettings>) {
-  const { revision, mode, doseFault } = data;
+function doseFields(data: MachineSettings) {
+  if (data.doseState === 'unreadable') return { names: labels.map(() => ''), targets: labels.map(() => '') };
+  return { names: data.names, targets: data.targets.map((value) => targetDraft(value, data.mode)) };
+}
+
+function DoseEditor({ data, blocked: busy, run }: CommandForm<MachineSettings>) {
+  const { revision, mode, doseState } = data;
+  const replacing = doseState === 'unreadable';
+  const unavailable = doseState === 'unavailable';
+  const blocked = busy || unavailable;
   const [nextMode, setMode] = useState(mode);
-  const [names, setNames] = useState(doseFault ? labels.map(() => '') : data.names);
-  const [drafts, setDrafts] = useState(doseFault ? labels.map(() => '') : data.targets.map((value) => targetDraft(value, mode)));
-  const targetMode = doseFault ? nextMode : mode;
+  const [edit, setEdit] = useState(() => {
+    const fields = doseFields(data);
+    return { data, fields, ...fields };
+  });
+  if (edit.data !== data && !unavailable) {
+    const fields = doseFields(data);
+    setEdit({ data, fields, targets: reconcileDoseFields(edit.targets, edit.fields.targets, fields.targets),
+      names: reconcileDoseFields(edit.names, edit.fields.names, fields.names) });
+  }
+  const { names, targets: drafts, fields } = edit;
+  const targetMode = replacing ? nextMode : mode;
   const targets = drafts.map((draft) => parseTarget(draft, targetMode));
   const validTargets = targets.every((value) => value !== undefined);
   const canSaveTargets = validTargets && targets.some((value, i) => value !== data.targets[i]);
@@ -56,7 +73,10 @@ function DoseEditor({ data, blocked, run }: CommandForm<MachineSettings>) {
 
   return (
     <>
-      {doseFault && (
+      {unavailable && <Text tone="error" accessibilityRole="alert">
+        Dose settings are temporarily unavailable. Continuous still works. Wait for the machine to recover, then refresh.
+      </Text>}
+      {replacing && (
         <Card className="gap-2">
           <Text variant="headline" tone="error" accessibilityRole="alert">Dose settings unreadable</Text>
           <Text variant="detail">Automatic dosing is unavailable. Continuous still works. To recover, enter the full replacement below.</Text>
@@ -64,7 +84,7 @@ function DoseEditor({ data, blocked, run }: CommandForm<MachineSettings>) {
       )}
       <Card className="gap-3">
         <Choice label="Dose mode" options={doseModeLabels} value={nextMode} onChange={setMode} blocked={blocked} />
-        {!doseFault && (
+        {!replacing && (
           <>
             <Text variant="detail" tone="muted">Current mode: {doseModeLabels[mode]}. Both groups share one set of targets. Continuous does not use a dose target.</Text>
             <Action label="Change mode" off={blocked || nextMode === mode} run={changeMode} />
@@ -77,11 +97,11 @@ function DoseEditor({ data, blocked, run }: CommandForm<MachineSettings>) {
           {targetMode === 1 ? 'Enter 1.0 to 100.0 g, with up to one decimal.' : `Enter a positive whole number of ${unit[targetMode]}.`} Leave blank to unset.
         </Text>
         {labels.map((label, i) => (
-          <NumberField key={label} label={`${doseFault ? label : data.names[i] || label} (${unit[targetMode]})`}
+          <NumberField key={JSON.stringify([label, fields.targets[i]])} label={`${fields.names[i].trim() || label} (${unit[targetMode]})`}
             initial={drafts[i]} blocked={blocked} decimal={targetMode === 1}
-            onChange={(value) => setDrafts((old) => old.map((item, index) => index === i ? value : item))} />
+            onChange={(value) => setEdit((old) => ({ ...old, targets: old.targets.map((item, index) => index === i ? value : item) }))} />
         ))}
-        {!doseFault && (
+        {!replacing && (
           <Action primary label="Save targets" off={blocked || !canSaveTargets}
             run={() => { if (validTargets) run((commands) => commands.setTargets(revision, targets)); }} />
         )}
@@ -90,13 +110,13 @@ function DoseEditor({ data, blocked, run }: CommandForm<MachineSettings>) {
         <Text variant="headline">Dose names</Text>
         <Text variant="detail" tone={names.every(validDoseName) ? 'muted' : 'error'}>Up to 32 UTF-8 bytes per name. Leave blank to use the button label.</Text>
         {labels.map((label, index) => (
-          <DoseName key={label} label={label} name={names[index]} blocked={blocked} onEdit={(value) =>
-            setNames((old) => old.map((item, i) => i === index ? value : item))}
-          onSave={doseFault || data.names[index] === names[index] ? undefined :
+          <DoseName key={JSON.stringify([label, fields.names[index]])} label={label} name={names[index]} blocked={blocked} onEdit={(value) =>
+            setEdit((old) => ({ ...old, names: old.names.map((item, i) => i === index ? value : item) }))}
+          onSave={replacing || data.names[index] === names[index] ? undefined :
             () => run((commands) => commands.setName(index, names[index]))} />
         ))}
       </Card>
-      {doseFault && (
+      {replacing && (
         <Action primary label="Replace dose settings" off={blocked || !validTargets || !names.every(validDoseName)} run={repair} />
       )}
     </>

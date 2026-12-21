@@ -26,8 +26,9 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Main
   const [area, setArea] = useState(0);
   const [counter, setCounter] = useState(0);
   const group = active[area - 1];
+  const names = settings?.doseState === 'loaded' ? settings.names : undefined;
   const labels: readonly string[] = group
-    ? groupCounters.map((name, i) => (i < 4 && settings?.names[i]) || name)
+    ? groupCounters.map((name, i) => names?.[i]?.trim() || name)
     : machineCounters;
   const values = group ? counts.groups[group - 1] : counts.machine;
   const options = labels.map((label, i) => `${i + 1}. ${label}`);

@@ -31,12 +31,14 @@ function groupDetail(group: Group, names?: readonly string[]) {
   return names?.[buttons.indexOf(group.button)] || group.button;
 }
 
-function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseFault?: boolean) {
+function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: MachineSettings['doseState']) {
   const warnings: string[] = [];
   if (boilerFillWarning)
     warnings.push('The boiler has been filling for 2 minutes. Check the water supply.');
-  if (doseFault)
+  if (doseState === 'unreadable')
     warnings.push('Dose settings are unreadable. Continuous still works. Open Settings to replace the dose settings.');
+  if (doseState === 'unavailable')
+    warnings.push('Dose settings are temporarily unavailable. Continuous still works. Wait for the machine to recover.');
   if (groups.some((g) => g.cycle) && groups.some((g) => g.extracting && !g.cycle))
     warnings.push('Cleaning and brewing are active at the same time.');
   groups.forEach((group, i) => {
@@ -53,15 +55,20 @@ export default function Dashboard() {
   const [loaded, setLoaded] = useState<{ machineId: string; settings: MachineSettings }>();
   useFocusEffect(useCallback(() => {
     if (!modern || !machineId || !transport || reconnecting) return;
+    const commands = machineCommands(request);
     let focused = true;
-    void machineCommands(request).settings().then(
-      (settings) => { if (focused) setLoaded({ machineId, settings }); },
-      () => { if (focused) setLoaded(undefined); },
-    );
-    return () => { focused = false; };
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      const settings = await commands.settings().catch(() => undefined);
+      if (!focused) return;
+      if (settings) setLoaded({ machineId, settings });
+      timer = setTimeout(refresh, 8000);
+    };
+    void refresh();
+    return () => { focused = false; clearTimeout(timer); };
   }, [modern, request, machineId, transport, reconnecting]));
   const settings = loaded?.machineId === machineId ? loaded?.settings : undefined;
-  const names = settings?.doseFault ? undefined : settings?.names;
+  const names = settings?.doseState === 'loaded' ? settings.names.map((name) => name.trim()) : undefined;
   const { fontScale } = useWindowDimensions();
   const state = snapshot!;
   const { groups, tea, filling, programming, pump, meters, uptime } = state;
@@ -76,7 +83,7 @@ export default function Dashboard() {
   ] as const;
   const status = reconnecting ? 'Reconnecting…' : activities.join(' · ') || 'Idle';
   const activityTone = activities.length ? 'live' : 'muted';
-  const warnings = machineWarnings(state, settings?.doseFault);
+  const warnings = machineWarnings(state, settings?.doseState);
   const [activeLink, standbyLink] = transport === 'lan' ? ['Wi-Fi', 'Bluetooth'] : ['Bluetooth', 'Wi-Fi'];
   return (
     <ScrollView

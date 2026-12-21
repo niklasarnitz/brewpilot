@@ -1,5 +1,5 @@
 import type { Board } from '@/ble/firmware';
-import type { DiagnosticEvent, MachineCounters, MachineHealth, MachineSettings } from '@/ble/machine-settings';
+import type { DiagnosticEvent, DiagnosticTotal, MachineCounters, MachineHealth, MachineSettings } from '@/ble/machine-settings';
 import type { decodeBackflush, decodeDoses, decodeNetwork, decodeScale, Snapshot } from '@/ble/protocol';
 import type { LogLine } from '@/hooks/use-machine';
 
@@ -15,6 +15,8 @@ type DiagnosticInput = {
   health?: MachineHealth;
   counters?: MachineCounters;
   events?: readonly DiagnosticEvent[];
+  totals?: readonly (DiagnosticTotal | undefined)[];
+  legacy?: boolean;
 };
 
 // Match whole messages emitted by current firmware (appLog calls in src/). A subsystem
@@ -27,15 +29,41 @@ const safeLogs = new Map<string, readonly RegExp[]>([
   ]],
   ['WIFI', [/^(?:Disabled|Connecting|Connected|Disconnected|Paused for the firmware update)$/]],
   ['MQTT', [/^Broker (?:connected|disconnected)$/]],
-  ['BLE', [/^(?:Advertising failed|BLE unavailable; continuing with USB only)$/]],
-  ['NVS', [/^(?:Could not open NVS|Dose migration marker not confirmed|Unsupported dose record version)$/]],
+  ['BLE', [/^(?:Advertising failed|(?:BLE|Factory MAC) unavailable; continuing with USB only)$/]],
+  ['BOOT', [/^Loop watchdog unavailable \(-?\d{1,10}\); machine disabled$/, /^Flow interrupts unavailable; machine disabled$/]],
+  ['OTA', [/^Reading the image state FAILED \(0x[\da-f]{1,8}\)$/, /^Confirming new image (?:succeeded|FAILED) \(0x[\da-f]{1,8}\)$/]],
+  ['NVS', [
+    /^(?:Could not open NVS|Dose migration marker not confirmed|Unsupported dose record version)$/,
+    /^Dose record missing after migration or marker unreadable$/,
+    /^Unreadable record: (?:config|DIAG|USAGE|DOSE_CFG|DOSES|SCALE(?:_ID)?|CLEANING|SHOT[01]\d)$/,
+    /^Unreadable setting: (?:DOSE_CFG_SEEN|DOSES_SEEN|SHOT_EPOCH(?:_SEEN)?|FM_P_[LR]_[SD])$/,
+    /^(?:Unreadable setting|Write not confirmed): (?:T_M|BF_CYCLES|FM_PPL_[12]|BOOTS)$/,
+  ]],
+  ['SHOT', [
+    /^Invalid or unreadable record in slot \d{1,2}$/,
+    /^Group [12]: shot \d{1,10} recorded, \d{1,5}\.\d s, \d{1,5} pulses$/,
+    /^Shot \d{1,10} (?:saved|NOT saved)$/,
+  ]],
+  ['TEA', [/^(?:Start extracting|Stop extracting|Entered programming; press Tea to start learning|Tea duration (?:NOT )?saved; left programming)$/]],
+  ['HW', [
+    /^Group [12]: (?:auto backflush combo detected|continuous(?: held)?|(?:left|right) (?:single|double))$/,
+    /^Relay: (?:Enable|Disable) Pump$/,
+    /^Solenoid: (?:Open|Close) (?:Boiler Fill|Group One|Group Two|Tea Water Cold Water)$/,
+  ]],
   ['BREW', [
     /^(?:Dose saved|Dose save not confirmed|Dose settings unreadable; automatic dosing disabled)$/,
     /^Group [12]: finished at \d{1,10} pulses; target: \d{1,10}; difference: \d{1,10}$/,
+    /^Group [12]: finished at \d{1,20} ms; target: \d{1,10}; difference: \d{1,20}$/,
+    /^Group [12]: canceled extraction at \d{1,20} of \d{1,10} (?:ms|pulses)$/,
+    /^Group [12]: stopped continuous extraction at \d{1,10} pulses$/,
+    /^Group [12]: start extraction targeting \d{1,10} (?:ms|pulses)$/,
+    /^Group [12]: (?:start continuous extraction|programming selection canceled|entered programming mode|learning dose)$/,
   ]],
   ['SCALE', [/^Group [12]: weight dose (?:canceled|stopped, scale lost|unavailable: scale not ready, in use or saving a result)$/]],
   ['BACKFLUSH', [
     /^Group [12]: (?:starting auto backflush sequence|auto backflush canceled|complete after \d{1,3} cycles)$/,
+    /^Group [12]: pause complete, starting extract phase \d{1,3}$/,
+    /^Group [12]: extract phase \d{1,3} complete, starting pause$/,
   ]],
   ['NOTICE', [/^Group [12]: dose [1-4] is unset$/]],
 ]);
@@ -43,6 +71,7 @@ const safeLogs = new Map<string, readonly RegExp[]>([
 function reportLogs(lines: readonly LogLine[]) {
   const entries = [];
   for (const { time, source, text } of lines) {
+    if (/[\r\n\u2028\u2029]/.test(text) || time.length !== 8) continue;
     if (!safeLogs.get(source)?.some((pattern) => pattern.test(text))) continue;
     // The app records local HH:MM:SS; never copy arbitrary timestamp strings.
     if (!/^\d{2}:\d{2}:\d{2}$/.test(time)) continue;
@@ -74,10 +103,39 @@ function reportHealth(health: MachineHealth) {
   };
 }
 
+function reportStamp({ boot, uptimeSeconds, unixSeconds }: DiagnosticTotal['first']) {
+  return { boot, uptimeSeconds, unixSeconds: unixSeconds || undefined };
+}
+
+function reportTotals(totals: NonNullable<DiagnosticInput['totals']>) {
+  return totals.map((total) => total ? {
+    count: total.count,
+    activeContexts: total.active,
+    first: total.count ? reportStamp(total.first) : undefined,
+    last: total.count ? reportStamp(total.last) : undefined,
+  } : null);
+}
+
+function reportAvailability({ settings, health, counters, events, totals, lines, legacy }: DiagnosticInput) {
+  const missing = legacy ? 'unsupported' : 'unavailable';
+  let totalStatus: string = missing;
+  if (totals?.some(Boolean)) totalStatus = totals.every(Boolean) ? 'available' : 'partial';
+  return {
+    settings: settings ? 'available' : missing,
+    controller: health ? 'available' : missing,
+    counters: counters ? 'available' : missing,
+    events: events ? 'available' : missing,
+    totals: totalStatus,
+    logs: lines ? 'available' : 'unavailable',
+  };
+}
+
 // A support snapshot, not a configuration backup. Do not spread session or decoded objects:
 // protocol additions and app state can carry credentials, identifiers, or user-entered text.
-export function diagnosticReport({ board, snapshot, wash, dosing, balance, mqtt, lines, settings, health, counters, events }: DiagnosticInput) {
+export function diagnosticReport(input: DiagnosticInput) {
+  const { board, snapshot, wash, dosing, balance, mqtt, lines, settings, health, counters, events, totals } = input;
   return JSON.stringify({
+    availability: reportAvailability(input),
     build: board && {
       machine: board.machine,
       pcb: board.pcb,
@@ -86,8 +144,8 @@ export function diagnosticReport({ board, snapshot, wash, dosing, balance, mqtt,
     },
     settings: settings ? {
       doseMode: settings.mode,
-      doseFault: settings.doseFault,
-      targets: settings.doseFault ? undefined : Array.from(settings.targets),
+      doseState: settings.doseState,
+      targets: settings.doseState === 'loaded' ? Array.from(settings.targets) : undefined,
       pulsesPerLitre: dosing && Array.from(dosing.perLitre),
       backflushCycles: settings.cleaning.cycles,
       pumpMs: settings.cleaning.pumpMs,
@@ -123,9 +181,9 @@ export function diagnosticReport({ board, snapshot, wash, dosing, balance, mqtt,
       concurrent: counters.concurrent,
     },
     events: events?.map(({ at, measurement, code, context, source, severity, firmware }) => ({
-      boot: at.boot, uptimeSeconds: at.uptimeSeconds, unixSeconds: at.unixSeconds || undefined,
-      measurement, code, context, source, severity, firmware: firmwareLabel(firmware),
+      ...reportStamp(at), measurement, code, context, source, severity, firmware: firmwareLabel(firmware),
     })),
+    totalsByCode: totals && reportTotals(totals),
     logs: lines && reportLogs(lines),
   }, null, 2);
 }
