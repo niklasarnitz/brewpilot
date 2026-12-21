@@ -1,12 +1,12 @@
 import { use, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, View } from 'react-native';
-import { Host, TextInput } from '@expo/ui';
 import { Canvas, Rect, RoundedRect } from '@shopify/react-native-skia';
 import { router, Stack } from 'expo-router';
 import { buttons, errorText, type programCommands } from '@/ble/protocol';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
@@ -219,19 +219,15 @@ export default function ProgramByWeight() {
       {(state === 'open' || state === 'armed') && connected && (
         <Card className="gap-3">
           <Text className="font-medium">Target weight (g)</Text>
-          <View className="min-h-12 justify-center rounded-xl bg-page">
-            <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
-              <TextInput
-                textAlign="center"
-                accessibilityLabel="Target weight in grams"
-                keyboardType="decimal-pad"
-                editable={!sending}
-                selectTextOnFocus
-                defaultValue={value}
-                onChangeText={setValue}
-              />
-            </Host>
-          </View>
+          <Field
+            textAlign="center"
+            accessibilityLabel="Target weight in grams"
+            keyboardType="decimal-pad"
+            editable={!sending}
+            selectTextOnFocus
+            defaultValue={value}
+            onChangeText={setValue}
+          />
           <Text variant="detail" tone={invalid ? 'error' : 'muted'}>
             {hint()}
           </Text>
