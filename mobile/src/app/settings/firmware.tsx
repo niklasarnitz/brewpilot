@@ -107,9 +107,10 @@ function WifiFirmware({ busy }: Readonly<{ busy: boolean }>) {
     accepted: 'Install accepted. Waiting for machine status…',
     installing: 'The machine is installing the update.',
     restarting: 'Waiting for the machine to restart…',
-    installed: `${attempt?.offer.version} booted. The machine handles firmware validation after startup.`,
+    booted: `${attempt?.offer.version} booted. Boot confirmation is not available yet.`,
+    installed: `${attempt?.offer.version} booted and the machine confirmed it.`,
     unconfirmed: 'Could not confirm the install. BrewPilot will check again without resending it.',
-    failed: 'The machine reported that the install failed.',
+    failed: 'The update did not complete. Check the installed version before trying again.',
     declined: 'The machine rejected the install. Wait for a new offer before trying again.',
   };
 

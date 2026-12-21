@@ -104,7 +104,7 @@ export function useMachine() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [hasLogs, setHasLogs] = useState(false);
   const [board, setBoard] = useState<
-    Board & { name: string; install?: (release: Release) => Promise<void> }
+    Board & { name: string; infoReadAt: number; install?: (release: Release) => Promise<void> }
   >();
   const [updating, setUpdating] = useState<UpdateProgress>();
   const [mqtt, setMqtt] = useState<{
@@ -964,6 +964,7 @@ export function useMachine() {
           if (!active) return;
           const hasInfo = characteristics.some((item) => item.uuid.toLowerCase() === infoId && item.isReadable);
           let info: Board | undefined;
+          const infoReadAt = performance.now();
           if (hasInfo) {
             try {
               const value = await device.readCharacteristicForService(service, infoId);
@@ -1049,7 +1050,9 @@ export function useMachine() {
                       return fail('Machine information does not match its status.');
                     setBoard({
                       ...board,
+                      id: board.id === undefined ? undefined : peerId,
                       name,
+                      infoReadAt,
                       install: features.ota
                         ? (release) => install(device, board, release)
                         : undefined,

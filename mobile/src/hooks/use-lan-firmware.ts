@@ -1,27 +1,23 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Session } from '@/context/machine';
-import { decodeLanFirmware, encodeFirmwareTicket, FirmwareHttpError, lanFirmwareOffer, reconcileFirmware,
-  type LanFirmwareOffer, type LanFirmwareStatus } from '@/lib/lan-firmware';
+import { decodeLanFirmware, encodeFirmwareTicket, FirmwareHttpError, lanFirmwareOffer, reconcileFirmware, reconcileFirmwareFromBle,
+  type LanFirmwareAttempt, type LanFirmwareOffer, type LanFirmwareStatus } from '@/lib/lan-firmware';
 
 type Link = NonNullable<Session['wifiFirmware']>;
-type Attempt = {
-  offer: LanFirmwareOffer;
-  stage: ReturnType<typeof reconcileFirmware> | 'sending' | 'accepted' | 'declined';
-};
 type Read = { link: Link; state?: LanFirmwareStatus; error?: string; unsupported?: boolean };
 
-export function useLanFirmware(id: string | undefined, link: Link | undefined, blocked: boolean) {
+export function useLanFirmware(id: string | undefined, link: Link | undefined, board: Session['board'], blocked: boolean) {
   const latest = useRef<Read>(undefined);
-  const attempts = useRef(new Map<string, Attempt>());
+  const attempts = useRef(new Map<string, LanFirmwareAttempt>());
   const blockedNow = useRef(blocked);
   const [read, setRead] = useState<Read>();
-  const [history, setHistory] = useState<ReadonlyMap<string, Attempt>>(new Map());
+  const [history, setHistory] = useState<ReadonlyMap<string, LanFirmwareAttempt>>(new Map());
   useLayoutEffect(() => { blockedNow.current = blocked; }, [blocked]);
 
-  function remember(id: string, attempt: Attempt) {
-    attempts.current.set(id, attempt);
+  const remember = useCallback((attempt: LanFirmwareAttempt) => {
+    attempts.current.set(attempt.id, attempt);
     setHistory(new Map(attempts.current));
-  }
+  }, []);
 
   useEffect(() => {
     if (!link) return;
@@ -39,10 +35,9 @@ export function useLanFirmware(id: string | undefined, link: Link | undefined, b
         const state = decodeLanFirmware(await current.firmware());
         if (!watching || !current.active()) return;
         report({ link: current, state });
-        if (before && before === attempts.current.get(current.id) &&
-            before.stage !== 'sending' && before.stage !== 'installed' && before.stage !== 'declined') {
-          const stage = reconcileFirmware(before.offer, state);
-          if (stage !== before.stage) remember(current.id, { ...before, stage });
+        if (before && before === attempts.current.get(current.id)) {
+          const next = reconcileFirmware(before, state);
+          if (next !== before) remember(next);
         }
       } catch (error) {
         if (!watching || !current.active()) return;
@@ -56,28 +51,40 @@ export function useLanFirmware(id: string | undefined, link: Link | undefined, b
     }
     void poll();
     return () => { watching = false; clearTimeout(timer); };
-  }, [link]);
+  }, [link, remember]);
 
   const previous = id ? history.get(id) : undefined;
   const current = read?.link === link ? read : undefined;
   const state = current?.state;
   const offer = state && previous?.stage !== 'sending' ? lanFirmwareOffer(state, previous?.offer.ticket) : undefined;
+  const lanCanReport = !!link && !current?.unsupported && !current?.error;
+
+  useEffect(() => {
+    if (lanCanReport || !previous || !board || attempts.current.get(previous.id) !== previous) return;
+    const next = reconcileFirmwareFromBle(previous, board);
+    if (next !== previous) remember(next);
+  }, [board, lanCanReport, previous, remember]);
 
   async function install(confirmed: LanFirmwareOffer) {
     if (!link?.active() || blockedNow.current) return false;
     const fetched = latest.current;
+    if (fetched?.link !== link || !fetched.state) return false;
     const prior = attempts.current.get(link.id);
-    const candidate = fetched?.link === link && fetched.state && lanFirmwareOffer(fetched.state, prior?.offer.ticket);
+    const candidate = lanFirmwareOffer(fetched.state, prior?.offer.ticket);
     if (prior?.stage === 'sending' || !candidate || candidate.ticket !== confirmed.ticket || candidate.version !== confirmed.version) return false;
 
     // Claim synchronously, before yielding to the shared queue. All later traffic is GET only.
-    remember(link.id, { offer: confirmed, stage: 'sending' });
+    const attempt: LanFirmwareAttempt = {
+      id: link.id, offer: confirmed, stage: 'sending', startedAt: performance.now(), admitted: false,
+      bootId: fetched.state.bootId, installedBefore: fetched.state.installed,
+    };
+    remember(attempt);
     try {
       await link.installFirmware(encodeFirmwareTicket(confirmed.ticket));
-      remember(link.id, { offer: confirmed, stage: 'accepted' });
+      remember({ ...attempt, stage: 'accepted', admitted: true });
     } catch (error) {
       const declined = error instanceof FirmwareHttpError && [400, 401, 404, 409].includes(error.status);
-      remember(link.id, { offer: confirmed, stage: declined ? 'declined' : 'unconfirmed' });
+      remember({ ...attempt, stage: declined ? 'declined' : 'unconfirmed' });
     }
     return true;
   }
@@ -85,6 +92,6 @@ export function useLanFirmware(id: string | undefined, link: Link | undefined, b
   return { connected: !!link, unsupported: current?.unsupported, state, error: current?.error, offer, attempt: previous, install };
 }
 
-function statePollDelay(stage: Attempt['stage'] | undefined) {
+function statePollDelay(stage: LanFirmwareAttempt['stage'] | undefined) {
   return stage === 'sending' || stage === 'accepted' || stage === 'installing' || stage === 'restarting' ? 1500 : 5000;
 }
