@@ -1,0 +1,169 @@
+const version = 1;
+const requestHeader = 10;
+const replyHeader = 11;
+const requestLimit = 172;
+const replyLimit = 244;
+const scaleAssignments = 16;
+
+type Transport = 'lan' | 'ble';
+export type MachineRequest = (operation: number, payload: Uint8Array) => Promise<Uint8Array>;
+
+export class MachineCommandRejected extends Error {
+  readonly result: number;
+
+  constructor(result: number) {
+    super(['', 'Machine is busy', 'Machine storage is unavailable', 'Invalid request', 'Stale request'][result] ?? 'Machine rejected the request');
+    this.name = 'MachineCommandRejected';
+    this.result = result;
+  }
+}
+
+export class UncertainMachineWrite extends Error {
+  constructor(cause: unknown) {
+    super('The machine may have applied the change. Refresh its state before trying again.', { cause });
+    this.name = 'UncertainMachineWrite';
+  }
+}
+
+function readReply(bytes: Uint8Array) {
+  if (bytes.length < replyHeader || bytes.length > replyLimit || bytes[0] !== version || bytes[10] > 6)
+    throw new Error('Invalid machine reply');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { operation: bytes[1], token: view.getUint32(2, true), id: view.getUint32(6, true), result: bytes[10] };
+}
+
+export function commandSession(hello: Uint8Array, exchange: (frame: Uint8Array) => Promise<Uint8Array>): MachineRequest {
+  const { operation, token, id, result } = readReply(hello);
+  if (hello.length !== replyHeader || operation !== 0 || token === 0 || id !== 0 || result !== 0)
+    throw new Error('Invalid machine session');
+  let nextId = 1;
+  return async (operation, payload) => {
+    if (nextId > 0xffffffff) throw new Error('Machine session expired');
+    const id = nextId++;
+    const frame = new Uint8Array(requestHeader + payload.length);
+    frame[0] = version;
+    frame[1] = operation;
+    const view = new DataView(frame.buffer);
+    view.setUint32(2, token, true);
+    view.setUint32(6, id, true);
+    frame.set(payload, requestHeader);
+
+    const bytes = await exchange(frame);
+    const reply = readReply(bytes);
+    if (reply.token !== token || reply.id !== id || reply.operation !== operation || reply.result >= 5)
+      throw new Error('No definitive machine reply');
+    if (reply.result !== 0) throw new MachineCommandRejected(reply.result);
+    return bytes.slice(replyHeader);
+  };
+}
+
+export async function lanCommands(open: () => Promise<MachineRequest>): Promise<MachineRequest> {
+  let send: MachineRequest | undefined = await open();
+  return async (operation, payload) => {
+    for (let attempt = 0; ; attempt++) {
+      send ??= await open();
+      try {
+        return await send(operation, payload);
+      } catch (error) {
+        if (!(error instanceof MachineCommandRejected) || error.result !== 4) throw error;
+        send = undefined;
+        // Unlike the other reads, operation 6 can have an application-level stale shot ID.
+        if (attempt || operation < 1 || (operation > 5 && operation !== scaleAssignments)) throw error;
+      }
+    }
+  };
+}
+
+type LanRoute = 'status' | 'session' | 'command';
+type LanExchange = (route: LanRoute, body: Uint8Array) => Promise<Uint8Array>;
+
+export function machineLanRequests() {
+  const pending = new Map<string, Promise<void>>();
+  const empty = new Uint8Array(0);
+
+  return function connect(id: string, signal: AbortSignal, send: LanExchange) {
+    function exchange(route: LanRoute, body: Uint8Array = empty) {
+      const run = (pending.get(id) ?? Promise.resolve()).then(async () => {
+        if (signal.aborted) throw new Error('LAN connection ended');
+        const reply = await send(route, body);
+        if (signal.aborted) throw new Error('LAN connection ended');
+        return reply;
+      });
+      // An aborted link can still own the native HTTPS socket until its exchange settles.
+      const tail = run.then(() => {}, () => {});
+      pending.set(id, tail);
+      void tail.then(() => {
+        if (pending.get(id) === tail) pending.delete(id);
+      });
+      return run;
+    }
+
+    const open = async () => commandSession(await exchange('session'), (frame) => exchange('command', frame));
+    return {
+      status: () => exchange('status'),
+      commands: () => lanCommands(open),
+    };
+  };
+}
+
+export function pendingBleReply(bytes: Uint8Array, frame: Uint8Array) {
+  const reply = readReply(bytes);
+  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  if (reply.token !== view.getUint32(2, true)) throw new Error('BLE command session changed');
+  const id = view.getUint32(6, true);
+  if (reply.id < id) return true; // The previous reply can still be readable.
+  return reply.result === 6 && reply.id === id && reply.operation === frame[1];
+}
+
+type Link = { request: MachineRequest; failed: () => void };
+
+// A router lives for one selection. Replacing a transport never changes its machine ID.
+export function machineCommands(machineId: string) {
+  const links: Partial<Record<Transport, Link>> = {};
+  let closed = false;
+  let tail: Promise<unknown> = Promise.resolve();
+
+  return {
+    machineId,
+    attach(transport: Transport, peerId: string, link: Link) {
+      if (closed || peerId !== machineId) return () => {};
+      links[transport] = link;
+      return () => {
+        if (links[transport] !== link) return;
+        delete links[transport];
+      };
+    },
+    close() {
+      closed = true;
+      delete links.lan;
+      delete links.ble;
+    },
+    request(operation: number, payload: Uint8Array) {
+      if (!Number.isInteger(operation) || operation < 1 || operation > 255 || payload.length > requestLimit - requestHeader)
+        return Promise.reject(new Error('Invalid machine command'));
+      const bytes = payload.slice();
+      const readOnly = operation <= 6 || operation === scaleAssignments;
+      const run = tail.then(async () => {
+        for (const transport of ['lan', 'ble'] as const) {
+          const link = links[transport];
+          if (!link || closed) continue;
+          try {
+            const reply = await link.request(operation, bytes);
+            if (closed) throw new Error('Machine selection changed');
+            return reply;
+          } catch (error) {
+            if (error instanceof MachineCommandRejected) throw error;
+            if (!closed && links[transport] === link) {
+              delete links[transport];
+              link.failed();
+            }
+            if (!readOnly) throw new UncertainMachineWrite(error);
+          }
+        }
+        throw new Error('No command connection to the selected machine');
+      });
+      tail = run.catch(() => {});
+      return run;
+    },
+  };
+}

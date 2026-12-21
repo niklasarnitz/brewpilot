@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { decode } from '../ble/protocol.ts';
+import { machineCommands, machineLanRequests, UncertainMachineWrite } from './machine-commands.ts';
+
+const bytes = (...values) => Uint8Array.of(...values);
+const hello = (token) => bytes(1, 0, token, 0, 0, 0, 0, 0, 0, 0, 0);
+const reply = (frame, result) => bytes(...frame.slice(0, 10), result);
+
+test('reconnecting at a new address waits for old HTTPS I/O before status, session and commands', async () => {
+  const open = machineLanRequests();
+  const oldLink = new AbortController();
+  const startedWrite = Promise.withResolvers();
+  const finishWrite = Promise.withResolvers();
+  const startedPoll = Promise.withResolvers();
+  const finishPoll = Promise.withResolvers();
+  const calls = [];
+  const status = bytes(1, 10, 0, 1, 0, 0, 0, 2, 0x34, 0x12, 0, 0, 0, 0, 0, 0, 0x87, 0x65, 0x43, 0x02);
+  const old = open('000000000001', oldLink.signal, async (route, frame) => {
+    calls.push(`old ${route}`);
+    if (route === 'session') return hello(1);
+    assert.equal(route, 'command');
+    startedWrite.resolve();
+    await finishWrite.promise;
+    return reply(frame, 0);
+  });
+  const write = await old.commands();
+  const abandonedWrite = assert.rejects(write(9, bytes(2, 65)), /connection ended/);
+  await startedWrite.promise;
+  const abandonedPoll = assert.rejects(old.status(), /connection ended/);
+  oldLink.abort();
+
+  const live = new AbortController().signal;
+  const replacement = open('000000000001', live, async (route, frame) => {
+    calls.push(`new ${route}`);
+    if (route === 'session') return hello(2);
+    if (route === 'command') {
+      assert.equal(frame[1], 1);
+      assert.equal(frame[2], 2);
+      return reply(frame, 0);
+    }
+    startedPoll.resolve();
+    await finishPoll.promise;
+    return status;
+  });
+  const poll = replacement.status();
+  const commands = replacement.commands();
+  const anotherMachine = open('000000000002', live, async (route) => {
+    calls.push(`other ${route}`);
+    return bytes(21);
+  });
+  assert.deepEqual(await anotherMachine.status(), bytes(21));
+  assert.deepEqual(calls, ['old session', 'old command', 'other status']);
+
+  finishWrite.resolve();
+  await startedPoll.promise;
+  assert.deepEqual(calls.slice(3), ['new status']);
+  finishPoll.resolve();
+  const dashboard = decode(await poll);
+  assert.equal(dashboard.uptime, 0x02436587);
+  assert.equal(dashboard.groups[0].pulses, 0x1234);
+  const read = await commands;
+  assert.deepEqual(await read(1, bytes()), bytes());
+  await Promise.all([abandonedWrite, abandonedPoll]);
+  assert.deepEqual(calls.slice(3), ['new status', 'new session', 'new command']);
+});
+
+test('503 and Duplicate both leave a write uncertain without a LAN or BLE replay', async () => {
+  for (const unavailable of [true, false]) {
+    const open = machineLanRequests();
+    const lan = [];
+    const ble = [];
+    const router = machineCommands('A');
+    const link = open('A', new AbortController().signal, async (route, frame) => {
+      lan.push(route);
+      if (route === 'session') return hello(1);
+      if (unavailable) throw new Error('HTTP 503');
+      return reply(frame, 5);
+    });
+    router.attach('lan', 'A', { request: await link.commands(), failed: () => {} });
+    router.attach('ble', 'A', { request: async (op) => { ble.push(op); return bytes(11); }, failed: () => {} });
+    await assert.rejects(router.request(9, bytes(2, 65)), UncertainMachineWrite);
+    assert.deepEqual(lan, ['session', 'command']);
+    assert.deepEqual(ble, []);
+    assert.deepEqual(await router.request(1, bytes()), bytes(11));
+    assert.deepEqual(ble, [1]);
+  }
+});
