@@ -31,6 +31,9 @@ GroupHeadStateHandler::Input GroupHeadStateHandler::sample() const
 
 int16_t GroupHeadStateHandler::liveWeight(const ScaleControl::Channel &scale) const
 {
+    // STOP clears group.active before the final sample; the recorded button stays fixed.
+    if (shot.button == uint8_t(GroupHeadButtonEvent::CONTINUOUS))
+        return shots::unknownWeight;
     if constexpr (groupCount == 2)
     {
         if (!volumetricsHelper.scale.secondaryIdentity() && !scale.owns(groupNumber))

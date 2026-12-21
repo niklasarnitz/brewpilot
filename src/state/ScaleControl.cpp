@@ -113,9 +113,19 @@ const ScaleControl::Channel &ScaleControl::reportedChannel() const
 {
     if constexpr (groupCount == 2)
     {
+        // The single activity slot must describe the session that can settle after valve closure.
+        if (channels.back().sessionShot) return channels.back();
         if (channels.front().activeGroup()) return channels.front();
         if (channels.back().activeGroup()) return channels.back();
-        if (calibration && session == scale::Program::Armed) return forGroup(sessionTarget);
+        if (calibration && session == scale::Program::Armed)
+            return forGroup(sessionTarget);
+        // Programming has no group selector. Report the ready peer until a key claims the session.
+        if (secondarySelection && !selectionSince && (session == scale::Program::Open || session == scale::Program::Armed))
+        {
+            const auto now = millis();
+            if (channels.front().link(now) != scale::Link::Ready && channels.back().link(now) == scale::Link::Ready)
+                return channels.back();
+        }
     }
     return channels.front();
 }

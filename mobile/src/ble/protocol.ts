@@ -584,10 +584,11 @@ export function withScalePhase(state: Snapshot, balance?: ScaleStatus, doses?: R
   return {
     ...state,
     groups: state.groups.map((g, i) => {
-      if (balance?.owner !== undefined) {
-        const phase = balance.owner === i + 1 ? balance.phase : 'idle';
-        return { ...g, taring: phase === 'taring', settling: phase === 'settling' };
-      }
+      if (balance?.owner === i + 1)
+        return { ...g, taring: balance.phase === 'taring', settling: balance.phase === 'settling' };
+      if (balance?.owner === 0) return { ...g, taring: false };
+      // The other group can tare independently even when the activity slot belongs to this owner.
+      if (balance?.owner !== undefined) return g;
       // Older machines reserve the same button during tare and after valve closure.
       if (g.taring && (balance?.programState === 'saving' ||
           (doses?.calibration === 'settling' && doses.group === i + 1)))

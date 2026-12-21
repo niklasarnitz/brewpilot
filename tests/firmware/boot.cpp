@@ -43,7 +43,8 @@ static bool scaleWanted = false;
 #ifndef TEST_OTA_MACHINE_LOOP
 static bool updating = false;
 static bool bleUpdate = true;
-static bool updatePolled = false, updateReady = false;
+static bool updatePolled = false;
+static bool updateReady = false;
 static bool shotSlotsWritable = true;
 static uint32_t updateWorkMs = 0;
 bool firmwareUpdate::loop(bool settled, bool)
@@ -63,7 +64,9 @@ static bool networkFault;
 bool network::settingsUnreadable() { return networkFault; }
 static bool lanFault;
 bool lan::identityCorrupt() { return lanFault; }
-static bool commandsBusy, dosesBusy, busyAtDequeue;
+static bool commandsBusy;
+static bool dosesBusy;
+static bool busyAtDequeue;
 void network::setCommandBusy(bool busy, bool programming)
 {
     commandsBusy = busy;
@@ -770,11 +773,11 @@ struct DualScaleRig
     uint32_t leftTare = 0;
     uint32_t rightTare = 0;
 
-    void weigh(int l, int r, unsigned polls = 1) const
+    void weigh(int l, int r, unsigned polls = 1, scale::Link primaryLink = scale::Link::Ready) const
     {
         for (unsigned i = 0; i < polls; ++i)
         {
-            scaleSample = {scale::Link::Ready, l, millis(), leftTare};
+            scaleSample = {primaryLink, l, millis(), leftTare};
             secondScaleSample = {scale::Link::Ready, r, millis(), rightTare, r, r, &scale::Sample::secondaryValidity};
             loop();
         }
@@ -923,6 +926,8 @@ void DualScaleRig::calibrationCutoff()
     leftTare = requestedTare;
     rightTare = secondRequestedTare;
     require(leftTare && rightTare, "secondary calibration and primary dose each use their own tare");
+    require(published.machine.scaleOwner == 2 && published.machine.scalePhase == scale::Phase::Taring,
+            "the activity slot follows secondary calibration even while the primary tares");
     weigh(0, 0, 12);
     require(testPins[4] && testPins[2] && testPins[5], "both guarded openings can share the pump");
     scale::invalidateScale(scale::ClientSlot::Secondary);
@@ -956,15 +961,22 @@ void DualScaleRig::timedLearning()
     loop();
     loop();
     scaleRequest = {2, 94, 1};
-    loop();
+    weigh(1100, 900, 2, scale::Link::Scanning); // Accept Open, then poll the newly enabled radios.
+    require(publishedScale[4] == uint8_t(scale::Link::Ready) && publishedScale[5] == uint8_t(scale::Program::Open) &&
+                publishedScale[14] == uint8_t(900) && publishedScale[15] == uint8_t(900 >> 8) && !published.machine.scaleOwner,
+            "the open program reports the ready secondary scale without claiming a group");
     scaleRequest = {2, 95, 2, 200};
-    weigh(1100, 900);
+    weigh(1100, 900, 1, scale::Link::Scanning);
+    require(publishedScale[4] == uint8_t(scale::Link::Ready) && publishedScale[5] == uint8_t(scale::Program::Armed),
+            "the program arms with only the secondary scale ready");
+    panelKeys[0][0] = true;
     panelKeys[panelGroups - 1][0] = true;
-    weigh(1100, 900, 20);
+    weigh(1100, 900, 20, scale::Link::Scanning);
     releasePanel();
-    weigh(1100, 900, 3);
+    weigh(1100, 900, 3, scale::Link::Scanning);
     rightTare = secondRequestedTare;
-    require(rightTare && !requestedTare && !testPins[2], "a secondary Timed press tares only the secondary scale");
+    require(rightTare && !requestedTare && !testPins[4] && !testPins[2] && published.machine.scaleOwner == 2,
+            "the secondary claims the arm when both keys are pressed and the primary scale is unavailable");
     static uint32_t openedAt;
     testGpioChangeHook = [] { if (testPins[2] && !openedAt) openedAt = millis(); };
     openedAt = 0;
@@ -977,14 +989,14 @@ void DualScaleRig::timedLearning()
     weigh(1100, 0, 3);
     require(testPins[4] && testPins[2], "manual water can overlap secondary Timed learning");
     const auto &manual = stateHandler.liveShot(1);
-    require(manual.at(0).weight == 1100, "a dedicated primary scale can sample a manual pour without owning the dose");
-    for (const int invalid : {-32769, 32768})
-    {
-        testMillis += shots::LiveShot::intervalMs;
-        weigh(invalid, 0);
-        require(manual.at(manual.nextIndex() - 1).weight == shots::unknownWeight,
-                "a dedicated scale's out-of-range reading cannot wrap into a live weight");
-    }
+    require(manual.active() && manual.at(0).weight == shots::unknownWeight,
+            "manual Continuous opens without recording the dedicated scale's fresh reading");
+    testInterrupts[16].callback(testInterrupts[16].context);
+    testMillis += shots::LiveShot::intervalMs;
+    weigh(1250, 0);
+    const auto sample = manual.at(manual.nextIndex() - 1);
+    require(sample.weight == shots::unknownWeight && sample.pulses == 1 && sample.elapsedMs >= shots::LiveShot::intervalMs,
+            "manual Continuous samples time and pulses without sampling the scale");
     testMillis += 1234;
     const auto cutoffAt = millis();
     weigh(1100, 200);
@@ -998,6 +1010,9 @@ void DualScaleRig::timedLearning()
     weigh(1100, 201, 20);
     releasePanel();
     weigh(1100, 201, 3);
+    const auto closing = manual.at(manual.nextIndex() - 1);
+    require(!manual.active() && closing.weight == shots::unknownWeight && closing.elapsedMs > sample.elapsedMs && closing.pulses == 1,
+            "manual Continuous records the closing sample without a weight even after STOP clears the button");
     require(dose.settings().targets[0] == cutoffAt - openedAt && publishedScale[5] == uint8_t(scale::Program::Saved),
             "secondary learning saves the valve-open interval without counting tare, settlement, or pulses");
 }
@@ -1021,9 +1036,18 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     rig.primaryOpeningVeto();
     rig.calibrationCutoff();
 
+    for (const int invalid : {-32769, 32768})
+    {
+        rig.weigh(invalid, invalid);
+        require(control.forGroup(1).liveWeight(millis()) == shots::unknownWeight &&
+                    control.forGroup(2).liveWeight(millis()) == shots::unknownWeight,
+                "out-of-range readings cannot wrap into a live weight");
+    }
     rig.weigh(143, 257);
     require(control.forGroup(1).liveWeight(millis()) == 143 && control.forGroup(2).liveWeight(millis()) == 257,
             "both channels have distinct fresh readings immediately before the swap");
+    require(control.forGroup(1).liveWeight(millis() + scale::staleAfterMs) == shots::unknownWeight,
+            "an expired reading cannot extend a live curve");
     scaleClosingPolls = 1;
     require(control.setScaleAssignments(right, left, false, store) == 0, "swap assignments as a pair");
     require(control.forGroup(1).liveWeight(millis()) == shots::unknownWeight &&
@@ -1046,8 +1070,8 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
 
 void sharedScaleLiveWeights()
 {
-    const auto weigh = [](int tenths, uint32_t age = 0) {
-        scaleSample = {scale::Link::Ready, tenths, millis() - age};
+    const auto weigh = [](int tenths) {
+        scaleSample = {scale::Link::Ready, tenths, millis()};
         loop();
     };
     const auto continuous = [&](bool one, bool two = false) {
@@ -1063,17 +1087,11 @@ void sharedScaleLiveWeights()
         return live.at(live.nextIndex() - 1).weight;
     };
     continuous(true);
-    require(state.groupOne.open() && latest(1) == (groupCount == 2 ? shots::unknownWeight : 42),
-            "a lone manual pour cannot attribute a shared M29 scale to its group; S27 can");
-    for (const int reading : {-32769, 32768})
-    {
-        testMillis += 250;
-        weigh(reading);
-        require(latest(1) == shots::unknownWeight, "out-of-range readings must not wrap into weights");
-    }
+    require(state.groupOne.open() && latest(1) == shots::unknownWeight,
+            "manual Continuous ignores a fresh scale reading on either machine");
     testMillis += 250;
-    weigh(42, scale::staleAfterMs);
-    require(latest(1) == shots::unknownWeight, "an expired weight cannot extend the live curve");
+    weigh(42);
+    require(latest(1) == shots::unknownWeight, "manual Continuous stays unweighed after opening");
     if constexpr (groupCount == 2)
     {
         continuous(false, true);
@@ -1136,7 +1154,7 @@ void testFirmwareBoot()
             "setup persists abnormal reset attribution and failed watchdog registration even when disabled");
     require(!bleStarted && !updatePolled && testPins[17] == LOW && Serial.lastLine.find("watchdog") != std::string::npos,
             "a failed loop watchdog registration must report the fault and disable operation and OTA");
-    std::vector<int> relays{4, 5, 15, 18};
+    std::vector relays{4, 5, 15, 18};
 #if defined(BREWPILOT_MACHINE_LA_CIMBALI_M29_SELECT)
     relays.push_back(2);
 #endif
@@ -1399,8 +1417,8 @@ void testFirmwareBoot()
         volumetricsHelper.programming.release(ProgrammingTarget::TEA);
         networkCommand = {network::Command::Kind::Cycles, 0, 8};
         scaleRequest = settings;
-        machineRequest = {{1, uint8_t(protocol::Operation::Settings), 17, 0, 0, 0, 5}, 10};
-        const auto readSettings = machineRequest;
+        const protocol::Request readSettings{{1, uint8_t(protocol::Operation::Settings), 17, 0, 0, 0, 5}, 10};
+        machineRequest = readSettings;
         require(lan::submit(17, readSettings), "LAN can queue the same read as BLE");
         loop();
         require(machineReply.size > 11 && machineReply.bytes[6] == 5 && !machineReply.bytes[10],

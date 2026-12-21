@@ -70,10 +70,10 @@ export function programFailure(step: number, timed: boolean) {
 }
 
 export function canArmWeight(
-  balance: { link: number; programState: ProgramState } | undefined,
+  balance: { link: number; programState: ProgramState; monitorLost?: boolean } | undefined,
   busy: boolean,
 ) {
-  return !busy && balance?.link === 3 &&
+  return !busy && balance?.link === 3 && !balance.monitorLost &&
     (balance.programState === 'open' || balance.programState === 'armed');
 }
 

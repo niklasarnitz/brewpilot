@@ -399,7 +399,8 @@ test('a reserved dose or continuous button before water starts means taring', ()
 });
 
 test('scale: optional activity identifies the owner and distinguishes settling from tare', () => {
-  const state = decode(Uint8Array.of(1, 96, 7, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+  const frame = Uint8Array.of(1, 96, 7, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  const state = decode(frame);
   const legacy = Uint8Array.of(1, 0, 0, 0, 3, 0, 180, 0, 104, 1, 240, 0, 224, 1, 0, 0, 0, 0);
   const activity = (owner, phase) => decodeScale(Uint8Array.of(...legacy, owner, phase));
   assert.equal(activity(0, 0).phase, 'idle');
@@ -407,6 +408,10 @@ test('scale: optional activity identifies the owner and distinguishes settling f
   assert.equal(withScalePhase(state, activity(2, 1)).groups[1].taring, true);
   const result = withScalePhase(state, activity(2, 3));
   assert.deepEqual(result.groups.map((g) => [g.taring, g.settling]), [[false, false], [false, true]]);
+  const bothReserved = decode(frame.with(2, 0));
+  assert.deepEqual(withScalePhase(bothReserved, activity(1, 1)).groups.map((g) => g.taring), [true, true]);
+  assert.deepEqual(withScalePhase(bothReserved, activity(2, 3)).groups.map((g) => [g.taring, g.settling]),
+    [[true, false], [false, true]]);
   assert.equal(withScalePhase(state, decodeScale(legacy.with(5, 4))).groups[1].settling, true);
   assert.equal(withScalePhase(state, decodeScale(legacy), { calibration: 'settling', group: 2 }).groups[1].settling, true);
   for (const [owner, phase] of [[0, 2], [1, 0], [3, 1], [1, 4]]) assert.throws(() => activity(owner, phase));
