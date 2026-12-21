@@ -20,6 +20,14 @@ static bool bleStarted = false;
 static network::Command networkCommand{};
 static scale::Request scaleRequest{};
 void startBle() { bleStarted = true; }
+static protocol::Request machineRequest;
+static protocol::Reply machineReply;
+uint32_t takeProtocolRequest(protocol::Request &request)
+{
+    request = std::exchange(machineRequest, protocol::Request{});
+    return protocol::token(request);
+}
+void publishProtocolReply(const protocol::Reply &reply) { machineReply = reply; }
 static bool updating = false, networkPaused = false, scaleWanted = false;
 static bool updatePolled = false, updateReady = false;
 static uint32_t updateWorkMs = 0;
@@ -110,6 +118,7 @@ void publishHistory(const shots::Log &log) { publishedHistory = log; }
 
 // Firmware entry points and globals from src/main.cpp.
 extern State state;
+extern StateHandler stateHandler;
 extern VolumetricsHelper volumetricsHelper;
 void setup();
 void loop();
@@ -608,12 +617,25 @@ void DualScaleRig::ordinaryShots()
     const auto record = [](uint32_t seq) { return publishedHistory.records[seq % shots::capacity]; };
     auto before = seq();
     openBoth();
+    const auto &primaryLive = stateHandler.liveShot(1);
+    const auto &secondaryLive = stateHandler.liveShot(2);
+    require(primaryLive.id() && secondaryLive.id() && primaryLive.id() != secondaryLive.id() &&
+                primaryLive.at(0).weight == 0 && secondaryLive.at(0).weight == 0,
+            "each applied opening captures its own tare baseline and durable ID");
+    weigh(38, 71);
+    require(primaryLive.at(primaryLive.nextIndex() - 1).weight == 38 &&
+                secondaryLive.at(secondaryLive.nextIndex() - 1).weight == 71,
+            "overlapping live samples use each group's own fresh reading");
     constexpr int leftCutoff = 100;
     constexpr int rightCutoff = 100;
     weigh(leftCutoff, rightCutoff - 1);
     require(!testPins[4] && testPins[2] && testPins[5], "primary cutoff leaves secondary water on");
     weigh(leftCutoff + 5, rightCutoff);
     require(!testPins[2] && !testPins[5] && seq() == before, "both closed records wait for their own plateaus");
+    require(!primaryLive.active() && !secondaryLive.active() &&
+                primaryLive.at(primaryLive.nextIndex() - 1).weight == leftCutoff &&
+                secondaryLive.at(secondaryLive.nextIndex() - 1).weight == rightCutoff,
+            "each live ring records its own closing weight before settlement");
     testMillis += 600;
     weigh(leftCutoff + 10, rightCutoff + 8);
     testMillis += 900;
@@ -806,6 +828,51 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     loop();
     require(scaleWanted && !secondScaleWanted && !secondRadioIdentity, "shared assignment enables only one radio");
 }
+
+void sharedScaleLiveWeights()
+{
+    const auto weigh = [](int tenths, uint32_t age = 0) {
+        scaleSample = {scale::Link::Ready, tenths, millis() - age};
+        loop();
+    };
+    const auto continuous = [&](bool one, bool two = false) {
+        panelKeys[0][stopKey] = one;
+        if constexpr (groupCount == 2)
+            panelKeys[1][stopKey] = two;
+        for (int i = 0; i < 20; ++i) weigh(42);
+        releasePanel();
+        for (int i = 0; i < 3; ++i) weigh(42);
+    };
+    const auto latest = [](int group) {
+        const auto &live = stateHandler.liveShot(group);
+        return live.at(live.nextIndex() - 1).weight;
+    };
+    continuous(true);
+    require(state.groupOne.open() && latest(1) == 42, "a lone manual pour can sample the unowned scale");
+    for (const int reading : {-32769, 32768})
+    {
+        testMillis += 250;
+        weigh(reading);
+        require(latest(1) == shots::unknownWeight, "out-of-range readings must not wrap into weights");
+    }
+    testMillis += 250;
+    weigh(42, scale::staleAfterMs);
+    require(latest(1) == shots::unknownWeight, "an expired weight cannot extend the live curve");
+    if constexpr (groupCount == 2)
+    {
+        continuous(false, true);
+        testMillis += 250;
+        weigh(42);
+        require(state.groupTwo.open() && latest(1) == shots::unknownWeight && latest(2) == shots::unknownWeight,
+                "two manual pours must not copy a shared scale reading into both curves");
+        continuous(true, true);
+        require(latest(1) == shots::unknownWeight && latest(2) == shots::unknownWeight,
+                "simultaneous closure cannot attribute the pre-close reading to either group");
+    }
+    else
+        continuous(true);
+    require(!state.groupValveOpen(), "the manual test pours leave both valves closed");
+}
 } // namespace
 
 void testFirmwareBoot()
@@ -997,7 +1064,7 @@ void testFirmwareBoot()
     require(state.groupTwo.open() == machineConfig.groupTwoActive,
             "a physical group two dose must start through the firmware loop exactly when group two exists");
     releasePanel();
-    const scale::Request settings{1, 7, 0, 180, 0, 104, 1, 240, 0, 224, 1};
+    const scale::Request settings{1, 7, 0};
     networkCommand = {network::Command::Kind::Cycles, 0, 8};
     scaleRequest = settings;
     doseRequest = doses::Request{1, 20, 10, 0, 20, 0, 30, 0, 40, 0};
@@ -1008,7 +1075,7 @@ void testFirmwareBoot()
             "an active dose must reject a BLE dose change as busy");
     using Kind = network::Command::Kind;
     sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
-    require(publishedScale[1] == 7 && publishedScale[3] == 0 && publishedScale[6] == 180 &&
+    require(publishedScale[1] == 7 && publishedScale[3] == 0 && publishedScale[6] == 0 &&
                 storedDoses(3, 4, 5, 6) && !testStorage.count("SCALE"),
             "an active dose must reject Home Assistant settings");
     volumetricsHelper.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 4);
@@ -1066,23 +1133,29 @@ void testFirmwareBoot()
         loop();
         require(publishedScale[2] == 1 && !testStorage.count("SCALE"), "selection must block scale changes");
         sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
-        require(storedDoses(3, 4, 5, 6) && publishedScale[3] == 0 && publishedScale[6] == 180 &&
+        require(storedDoses(3, 4, 5, 6) && publishedScale[3] == 0 && publishedScale[6] == 0 &&
                     !testStorage.count("SCALE"),
                 "Home Assistant settings must wait while programming is selected");
         doseRequest = doses::Request{1, 21, 10, 0, 20, 0, 30, 0, 40, 0};
+        machineRequest = {{1, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
         loop();
         require(published.doses[1] == 21 && published.doses[2] == 1 && storedDoses(3, 4, 5, 6),
                 "a BLE dose change must wait while programming is selected");
+        require(machineReply.bytes[10] == uint8_t(protocol::Result::Busy),
+                "the shared command channel blocks writes during keypad programming");
         volumetricsHelper.programming.release(ProgrammingTarget::TEA);
         networkCommand = {network::Command::Kind::Cycles, 0, 8};
         scaleRequest = settings;
+        machineRequest = {{1, uint8_t(protocol::Operation::Settings), 17, 0, 0, 0, 2}, 10};
         loop();
+        require(machineReply.size > 11 && machineReply.bytes[6] == 2 && !machineReply.bytes[10],
+                "the same session can read settings after programming");
         PreferenceHelper rebootStore;
         VolumetricsHelper reboot{rebootStore};
         reboot.setup();
         require(backflushMailbox.read().count == 8 && reboot.backflushCycles() == 8,
                 "network changes must reach BLE and flash when idle");
-        require(publishedScale[2] == 0 && publishedScale[6] == 180 && !testStorage.count("SCALE"),
+        require(publishedScale[2] == 0 && publishedScale[6] == 0 && !testStorage.count("SCALE"),
                 "legacy BLE can reselect the active mode without writing inactive presets");
         doseRequest = doses::Request{1, 22, 10, 0, 20, 0, 30, 0, 40, 0};
         loop();
@@ -1305,6 +1378,7 @@ void testFirmwareBoot()
         tareTransitions();
         weightRecovery();
         dualWeightShots(rebootStore, original, replacement);
+        sharedScaleLiveWeights();
         require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm return to volumetric mode");
         require(volumetricsHelper.setDose(0, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
         learningRecovery();
@@ -1450,4 +1524,13 @@ void testFirmwareBoot()
     loop();
     require(published.machine.boilerFillWarning && journal.activeContexts(Code::BoilerFill) && !diagnosticsLog.size,
             "clearing history while filling does not hide its active warning or add another occurrence");
+
+    for (const auto &sessionAndId : {std::array<uint8_t, 2>{23, 1}, {23, 2}, {196, 1}})
+    {
+        const auto [session, id] = sessionAndId;
+        machineRequest = {{1, uint8_t(protocol::Operation::Health), session, 0, 0, 0, id}, 10};
+        loop();
+        require(machineReply.size > 11 && machineReply.bytes[2] == session && !machineReply.bytes[10],
+                "the loop services health queries while busy and starts request IDs over on reconnect");
+    }
 }

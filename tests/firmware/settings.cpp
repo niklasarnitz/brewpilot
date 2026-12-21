@@ -237,6 +237,8 @@ void settingsInvalidAndLoadFailure()
     volumes.setup();
     ShotHistory history;
     history.load(preferences);
+    const auto startupStorage = testStorage;
+    const auto startupBlobs = testBlobs;
     require(volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 0 &&
                 volumes.getTeaWaterSetting() == 0, "missing keys must load default zero values");
     uint32_t scalar = 77;
@@ -248,7 +250,8 @@ void settingsInvalidAndLoadFailure()
         require(volumes.getFlowMeterSetting(event) == 0, "non-dose events must have no dose setting");
         require(!volumes.writeFlowMeterSetting(event, 123), "non-dose events must not save a dose");
     }
-    require(testStorage == decltype(testStorage){{"BOOTS", 1}}, "invalid settings must not create NVS keys; boot counts power-ons");
+    require(testStorage == startupStorage && testBlobs == startupBlobs,
+            "invalid settings must not change NVS");
 
     require(volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 71), "seed active dose");
     require(volumes.writeTeaWaterSetting(8000), "seed active tea");
@@ -321,12 +324,14 @@ void persistencePowerCuts()
         shot.seq += shots::capacity;
         shot.durationTenths = 72;
         shot.pulses = 67;
-        const auto newShot = shots::encode(shot);
-        require(PreferenceHelper::writeNetwork(oldNetwork) && store.writeShot(9, oldShot), "seed independent settings");
+        shot.id = 0x123456780000002a;
+        const auto newShot = shots::encodeStored(shot);
+        require(PreferenceHelper::writeNetwork(oldNetwork) && store.writeShot(9, oldShot.data(), oldShot.size()),
+                "seed independent settings and a legacy shot");
 
         interrupt([&migrated](PreferenceHelper &) { migrated.dose.setMode(DoseMode::BrewByWeight, true, false); });
         interrupt([&newNetwork](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
-        interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot); });
+        interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot.data(), newShot.size()); });
         for (const auto key : {PreferenceKey::TeaWaterMilliseconds, PreferenceKey::PulsesPerLitreGroupOne,
                                PreferenceKey::PulsesPerLitreGroupTwo, PreferenceKey::BackflushCycles, PreferenceKey::BootCount})
         {
@@ -340,11 +345,12 @@ void persistencePowerCuts()
 
         PreferenceHelper reboot;
         DoseSettings doses{};
-        shots::Bytes bytes{};
+        shots::Record record{};
         require(reboot.open() && reboot.readDoseSettings(doses) == Read::Loaded &&
                     doses.targets == (committed ? DoseValues{} : DoseValues{0x10023, 0, 0, 17}) && doses.names == names &&
                     doses.mode == (committed ? DoseMode::BrewByWeight : DoseMode::Volumetric) &&
-                    reboot.readShot(9, bytes) == Read::Loaded && bytes == (committed ? newShot : oldShot),
+                    reboot.readShot(9, record) == Read::Loaded && record.id == (committed ? shot.id : 9) &&
+                    shots::encode(record) == (committed ? shots::encode(shot) : oldShot),
                 "each blob reloads as the entire old or new record");
         reboot.close();
         const auto network = PreferenceHelper::readNetwork();
@@ -643,7 +649,8 @@ void corruptStorageIsIsolated()
     shots::Record good{};
     good.seq = 9;
     good.boot = 67;
-    require(store.writeShot(9, shots::encode(good)), "seed a history record");
+    const auto bytes = shots::encode(good);
+    require(store.writeShot(9, bytes.data(), bytes.size()), "seed a history record");
     testFailReadKey = "BOOTS";
     ShotHistory history;
     history.load(store);

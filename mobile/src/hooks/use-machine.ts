@@ -681,6 +681,9 @@ export function useMachine() {
             if (active) setNotice('Machine information unavailable. Reconnect to retry.');
           }
         }
+        // A protected read triggers OS pairing before any notification subscriptions.
+        if (active && info && info.protocol >= 3)
+          await device.readCharacteristicForService(service, telemetry);
         if (!active) return;
         const features = capabilities(characteristics, info?.protocol);
         setHasLogs(features.logs);

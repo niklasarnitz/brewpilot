@@ -91,11 +91,15 @@ beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
 
 `6E400005-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ als JSON, wofür die
 Firmware gebaut wurde, etwa
-`{"protocol":2,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0"}`.
+`{"protocol":3,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0","id":"0001ABCDEF23"}`.
 `protocol` ist die Version der BLE-Schnittstelle, `pcb` die Platinenrevision
 aus `platformio.ini` und `firmware` die Version aus dem letzten Firmware-Tag
 `fw-vX.Y.Z` (ohne `fw-`), sonst der Commit. Tags wie `v0.3` bezeichnen
 Platinenrevisionen und zählen nicht.
+
+`id` ist die unveränderliche Werks-ID: die sechs Bytes der eFuse-MAC in
+Werksreihenfolge, als zwölf große Hexzeichen ohne Trennzeichen und mit führenden
+Nullen. Sie bleibt bei einer Namensänderung gleich. Ältere Firmware kann das Feld auslassen.
 
 Protokoll 1 ist die erste Schnittstelle. Protokoll 2 umfasst den
 Programmiervorgang per App (Statusbyte 5 und Befehle mit Version 2 unter
@@ -103,7 +107,9 @@ Programmiervorgang per App (Statusbyte 5 und Befehle mit Version 2 unter
 für [Dosen und Flowmeter-Kalibrierung](#dosen-und-flowmeter-kalibrierung) und den
 [Bezugsverlauf](#bezugsverlauf), die signierte Update-Anfrage (Befehl 3, siehe
 [Update-Protokoll](#update-protokoll)) und das Update-Ergebnis 11 „falsche
-Signatur“. All das erscheint zusammen in einem Firmware-Release. Die App liest
+Signatur“. [Protokoll 3](machine-protocol.md) ergänzt Maschinenbefehle und
+verlangt eine verschlüsselte Verbindung für alle Daten außer der Geräteinformation.
+Die App liest
 `protocol` beim Verbinden. Meldet die Maschine ein neueres Protokoll, als die
 App kennt, bittet die App, die App zu aktualisieren. Meldet sie ein älteres,
 bietet die App das Firmware-Update an.
@@ -214,10 +220,10 @@ die bisherigen Einstellungen.
 
 | Offset | Typ | Inhalt |
 | --- | --- | --- |
-| 0–3 | je u8 | Version 1, Anfrage-ID, Ergebnis wie bei Rückspülzyklen, Modus (0 volumetrisch, 1 nach Gewicht) |
+| 0–3 | je u8 | Version 2, Anfrage-ID, Ergebnis wie bei Rückspülzyklen, Modus (0 volumetrisch, 1 nach Gewicht, 2 zeitgesteuert) |
 | 4 | u8 | 0 aus, 1 Suche, 2 Verbindungsaufbau, 3 Messwert aktuell, 4 Messwert veraltet |
 | 5 | u8 | Programmiervorgang: 0 keiner, 1 Waage verbinden, 2 Ziel gesetzt, 3 Bezug läuft, 4 speichert, 5 gespeichert, 6 nicht gespeichert |
-| 6–13 | 4 × u16 | Ziele in 0,1 g in der Reihenfolge der Tastencodes 0–3, ab Werk 18/36/24/48 g |
+| 6–13 | 4 × u16 | Ziele in 0,1 g in der Reihenfolge der Tastencodes 0–3; 0 wenn nicht gesetzt oder wenn der Modus nicht nach Gewicht dosiert |
 | 14–17 | i32 | Messwert der Waage in 0,1 g, nur bei Status 3 gültig |
 
 Die optionale Charakteristik `6E40000E-B5A3-F393-E0A9-E50E24DCCA9E` liefert

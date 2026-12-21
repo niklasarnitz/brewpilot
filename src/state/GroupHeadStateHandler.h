@@ -6,6 +6,7 @@
 
 #include "input/ButtonEvents.h"
 #include "state/FlowMeter.h"
+#include "state/LiveShot.h"
 #include "state/State.h"
 #include "storage/ShotHistory.h"
 #include "storage/UsageCounters.h"
@@ -24,7 +25,7 @@ class GroupHeadStateHandler
 
     uint32_t target = 0; // Pulses or milliseconds, latched when the valve is requested.
     bool timed = false; // Keep the unit until the closing frame has been recorded.
-    uint64_t valveOpenedAt = 0; // Full-width milliseconds at the applied opening of a timed pour.
+    uint64_t valveOpenedAt = 0; // Full-width milliseconds at the applied valve opening.
     uint64_t settledPourMs = 0; // Applied interval, excluding tare and settlement.
     FlowMeter::Sample baseline{};
     FlowMeter::Sample wearSample{};
@@ -38,6 +39,7 @@ class GroupHeadStateHandler
 
     // The operation's shot record, from the first time water flows until the operation ends.
     shots::Record shot{};
+    shots::LiveShot live;
     shots::Outcome outcome = shots::Outcome::Stopped;
     bool recording = false;
     bool programmingEntry = false;
@@ -50,9 +52,10 @@ public:
     struct Input { FlowMeter::Sample flow; bool requiresScale; };
     Input sample() const;
     void handleState(Input input, uint32_t now);
-    void outputsApplied();
+    void outputsApplied(bool otherGroupOpen = false);
     void saveCompleted();
     telemetry::Group snapshot() const;
+    const shots::LiveShot &liveShot() const;
 
     FlowMeter meter;
 
@@ -61,6 +64,8 @@ public:
     void abort();
 
 private:
+    int16_t liveWeight(const ScaleControl::Channel &scale, bool otherGroupOpen) const;
+    void openShot(const ScaleControl::Channel &scale, bool otherGroupOpen);
     void finishAppliedPour(ScaleControl::Channel &scale);
     void closeShot(uint32_t pulses, uint32_t elapsed);
 

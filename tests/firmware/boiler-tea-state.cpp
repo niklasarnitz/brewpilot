@@ -38,6 +38,8 @@ struct BoilerTest : StateMachineFixture
 void boilerSamplingAndOverfill()
 {
     BoilerTest machine;
+    machine.history.load(machine.preferences);
+    const auto before = testStorage;
     require(testPins[pins::OUT_BOILER_VOLTAGE] == LOW, "setup must disable probe voltage");
     testProbe = 1001;
     machine.step();
@@ -65,7 +67,7 @@ void boilerSamplingAndOverfill()
     shot.durationTenths = 60;
     machine.history.submit(shot);
     machine.save();
-    require(testStorage.empty() && shots::newest(machine.history.entries()) == 1,
+    require(testStorage == before && shots::newest(machine.history.entries()) == 1,
             "fill allows history in RAM but neither history nor settings in flash");
     machine.sample(1001);
     require(machine.state.outputs().fill, "still-dry boiler must keep filling");

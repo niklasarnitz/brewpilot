@@ -96,6 +96,7 @@ uint8_t ScaleControl::setScaleAssignments(const scale::Identity &primary, std::o
 }
 
 const std::optional<scale::Identity> &ScaleControl::scaleIdentity() const { return selection; }
+const std::optional<scale::Identity> &ScaleControl::secondaryIdentity() const { return secondarySelection; }
 
 unsigned ScaleControl::channelIndex(int group) const
 {
@@ -392,6 +393,14 @@ scale::Link ScaleControl::Channel::link(uint32_t now) const
     if (sample.link == scale::Link::Ready && (!sample.current() || uint32_t(now - sample.at) >= scale::staleAfterMs))
         return scale::Link::Stale;
     return sample.link;
+}
+
+int16_t ScaleControl::Channel::liveWeight(uint32_t now) const
+{
+    if (control.selectionSince || link(now) != scale::Link::Ready ||
+        sample.tenths <= shots::unknownWeight || sample.tenths > INT16_MAX)
+        return shots::unknownWeight;
+    return int16_t(sample.tenths);
 }
 
 ScaleControl::Reading ScaleControl::reading(bool enabled) const

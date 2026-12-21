@@ -1,5 +1,5 @@
 import { View } from 'react-native';
-import { scaleLinks, scaleModes } from '@/ble/protocol';
+import { doseModeLabels, scaleLinks } from '@/ble/protocol';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
@@ -14,7 +14,7 @@ export function ScaleCard({ balance }: Readonly<{ balance: NonNullable<Session['
             Scale · {balance.monitorLost ? 'Updates unavailable' : scaleLinks[balance.link]}
             {!balance.monitorLost && !!balance.owner && ` · Group ${balance.owner}`}
           </Text>
-          <Text>{scaleModes[balance.mode]}</Text>
+          <Text>{doseModeLabels[balance.mode]}</Text>
         </View>
         {!lost && balance.link === 3 && balance.grams !== null && (
           <Text variant="title" className="font-semibold tabular-nums">

@@ -21,6 +21,7 @@ private:
     BoilerStateHandler boilerStateHandler;
     GroupHeadStateHandler groups[groupCount];
     TeaStateHandler teaStateHandler;
+    std::array<bool, 2> previousGroupOpen{};
 
 public:
     StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper, ShotHistory &history);
@@ -33,6 +34,8 @@ public:
     // After applying outputs. Returns true when the BLE history needs refreshing.
     bool persist(PreferenceHelper &preferences);
     telemetry::Snapshot snapshot() const;
+    // Read on the machine task, using an installed physical group number.
+    const shots::LiveShot &liveShot(int group) const;
     struct CleaningStatus
     {
         uint32_t reminderEvery;

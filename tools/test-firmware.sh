@@ -101,7 +101,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     for boot in usb valid read-error mark-error no-slot; do
         "$out/firmware_update_loop" "$boot"
     done
-    adapter ble_loop -I "$project_dir/tests/ble" "$project_dir/src/ble/Ble.cpp"
+    adapter ble_loop -I "$project_dir/tests/ble" "$project_dir/src/ble/Ble.cpp" "$project_dir/src/protocol/Envelope.cpp"
     adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" \
         "$project_dir/src/network/Network.cpp"
     adapter network_settings

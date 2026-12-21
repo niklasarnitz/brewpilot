@@ -75,6 +75,8 @@ Shared &shared()
 }
 
 std::atomic<NimBLECharacteristic *> control{nullptr};
+constexpr uint16_t noPeer = UINT16_MAX;
+std::atomic<uint16_t> statusPeer{noPeer};
 std::atomic<bool> statusPending{false}; // The loop changed the status; the BLE task sends it.
 bool updateMode = false;                // Only the loop uses it.
 std::atomic<bool> reachable{false};     // BLE advertises; an image without that must not be kept.
@@ -103,8 +105,12 @@ void publish()
     if (!characteristic)
         return;
     xSemaphoreTake(publishing(), portMAX_DELAY);
-    const auto status = currentStatus();
-    characteristic->notify(status.data(), status.size());
+    const auto peer = statusPeer.load();
+    if (peer != noPeer && NimBLEDevice::getServer()->getPeerInfoByHandle(peer).isEncrypted())
+    {
+        const auto status = currentStatus();
+        characteristic->notify(status.data(), status.size(), peer);
+    }
     xSemaphoreGive(publishing());
 }
 
@@ -119,8 +125,19 @@ template <typename Fn> void changeSession(Fn fn)
         publish();
 }
 
-class Control : public NimBLECharacteristic
+class Control : public NimBLECharacteristic, public NimBLECharacteristicCallbacks
 {
+    void onSubscribe(NimBLECharacteristic *, NimBLEConnInfo &connection, uint16_t value) override
+    {
+        if (!connection.isEncrypted())
+            return;
+        const auto peer = connection.getConnHandle();
+        if (value)
+            statusPeer = peer;
+        else if (statusPeer == peer)
+            statusPeer = noPeer;
+    }
+
     void readEvent(NimBLEConnInfo &) override
     {
         const auto status = currentStatus();
@@ -137,7 +154,10 @@ class Control : public NimBLECharacteristic
 public:
     Control()
         : NimBLECharacteristic(controlId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::WRITE |
-                                              NIMBLE_PROPERTY::WRITE_ENC) {}
+                                              NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::WRITE_ENC)
+    {
+        setCallbacks(this);
+    }
 };
 
 class Data : public NimBLECharacteristic
@@ -183,6 +203,8 @@ void start(NimBLEService *service)
 
 void disconnected(uint16_t connection)
 {
+    if (statusPeer == connection)
+        statusPeer = noPeer;
     changeSession([connection](ota::Session &session) { return session.disconnected(connection); });
 }
 

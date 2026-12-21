@@ -11,6 +11,7 @@ void testFirmwareBoot();
 // diagnostics.cpp
 void diagnosticJournal();
 void diagnosticJournalRecovery();
+void machineProtocol();
 
 // usage.cpp
 void usageDispensing();

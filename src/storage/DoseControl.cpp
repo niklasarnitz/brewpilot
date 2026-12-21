@@ -23,6 +23,13 @@ const DoseSettings &DoseControl::settings() const { return doses; }
 
 bool DoseControl::ready() const { return settingsRead == Read::Loaded; }
 
+DoseControl::StorageState DoseControl::storageState() const
+{
+    if (ready()) return StorageState::Loaded;
+    if (settingsRead == Read::Unreadable) return StorageState::Unreadable;
+    return StorageState::Unavailable;
+}
+
 DoseIntent DoseControl::intent() const { return {revision, scale.armedWeight(), doses.mode, ready()}; }
 
 void DoseControl::storageUnavailable()
@@ -62,8 +69,7 @@ void DoseControl::recover()
 
 void DoseControl::applySettings(const DoseSettings &next)
 {
-    const bool modeChanged = next.mode != doses.mode;
-    if (modeChanged || next.targets != doses.targets)
+    if (const bool modeChanged = next.mode != doses.mode; modeChanged || next.targets != doses.targets)
     {
         ++revision;
         if (modeChanged || next.mode == DoseMode::BrewByWeight)

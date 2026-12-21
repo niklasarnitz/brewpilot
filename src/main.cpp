@@ -193,6 +193,15 @@ void loop()
     doses::Request doseRequest;
     if (takeDoseRequest(doseRequest))
         volumetricsHelper.configureDoses(doseRequest, busy || programming());
+    static protocol::Session bleSession;
+    protocol::Request machineRequest;
+    if (const auto token = takeProtocolRequest(machineRequest))
+    {
+        if (bleSession.token != token)
+            bleSession = {token, 0};
+        publishProtocolReply(protocol::execute({volumetricsHelper, stateHandler, shotHistory, preferenceHelper,
+                                                busy || programming()}, bleSession, machineRequest));
+    }
     network::setCommandBusy(state.backflushSettingBusy(), state.programming.busy());
     const auto snapshot = stateHandler.snapshot();
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Network), network::settingsUnreadable());

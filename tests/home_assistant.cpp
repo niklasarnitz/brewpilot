@@ -67,6 +67,10 @@ static std::string testState()
     assert(second.find("group1_") == std::string::npos && second.find(R"("group2_no_flow":"ON")") != std::string::npos);
     status[0] = status[1] = status[2] = 0;
     assert(homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 1766322729, 10, bothGroups) == state);
+    status[3] = 2;
+    const auto timed = homeAssistant::state(machine, status, doseStatus, history, 0, 0, 1, bothGroups);
+    assert(timed.find(R"("scale_mode":"Volumetric")") != std::string::npos);
+    status[3] = 1;
     status[4] = uint8_t(scale::Link::Stale);
     history.records[21 % shots::capacity] = {};
     const auto stale = homeAssistant::state(machine, status, doseStatus, history, 59, 0, 1, bothGroups);

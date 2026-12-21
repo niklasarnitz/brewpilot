@@ -1143,6 +1143,7 @@ void physicalKeysWaitForReleaseAfterUpdate()
 void timedDoseFromPanel()
 {
     GpioMachine m;
+    m.history.load(m.preferences);
     require(m.volumes.dose.setName(1, "House", false) == 0, "name a shared dose");
     const auto pulseSettings = m.volumes.dose.settings();
     const auto writes = testBlobWrites;
@@ -1189,7 +1190,7 @@ void timedDoseFromPanel()
     scaleSettings[1] = 2;
     scaleSettings[2] = 0;
     m.volumes.configureScale(scaleSettings, false);
-    require(m.volumes.scaleStatus()[2] == 3 && m.volumes.scaleStatus()[3] == 0, "legacy scale settings cannot change Timed");
+    require(m.volumes.scaleStatus()[2] == 3 && m.volumes.scaleStatus()[3] == 2, "legacy scale settings cannot change Timed");
     m.volumes.configureDoses({1, 1, 22}, false);
     require(m.volumes.doseStatus()[2] == 3 && m.volumes.doseStatus()[5] == 0 && m.volumes.doseStatus()[7] == 0 &&
                 m.volumes.setDose(1, 22, false) == 3 && m.volumes.dose.setWeightTarget(1, 180, false) == 3 &&
@@ -1242,6 +1243,7 @@ void timedDoseFromPanel()
 void timedValveWindow()
 {
     StateMachineFixture m;
+    m.history.load(m.preferences);
     require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0, "select Timed");
     uint32_t expected = 0;
     constexpr uint64_t limit = UINT32_MAX;
@@ -1295,6 +1297,7 @@ void presetKeepsModeAtStart()
     for (const auto mode : {DoseMode::Volumetric, DoseMode::Timed})
     {
         StateMachineFixture m;
+        m.history.load(m.preferences);
         const bool timed = mode == DoseMode::Timed;
         if (timed)
         {

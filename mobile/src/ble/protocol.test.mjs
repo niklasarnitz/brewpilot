@@ -410,8 +410,22 @@ test('UART fragments survive CRLF and split UTF-8 without leaking across session
 
 test('compatibility: older machines can be updated, newer ones need a newer app', () => {
   assert.equal(compatibility(1), 'machine-older');
-  assert.equal(compatibility(2), 'current');
-  assert.equal(compatibility(3), 'app-older');
+  assert.equal(compatibility(2), 'machine-older');
+  assert.equal(compatibility(3), 'current');
+  assert.equal(compatibility(4), 'app-older');
+});
+
+test('scale status v2 distinguishes timed dosing and reports unset weights', () => {
+  const timed = Uint8Array.of(2, 18, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  assert.equal(decodeScale(timed).mode, 2);
+  assert.deepEqual(decodeScale(timed).targets, [0, 0, 0, 0]);
+  assert.throws(() => decodeScale(timed.with(6, 180)));
+  assert.throws(() => decodeScale(timed.with(0, 1)));
+  const weight = timed.with(3, 1).with(8, 180);
+  assert.deepEqual(decodeScale(weight).targets, [0, 180, 0, 0]);
+  assert.deepEqual([...scalePacket(19, 1, decodeScale(weight).targets)], [1, 19, 1, 0, 0, 180, 0, 0, 0, 0, 0]);
+  assert.throws(() => decodeScale(weight.with(6, 9)));
+  assert.throws(() => scalePacket(19, 2, [0, 0, 0, 0]));
 });
 
 test('program by weight is offered from protocol 2 on; older firmware keeps its scale settings', () => {
