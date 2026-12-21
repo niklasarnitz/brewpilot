@@ -72,7 +72,7 @@ inline int esp_transport_write(esp_transport_handle_t transport, const char *dat
         transport->headers = fake::rawResponse.empty()
                                  ? "HTTP/1.1 " + std::to_string(fake::httpStatus) + " Test\r\ncOnTeNt-LeNgTh:\t" +
                                        std::to_string(fake::httpLength) + " \r\n" + fake::extraHeaders + "\r\n" + fake::bufferedBody
-                                 : fake::rawResponse;
+                                 : fake::rawResponse + fake::bufferedBody;
     return written;
 }
 
@@ -84,8 +84,9 @@ inline int esp_transport_read(esp_transport_handle_t transport, char *buffer, in
         fake::httpHeaders();
     if (fake::httpLength < 0)
         return fake::httpLength == -2 ? ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT : -1;
-    // Split the header terminator unless the test supplies body bytes in the same TLS read.
-    const int bytes = std::min(fake::bufferedBody.empty() ? std::min(size, 3) : size, int(transport->headers.size()));
+    // Split the terminator by default. When coalescing body bytes, vary the read size so the
+    // 8 KiB header boundary need not fall exactly between reads of the 1 KiB buffer.
+    const int bytes = std::min({size, fake::bufferedBody.empty() ? 3 : 1000, int(transport->headers.size())});
     std::memcpy(buffer, transport->headers.data(), bytes);
     transport->headers.erase(0, bytes);
     return bytes;

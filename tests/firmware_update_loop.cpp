@@ -274,6 +274,8 @@ struct TransferTests
         using ota::Result;
         const int begins = fake::updateBegun;
         for (const char *response : {"OTHER/1.1 200 OK\r\nContent-Length: 512\r\n\r\n",
+                                     "HTTP/1.1 2000\r\nContent-Length: 512\r\n\r\n",
+                                     "HTTP/1.1 200OK\r\nContent-Length: 512\r\n\r\n",
                                      "HTTP/1.1 200 OK\r\nUnexpected\r\n\r\n",
                                      "HTTP/1.1 200 OK\r\n: 512\r\n\r\n",
                                      "HTTP/1.1 200 OK\r\n Content-Length: 512\r\n\r\n",
@@ -292,8 +294,19 @@ struct TransferTests
         check(download() == Result::BadRequest && fake::updateBegun == begins, "surplus data in the header read is rejected");
         fake::bufferedBody.clear();
 
-        fake::rawResponse = "HTTP/1.0 200 OK\r\nContent-Weight: 12\r\nContent-Length: 512\r\n\r\n";
+        const std::string prefix = "HTTP/1.1 200\r\nContent-Length: 512\r\nX-Long: ";
+        const auto padding = std::string(8192 - prefix.size() - 4, 'x');
+        fake::bufferedBody = std::string(imageSize, 'x');
+        fake::rawResponse = prefix + padding + "x\r\n\r\n";
+        check(download() == Result::BadRequest && fake::updateBegun == begins,
+              "a complete header one byte over the limit is rejected without flash");
+        fake::rawResponse = prefix + padding + "\r\n\r\n";
         fake::failBegin = true;
+        check(download() == Result::FlashError && fake::updateBegun == begins + 1,
+              "a bare 200 and an 8 KiB header with coalesced body bytes reach flash admission");
+        fake::bufferedBody.clear();
+
+        fake::rawResponse = "HTTP/1.0 200 OK\r\nContent-Weight: 12\r\nContent-Length: 512\r\n\r\n";
         for (const auto &[address, requestLine] : {std::pair{"https://releases.example:8443", "GET / HTTP/1.1\r\n"},
                                                    std::pair{"https://releases.example:8443?asset=x", "GET /?asset=x HTTP/1.1\r\n"}})
         {
@@ -403,8 +416,26 @@ struct TransferTests
         fake::httpHeaders = [] { fake::now += ota::stallTimeoutMs; };
         check(download() == Result::Timeout && fake::updateBegun == begins,
               "valid headers arriving at the deadline cannot open flash even before the timer runs");
+        fake::httpStatus = 404;
+        fake::httpHeaders = [] {
+            fake::now += ota::stallTimeoutMs;
+            fake::pollTimer(fake::now);
+        };
+        check(download() == Result::BadRequest && fake::shutdownSocket == 17 && fake::updateBegun == begins,
+              "socket expiry does not replace a specific HTTP rejection with Timeout");
+        fake::shutdownSocket = -1;
+        fake::httpStatus = 200;
         fake::bufferedBody.clear();
         fake::httpHeaders = nullptr;
+
+        fake::httpRead = [](char *, int) {
+            fake::now += ota::stallTimeoutMs + 100;
+            fake::pollTimer(fake::now);
+            return -1;
+        };
+        check(download() == Result::Timeout && fake::shutdownSocket == 17 && fake::updateBegun == begins + 1,
+              "the worker reports Timeout when socket expiry causes a generic read error before the loop polls");
+        fake::shutdownSocket = -1;
         fake::now = UINT32_MAX - 5000; // Cross millis() rollover during an active download.
         const uint32_t start = fake::now;
         fake::httpRead = [start](char *, int) {

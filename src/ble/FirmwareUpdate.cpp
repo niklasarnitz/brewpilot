@@ -41,19 +41,6 @@ extern "C" bool verifyRollbackLater()
     return true;
 }
 
-ota::Result ota::Session::finishDownload(Result outcome)
-{
-    if (phase == Phase::Waiting || phase == Phase::Receiving)
-        stop(outcome);
-    if (phase == Phase::Restarting)
-        return result;
-    const auto terminal = result;
-    result = Result::None;
-    owner = 0;
-    size = received = 0;
-    return terminal;
-}
-
 namespace
 {
 constexpr auto controlId = "6E400008-B5A3-F393-E0A9-E50E24DCCA9E";
@@ -378,7 +365,7 @@ bool validResponse(std::string_view headers, uint32_t size)
 {
     const auto status = headers.substr(0, headers.find("\r\n"));
     if ((status.substr(0, 9) != "HTTP/1.1 " && status.substr(0, 9) != "HTTP/1.0 ") ||
-        status.substr(9, 4) != "200 ")
+        status.substr(9, 3) != "200" || (status.size() > 12 && status[12] != ' '))
         return false;
     headers.remove_prefix(status.size() + 2);
     bool hasLength = false;
@@ -440,12 +427,13 @@ ota::Result receiveDownload(esp_transport_handle_t transport, uint32_t size, con
         const auto from = headers.size() > 3 ? headers.size() - 3 : 0;
         headers.append(chunk, bytes);
         body = headers.find("\r\n\r\n", from);
-        if (headers.size() > 8192)
+        if (body != std::string::npos)
+            body += 4;
+        if ((body == std::string::npos ? headers.size() : body) > 8192)
             return ota::Result::BadRequest;
         if (body == std::string::npos && millis() - start >= ota::stallTimeoutMs)
             return ota::Result::Timeout;
     }
-    body += 4;
     const size_t buffered = headers.size() - body;
     if (buffered > size || !validResponse(std::string_view(headers).substr(0, body), size))
         return ota::Result::BadRequest;
@@ -536,7 +524,7 @@ ota::Result streamDownload(std::string_view address, uint32_t size, const uint8_
         result = receiveDownload(transport.get(), size, signature, start, deadline);
     // Disarm before the SDK closes the socket and the descriptor can be reused.
     const bool timedOut = deadline.disarm();
-    return timedOut && result != ota::Result::Installed ? ota::Result::Timeout : result;
+    return timedOut && result == ota::Result::Disconnected ? ota::Result::Timeout : result;
 }
 
 enum class BootImage { Unchecked, Unreadable, Pending, Confirmed };
