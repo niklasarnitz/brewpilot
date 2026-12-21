@@ -149,10 +149,10 @@ Das Handy darf danach offline gehen.
   Taste, auch Continuous. Volumetrische Bezüge der anderen Gruppe und Tee
   laufen normal. Der ESP32 zieht das Mehrgewicht vom Gewicht beim Stopp ab
   und ermittelt die Impulszahl zwischen den benachbarten Messpunkten dieses
-  Bezugs. Erreicht nur der Spitzenwert einer Messserie das Ziel, stoppt der Bezug,
-  aber die alte Dosis bleibt erhalten. Fehlen
-  Messpunkte, ergibt die Rechnung weniger als zwei Impulse, liegt das Endgewicht mehr als 5 g über dem Ziel
-  oder wird es innerhalb von fünf Sekunden nicht stabil, bleibt die alte Dosis.
+  Bezugs. Erreicht nur der Spitzenwert einer Messserie das Ziel, gilt dieser Wert
+  mit der Impulszahl dieses Durchlaufs. Fehlen
+  Messpunkte, ergibt die Rechnung weniger als zwei Impulse oder liegt das Endgewicht mehr als 5 g über dem Ziel,
+  bleibt die alte Dosis. Wird das Gewicht innerhalb von fünf Sekunden nicht stabil, gilt der letzte Messwert.
 
 Die Maschine startet auch ohne Waage. Sie wechselt nie automatisch den Modus.
 Fehlt der Eintrag `SCALE` beim ersten Start, gilt Volumetric. Ist der Eintrag
@@ -160,16 +160,18 @@ ungültig oder nicht lesbar, bleiben die Dosistasten gesperrt. Den Modus dann
 in der App erneut speichern oder in Home Assistant ausdrücklich wählen.
 Eine Änderung des Zielgewichts allein hebt die Sperre nicht auf.
 
-Der ESP32 sendet den Tara-Befehl auch bei bereits genullter Waage. Das Ventil
+Der ESP32 sendet den Tara-Befehl auch bei bereits genullter Waage oder negativem
+Gewicht. Vor dem Bezug gilt ein negatives Gewicht nicht als Verbindungsverlust. Das Ventil
 öffnet erst, wenn neue Messwerte nach dem Befehl für mindestens 100 ms
-zwischen −0,1 und +0,1 g liegen. Eine leere Waage lässt sich dabei nicht
+zwischen −0,3 und +0,3 g liegen. Erst danach stoppt ein Messwert unter −2 g
+(Tasse abgenommen) das Wasser sofort. Eine leere Waage lässt sich dabei nicht
 von einer bereits tarierten Tasse unterscheiden.
 Ohne stabile Null bricht der Versuch nach spätestens drei Sekunden ab.
 STOP funktioniert schon während der Tara.
 
 Für die Nachlaufkorrektur die Tasse nach dem automatischen Stopp noch etwa
 zwei Sekunden stehen lassen. Der ESP32 wartet mindestens 1,5 Sekunden auf ein
-für 0,5 Sekunden konstantes Endgewicht. Nur bei **Brew by weight** mittelt er den Nachlauf mit
+für 0,5 Sekunden auf ±0,2 g konstantes Endgewicht, höchstens fünf Sekunden lang. Nur bei **Brew by weight** mittelt er den Nachlauf mit
 der bisherigen Korrektur je Gruppe und Taste. Bei 36 g Ziel und 38 g Endgewicht
 schließt er beim zweiten Bezug bei 35 g. Die Korrektur beträgt höchstens 5 g
 und höchstens ein Viertel des Ziels. Neustart und Zieländerung setzen sie zurück.

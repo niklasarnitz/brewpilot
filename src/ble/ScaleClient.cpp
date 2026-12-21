@@ -19,15 +19,23 @@ std::atomic<bool> wanted{false};
 constexpr unsigned capacity = 16;
 std::atomic<QueueHandle_t> samples{nullptr};
 std::atomic<bool> overflow{false};
-std::atomic<int32_t> lastWeight{-2};
+std::atomic<bool> guarded{true};
+constexpr int32_t noReading = INT32_MIN;
+std::atomic<int32_t> lastWeight{noReading};
 std::atomic<uint32_t> loadLosses{0};
 std::atomic<uint32_t> lastReport{0};
 std::atomic<uint32_t> requestedTare{0}, sentTare{0};
 
+bool lostLoad(int32_t previous, int32_t current)
+{
+    return previous > 1 && current <= 1;
+}
+
 void publish(Sample sample)
 {
-    // Cup removal revokes even a zero already consumed by the output loop.
-    if (sample.link != Link::Ready || sample.tenths < minimumTenths) invalidateScale();
+    // The final zero can authorize water before the next poll switches to Running.
+    const bool afterTare = sample.tareId && sample.tareId == requestedTare;
+    if (sample.link != Link::Ready || ((afterTare || guarded) && sample.tenths < minimumTenths)) invalidateScale();
     if (!xQueueSend(samples.load(), &sample, 0))
     {
         invalidateScale();
@@ -69,16 +77,15 @@ void reportWeight(float grams)
     if (!wanted) return;
     if (!std::isfinite(grams))
     {
-        lastWeight = -2;
+        lastWeight = noReading;
         ++loadLosses;
         publish({Link::Stale, 0, 0});
         return;
     }
     const int32_t tenths = std::lround(grams * 10);
     const uint32_t now = millis();
-    // Repeated zero readings are normal when the operator already tared the scale.
-    const bool loaded = lastWeight.exchange(tenths) > 1;
-    if (tenths < -1 || (loaded && tenths <= 1)) ++loadLosses;
+    // A negative weight without a load before it is only an offset for the tare to clear.
+    if (lostLoad(lastWeight.exchange(tenths), tenths)) ++loadLosses;
     lastReport = now;
     publish({Link::Ready, tenths, now, tareId});
 }
@@ -89,7 +96,8 @@ TareResult handleTare(RemoteScales &driver, uint32_t age)
 {
     const uint32_t request = requestedTare.load();
     const auto before = loadLosses.load();
-    if (!request || request == sentTare || lastWeight < -1 || age >= staleAfterMs)
+    // A negative weight is tared like any other: the valve stays closed until fresh zero readings follow.
+    if (!request || request == sentTare || lastWeight == noReading || age >= staleAfterMs)
         return TareResult::Proceed;
     if (requestedTare != request)
         return TareResult::Retry;
@@ -103,7 +111,7 @@ TareResult handleTare(RemoteScales &driver, uint32_t age)
 void stream(RemoteScales &driver)
 {
     sentTare = 0;
-    lastWeight = -2;
+    lastWeight = noReading;
     publish({Link::Connecting, 0, 0});
     driver.setDisconnectCallback([] { publish({Link::Scanning, 0, 0}); });
     // Unchanged readings are also proof that the scale is still reporting.
@@ -189,8 +197,9 @@ void cancelTare()
     requestedTare = 0;
 }
 
-Sample pollClient(bool enabled, uint32_t tareId)
+Sample pollClient(bool enabled, uint32_t tareId, bool guarding)
 {
+    guarded = guarding;
     requestedTare = enabled ? tareId : 0;
     wanted = enabled;
     static Sample latest{Link::Scanning, 0, 0};
@@ -201,13 +210,14 @@ Sample pollClient(bool enabled, uint32_t tareId)
     // removed cup, or an excursion during the zero/settling interval.
     for (unsigned i = 0; queue && i < capacity && xQueueReceive(queue, &next, 0); ++i)
     {
-        if (tareId && next.tareId != tareId && next.link == Link::Ready &&
-            (next.tenths < -1 || (latest.tenths > 1 && next.tenths <= 1)))
+        // A load lost before the tare would be zeroed away. A negative weight before it is not a cup.
+        if (tareId && next.tareId != tareId && next.link == Link::Ready && lostLoad(latest.tenths, next.tenths))
             interrupted = true;
         if (latest.link == Link::Ready &&
             (next.link != Link::Ready || uint32_t(next.at - latest.at) >= staleAfterMs))
             interrupted = true;
-        if (i && latest.link == Link::Ready && next.link == Link::Ready)
+        // Pre-tare offsets and post-tare net weights use different zero points.
+        if (i && latest.link == Link::Ready && next.link == Link::Ready && latest.tareId == next.tareId)
         {
             next.low = std::min(latest.low, next.low);
             next.high = std::max(latest.high, next.high);
