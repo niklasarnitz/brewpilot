@@ -10,7 +10,13 @@ export const doses = '6e40000c-b5a3-f393-e0a9-e50e24dcca9e';
 export const history = '6e40000d-b5a3-f393-e0a9-e50e24dcca9e';
 export const scaleActivity = '6e40000e-b5a3-f393-e0a9-e50e24dcca9e';
 export const machineCommands = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
-export const networkLinks = ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…', 'Online'];
+export function networkStatus(link: number | null, config?: ReturnType<typeof decodeNetworkConfig>) {
+  if (link === 3) {
+    if (!config) return 'Connected';
+    return config.port === 0 ? 'Wi-Fi connected' : 'MQTT connected';
+  }
+  return link === null ? 'Status unavailable' : ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…'][link];
+}
 
 // Protocol 2 signs updates; 3 requires pairing before telemetry and adds machine commands.
 export const oldestProtocol = 1;
@@ -57,7 +63,9 @@ export function decodeNetwork(bytes: Uint8Array) {
 }
 
 // A null password keeps the one saved on the machine (firmware with networkConfig only).
+export type NetworkMode = 'legacy' | 'wifi' | 'plain' | 'tls';
 export type NetworkSettings = {
+  mode?: NetworkMode;
   ssid: string;
   wifiPassword: string | null;
   host: string;
@@ -69,7 +77,9 @@ export type NetworkSettings = {
 // Everything saved except the passwords, which only report whether they are set.
 export function decodeNetworkConfig(bytes: Uint8Array) {
   const [version, flags] = bytes;
-  if (bytes.length < 7 || version !== 1 || flags > 3) throw new Error('Invalid network settings');
+  const tls = version === 0x82;
+  if (bytes.length < 7 || (version !== 1 && !tls) || flags > 3)
+    throw new Error('Invalid network settings');
   const decoder = new TextDecoder();
   const fields: string[] = [];
   let offset = 4;
@@ -82,7 +92,20 @@ export function decodeNetworkConfig(bytes: Uint8Array) {
   if (offset !== bytes.length) throw new Error('Invalid network settings');
   const port = bytes[2] | (bytes[3] << 8);
   const [ssid, host, username] = fields;
-  return { port, ssid, host, username, wifiPassword: !!(flags & 1), mqttPassword: !!(flags & 2) };
+  if (port ? !ssid || !host : tls || host || username || (flags & 2))
+    throw new Error('Invalid network settings');
+  return { port, ssid, host, username, tls, wifiPassword: !!(flags & 1), mqttPassword: !!(flags & 2) };
+}
+
+export function matchingNetworkPasswords(
+  draft: Pick<NetworkSettings, 'mode' | 'ssid' | 'host' | 'port' | 'username'>,
+  saved?: ReturnType<typeof decodeNetworkConfig>,
+) {
+  return {
+    wifiPassword: !!saved?.wifiPassword && saved.ssid === draft.ssid,
+    mqttPassword: !!saved?.mqttPassword && draft.mode !== 'wifi' && (!saved.tls || draft.mode === 'tls') &&
+      saved.host === draft.host && /^\d+$/.test(draft.port) && saved.port === +draft.port && saved.username === draft.username,
+  };
 }
 
 function validBrokerHost(host: string) {
@@ -113,18 +136,24 @@ export function networkSettings(
 
 export function networkPayload(settings: NetworkSettings | null) {
   if (!settings) return Uint8Array.of(0);
-  const { ssid, wifiPassword, host, port, username, mqttPassword } = settings;
+  const { mode, ssid, wifiPassword } = settings;
+  const { host, port, username, mqttPassword } = mode === 'wifi'
+    ? { host: '', port: '0', username: '', mqttPassword: '' }
+    : settings;
   if (!ssid) throw new Error('Enter the Wi-Fi network name.');
-  if (!validBrokerHost(host))
+  if (mode !== 'wifi' && !validBrokerHost(host))
     throw new Error('Enter a broker hostname or IPv4 address without a scheme or port.');
-  if (!/^\d+$/.test(port) || +port < 1 || +port > 65535)
+  if (mode !== 'wifi' && (!/^\d+$/.test(port) || +port < 1 || +port > 65535))
     throw new Error('Enter a port from 1 to 65535.');
   if (mqttPassword && !username) throw new Error('Enter a username for the MQTT password.');
 
   const encoder = new TextEncoder();
   if (wifiPassword && encoder.encode(wifiPassword).length < 8)
     throw new Error('Use at least 8 bytes for the Wi-Fi password or leave it empty.');
-  const bytes = [1, +port & 255, +port >> 8];
+  let type = 1;
+  if (mode === 'tls') type = 0x82;
+  else if (mode === 'plain') type = 2;
+  const bytes = [type, +port & 255, +port >> 8];
   for (const [name, value, limit] of [
     ['Network name', ssid, 32],
     ['Wi-Fi password', wifiPassword, 63],

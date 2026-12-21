@@ -43,7 +43,9 @@ During OTA probation, completed shots appear in RAM but do not replace flash slo
 
 Use characteristic `6E40000A-B5A3-F393-E0A9-E50E24DCCA9E` for settings writes and status reads. This is separate from the machine command envelope. Write with response in chunks `[1, nonzero transaction ID, chunk index, up to 17 data bytes]`. Start at index zero, use the same ID throughout, and set bit 7 of the last index. The complete payload is at most 423 bytes. A GATT write response acknowledges the chunk, not the settings save.
 
-Send `[0]` alone to forget Wi-Fi and MQTT. Otherwise send `[type, u16 port]` followed by five NUL-terminated fields: SSID, Wi-Fi password, broker host, MQTT username, and MQTT password. Their limits before the terminator are 32, 63, 128, 64, and 128 bytes. A password field containing only `0xFF` retains the matching saved password. Wi-Fi-only uses type 1, port zero, a nonempty SSID, and three empty MQTT fields.
+Send `[0]` alone to forget Wi-Fi and MQTT. Otherwise send `[type, u16 port]` followed by five NUL-terminated fields: SSID, Wi-Fi password, broker host, MQTT username, and MQTT password. Their limits before the terminator are 32, 63, 128, 64, and 128 bytes. Wi-Fi-only uses type 1, port zero, a nonempty SSID, and three empty MQTT fields. The public info record advertises these modes with `"networkModes":true`; older firmware still uses type 1 for plain MQTT.
+
+A password field containing only `0xFF` retains the saved Wi-Fi password for the exact same SSID, or the MQTT password for the exact same broker hostname, port, and username. TLS-to-plain writes cannot retain the MQTT password. A mismatched endpoint or an MQTT keep against a Wi-Fi-only record is invalid; a missing or unreadable record needed for a keep returns a storage error.
 
 | Type | MQTT transport |
 | --- | --- |
@@ -51,9 +53,11 @@ Send `[0]` alone to forget Wi-Fi and MQTT. Otherwise send `[type, u16 port]` fol
 | `2` | Explicitly selects plain MQTT, including when replacing a TLS broker. Plain MQTT is still stored and read back as type 1. |
 | `0x82` | TLS. The certificate chain must lead to the ESP-IDF public trust bundle, match the broker name, and be valid at the machine's current time. Private CAs are not provisioned. TLS failure never selects plain MQTT. |
 
-Read `[1, transaction ID, result, link]` until the matching save result arrives: 0 saved, 1 busy, 2 storage error, 3 invalid. The link byte is 0 off or paused, 1 waiting for Wi-Fi, 2 waiting for MQTT, or 3 online for the configured mode. Saving and connecting are separate. Read characteristic `6E40000B-B5A3-F393-E0A9-E50E24DCCA9E` for `[type, password flags, u16 port]` followed by NUL-terminated SSID, broker host, and MQTT username. Type is 1 or `0x82`. Bits 0 and 1 report whether the Wi-Fi and MQTT passwords are set; neither password leaves the machine.
+Read `[1, transaction ID, result, link]` until the matching save result arrives: 0 saved, 1 busy, 2 storage error, 3 invalid. The link byte is 0 off or paused, 1 applying the settings or waiting for Wi-Fi, 2 waiting for MQTT, or 3 connected for the configured mode. For Wi-Fi-only, 3 only confirms Wi-Fi. Saving and connecting are separate. Read characteristic `6E40000B-B5A3-F393-E0A9-E50E24DCCA9E` for `[type, password flags, u16 port]` followed by NUL-terminated SSID, broker host, and MQTT username. Type is 1 or `0x82`. Bits 0 and 1 report whether the Wi-Fi and MQTT passwords are set; neither password leaves the machine. A read of `[0]` indicates an unreadable stored record, not empty settings.
 
-SNTP starts after Wi-Fi connects even without a broker. A cold boot needs a valid clock before a typical broker certificate can pass TLS validation. Local keypad control does not wait for Wi-Fi, SNTP, or MQTT.
+SNTP starts after Wi-Fi connects even without a broker. A cold boot needs a synchronized clock before a broker certificate can pass TLS validation. Local keypad control does not wait for Wi-Fi, SNTP, or MQTT.
+
+Firmware from before these modes cannot read Wi-Fi-only or TLS records. It leaves networking off and the record in storage; reinstall compatible firmware to read it again, unless it was replaced or erased in the meantime. The type 1 guard on compatible firmware prevents a direct legacy overwrite of a TLS broker. It does not prevent someone with provisioning access from first forgetting the configuration or switching to Wi-Fi-only, then saving plain MQTT.
 
 ## LAN commands build on the Wi-Fi lifecycle
 

@@ -3,6 +3,7 @@
 #include <mqtt_client.h>
 #include "ble/Ble.h"
 #include "network/Network.h"
+#include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
 #include <ctime>
 #include <initializer_list>
@@ -12,15 +13,15 @@
 
 static constexpr std::time_t syncedTime = 1767225600; // 2026-01-01 00:00:00 UTC
 static std::time_t wallClock = syncedTime;
-extern "C" std::time_t time(std::time_t *out) noexcept(noexcept(std::time(nullptr)))
-{
-    if (out)
-        *out = wallClock;
-    return wallClock;
-}
+std::time_t diagnostics::synchronizedTime() { return wallClock; }
 
 backflush::Mailbox backflushMailbox;
-void appLog(const char *, const char *, ...) {}
+static std::string_view tlsLog;
+void appLog(const char *, const char *format, ...)
+{
+    if (std::string_view(format).substr(0, 4) == "TLS ")
+        tlsLog = format;
+}
 static Published snapshot{};
 static bool snapshotReady;
 static bool historyReady;
@@ -86,9 +87,10 @@ void submitPacket(const uint8_t *bytes, size_t length, uint8_t expected)
     assert(status.size() == 4 && status[0] == 1 && status[1] == id && status[2] == expected);
 }
 
-void submit(bool wifi, bool mqtt, uint8_t expected)
+void submit(bool wifi, bool mqtt, uint8_t expected, bool sameEndpoint = false)
 {
-    network::Settings next{1883, "new", "", "ha", "u", ""};
+    network::Settings next = sameEndpoint ? network::Settings{1883, "first", "", "old", "u"}
+                                          : network::Settings{1883, "new", "", "ha", "u"};
     if (wifi)
         next.wifiPassword[0] = '\xff';
     if (mqtt)
@@ -109,12 +111,17 @@ void testReconfiguration()
     submit(true, false, storageError);
     submit(false, true, storageError);
     assert(!writes && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
+    NimBLEConnInfo peer(1);
+    assert(service.characteristics[1]->read(peer) == std::vector<uint8_t>{0});
     assert(takeCommand(command) && command.value == 8);
     failRead = false;
+    submit(true, false, 3);
+    submit(false, true, 3);
+    assert(!writes && !strcmp(saved.ssid, "first") && !strcmp(saved.host, "old"));
     sendSetting("scale_mode", "Volumetric");
     sendSetting("backflush", "7");
     // Save while another command is halfway through enqueueing on the old client.
-    beforeSend = [] { submit(true, true, success); };
+    beforeSend = [] { submit(true, true, success, true); };
     sendSetting("backflush", "9");
     beforeSend = nullptr;
     assert(writes == 1 && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
@@ -269,7 +276,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         testSettingsReplacement(*settings);
         return true;
     case 2:
-        assert(broker.host == "ha");
+        assert(broker.host == "old" && linkStatus() == 1); // A superseded connection is never reported online.
         sendSetting("backflush", "9");
         assert(!network::takeCommand(command));
         *settings = saved;
@@ -407,6 +414,8 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     {
         assert(wait == 1000 && WiFi.isConnected() && linkStatus() == 3 && broker.host.empty());
         bundleAvailable = false;
+        auto keepFromWifiOnly = network::encode({8883, "Cafe", "\xff", "broker.net", "u", "\xff", 0, true});
+        submitPacket(keepFromWifiOnly.bytes, keepFromWifiOnly.length, 3);
         const uint8_t tls[]{0x82, 0xb3, 0x22, 'C', 'a', 'f', 'e', 0, 0xff, 0,
                             'b', 'r', 'o', 'k', 'e', 'r', '.', 'n', 'e', 't', 0, 'u', 0, 's', 0};
         submitPacket(tls, sizeof(tls), 0);
@@ -420,11 +429,14 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         return true;
     }
     case 31:
+        assert(tlsLog == "TLS trust bundle unavailable");
+        [[fallthrough]];
     case 32:
     case 33:
     case 34:
     case 35:
     case 36:
+    case 37:
         // The broker client's own retries stay on TLS, with no subscription or telemetry until verified.
         assert(wait == 1000 && WiFi.isConnected() && linkStatus() == 2 && broker.states == 3);
         assert(broker.tlsClients == 1 && broker.plainClients == plainClients && broker.subscriptions == 5);
@@ -434,13 +446,23 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         broker.hostnameMatches = step != 33;
         broker.certificate.valid_to.year = step == 34 ? 2001 : 2099;
         broker.certificate.valid_from.year = step == 35 ? 2098 : 2000;
-        wallClock = step == 36 ? std::numeric_limits<std::time_t>::max() : syncedTime;
+        wallClock = step == 36 ? std::numeric_limits<std::time_t>::max() : step == 37 ? 0 : syncedTime;
+        tlsLog = {};
         broker.connect();
+        if (step == 32 || step == 33)
+            assert(tlsLog == "TLS certificate verification failed");
+        else if (step == 34 || step == 35)
+            assert(tlsLog == "TLS certificate outside its validity dates");
+        else if (step == 36 || step == 37)
+            assert(tlsLog == "TLS needs a synchronized clock");
         break;
-    case 37:
+    case 38:
     {
         assert(wait == 100 && linkStatus() == 3 && broker.states == 4 && broker.subscriptions == 6);
         assert(broker.plainClients == plainClients && broker.availability == "online");
+        auto keepOnDowngrade = network::encode({8883, "Cafe", "\xff", "broker.net", "u", "\xff"});
+        keepOnDowngrade.bytes[0] = 2;
+        submitPacket(keepOnDowngrade.bytes, keepOnDowngrade.length, 3);
         auto plain = stored;
         plain.bytes[0] = 2;
         submitPacket(plain.bytes, plain.length, 0);
@@ -483,6 +505,8 @@ int main()
     NimBLEService unconfigured;
     network::start(&unconfigured, "test");
     assert(!network::settingsUnreadable() && !saved.port);
+    NimBLEConnInfo peer(1);
+    assert((unconfigured.characteristics[1]->read(peer) == std::vector<uint8_t>{1, 0, 0, 0, 0, 0, 0}));
     stored = {{99}, 1};
     NimBLEService corrupt;
     network::start(&corrupt, "test");

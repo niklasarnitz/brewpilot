@@ -9,6 +9,7 @@ export type Board = {
   pcb: string;
   firmware: string;
   protocol: number;
+  networkModes?: boolean;
 };
 
 export function decodeInfo(bytes: Uint8Array, name: string): Board {

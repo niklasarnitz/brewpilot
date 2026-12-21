@@ -363,21 +363,22 @@ Eintrag noch zu den letzten 20 Bezügen gehört. Eine Nummer ohne Datensatz
 
 ## WLAN und Home Assistant
 
-WLAN ist ab Werk aus. In der App bei stehender Maschine unter **Wi-Fi & MQTT → Set up**
-das 2,4-GHz-WLAN und den MQTT-Broker eintragen (Hostname oder IPv4-Adresse, Port
-standardmäßig 1883). Benutzername und Passwort für MQTT sind optional. Die App
+WLAN ist ab Werk aus. In der App bei stehender Maschine unter **Wi-Fi & MQTT**
+das 2,4-GHz-WLAN und bei Bedarf den MQTT-Broker eintragen (Hostname oder IPv4-Adresse,
+Standardport 1883 ohne TLS bzw. 8883 mit TLS). Benutzername und Passwort für MQTT sind optional. Die App
 überträgt die Daten über eine verschlüsselte BLE-Verbindung. Die Maschine speichert
 sie im Flash und verbindet sich nach dem Einschalten selbst. **Forget network**
 löscht die gespeicherte Konfiguration und schaltet WLAN aus. Die App liest SSID,
-Broker, Port und Benutzername zurück, Passwörter nie. Leer gelassene Passwortfelder
-behalten das gespeicherte Passwort.
+Broker, Port und Benutzername zurück, Passwörter nie. Ein gespeichertes Passwort
+bleibt nur für dieselbe SSID bzw. denselben Broker-Host, Port und Benutzernamen erhalten.
 
-Der bisherige App-Dialog richtet MQTT **ohne TLS** ein. Das nur in einem
-vertrauenswürdigen lokalen Netz verwenden. Die Firmware unterstützt über
-das [BLE-Protokoll](machine-protocol.md#network-provisioning-stays-on-encrypted-ble)
-auch WLAN ohne Broker und MQTT mit TLS. TLS braucht einen vom integrierten
-CA-Bundle bestätigten Broker und eine gültige Uhrzeit. Schlägt die Prüfung
-fehl, bleibt MQTT offline. Die Bedientasten funktionieren auch ohne WLAN und Broker.
+Auf neuer Firmware schaltet **Use MQTT** den Broker ein oder aus. **Require TLS**
+prüft die Broker-Adresse gegen das Zertifikat, die Zertifikatskette gegen das
+integrierte CA-Bundle und die Gültigkeitsdaten gegen die per SNTP gesetzte Uhr.
+Schlägt die Prüfung fehl, bleibt MQTT offline. MQTT ohne TLS nur in einem
+vertrauenswürdigen lokalen Netz verwenden. Beim Wechsel von TLS zu unverschlüsseltem
+MQTT muss ein benötigtes MQTT-Passwort neu eingegeben werden. Die Bedientasten
+funktionieren auch ohne WLAN und Broker.
 In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
 mit dem Standardpräfix `homeassistant` aktivieren. Unter dem Bluetooth-Gerätenamen
 erscheinen die Maschinen- und Gruppenzustände, Waage, Zielgewichte, Dosen,
@@ -416,13 +417,25 @@ Konfiguration, Typ 2 wählt ausdrücklich MQTT ohne TLS und Typ `0x82` wählt TL
 Port null mit SSID und leeren Brokerfeldern schaltet nur WLAN ein. Auf die ID im READ warten.
 
 Ein Passwortfeld, das nur aus dem Byte 0xFF besteht, behält das gespeicherte
-Passwort; die Firmware prüft und speichert die zusammengeführte Konfiguration.
-Kann sie die bisherige Konfiguration dafür nicht lesen, meldet sie Speicherfehler
+Passwort nur für dieselben Verbindungsdaten. Beim Wechsel von TLS zu Klartext
+ist das für das MQTT-Passwort nicht zulässig. Kann die Firmware die bisherige Konfiguration
+dafür nicht lesen, meldet sie einen Speicherfehler
 und schreibt nichts. Eine vollständige Eingabe ohne 0xFF bleibt möglich.
 BLE `6E40000B-B5A3-F393-E0A9-E50E24DCCA9E` (READ, verschlüsselt) liefert
 `[Typ, Flags, Port low, Port high]` gefolgt von SSID, Broker und Benutzername,
 jeweils nullterminiert. Flags: Bit 0 WLAN-Passwort gesetzt, Bit 1 MQTT-Passwort gesetzt.
-Die Rückgabe verwendet Typ 1 oder `0x82`.
+Die Rückgabe verwendet Typ 1 oder `0x82`. Details zu Pakettypen und Rückkehr auf eine
+ältere Firmware stehen im [BLE-Protokoll](machine-protocol.md#network-provisioning-stays-on-encrypted-ble).
+
+Vor Freigabe auf beiden Maschinenmodellen prüfen: Kaltstart mit blockiertem SNTP,
+anschließende Zeitsynchronisation, falscher Brokername, nicht vertrauenswürdige und
+abgelaufene Zertifikate sowie ein erfolgreiches TLS-Login. Bei verbundenem WLAN
+und bis zu drei BLE-Verbindungen wiederholt erfolgreiche und fehlerhafte TLS-Versuche
+auslösen. Dabei maximale Laufzeit der Steuerungsschleife, Dauer des TLS-Handshakes,
+freien und minimal freien Heap sowie den größten zusammenhängenden freien Block messen.
+Der MQTT-Task hat Priorität 5 ohne feste Kernzuordnung, der Netzwerk-Timeout beträgt
+3 Sekunden. TLS benötigt bereits für die Ein- und Ausgabepuffer rund 33 KB.
+Bedientasten und STOP dabei auch ohne erreichbaren Broker prüfen.
 
 ## Firmware über Bluetooth aktualisieren
 

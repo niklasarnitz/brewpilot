@@ -2,7 +2,13 @@ import { use, useRef, useState } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 import { Host, Switch, type TextInputRef } from '@expo/ui';
 import { Stack } from 'expo-router';
-import { networkLinks, networkPayload, networkSettings } from '@/ble/protocol';
+import {
+  matchingNetworkPasswords,
+  networkPayload,
+  networkSettings,
+  networkStatus,
+  type NetworkMode,
+} from '@/ble/protocol';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
@@ -17,49 +23,69 @@ const fields = [
   ['ssid', 'Wi-Fi name', 'Network SSID'],
   ['wifiPassword', 'Wi-Fi password', 'Blank for open networks'],
   ['host', 'MQTT broker', 'Hostname or IPv4 address'],
-  ['port', 'Port', '1883'],
+  ['port', 'Port', ''],
   ['username', 'MQTT username', 'Optional'],
   ['mqttPassword', 'MQTT password', 'Optional'],
 ] as const;
 type Key = (typeof fields)[number][0];
 type Secret = 'wifiPassword' | 'mqttPassword';
+const plainHelp = 'Use a trusted local network. Plain MQTT sends credentials and data without encryption.';
+const modeHelp: Record<NetworkMode, string> = {
+  wifi: 'Wi-Fi only. The machine will not connect to a broker.',
+  tls: 'The broker needs a trusted certificate that matches its address. The machine never falls back to plain MQTT.',
+  plain: plainHelp,
+  legacy: plainHelp,
+};
 
 // The form remounts when the machine reports its saved settings, so they prefill it.
 export default function NetworkSettings() {
   const { mqtt } = use(MachineContext)!;
   const { config, configFailed } = mqtt!;
-  return <NetworkForm key={config ? JSON.stringify(config) : configFailed ? 'failed' : 'blank'} />;
+  const emptyKey = configFailed ? 'failed' : 'blank';
+  return <NetworkForm key={config ? JSON.stringify(config) : emptyKey} />;
 }
 
 function NetworkForm() {
   const session = use(MachineContext)!;
   const colors = useColors();
   const mqtt: Mqtt = session.mqtt!;
-  const { config, configFailed } = mqtt;
+  const { config, configFailed, networkModes } = mqtt;
   const busy = isBusy(session);
+  const supportsModes = networkModes || config?.tls || (!!config?.ssid && !config.port);
+  const brokerMode = config?.tls ? 'tls' : 'plain';
+  const configuredMode = config?.port ? brokerMode : 'wifi';
+  const initialMode = supportsModes ? configuredMode : 'legacy';
+  const [mode, setMode] = useState<NetworkMode>(initialMode);
   const [initial] = useState<Record<Key, string>>({
     ssid: config?.ssid ?? '',
     wifiPassword: '',
     host: config?.host ?? '',
-    port: config?.port ? String(config.port) : '1883',
+    port: config?.port ? String(config.port) : '',
     username: config?.username ?? '',
     mqttPassword: '',
   });
   const [draft, setDraft] = useState(initial);
-  // A saved password stays unless the user types a new one or removes it. When the saved
-  // settings could not be read, either password may exist, so both stay until removed.
-  const held = {
-    wifiPassword: config ? config.wifiPassword : configFailed,
-    mqttPassword: config ? config.mqttPassword : configFailed,
-  };
-  const [kept, setKept] = useState<Record<Secret, boolean>>(held);
+  const [removed, setRemoved] = useState<Record<Secret, boolean>>({
+    wifiPassword: false,
+    mqttPassword: false,
+  });
   const [retrying, setRetrying] = useState(false);
   const [reveal, setReveal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const inputs = useRef<(TextInputRef | null)[]>([]);
-  const removed = (held.wifiPassword && !kept.wifiPassword) || (held.mqttPassword && !kept.mqttPassword);
-  const dirty = removed || fields.some(([key]) => draft[key] !== initial[key]);
+  const defaultPort = mode === 'tls' ? '8883' : '1883';
+  const settings = { ...draft, mode, port: draft.port || defaultPort };
+  const matching = matchingNetworkPasswords(settings, config);
+  const kept = {
+    wifiPassword: matching.wifiPassword && !removed.wifiPassword,
+    mqttPassword: matching.mqttPassword && !removed.mqttPassword,
+  };
+  const visibleFields = mode === 'wifi' ? fields.slice(0, 2) : fields;
+  const dirty =
+    mode !== initialMode ||
+    Object.values(removed).some(Boolean) ||
+    visibleFields.some(([key]) => draft[key] !== initial[key]);
   const leave = useLeaveGuard(dirty, saving);
 
   async function retry() {
@@ -104,95 +130,123 @@ function NetworkForm() {
       <Stack.Screen options={{ headerBackVisible: !saving, gestureEnabled: !saving }} />
       <Card className="flex-row items-center justify-between gap-3">
         <Text className="font-medium">Status</Text>
-        <Text tone={mqtt.link === 3 ? 'live' : 'muted'}>
-          {mqtt.link === null ? 'Unavailable' : networkLinks[mqtt.link]}
-        </Text>
+        <Text tone={mqtt.link === 3 ? 'live' : 'muted'}>{networkStatus(mqtt.link, config)}</Text>
       </Card>
-      <Text variant="detail" tone="muted">
-        {configFailed
-          ? 'Saving replaces Wi-Fi and MQTT settings; only saved passwords stay.'
-          : config
-            ? 'Use a trusted local network: MQTT sends credentials and data without encryption.'
-            : 'This firmware cannot show its saved settings, so saving replaces all of them. Use a trusted local network: MQTT sends credentials and data without encryption.'}
-      </Text>
-      {configFailed && (
+      {configFailed ? (
         <Card className="gap-2">
           <Text accessibilityRole="alert" tone="error">
             Could not read saved settings
           </Text>
           <Text variant="detail" tone="muted">
-            Saved passwords stay unless you replace or remove them; the MQTT password needs a
-            username.
+            Retry to edit the saved settings, or explicitly forget them to start over.
           </Text>
-          <Action label={retrying ? 'Reading…' : 'Retry'} off={retrying || saving} run={() => void retry()} />
+          <Action
+            label={retrying ? 'Reading…' : 'Retry'}
+            off={retrying || saving}
+            run={() => void retry()}
+          />
         </Card>
-      )}
-      <Card className="gap-3">
-        {fields.map(([key, label, placeholder], i) => {
-          const saved = (key === 'wifiPassword' || key === 'mqttPassword') && kept[key];
-          return (
-            <View key={key} className="gap-1">
-              <View className="flex-row items-center justify-between gap-2">
-                <Text variant="detail" tone="muted">
-                  {label}
-                </Text>
-                {saved && !draft[key] && (
-                  <Action
-                    label="Remove"
-                    off={saving}
-                    run={() => setKept((old) => ({ ...old, [key]: false }))}
+      ) : (
+        <>
+          {supportsModes && (
+            <Card className="gap-3">
+              <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
+                <Switch
+                  label="Use MQTT"
+                  value={mode !== 'wifi'}
+                  disabled={saving}
+                  onValueChange={(on) => setMode(on ? 'tls' : 'wifi')}
+                />
+              </Host>
+              {mode !== 'wifi' && (
+                <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
+                  <Switch
+                    label="Require TLS"
+                    value={mode === 'tls'}
+                    disabled={saving}
+                    onValueChange={(on) => setMode(on ? 'tls' : 'plain')}
                   />
-                )}
-              </View>
-              <Field
-                className="px-3"
-                ref={(input) => {
-                  inputs.current[i] = input;
-                }}
-                accessibilityLabel={label}
-                placeholderTextColor={colors.placeholder}
-                placeholder={
-                  saved
-                    ? configFailed
-                      ? 'Unchanged · type to replace'
-                      : 'Saved · type to replace'
-                    : placeholder
-                }
-                defaultValue={initial[key]}
-                autoComplete="off"
-                autoCorrect={false}
-                autoCapitalize="none"
-                keyboardType={key === 'port' ? 'number-pad' : 'default'}
-                secureTextEntry={!reveal && (key === 'wifiPassword' || key === 'mqttPassword')}
-                returnKeyType={i < fields.length - 1 ? 'next' : 'done'}
-                onSubmitEditing={() => inputs.current[i + 1]?.focus()}
-                editable={!saving}
-                onChangeText={(text) => setDraft((old) => ({ ...old, [key]: text }))}
-              />
-            </View>
-          );
-        })}
-        <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
-          <Switch label="Show passwords" value={reveal} onValueChange={setReveal} />
-        </Host>
-      </Card>
+                </Host>
+              )}
+              <Text variant="detail" tone="muted">
+                {modeHelp[mode]}
+              </Text>
+            </Card>
+          )}
+          {!supportsModes && (
+            <Text variant="detail" tone="muted">
+              {plainHelp}
+              {!config && ' Saving replaces all network settings on this firmware.'}
+            </Text>
+          )}
+          <Card className="gap-3">
+            {visibleFields.map(([key, label, placeholder], i) => {
+              const secret = key === 'wifiPassword' || key === 'mqttPassword';
+              const saved = secret && kept[key];
+              let hint = key === 'port' ? defaultPort : placeholder;
+              if (saved) hint = 'Saved · type to replace';
+              else if (secret && config?.[key] && !matching[key]) hint = 'Re-enter to use here';
+              return (
+                <View key={key} className="gap-1">
+                  <View className="flex-row items-center justify-between gap-2">
+                    <Text variant="detail" tone="muted">
+                      {label}
+                    </Text>
+                    {saved && !draft[key] && (
+                      <Action
+                        label="Remove"
+                        off={saving}
+                        run={() => setRemoved((old) => ({ ...old, [key]: true }))}
+                      />
+                    )}
+                  </View>
+                  <Field
+                    className="px-3"
+                    ref={(input) => {
+                      inputs.current[i] = input;
+                    }}
+                    accessibilityLabel={label}
+                    placeholderTextColor={colors.placeholder}
+                    placeholder={hint}
+                    defaultValue={draft[key]}
+                    autoComplete="off"
+                    autoCorrect={false}
+                    autoCapitalize="none"
+                    keyboardType={key === 'port' ? 'number-pad' : 'default'}
+                    secureTextEntry={!reveal && (key === 'wifiPassword' || key === 'mqttPassword')}
+                    returnKeyType={i < visibleFields.length - 1 ? 'next' : 'done'}
+                    onSubmitEditing={() => inputs.current[i + 1]?.focus()}
+                    editable={!saving}
+                    onChangeText={(text) => setDraft((old) => ({ ...old, [key]: text }))}
+                  />
+                </View>
+              );
+            })}
+            <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
+              <Switch label="Show passwords" value={reveal} onValueChange={setReveal} />
+            </Host>
+          </Card>
+          <Action
+            primary
+            label={saving ? 'Saving…' : 'Save'}
+            off={saving || busy || !draft.ssid || !dirty}
+            run={() => void send(networkSettings(settings, kept))}
+          />
+        </>
+      )}
       {!!error && (
         <Text accessibilityRole="alert" tone="error">
           {error}
         </Text>
       )}
-      <Action
-        primary
-        label={saving ? 'Saving…' : 'Save'}
-        off={saving || busy || !draft.ssid || !dirty}
-        run={() => void send(networkSettings(draft, kept))}
-      />
       {busy && !saving && (
         <Text variant="detail" tone="muted" className="text-center">
           Saving is available when the machine is idle.
         </Text>
       )}
-      {mqtt.link !== 0 && <Action label="Forget network…" off={saving || busy} run={forget} />}
+      {(configFailed || config?.ssid || mqtt.link !== 0) && (
+        <Action label="Forget network…" off={saving || busy} run={forget} />
+      )}
     </ScrollView>
   );
 }

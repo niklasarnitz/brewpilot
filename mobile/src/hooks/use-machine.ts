@@ -87,8 +87,9 @@ export function useMachine() {
     link: number | null;
     // Undefined on firmware that cannot report its saved settings, or when reading them failed.
     config?: ReturnType<typeof decodeNetworkConfig>;
-    // The characteristic exists but its read failed; saved passwords must be kept.
+    // The characteristic exists but its read failed. Don't replace unknown settings.
     configFailed: boolean;
+    networkModes: boolean;
     // Reads the saved settings again after a failed read.
     reload: () => Promise<void>;
     save: (payload: Uint8Array) => Promise<string>;
@@ -233,9 +234,8 @@ export function useMachine() {
       timer = setTimeout(() => fail(message, retry), ms);
     }
 
-    function watchNetwork(device: Device, configurable: boolean) {
+    function watchNetwork(device: Device, configurable: boolean, networkModes: boolean) {
       let config: ReturnType<typeof decodeNetworkConfig> | undefined;
-      // The characteristic exists but could not be read: saved passwords must be kept.
       let configFailed = false;
       async function loadConfig(attempts = 3) {
         if (!configurable) return;
@@ -258,6 +258,10 @@ export function useMachine() {
         const data = await device.readCharacteristicForService(service, network);
         return decodeNetwork(toByteArray(data.value ?? ''));
       }
+      async function write(packet: Uint8Array) {
+        if (!active) throw new Error('Disconnected');
+        await device.writeCharacteristicWithResponseForService(service, network, fromByteArray(packet));
+      }
       async function poll() {
         if (!active) return;
         if (!writing()) {
@@ -270,7 +274,7 @@ export function useMachine() {
             setMqtt((previous) =>
               link === null && !previous
                 ? undefined
-                : { link, config, configFailed, reload, save },
+                : { link, config, configFailed, networkModes, reload, save },
             );
           if (!writing() && link === 3) await refreshWash?.();
         }
@@ -283,26 +287,24 @@ export function useMachine() {
           if (active) setMqtt((previous) => previous && { ...previous, config, configFailed });
         });
       }
+      async function applySettings(payload: Uint8Array) {
+        const reply = await saveNetwork(payload, read, write);
+        const link = reply.result === 0 ? null : reply.link;
+        if (reply.result === 0) {
+          if (active) setMqtt((previous) => previous && { ...previous, link: null });
+          await loadConfig();
+        }
+        if (active) setMqtt({ link, config, configFailed, networkModes, reload, save });
+        return [
+          '',
+          'Wait until the machine is idle.',
+          'Machine could not save. Try again.',
+          'Check the Wi-Fi and MQTT settings.',
+        ][reply.result];
+      }
       async function save(payload: Uint8Array) {
         try {
-          return await enqueue(async () => {
-            const reply = await saveNetwork(payload, read, async (packet) => {
-              if (!active) throw new Error('Disconnected');
-              await device.writeCharacteristicWithResponseForService(
-                service,
-                network,
-                fromByteArray(packet),
-              );
-            });
-            if (reply.result === 0) await loadConfig();
-            if (active) setMqtt({ link: reply.link, config, configFailed, reload, save });
-            return [
-              '',
-              'Wait until the machine is idle.',
-              'Machine could not save. Try again.',
-              'Check the Wi-Fi and MQTT settings.',
-            ][reply.result];
-          });
+          return await enqueue(() => applySettings(payload));
         } catch {
           return 'Save not confirmed. Check Bluetooth pairing and reconnect.';
         }
@@ -758,7 +760,7 @@ export function useMachine() {
               }
             }),
           );
-        if (features.network) watchNetwork(device, features.networkConfig);
+        if (features.network) watchNetwork(device, features.networkConfig, info?.networkModes === true);
         if (features.scale)
           void watchScale(device, features.program, features.scaleFeed).catch(() => {
             if (active) setNotice('Scale status unavailable. Reconnect to retry.');

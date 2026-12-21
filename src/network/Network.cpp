@@ -5,6 +5,7 @@
 #include "config/SelectedMachine.h"
 #include "ble/Ble.h"
 #include "ble/NimBLE.h"
+#include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
 #include <WiFi.h>
 #include <ctime>
@@ -35,6 +36,7 @@ struct QueuedCommand
 // A save takes effect on the machine loop before the network task replaces the client.
 std::atomic<uint32_t> savedGeneration{0};
 std::atomic<uint32_t> clientGeneration{0};
+std::atomic<uint32_t> appliedGeneration{0};
 // Odd epochs block admission. A transition also invalidates sends still in flight on the MQTT task.
 std::atomic<uint32_t> cycleEpoch{1};
 std::atomic<uint32_t> settingEpoch{1};
@@ -77,7 +79,10 @@ class NetworkSetting : public NimBLECharacteristic
     void readEvent(NimBLEConnInfo &) override
     {
         const auto last = reply.load();
-        const uint8_t status[]{1, last.id, uint8_t(last.result), uint8_t(link.load())};
+        const auto applied = appliedGeneration.load();
+        const auto current = link.load();
+        const auto reported = applied == savedGeneration.load() ? current : Link::Wifi;
+        const uint8_t status[]{1, last.id, uint8_t(last.result), uint8_t(reported)};
         setValue(status, sizeof(status));
     }
 
@@ -92,7 +97,15 @@ class NetworkConfig : public NimBLECharacteristic
     void readEvent(NimBLEConnInfo &) override
     {
         Settings settings;
-        PreferenceHelper::readNetwork().decode(settings, {});
+        PreferenceHelper::Read read;
+        const auto stored = PreferenceHelper::readNetwork(&read);
+        if (!stored.decode(settings, {}) && read != PreferenceHelper::Read::Missing)
+        {
+            // A corrupt record is not an empty network configuration.
+            const uint8_t unavailable[]{0};
+            setValue(unavailable, sizeof(unavailable));
+            return;
+        }
         const auto packet = describe(settings);
         setValue(packet.bytes, packet.length);
     }
@@ -144,14 +157,23 @@ int verifyBrokerCertificate(void *context, mbedtls_x509_crt *cert, int depth, ui
     const auto date = [](const mbedtls_x509_time &t) {
         return std::array{t.year, t.mon, t.day, t.hour, t.min, t.sec};
     };
-    const auto now = std::time(nullptr);
+    const auto now = diagnostics::synchronizedTime();
     std::tm utc{};
-    if (!gmtime_r(&now, &utc))
+    if (now <= 0 || !gmtime_r(&now, &utc))
+    {
+        appLog("MQTT", "TLS needs a synchronized clock");
         return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    }
     const std::array current{utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec};
     if (current < date(cert->valid_from) || current > date(cert->valid_to))
+    {
+        appLog("MQTT", "TLS certificate outside its validity dates");
         return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
-    return esp_crt_verify_callback(context, cert, depth, flags);
+    }
+    const auto result = esp_crt_verify_callback(context, cert, depth, flags);
+    if (result != ESP_OK || *flags)
+        appLog("MQTT", "TLS certificate verification failed");
+    return result;
 }
 
 esp_err_t attachBrokerTrust(void *config)
@@ -159,6 +181,8 @@ esp_err_t attachBrokerTrust(void *config)
     const auto result = esp_crt_bundle_attach(config);
     if (result == ESP_OK)
         mbedtls_ssl_conf_verify(static_cast<mbedtls_ssl_config *>(config), verifyBrokerCertificate, nullptr);
+    else
+        appLog("MQTT", "TLS trust bundle unavailable");
     return result;
 }
 
@@ -336,6 +360,7 @@ struct Connection
         {
             held = pauseRequested;
             connection.restart(held);
+            appliedGeneration = connection.settings.generation;
         }
         if (!connection.settings.ssid[0] || held)
         {

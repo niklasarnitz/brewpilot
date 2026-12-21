@@ -13,7 +13,9 @@ import {
   decodeScale,
   capabilities,
   compatibility,
+  matchingNetworkPasswords,
   networkSettings,
+  networkStatus,
   scaleMonitor,
   scaleActivity,
   withScalePhase,
@@ -70,13 +72,14 @@ test('network: kept passwords and the readable configuration', () => {
   );
   assert.deepEqual(
     decodeNetworkConfig(Uint8Array.of(1, 2, 91, 7, ...Buffer.from('Café\0ha\0u\0'))),
-    { port: 1883, ssid: 'Café', host: 'ha', username: 'u', wifiPassword: false, mqttPassword: true },
+    { port: 1883, ssid: 'Café', host: 'ha', username: 'u', tls: false, wifiPassword: false, mqttPassword: true },
   );
   assert.deepEqual(decodeNetworkConfig(Uint8Array.of(1, 0, 0, 0, 0, 0, 0)), {
     port: 0,
     ssid: '',
     host: '',
     username: '',
+    tls: false,
     wifiPassword: false,
     mqttPassword: false,
   });
@@ -88,6 +91,36 @@ test('network: kept passwords and the readable configuration', () => {
     [1, 0, 0, 0, 97, 0, 0, 98],
   ])
     assert.throws(() => decodeNetworkConfig(Uint8Array.from(bytes)));
+});
+
+test('network: Wi-Fi-only, explicit plain and TLS payloads preserve wire compatibility', () => {
+  assert.deepEqual(
+    [...networkPayload({ ...network, mode: 'wifi', mqttPassword: null, wifiPassword: null })],
+    [1, 0, 0, ...Buffer.from('Café\0'), 0xff, 0, 0, 0, 0],
+  );
+  assert.deepEqual(
+    [...networkPayload({ ...network, mode: 'plain' })],
+    [2, 91, 7, ...Buffer.from('Café\0\0mqtt.local\0\0\0')],
+  );
+  assert.deepEqual(
+    [...networkPayload({ ...network, mode: 'tls', port: '8883' })],
+    [0x82, 179, 34, ...Buffer.from('Café\0\0mqtt.local\0\0\0')],
+  );
+  const wifi = decodeNetworkConfig(Uint8Array.of(1, 1, 0, 0, ...Buffer.from('Café\0\0\0')));
+  const tls = decodeNetworkConfig(Uint8Array.of(0x82, 3, 179, 34, ...Buffer.from('Café\0mqtt.local\0u\0')));
+  assert.deepEqual(tls, { port: 8883, ssid: 'Café', host: 'mqtt.local', username: 'u', tls: true, wifiPassword: true, mqttPassword: true });
+  assert.equal(networkStatus(3, wifi), 'Wi-Fi connected');
+  assert.equal(networkStatus(3, tls), 'MQTT connected');
+  assert.equal(networkStatus(3), 'Connected');
+  assert.equal(networkStatus(2, tls), 'Connecting to MQTT…');
+  assert.throws(() => decodeNetworkConfig(Uint8Array.of(0x82, 0, 0, 0, 0, 0, 0)));
+
+  const draft = { ...network, mode: 'tls', port: '08883', username: 'u' };
+  assert.deepEqual(matchingNetworkPasswords(draft, tls), { wifiPassword: true, mqttPassword: true });
+  assert.deepEqual(matchingNetworkPasswords(draft), { wifiPassword: false, mqttPassword: false });
+  assert.deepEqual(matchingNetworkPasswords({ ...draft, ssid: 'other' }, tls), { wifiPassword: false, mqttPassword: true });
+  for (const changed of [{ mode: 'plain' }, { mode: 'wifi' }, { port: '1883' }, { host: 'other' }, { username: 'v' }])
+    assert.deepEqual(matchingNetworkPasswords({ ...draft, ...changed }, tls), { wifiPassword: true, mqttPassword: false });
 });
 
 test('network: sequential chunks, exact boundary, request rollover and delayed ack', async () => {

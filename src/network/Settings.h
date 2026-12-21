@@ -8,7 +8,11 @@ namespace network
 struct Settings
 {
     uint16_t port = 0; // Zero disables MQTT. An empty SSID disables Wi-Fi.
-    char ssid[33]{}, wifiPassword[64]{}, host[129]{}, username[65]{}, password[129]{};
+    char ssid[33]{};
+    char wifiPassword[64]{};
+    char host[129]{};
+    char username[65]{};
+    char password[129]{};
     uint32_t generation = 0; // Runtime only: travels with the configuration through the restart queue.
     bool tls = false;
 };
@@ -18,18 +22,12 @@ constexpr uint8_t legacyPacket = 1;
 constexpr uint8_t plainPacket = 2;
 constexpr uint8_t tlsPacket = 0x82;
 
-template <size_t N> inline bool keepPassword(char (&out)[N], const char (&saved)[N], bool hasSaved, bool *missingSaved)
+template <size_t N> inline bool keepPassword(char (&out)[N], const char (&saved)[N])
 {
-    if (!hasSaved)
-    {
-        if (missingSaved)
-            *missingSaved = true;
-        return false;
-    }
     const size_t size = strnlen(saved, N);
     if (size == N)
         return false;
-    memcpy(out, saved, size);
+    memcpy(out, saved, size + 1);
     return true;
 }
 
@@ -51,27 +49,41 @@ inline bool Packet::decode(Settings &settings, const Settings &saved, bool *miss
     if (type == legacyPacket && settings.port && saved.tls)
         return false;
     size_t offset = 3;
-    auto field = [&](auto &out, const char (*previous)[sizeof(out)] = nullptr, bool hasSaved = false) {
+    auto field = [&](auto &out) {
         const auto *start = bytes + offset;
         const auto *end = static_cast<const uint8_t *>(memchr(start, 0, length - offset));
         if (!end || size_t(end - start) >= sizeof(out))
             return false;
         offset = end - bytes + 1;
-        if (previous && end - start == 1 && *start == keep)
-            return keepPassword(out, *previous, hasSaved, missingSaved);
         memcpy(out, start, end - start);
         return true;
     };
-    if (!field(settings.ssid) || !settings.ssid[0] || !field(settings.wifiPassword, &saved.wifiPassword, saved.ssid[0]) ||
-        (settings.wifiPassword[0] && strnlen(settings.wifiPassword, 8) < 8))
+    if (!field(settings.ssid) || !settings.ssid[0] || !field(settings.wifiPassword) || !field(settings.host) ||
+        !field(settings.username) || !field(settings.password) || offset != length)
         return false;
-    if (!field(settings.host) || !field(settings.username) ||
-        !field(settings.password, &saved.password, saved.port != 0) || offset != length)
+    if (!settings.port && (settings.tls || settings.host[0] || settings.username[0] || settings.password[0]))
         return false;
-    if (!settings.port)
-        return !settings.tls && !settings.host[0] && !settings.username[0] && !settings.password[0];
-    return settings.host[0] && settings.host[strspn(settings.host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")] == 0 &&
-           (settings.username[0] || !settings.password[0]);
+    if (settings.port && (!settings.host[0] ||
+        settings.host[strspn(settings.host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")]))
+        return false;
+
+    const auto isKeep = [](const char *value) { return uint8_t(value[0]) == keep && !value[1]; };
+    const bool keepWifi = isKeep(settings.wifiPassword);
+    const bool keepMqtt = isKeep(settings.password);
+    if ((keepWifi || keepMqtt) && !saved.ssid[0])
+    {
+        if (missingSaved)
+            *missingSaved = true;
+        return false;
+    }
+    if (keepWifi && (strcmp(settings.ssid, saved.ssid) || !keepPassword(settings.wifiPassword, saved.wifiPassword)))
+        return false;
+    if (keepMqtt && (settings.port != saved.port || strcmp(settings.host, saved.host) ||
+        strcmp(settings.username, saved.username) || (saved.tls && !settings.tls) ||
+        !keepPassword(settings.password, saved.password)))
+        return false;
+    return (settings.username[0] || !settings.password[0]) &&
+           (!settings.wifiPassword[0] || strnlen(settings.wifiPassword, 8) == 8);
 }
 
 template <size_t N> inline void appendField(Packet &packet, const char (&field)[N])
