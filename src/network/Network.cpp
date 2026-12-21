@@ -28,7 +28,7 @@ std::atomic<uint32_t> savedGeneration{0}, clientGeneration{0};
 std::atomic<uint32_t> cycleEpoch{1}, settingEpoch{1};
 QueueHandle_t commands;
 std::atomic<bool> paused{false};
-std::atomic<bool> configFault{false};
+std::atomic configFault{false};
 std::atomic<QueueHandle_t> requests{nullptr};
 QueueHandle_t configurations;
 Transfer transfer;

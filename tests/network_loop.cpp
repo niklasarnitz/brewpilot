@@ -11,16 +11,22 @@
 backflush::Mailbox backflushMailbox;
 void appLog(const char *, const char *, ...) {}
 static Published snapshot{};
-static bool snapshotReady, historyReady;
+static bool snapshotReady;
+static bool historyReady;
 bool latestSnapshot(Published &out) { out = snapshot; return snapshotReady; }
 bool latestHistory(shots::Log &out) { out = {}; return historyReady; }
 static auto stored = network::encode({1883, "first", "password", "old", "u", "secret"});
-static bool failRead, failWrite;
+static bool failRead;
+static bool failWrite;
 static unsigned writes;
 network::Packet PreferenceHelper::readNetwork(Read *read)
 {
     if (read)
-        *read = failRead ? Read::Unreadable : stored.length ? Read::Loaded : Read::Missing;
+    {
+        *read = stored.length ? Read::Loaded : Read::Missing;
+        if (failRead)
+            *read = Read::Unreadable;
+    }
     return failRead ? network::Packet{} : stored;
 }
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
@@ -41,7 +47,7 @@ NimBLEService service;
 void sendCommandTopic(std::string_view topic, const char *value, bool retained = false, bool fragmented = false)
 {
     const int length = int(strlen(value));
-    FakeEvent event{retained, length, length + fragmented, int(topic.size()), topic.data(), value};
+    FakeEvent event{retained, length, length + (fragmented ? 1 : 0), int(topic.size()), topic.data(), value};
     broker.event(nullptr, nullptr, MQTT_EVENT_DATA, &event);
 }
 
@@ -188,6 +194,20 @@ void testBleSettings()
     config.readEvent(connection);
     assert(config.getValue() == expected);
 }
+
+void testSettingsReplacement(network::Settings &settings)
+{
+    assert(WiFi.ssid == "first" && broker.host == "old");
+    testBleSettings();
+    testCommandBurst();
+    testReconfiguration();
+    settings = saved;
+    // A second save supersedes the first after dequeue but before client startup.
+    failRead = true;
+    submit(false, false, 0);
+    assert(writes == 2 && !saved.wifiPassword[0] && !saved.password[0]);
+    failRead = false;
+}
 }
 
 void xQueueOverwrite(QueueHandle_t queue, const network::Settings *settings)
@@ -208,16 +228,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         *settings = saved;
         return true;
     case 1:
-        assert(WiFi.ssid == "first" && broker.host == "old");
-        testBleSettings();
-        testCommandBurst();
-        testReconfiguration();
-        *settings = saved;
-        // A second save supersedes the first after dequeue but before client startup.
-        failRead = true;
-        submit(false, false, 0);
-        assert(writes == 2 && !saved.wifiPassword[0] && !saved.password[0]);
-        failRead = false;
+        testSettingsReplacement(*settings);
         return true;
     case 2:
         assert(broker.host == "ha");

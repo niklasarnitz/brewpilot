@@ -28,11 +28,8 @@ static void checkCommand(std::string_view topic, std::string_view json, const st
         assert(json.find("command_topic") == std::string_view::npos);
 }
 
-int main()
+static std::string testState()
 {
-    const uint8_t mac[] = {0, 1, 2, 3, 0xab, 0xff};
-    const std::string device = telemetry::deviceName(mac).data();
-    const std::string base = "brewpilot/" + device;
     telemetry::Snapshot machine{0xf3, 2, {3, 0, 70000, UINT32_MAX}, {6, 10, 12, 34, true}, true};
     machine.boilerFillWarning = true;
     assert(telemetry::encode(machine, 0)[4] == 0xc2);
@@ -83,12 +80,38 @@ int main()
     machine.one.cycle = 0;
     machine.one.button = 5; // Continuous held is not taring.
     assert(homeAssistant::state(machine, status, doseStatus, history, 0, 1).find(R"("group1_taring":"OFF")") != std::string::npos);
+    return state;
+}
 
+static std::string checkConfig(std::string_view topic, std::string_view json, const std::string &device,
+                               const std::string &base, const std::string &state)
+{
+    const auto prefix = topic.find("/" + device + "/");
+    assert(prefix != std::string::npos && topic.find("homeassistant/") == 0);
+    const auto start = prefix + device.size() + 2;
+    const std::string key(topic.substr(start, topic.find('/', start) - start));
+    assert(topic.substr(start) == key + "/config");
+    assert(json.size() < 1400 && json.find(device + "_" + key) != std::string_view::npos);
+    assert(json.find(base + "/availability") != std::string_view::npos);
+    assert(json.find(base + "/state") != std::string_view::npos);
+    assert(json.find("{{ value_json." + key + " }}") != std::string_view::npos);
+    assert(state.find("\"" + key + "\":") != std::string::npos);
+    if (key == "boiler_fill_warning" || key == "group1_no_flow" || key == "group2_no_flow")
+        assert(topic.find("homeassistant/binary_sensor/") == 0 && json.find(R"("device_class":"problem")") != std::string_view::npos);
+    return key;
+}
+
+static void testDiscovery(const std::string &device, const std::string &state)
+{
+    const std::string base = "brewpilot/" + device;
     std::set<std::string, std::less<>> keys;
     std::set<std::string, std::less<>> cleared;
-    unsigned numbers = 0, selects = 0, attempts = 0;
+    unsigned numbers = 0;
+    unsigned selects = 0;
+    unsigned attempts = 0;
     const char *failTopic = nullptr;
-    auto publish = [&](std::string_view topic, const char *payload) {
+    auto publish = [&attempts, &failTopic, &cleared, &device, &base, &state, &keys, &numbers, &selects](
+                       std::string_view topic, const char *payload) {
         ++attempts;
         const std::string_view json(payload);
         if (failTopic && topic == failTopic)
@@ -99,18 +122,8 @@ int main()
             assert(cleared.insert(std::string(topic)).second);
             return true;
         }
-        const auto prefix = topic.find("/" + device + "/");
-        assert(prefix != std::string::npos && topic.find("homeassistant/") == 0);
-        const auto start = prefix + device.size() + 2;
-        const std::string key(topic.substr(start, topic.find('/', start) - start));
-        assert(keys.insert(key).second && topic.substr(start) == key + "/config");
-        assert(json.size() < 1400 && json.find(device + "_" + key) != std::string::npos);
-        assert(json.find(base + "/availability") != std::string::npos);
-        assert(json.find(base + "/state") != std::string::npos);
-        assert(json.find("{{ value_json." + key + " }}") != std::string::npos);
-        assert(state.find("\"" + key + "\":") != std::string::npos);
-        if (key == "boiler_fill_warning" || key == "group1_no_flow" || key == "group2_no_flow")
-            assert(topic.find("homeassistant/binary_sensor/") == 0 && json.find(R"("device_class":"problem")") != std::string_view::npos);
+        const auto key = checkConfig(topic, json, device, base, state);
+        assert(keys.insert(key).second);
         checkCommand(topic, json, base, key, numbers, selects);
         puts(payload);
         return true;
@@ -137,7 +150,12 @@ int main()
     // The generic discovery API refuses an oversized document before publishing it.
     assert(!homeAssistant::discovery(std::string(1400, 'x').c_str(), publish));
     assert(!attempts);
+}
 
+int main()
+{
+    const uint8_t mac[] = {0, 1, 2, 3, 0xab, 0xff};
+    testDiscovery(telemetry::deviceName(mac).data(), testState());
     using Kind = network::Command::Kind;
     auto parse = [](const char *key, const char *value) { return homeAssistant::command(key, value, strlen(value)); };
     auto is = [](network::Command c, Kind kind, uint8_t index, uint32_t value) {

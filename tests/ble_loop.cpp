@@ -20,14 +20,15 @@ constexpr auto machineId = "la-cimbali-m29-select";
 constexpr uint8_t model = 2;
 #endif
 
-std::vector<std::string> logs, started;
+std::vector<std::string> logs;
+std::vector<std::string> started;
 std::vector<uint16_t> otaDisconnects;
 unsigned networkDisconnects = 0;
 std::vector<uint64_t> updatePolls;
 
 NimBLECharacteristic &characteristic(const char *uuid)
 {
-    for (auto &candidate : NimBLEDevice::server.service.characteristics)
+    for (const auto &candidate : NimBLEDevice::server.service.characteristics)
         if (candidate->uuid == std::string(uuid) + "-B5A3-F393-E0A9-E50E24DCCA9E")
             return *candidate;
     std::fprintf(stderr, "Missing characteristic %s\n", uuid);
@@ -113,7 +114,7 @@ void bootFailures()
 void settings(NimBLEConnInfo &peer)
 {
     using namespace NIMBLE_PROPERTY;
-    for (auto *setting : {&scaleSetting(), &doseSetting(), &backflushSetting()})
+    for (const auto *setting : {&scaleSetting(), &doseSetting(), &backflushSetting()})
         assert((setting->properties & (WRITE | WRITE_ENC)) == (WRITE | WRITE_ENC));
 
     scale::Request scaleRequest;
@@ -176,12 +177,12 @@ void readFaults(NimBLEConnInfo &peer, const Bytes &freshStatus)
     };
 
     for (auto *c : {&status(), &history()})
-        unchanged([&] {
+        unchanged([c, &peer] {
             fake::failNextPeek = true;
             c->read(peer);
             assert(!fake::failNextPeek);
         });
-    unchanged([&] {
+    unchanged([&peer] {
         // Inject a misrouted backend callback below the GATT permissions check.
         assert(!(tx().properties & NIMBLE_PROPERTY::READ));
         tx().readEvent(peer);
@@ -191,6 +192,39 @@ void readFaults(NimBLEConnInfo &peer, const Bytes &freshStatus)
     const auto page = history().read(peer);
     assert(page.size() == 38 && (Bytes(page.begin(), page.begin() + 12) ==
                                 Bytes{1, 0x21, 0x43, 6, 3, 2, 0x81, 1, 6, 3, 2, 0x81}));
+}
+
+void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
+{
+    const auto &advert = NimBLEDevice::advertising;
+    assert(advert.started && advert.scanResponse && advert.name == name && advert.uuid == serviceId);
+    assert(NimBLEDevice::name == name && NimBLEDevice::server.readvertise);
+    assert(NimBLEDevice::bonding && !NimBLEDevice::mitm && NimBLEDevice::secureConnections);
+    assert((started == std::vector<std::string>{"ota", "network", "advertising", "scale"}));
+    assert(logs == std::vector<std::string>{std::string("Advertising as ") + name});
+    const auto info = characteristic("6E400005").read(peer);
+    assert(std::string(info.begin(), info.end()) == std::string(R"({"protocol":2,"machine":")") + machineId +
+           R"(","pcb":")" BREWPILOT_PCB_REV R"(","firmware":")" BREWPILOT_FIRMWARE_VERSION R"("})");
+
+    assert((status().read(peer) == Bytes{1, 0x5A, 2, 4, 0xA1, 3, 5, model,
+                                         0x34, 0x12, 0xFF, 0xFF, 0x11, 0x47, 0x21, 0x82, 4, 3, 2, 1}));
+    Bytes scaleStatus(first.scale.begin(), first.scale.end());
+    assert(scaleSetting().read(peer) == scaleStatus);
+    scaleStatus.insert(scaleStatus.end(), {2, 3});
+    assert(activity().read(peer) == scaleStatus);
+    assert(doseSetting().read(peer) == Bytes(first.doses.begin(), first.doses.begin() + 17));
+    settings(peer);
+}
+
+void checkLogFragments()
+{
+    const auto &packets = tx().notifications;
+    assert(packets.size() == 3);
+    assert(packets[0].at == 245 && packets[1].at == 260 && packets[2].at == 275);
+    assert(std::string(packets[0].bytes.begin(), packets[0].bytes.end()) == "0123456789abcdefghij");
+    assert(std::string(packets[1].bytes.begin(), packets[1].bytes.end()) == "ABCDEFGHIJKLMNOPQRST");
+    assert(std::string(packets[2].bytes.begin(), packets[2].bytes.end()) == "!tail");
+    assert(updatePolls == std::vector<uint64_t>{260});
 }
 
 void liveConnection()
@@ -212,31 +246,13 @@ void liveConnection()
     for (uint32_t seq : {0x81020304U, 0x81020305U})
         log.records[seq % log.records.size()].seq = seq;
 
-    fake::at(5, [&] { publishHistory(log); });
-    fake::at(10, [&] {
+    fake::at(5, [&log] { publishHistory(log); });
+    fake::at(10, [&first] {
         assert(!NimBLEDevice::advertising.started && started.empty());
         publishSnapshot(first);
     });
-    fake::at(20, [&] {
-        const auto &advert = NimBLEDevice::advertising;
-        assert(advert.started && advert.scanResponse && advert.name == name && advert.uuid == serviceId);
-        assert(NimBLEDevice::name == name && NimBLEDevice::server.readvertise);
-        assert(NimBLEDevice::bonding && !NimBLEDevice::mitm && NimBLEDevice::secureConnections);
-        assert((started == std::vector<std::string>{"ota", "network", "advertising", "scale"}));
-        assert(logs == std::vector<std::string>{std::string("Advertising as ") + name});
-        const auto info = characteristic("6E400005").read(peer);
-        assert(std::string(info.begin(), info.end()) == std::string(R"({"protocol":2,"machine":")") + machineId +
-               R"(","pcb":")" BREWPILOT_PCB_REV R"(","firmware":")" BREWPILOT_FIRMWARE_VERSION R"("})");
-
-        assert((status().read(peer) == Bytes{1, 0x5A, 2, 4, 0xA1, 3, 5, model,
-                                             0x34, 0x12, 0xFF, 0xFF, 0x11, 0x47, 0x21, 0x82, 4, 3, 2, 1}));
-        Bytes scaleStatus(first.scale.begin(), first.scale.end());
-        assert(scaleSetting().read(peer) == scaleStatus);
-        scaleStatus.insert(scaleStatus.end(), {2, 3});
-        assert(activity().read(peer) == scaleStatus);
-        assert(doseSetting().read(peer) == Bytes(first.doses.begin(), first.doses.begin() + 17));
-        settings(peer);
-
+    fake::at(20, [&peer, &first] {
+        checkInitialConnection(peer, first);
         logLine("ignored before subscribe");
         for (auto *c : {&tx(), &status(), &scaleSetting(), &activity(), &doseSetting(), &history()})
             c->subscribe(peer, 1);
@@ -252,22 +268,15 @@ void liveConnection()
     // The 250 ms status deadline lands between the first two log fragments,
     // across tick rollover. A duplicate CCCD write must retain the partial line.
     fake::at(245, [] { logLine("0123456789abcdefghijABCDEFGHIJKLMNOPQRST!tail"); });
-    fake::at(250, [&] { tx().subscribe(peer, 1); });
-    fake::at(255, [&] {
+    fake::at(250, [&peer] { tx().subscribe(peer, 1); });
+    fake::at(255, [&second, &log] {
         publishSnapshot(second);
         constexpr uint32_t seq = 0x81020306U;
         log.records[seq % log.records.size()].seq = seq;
         publishHistory(log);
     });
-    fake::at(280, [&] {
-        assert(tx().notifications.size() == 3);
-        const auto &packets = tx().notifications;
-        assert(packets[0].at == 245 && packets[1].at == 260 && packets[2].at == 275);
-        assert(std::string(packets[0].bytes.begin(), packets[0].bytes.end()) == "0123456789abcdefghij");
-        assert(std::string(packets[1].bytes.begin(), packets[1].bytes.end()) == "ABCDEFGHIJKLMNOPQRST");
-        assert(std::string(packets[2].bytes.begin(), packets[2].bytes.end()) == "!tail");
-        assert(updatePolls == std::vector<uint64_t>{260});
-
+    fake::at(280, [&peer, &second] {
+        checkLogFragments();
         auto statusBytes = status().value;
         statusBytes[1] = 0x69;
         auto scaleBytes = Bytes(second.scale.begin(), second.scale.end());
@@ -285,7 +294,7 @@ void liveConnection()
         assert(doseSetting().read(peer) == doseBytes);
         logLine("drop remainder after disconnect");
     });
-    fake::at(295, [&] {
+    fake::at(295, [&peer] {
         scaleSetting().write(peer, {2, 17, 3, 4, 5, 6, 7, 8, 9, 10, 11});
         doseSetting().write(peer, {2, 19, 4, 8});
         backflushSetting().write(peer, {1, 74, 8});
@@ -299,7 +308,7 @@ void liveConnection()
         const auto page = history().read(peer);
         assert(page.size() == 98 && page[7] == 3 && page[8] == 4);
     });
-    fake::at(520, [&] {
+    fake::at(520, [&peer] {
         const auto &packets = tx().notifications;
         assert(packets.size() == 5 && packets[3].at == 290 && packets[4].at == 305);
         assert(std::string(packets[4].bytes.begin(), packets[4].bytes.end()) == "new session");
@@ -311,7 +320,7 @@ void liveConnection()
             c->subscribe(peer, 1);
         }
     });
-    fake::at(770, [&] {
+    fake::at(770, [&peer] {
         assert(history().notifications.size() == 1);
         for (auto *c : {&status(), &scaleSetting(), &activity(), &doseSetting()})
             assert(c->notifications.size() == 2 && c->notifications.back().at == 760);

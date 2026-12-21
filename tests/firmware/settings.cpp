@@ -321,15 +321,15 @@ void persistencePowerCuts()
         require(store.writeScale(oldScale) && PreferenceHelper::writeNetwork(oldNetwork) && store.writeShot(9, oldShot),
                 "seed complete legacy-compatible records");
 
-        interrupt([&](PreferenceHelper &p) { p.writeDoses(next); });
-        interrupt([&](PreferenceHelper &p) { p.writeScale(newScale); });
-        interrupt([&](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
-        interrupt([&](PreferenceHelper &p) { p.writeShot(9, newShot); });
+        interrupt([&next](PreferenceHelper &p) { p.writeDoses(next); });
+        interrupt([&newScale](PreferenceHelper &p) { p.writeScale(newScale); });
+        interrupt([&newNetwork](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
+        interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot); });
         for (const auto key : {PreferenceKey::TeaWaterMilliseconds, PreferenceKey::PulsesPerLitreGroupOne,
                                PreferenceKey::PulsesPerLitreGroupTwo, PreferenceKey::BackflushCycles, PreferenceKey::BootCount})
         {
             require(store.setULong(key, 7), "seed scalar record");
-            interrupt([&](PreferenceHelper &p) { p.setULong(key, 3); });
+            interrupt([key](PreferenceHelper &p) { p.setULong(key, 3); });
             uint32_t value = 0;
             require(store.open() && store.readULong(key, value) == Read::Loaded && value == (committed ? 3u : 7u),
                     "scalar read after restart returns the old or new complete value");
@@ -355,7 +355,7 @@ void persistencePowerCuts()
 
         testStorage.erase("DOSES_SEEN"); // Simulate a pre-marker firmware image.
         testPowerCutKey = "DOSES_SEEN";
-        interrupt([&](PreferenceHelper &p) { VolumetricsHelper{p}.setup(); });
+        interrupt([](PreferenceHelper &p) { VolumetricsHelper{p}.setup(); });
         testPowerCutKey.clear();
         require(bool(testStorage.count("DOSES_SEEN")) == committed, "power cuts can interrupt backfill itself");
         VolumetricsHelper afterMarkerCut{reboot};

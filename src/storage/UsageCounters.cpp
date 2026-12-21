@@ -36,8 +36,7 @@ void Counters::read(PreferenceHelper &store)
 {
     Record record{};
     using Read = PreferenceHelper::Read;
-    const auto result = store.readUsage(record);
-    if (result == Read::Loaded && record.version == format)
+    if (const auto result = store.readUsage(record); result == Read::Loaded && record.version == format)
     {
         // While the namespace was unavailable, the loop still collected usage in RAM.
         for (size_t group = 0; group < totals.groups.size(); ++group)

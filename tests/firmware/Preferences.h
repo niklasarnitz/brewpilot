@@ -13,7 +13,8 @@ inline std::map<std::string, std::string> testBlobs;
 inline std::string testNetworkBytes;
 inline bool testFailOpen = false;
 inline bool testFailWrite = false;
-inline std::string testFailWriteKey, testFailAckKey;
+inline std::string testFailWriteKey;
+inline std::string testFailAckKey;
 inline std::string testFailReadKey;
 inline unsigned testBlobWrites = 0;
 inline std::map<unsigned, bool> testNvsHandles; // True for the network namespace.
@@ -79,6 +80,9 @@ private:
     bool readOnly = true;
 
 public:
+    Preferences() = default;
+    Preferences(const Preferences &) = delete;
+    Preferences &operator=(const Preferences &) = delete;
     ~Preferences() { end(); }
     bool begin(const char *name, bool readOnlyMode)
     {
@@ -103,9 +107,13 @@ public:
     {
         if (!started || nvs_find_key(_handle, key, nullptr) != 0)
             return 0;
-        const auto blob = testBlobs.find(key);
-        const auto *bytes = network ? &testNetworkBytes : std::string(key) == "SCALE" ? &testScaleBytes :
-                            blob != testBlobs.end() ? &blob->second : nullptr;
+        const std::string *bytes = nullptr;
+        if (network)
+            bytes = &testNetworkBytes;
+        else if (std::string(key) == "SCALE")
+            bytes = &testScaleBytes;
+        else if (const auto blob = testBlobs.find(key); blob != testBlobs.end())
+            bytes = &blob->second;
         if (!bytes || bytes->size() > size)
             return 0;
         std::memcpy(data, bytes->data(), bytes->size());
@@ -117,12 +125,12 @@ public:
         {
             if (!started || readOnly || testFailWrite || testFailWriteKey == key || std::string(key) != "config")
                 return 0;
-            return commitToFlash(key, [&] { testNetworkBytes.assign(static_cast<const char *>(data), size); }) ? size : 0;
+            return commitToFlash(key, [data, size] { testNetworkBytes.assign(static_cast<const char *>(data), size); }) ? size : 0;
         }
         ++testBlobWrites;
         if (!started || readOnly || testFailWrite || testFailWriteKey == key)
             return 0;
-        return commitToFlash(key, [&] {
+        return commitToFlash(key, [key, data, size] {
             testStorage[key] = size;
             (std::string(key) == "SCALE" ? testScaleBytes : testBlobs[key]).assign(static_cast<const char *>(data), size);
         }) ? size : 0;
@@ -131,7 +139,7 @@ public:
     {
         if (!started || readOnly || testFailWrite || testFailWriteKey == key)
             return 0;
-        return commitToFlash(key, [&] {
+        return commitToFlash(key, [key, value] {
             testStorage[key] = value;
             testBlobs.erase(key);
         }) ? sizeof(uint32_t) : 0;

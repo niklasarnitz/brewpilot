@@ -18,7 +18,7 @@ constexpr size_t v1Size = 1672; // Same prefix, but only the first 15 aggregate 
 constexpr int64_t writeIntervalUs = 60'000'000;
 constexpr int64_t firstRetryUs = 5'000'000;
 constexpr int64_t maxRetryUs = 300'000'000;
-std::atomic<bool> clockSynchronized{false};
+std::atomic clockSynchronized{false};
 constexpr struct { Source source; Severity severity; } kinds[] = {
     {Source::Storage, Severity::Error},   // SettingsUnreadable
     {Source::Storage, Severity::Error},   // SettingsWrite
@@ -53,7 +53,7 @@ void Journal::begin(PreferenceHelper &store, int resetReason, const char *firmwa
 {
     *this = {};
     size_t length = 0;
-    const auto read = store.readDiagnostics(&log, sizeof(log), length);
+    const auto read = store.readDiagnostics(log, length);
     const bool legacy = length == v1Size && log.format == 1;
     const bool current = length == sizeof(log) && log.format == format;
     writeBlocked = read != PreferenceHelper::Read::Missing &&
@@ -64,9 +64,10 @@ void Journal::begin(PreferenceHelper &store, int resetReason, const char *firmwa
     {
         ++log.boot;
         if (legacy)
-            for (unsigned i = 0; i < log.size; ++i)
-                if (log.events[i].code == Code::ScaleAborted)
-                    log.events[i].measurement = int32_t(ScaleAbort::Unknown);
+            std::for_each_n(log.events.begin(), log.size, [](Event &event) {
+                if (event.code == Code::ScaleAborted)
+                    event.measurement = int32_t(ScaleAbort::Unknown);
+            });
     }
     log.format = format;
     // A reset belongs to the image that was running, not necessarily this image after rollback.
@@ -131,7 +132,7 @@ void Journal::persist(PreferenceHelper &store, bool idle)
     const auto now = esp_timer_get_time();
     if (now < nextWriteAt)
         return;
-    const bool saved = store.writeDiagnostics(&log, sizeof(log));
+    const bool saved = store.writeDiagnostics(log);
     condition(Code::JournalWrite, 0, !saved);
     if (saved)
     {

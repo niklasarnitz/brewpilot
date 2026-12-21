@@ -56,8 +56,7 @@ void ScaleControl::storageError()
 void ScaleControl::load(PreferenceHelper &preferences)
 {
     scale::Request stored{};
-    const auto status = preferences.readScale(stored);
-    if (status != PreferenceHelper::Read::Loaded)
+    if (const auto status = preferences.readScale(stored); status != PreferenceHelper::Read::Loaded)
     {
         if (status == PreferenceHelper::Read::Unreadable)
             storageError();

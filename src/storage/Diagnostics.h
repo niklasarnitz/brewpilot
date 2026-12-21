@@ -32,7 +32,10 @@ void watchClock();
 
 struct Stamp
 {
-    uint32_t boot, uptimeSeconds, unixSeconds; // Zero means unknown boot or unsynchronized clock.
+    // Zero means unknown boot or unsynchronized clock.
+    uint32_t boot;
+    uint32_t uptimeSeconds;
+    uint32_t unixSeconds;
 };
 
 struct Event
@@ -49,12 +52,15 @@ struct Event
 struct Aggregate
 {
     uint32_t count;
-    Stamp first, last;
+    Stamp first;
+    Stamp last;
 };
 
 struct Log
 {
-    uint32_t format, size, boot;
+    uint32_t format;
+    uint32_t size;
+    uint32_t boot;
     char firmware[40]; // Build that last wrote this record, for reset attribution on the next boot.
     std::array<Event, 20> events; // Oldest first; the window and totals are committed together.
     std::array<Aggregate, 18> totals; // Fixed format capacity; appending a code does not change the blob.

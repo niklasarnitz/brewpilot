@@ -36,7 +36,8 @@ StateActor stateActor;
 InputHandler inputHandler(buttonEvent);
 static bool machineReady = false;
 static int resetReason;
-static uint32_t loopWorkUs, maxLoopWorkUs;
+static uint32_t loopWorkUs;
+static uint32_t maxLoopWorkUs;
 
 using diagnostics::Code;
 using diagnostics::journal;
@@ -169,22 +170,26 @@ void loop()
     if (network::takeCommand(command))
     {
         using Kind = network::Command::Kind;
-        // The network task queues only valid settings, never Kind::None.
-        if (command.kind == Kind::Cycles)
+        switch (command.kind)
         {
+        case Kind::Cycles:
             if (volumetricsHelper.saveBackflushCycles(uint8_t(command.value), busy) == backflush::Result::Saved)
             {
                 auto reply = backflushMailbox.read();
                 reply.count = uint8_t(command.value);
                 backflushMailbox.publish(reply);
             }
-        }
-        else if (command.kind == Kind::Mode)
+            break;
+        case Kind::Mode:
             control.setMode(scale::Mode(command.value), busy || programming(), preferenceHelper);
-        else if (command.kind == Kind::Target)
+            break;
+        case Kind::Target:
             control.setTarget(command.index, command.value, busy || programming(), preferenceHelper);
-        else
+            break;
+        default: // The network task queues only valid settings, never Kind::None.
             volumetricsHelper.setDose(command.index, command.value, busy || programming());
+            break;
+        }
     }
     volumetricsHelper.processBackflushSetting(backflushMailbox, busy);
     scale::Request request;

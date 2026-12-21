@@ -116,31 +116,32 @@ static void expectIgnored(std::span<uint8_t> packet)
 template<class Driver>
 static void expectConnectFailures(const char *name, const NimBLERemoteService &service)
 {
-    enum Failure { Allocate, Connect, LinkLost, NoService, NoWeight, NoCommand, NoNotify, Subscribe };
+    enum class Failure { Allocate, Connect, LinkLost, NoService, NoWeight, NoCommand, NoNotify, Subscribe };
     NimBLEAdvertisedDevice device{name};
     Driver driver{DiscoveredDevice(&device)};
     assert(!driver.tare());
-    for (auto failure : {Allocate, Connect, LinkLost, NoService, NoWeight, NoCommand, NoNotify, Subscribe})
+    for (auto failure : {Failure::Allocate, Failure::Connect, Failure::LinkLost, Failure::NoService,
+                         Failure::NoWeight, Failure::NoCommand, Failure::NoNotify, Failure::Subscribe})
     {
         auto &next = NimBLEDevice::nextClient;
         next.service = service;
         switch (failure)
         {
-        case Allocate: NimBLEDevice::failCreateClient = true; break;
-        case Connect: next.failConnect = true; break;
-        case LinkLost: next.retiring = true; break;
-        case NoService: next.service.id.clear(); break;
-        case NoWeight: next.service.weightId.clear(); break;
-        case NoCommand:
+        case Failure::Allocate: NimBLEDevice::failCreateClient = true; break;
+        case Failure::Connect: next.failConnect = true; break;
+        case Failure::LinkLost: next.retiring = true; break;
+        case Failure::NoService: next.service.id.clear(); break;
+        case Failure::NoWeight: next.service.weightId.clear(); break;
+        case Failure::NoCommand:
             if (service.commandId.empty()) continue;
             next.service.commandId.clear();
             break;
-        case NoNotify: next.service.weight.notifiable = false; break;
-        case Subscribe: next.service.weight.failSubscribe = true; break;
+        case Failure::NoNotify: next.service.weight.notifiable = false; break;
+        case Failure::Subscribe: next.service.weight.failSubscribe = true; break;
         }
         assert(!driver.connect());
         NimBLEDevice::failCreateClient = false;
-        if (failure == LinkLost)
+        if (failure == Failure::LinkLost)
         {
             // Don't replace the connection or free its callbacks while the handle retires.
             auto *retiring = client;
