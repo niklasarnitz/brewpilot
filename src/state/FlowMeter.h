@@ -12,7 +12,7 @@ class FlowMeter
 public:
     struct Sample
     {
-        uint64_t at; // Keep the full clock for timed doses, including results too long to store.
+        uint32_t at;
         uint32_t count;
         uint32_t lastAt;
     };
