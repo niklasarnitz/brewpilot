@@ -8,6 +8,7 @@ import { Installation } from '@/components/update-progress';
 import { MachineContext } from '@/context/machine';
 import type { useLanFirmware } from '@/hooks/use-lan-firmware';
 import { isBusy } from '@/lib/activities';
+import { appBuild } from '@/lib/app-build';
 
 export default function FirmwareSettings() {
   const session = use(MachineContext)!;
@@ -46,6 +47,7 @@ export default function FirmwareSettings() {
         <Text variant="headline">{snapshot?.model}</Text>
         {installed && <Text selectable variant="detail" tone="muted">Installed {installed}</Text>}
         {board && <Text variant="detail" tone="muted">PCB {board.pcb}</Text>}
+        <Text selectable variant="detail" tone="muted">App {appBuild}</Text>
       </Card>
       <WifiFirmware busy={busy} />
       {release ? (
