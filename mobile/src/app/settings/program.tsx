@@ -31,6 +31,24 @@ export default function ProgramByWeight() {
     : 0;
   const invalid = target < 10 || target > 1000;
 
+  const ready = state === 'armed' && armed === target;
+  const inGrams = (tenths: number) => (tenths / 10).toFixed(1);
+
+  // The session opens with the page, but only Arm makes the next dose key a weighed shot.
+  function hint() {
+    if (invalid) return 'Enter 1.0 to 100.0 g with at most one decimal.';
+    if (ready)
+      return `Ready for ${inGrams(target)} g. Place the cup on the scale, then press the dose key you want to program.`;
+    if (state === 'armed')
+      return `Still armed for ${armed === undefined ? 'the previous' : inGrams(armed)} g. Tap Arm to switch to this weight.`;
+    return 'Not armed yet. Tap Arm, then press the dose key to program. Until then, dose keys pour their saved amount without the scale.';
+  }
+
+  function label() {
+    if (ready) return `Armed for ${inGrams(target)} g`;
+    return invalid ? 'Arm' : `Arm for ${inGrams(target)} g`;
+  }
+
   async function send(command: keyof typeof programCommands, grams?: number) {
     setSending(true);
     setError('');
@@ -96,29 +114,17 @@ export default function ProgramByWeight() {
             </Host>
           </View>
           <Text variant="detail" tone={invalid ? 'error' : 'muted'}>
-            {invalid
-              ? 'Enter 1.0 to 100.0 g with at most one decimal.'
-              : state === 'armed' && armed !== undefined
-                ? `Ready for ${(armed / 10).toFixed(1)} g. Place the cup on the scale, then press the dose key you want to program.`
-                : state === 'armed'
-                  ? `Still armed for ${armed !== undefined ? (armed / 10).toFixed(1) : 'the previous'} g. Tap Arm to switch to this weight.`
-                  : 'Not armed yet. Tap Arm, then press the dose key to program. Until then, dose keys pour their saved amount without the scale.'}
+            {hint()}
           </Text>
-          {state === 'armed' && armed !== undefined && (
+          {state === 'armed' && (
             <Text variant="detail" tone="muted">
               Disarms after two minutes without a dose key.
             </Text>
           )}
           <Action
             primary
-            label={
-              state === 'armed' && armed === target
-                ? `Armed for ${(target / 10).toFixed(1)} g`
-                : invalid
-                  ? 'Arm'
-                  : `Arm for ${(target / 10).toFixed(1)} g`
-            }
-            off={sending || invalid || (state === 'armed' && armed === target)}
+            label={label()}
+            off={sending || invalid || ready}
             run={() => void arm()}
           />
         </Card>
