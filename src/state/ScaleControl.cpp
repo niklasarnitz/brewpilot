@@ -82,6 +82,8 @@ uint8_t ScaleControl::setScaleAssignments(const scale::Identity &primary, std::o
     }
     if (busy || activeGroup() || reservation.busy() || !settled())
         return 1;
+    if (selectionRead == Read::Unavailable)
+        return 2; // A group-specific edit cannot replace an assignment we could not read.
     if (!preferences.writeScaleIdentity(primary, secondary))
     {
         journal.record(Code::SettingsWrite, selectionContext);

@@ -442,11 +442,26 @@ void namespaceRecovery()
     require(!invalidMarker.historyNamespace() && testStorage.at(marker) == 2 && testBlobs.at(key) == savedNamespace,
             "an invalid marker must remain untouched and block publication");
     testStorage[marker] = 1;
+    testBlobs[marker] = "wrong type";
+    ShotHistory corruptMarker;
+    corruptMarker.load(f.preferences);
+    require(!corruptMarker.historyNamespace() && (journal.activeContexts(Code::SettingsUnreadable) & context) &&
+                testBlobs.at(marker) == "wrong type" && testBlobs.at(key) == savedNamespace,
+            "a marker stored with the wrong type is corrupt and must not be replaced");
+    testBlobs.erase(marker);
     testFailReadKey = marker;
     ShotHistory unreadableMarker;
     unreadableMarker.load(f.preferences);
-    require(!unreadableMarker.historyNamespace(), "a failed marker read must block publication");
+    require(!unreadableMarker.historyNamespace() && (journal.activeContexts(Code::SettingsWrite) & context) &&
+                testStorage.at(marker) == 1 && testBlobs.at(key) == savedNamespace,
+            "a failed marker read blocks publication without replacing the marker or namespace");
     testFailReadKey.clear();
+    testBlobs[key] = savedNamespace.substr(0, 7);
+    ShotHistory truncated;
+    truncated.load(f.preferences);
+    require(!truncated.historyNamespace() && (journal.activeContexts(Code::SettingsUnreadable) & context) &&
+                testBlobs.at(key) == savedNamespace.substr(0, 7),
+            "a truncated namespace is corrupt and must not be replaced");
     testBlobs[key] = std::string(8, '\0');
     ShotHistory invalidValue;
     invalidValue.load(f.preferences);
@@ -457,9 +472,18 @@ void namespaceRecovery()
     ShotHistory unreadable;
     unreadable.load(f.preferences);
     require(!unreadable.historyNamespace() && unreadable.storageFault() &&
-                (journal.activeContexts(Code::SettingsUnreadable) & context),
-            "namespace read failures surface in diagnostics without replacing the namespace");
+                (journal.activeContexts(Code::SettingsWrite) & context),
+            "namespace access failure is retryable, not evidence of corruption");
+    testMillis += 5100;
+    unreadable.save(f.preferences);
+    require(!unreadable.historyNamespace() && testStorage.at(marker) == 1 && testBlobs.at(key) == savedNamespace,
+            "a failed retry preserves the existing namespace and marker");
     testFailReadKey.clear();
+    testMillis += 5100;
+    unreadable.save(f.preferences);
+    require(unreadable.historyNamespace() == beforeErase && !unreadable.storageFault() &&
+                !(journal.activeContexts(Code::SettingsWrite) & context),
+            "the next idle retry republishes the original namespace and clears the access fault");
     testStorage.clear();
     testBlobs.clear();
     ShotHistory erased;
@@ -482,6 +506,18 @@ void partialShotMetadataLoss()
     f.tick(Event::CONTINUOUS, Event::NONE, false, 5200);
     const auto storage = testStorage;
     const auto blobs = testBlobs;
+    for (const auto *unavailable : {marker, key})
+    {
+        testStorage.clear();
+        testBlobs.clear();
+        testFailReadKey = unavailable;
+        ShotHistory reboot;
+        reboot.load(f.preferences);
+        require(!reboot.startShot() && reboot.storageFault() && !testStorage.count("SHOT_EPOCH") &&
+                    !testBlobs.count(key),
+                "an unavailable namespace read cannot establish that an empty-looking epoch is safe to reserve");
+        testFailReadKey.clear();
+    }
     // The live ID may already have been synced, whether or not a summary survived.
     for (unsigned evidence : {0u, 1u, 2u})
     {

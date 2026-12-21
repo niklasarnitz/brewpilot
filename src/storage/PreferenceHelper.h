@@ -33,7 +33,7 @@ public:
 private:
     struct CheckedPreferences : Preferences
     {
-        Read readBytes(const char *key, uint8_t *bytes, size_t capacity, size_t *length = nullptr);
+        Read openRead(const char *name);
         Read readFailure(const char *key, int error);
         Read readSnapshot(const char *key, void *record, size_t size, size_t *actual = nullptr);
         Read readULong(const char *key, uint32_t &value);
@@ -49,7 +49,7 @@ private:
 public:
     static network::Packet readNetwork(Read *result = nullptr);
     static bool writeNetwork(const network::Packet &packet);
-    static void readMachineName(std::string &name);
+    static Read readMachineName(std::string &name);
     static bool writeMachineName(std::string_view name);
 
     Read readDiagnostics(diagnostics::Log &log);

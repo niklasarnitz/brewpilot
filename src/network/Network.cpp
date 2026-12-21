@@ -60,6 +60,7 @@ std::atomic<QueueHandle_t> requests{nullptr};
 QueueHandle_t configurations;
 Transfer transfer;
 using Result = SettingResult;
+using Read = PreferenceHelper::Read;
 struct Reply
 {
     uint8_t id;
@@ -67,13 +68,16 @@ struct Reply
 };
 std::atomic<Reply> reply{Reply{}};
 
-bool loadSettings(Settings &settings)
+Read loadSettings(Settings &settings)
 {
-    PreferenceHelper::Read read;
+    Read read;
     const auto packet = PreferenceHelper::readNetwork(&read);
-    const bool decoded = packet.decode(settings, {});
-    configFault = !decoded && read != PreferenceHelper::Read::Missing;
-    return decoded;
+    if (read == Read::Loaded && !packet.decode(settings, {}))
+        read = Read::Unreadable;
+    if (read != Read::Loaded)
+        settings = {}; // Never merge passwords from a partially decoded record.
+    configFault = read == Read::Unavailable || read == Read::Unreadable;
+    return read;
 }
 
 class NetworkSetting : public NimBLECharacteristic
@@ -115,7 +119,7 @@ class NetworkConfig : public NimBLECharacteristic
         const auto stored = PreferenceHelper::readNetwork(&read);
         if (!stored.decode(settings, {}) && read != PreferenceHelper::Read::Missing)
         {
-            // A corrupt record is not an empty network configuration.
+            // An inaccessible or corrupt record is not an empty network configuration.
             const uint8_t unavailable[]{0};
             setValue(unavailable, sizeof(unavailable));
             return;
@@ -619,7 +623,9 @@ void start(NimBLEService *service, const char *name, const char *factoryId)
 {
     device = name;
     deviceId = factoryId;
-    PreferenceHelper::readMachineName(displayName);
+    const auto nameRead = PreferenceHelper::readMachineName(displayName);
+    if (nameRead == Read::Unavailable || nameRead == Read::Unreadable)
+        appLog("Network", "Could not load saved display name");
     if (displayName.empty())
         displayName = device;
     configurations = xQueueCreate(1, sizeof(Settings));
@@ -640,7 +646,7 @@ void start(NimBLEService *service, const char *name, const char *factoryId)
         return;
     }
     Settings settings;
-    if (loadSettings(settings) && settings.ssid[0])
+    if (loadSettings(settings) == Read::Loaded && settings.ssid[0])
         xQueueOverwrite(configurations, &settings);
     requests = queue;
     service->addCharacteristic(new NetworkSetting());
@@ -713,14 +719,13 @@ void processSettings(bool busy)
         return;
     Settings saved;
     Settings settings;
-    if (!loadSettings(saved))
-        saved = {}; // Never merge passwords from a partially decoded record.
+    const auto stored = loadSettings(saved);
     bool missingSaved;
     if (!received.packet.decode(settings, saved, &missingSaved))
         reply.store({received.id, missingSaved ? Result::StorageError : Result::Invalid});
     else if (busy)
         reply.store({received.id, Result::Busy});
-    else if (!PreferenceHelper::writeNetwork(encode(settings)))
+    else if (stored == Read::Unavailable || !PreferenceHelper::writeNetwork(encode(settings)))
         reply.store({received.id, Result::StorageError});
     else
     {

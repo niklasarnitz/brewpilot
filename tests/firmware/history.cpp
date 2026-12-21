@@ -412,12 +412,22 @@ void shotEpochFailureAndRecovery()
     for (const char *key : {"SHOT_EPOCH", "SHOT_EPOCH_SEEN"})
     {
         testFailReadKey = key;
+        ShotHistory unavailable;
+        unavailable.load(m.preferences);
+        require(unavailable.storageFault() && !unavailable.startShot() && testStorage.at("SHOT_EPOCH") == 2 &&
+                    (journal.activeContexts(Code::SettingsWrite) & identity) &&
+                    !(journal.activeContexts(Code::SettingsUnreadable) & identity),
+                "failed access to either epoch key is retryable and preserves the counter");
+        testFailReadKey.clear();
+        testBlobs[key] = "wrong type";
         ShotHistory corrupt;
         corrupt.load(m.preferences);
-        require(corrupt.storageFault() && !corrupt.startShot() && testStorage.at("SHOT_EPOCH") == 2,
-                "an unreadable counter or marker is never overwritten");
+        require(corrupt.storageFault() && !corrupt.startShot() && testBlobs.at(key) == "wrong type" &&
+                    (journal.activeContexts(Code::SettingsUnreadable) & identity) &&
+                    !(journal.activeContexts(Code::SettingsWrite) & identity),
+                "an epoch counter or marker with the wrong type is corrupt and never overwritten");
+        testBlobs.erase(key);
     }
-    testFailReadKey.clear();
     for (uint32_t invalid : {1u, UINT32_MAX})
     {
         testStorage["SHOT_EPOCH"] = invalid;
@@ -473,7 +483,7 @@ void shotEpochDamageWithoutHistory()
     const auto before = testBlobs;
     ShotHistory unsupported;
     unsupported.load(m.preferences);
-    unsupported.submit(old);
+    unsupported.submit(old, false, millis());
     unsupported.commit({});
     testMillis += 5000;
     require(!unsupported.save(m.preferences) && unsupported.storageFault() && !unsupported.startShot() &&

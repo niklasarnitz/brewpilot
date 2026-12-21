@@ -77,11 +77,17 @@ bool latestSnapshot(Published &out) { out = snapshot; return snapshotReady; }
 bool latestHistory(shots::Log &out) { out = {}; return historyReady; }
 static auto stored = network::encode({1883, "first", "password", "old", "u", "secret"});
 static bool failRead;
+static bool unavailableRead;
 static bool failWrite;
 static unsigned writes;
 static std::string savedName = "Saved Café";
 static bool failNameWrite;
-void PreferenceHelper::readMachineName(std::string &name) { name = savedName; }
+static auto nameRead = PreferenceHelper::Read::Loaded;
+PreferenceHelper::Read PreferenceHelper::readMachineName(std::string &name)
+{
+    name = nameRead == Read::Loaded ? savedName : "";
+    return nameRead;
+}
 bool PreferenceHelper::writeMachineName(std::string_view name)
 {
     if (failNameWrite)
@@ -94,10 +100,12 @@ network::Packet PreferenceHelper::readNetwork(Read *read)
     if (read)
     {
         *read = stored.length ? Read::Loaded : Read::Missing;
-        if (failRead)
+        if (unavailableRead)
+            *read = Read::Unavailable;
+        else if (failRead)
             *read = Read::Unreadable;
     }
-    return failRead ? network::Packet{} : stored;
+    return failRead || unavailableRead ? network::Packet{} : stored;
 }
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
 {
@@ -183,6 +191,12 @@ void testReconfiguration()
     assert(service.characteristics[1]->read(peer) == std::vector<uint8_t>{0});
     assert(takeCommand(command) && command.value == 8);
     failRead = false;
+    unavailableRead = true;
+    submit(false, false, storageError); // A complete request would replace the known-good but inaccessible record.
+    const uint8_t off[]{0};
+    submitPacket(off, sizeof(off), storageError);
+    assert(!writes && network::settingsUnreadable() && service.characteristics[1]->read(peer) == std::vector<uint8_t>{0});
+    unavailableRead = false;
     submit(true, false, 3);
     submit(false, true, 3);
     assert(!writes && !strcmp(saved.ssid, "first") && !strcmp(saved.host, "old"));
@@ -814,10 +828,12 @@ int main()
     failNetworkTask = false;
 
     NimBLEService inactive;
-    failRead = true;
+    unavailableRead = true;
+    nameRead = PreferenceHelper::Read::Unavailable;
     network::start(&inactive, "test", factoryId);
     assert(networkTask && inactive.characteristics.size() == 4 && !saved.port && network::settingsUnreadable());
-    failRead = false;
+    unavailableRead = false;
+    nameRead = PreferenceHelper::Read::Loaded;
     const auto enabled = stored;
     stored = {};
     NimBLEService unconfigured;
@@ -827,8 +843,10 @@ int main()
     assert((unconfigured.characteristics[1]->read(peer) == std::vector<uint8_t>{1, 0, 0, 0, 0, 0, 0}));
     stored = {{99}, 1};
     NimBLEService corrupt;
+    nameRead = PreferenceHelper::Read::Unreadable;
     network::start(&corrupt, "test", factoryId);
     assert(network::settingsUnreadable() && !saved.port && stored.bytes[0] == 99);
+    nameRead = PreferenceHelper::Read::Loaded;
     stored = network::encode({});
     NimBLEService disabled;
     network::start(&disabled, "test", factoryId);

@@ -220,8 +220,13 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     command("tea_ms", "731");
     require(maintenance.teaMs == 731 && testStorage.at("T_M") == 731, "HA stores a duration without opening the water valve");
     std::string storedName;
-    PreferenceHelper::readMachineName(storedName);
-    require(storedName.empty(), "missing machine name leaves the factory label alone");
+    using Read = PreferenceHelper::Read;
+    require(PreferenceHelper::readMachineName(storedName) == Read::Missing && storedName.empty(),
+            "missing machine name leaves the factory label alone");
+    testStorage["MACHINE_NAME"] = 0;
+    testBlobs["MACHINE_NAME"].clear();
+    require(PreferenceHelper::readMachineName(storedName) == Read::Unreadable && storedName.empty(),
+            "an empty blob is corrupt, unlike a missing name or a stored factory-name reset");
     testStorage["MACHINE_NAME"] = 33;
     testBlobs["MACHINE_NAME"] = std::string(33, 'a');
     PreferenceHelper::readMachineName(storedName);
@@ -231,12 +236,16 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     PreferenceHelper::readMachineName(storedName);
     require(storedName.empty() && !PreferenceHelper::writeMachineName("bad\nname"), "invalid machine names are rejected on read and write");
     testFailOpen = true;
-    PreferenceHelper::readMachineName(storedName);
-    require(storedName.empty() && !PreferenceHelper::writeMachineName("Unavailable"), "machine names fail safely when NVS cannot open");
+    require(PreferenceHelper::readMachineName(storedName) == Read::Unavailable && storedName.empty() &&
+                !PreferenceHelper::writeMachineName("Unavailable"), "machine names fail safely when NVS cannot open");
     testFailOpen = false;
     command("machine_name", "Bar Café");
     PreferenceHelper::readMachineName(storedName);
     require(storedName == "Bar Café", "renaming persists through a fresh NVS handle");
+    testFailReadKey = "MACHINE_NAME";
+    require(PreferenceHelper::readMachineName(storedName) == Read::Unavailable && storedName.empty() &&
+                !PreferenceHelper::writeMachineName("Not saved"), "a key access failure cannot clobber a saved name");
+    testFailReadKey.clear();
     testFailWriteKey = "MACHINE_NAME";
     command("machine_name", "Not saved");
     testFailWriteKey.clear();
@@ -1785,6 +1794,9 @@ void testFirmwareBoot()
             testFailOpen = false;
             require(!retry.scale.scaleIdentity() && (journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
                     "an unavailable NVS handle is diagnosed, not treated as an absent assignment");
+            require(retry.scale.setScaleAssignments(replacement, std::nullopt, false, rebootStore) == 2 &&
+                        testBlobs.at("SCALE_ID") == savedIdentity,
+                    "an assignment cannot discard an unseen saved selection even after the store opens again");
             ButtonEvent retryButtons{};
             State retryState{retry.programming};
             ShotHistory retryHistory;

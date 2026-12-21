@@ -67,8 +67,14 @@ void settingsKeyMapping()
             "OTA must preserve the existing network/config record including embedded zeros");
     const network::Packet off{{0}, 1};
     testFailOpen = true;
-    require(!PreferenceHelper::readNetwork().length && !PreferenceHelper::writeNetwork(off), "network open failure");
+    PreferenceHelper::Read networkRead;
+    require(!PreferenceHelper::readNetwork(&networkRead).length && networkRead == PreferenceHelper::Read::Unavailable &&
+                !PreferenceHelper::writeNetwork(off), "network open failure is unavailable, not a missing namespace");
     testFailOpen = false;
+    testFailReadKey = "config";
+    require(!PreferenceHelper::readNetwork(&networkRead).length && networkRead == PreferenceHelper::Read::Unavailable &&
+                testNetworkBytes.size() == broker.length, "a blob access failure preserves the network record");
+    testFailReadKey.clear();
     testFailWrite = true;
     require(!PreferenceHelper::writeNetwork(off) && testNetworkBytes.size() == broker.length, "failed write retains broker");
     testFailWrite = false;
@@ -279,6 +285,12 @@ void doseMarkerFaults()
     machine.volumes.setup();
     require(machine.volumes.dose.ready() && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 62,
             "the next load sees the durable marker and new record");
+    testStorage["DOSE_CFG_SEEN"] = 7;
+    machine.volumes.setup();
+    require(machine.volumes.dose.ready() && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 62 &&
+                testStorage.at("DOSE_CFG_SEEN") == 7,
+            "loading a readable snapshot cannot silently repair a corrupt publication marker");
+    testStorage["DOSE_CFG_SEEN"] = 1;
 
     // The NVS API may report a CRC-dropped blob as missing, not unreadable.
     testBlobs.erase("DOSE_CFG");
@@ -538,7 +550,12 @@ void corruptStorageIsIsolated()
     machine.volumes.setup();
     testFailReadKey.clear();
     require(machine.volumes.doseStatus()[13] == 65 && machine.volumes.doseStatus()[14] == 1,
-            "unreadable calibration retains its active value");
+            "unavailable calibration retains its active value");
+    testBlobs["FM_PPL_1"] = "wrong type";
+    machine.volumes.setup();
+    require(machine.volumes.doseStatus()[13] == 65 && machine.volumes.doseStatus()[14] == 1 &&
+                testBlobs.at("FM_PPL_1") == "wrong type",
+            "corrupt calibration retains its active value and does not rewrite storage");
     unsigned settings = 0;
     const auto &log = journal.entries();
     for (unsigned i = 0; i < log.size; ++i)
@@ -575,10 +592,14 @@ void corruptStorageIsIsolated()
     require(history.entries().records[9].seq == 9 && history.entries().boot == 68 && testStorage.at("BOOTS") == 67,
             "unreadable boot counter survives startup and readable history remains usable");
 
-    testNetworkBytes.clear();
     PreferenceHelper::Read networkRead;
-    require(!PreferenceHelper::readNetwork(&networkRead).length && networkRead == PreferenceHelper::Read::Missing,
-            "missing network stays disabled without a corruption report");
+    testNetworkBytes.clear();
+    for (bool namespaceExists : {false, true})
+    {
+        testNetworkNamespace = namespaceExists;
+        require(!PreferenceHelper::readNetwork(&networkRead).length && networkRead == PreferenceHelper::Read::Missing,
+                "both an absent network namespace and an absent config key are genuinely missing");
+    }
     testNetworkBytes.assign(424, 'x');
     require(!PreferenceHelper::readNetwork(&networkRead).length && networkRead == PreferenceHelper::Read::Unreadable &&
                 testNetworkBytes.size() == 424, "oversized network stays isolated and is not reported missing");

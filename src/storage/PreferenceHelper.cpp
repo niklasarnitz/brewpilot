@@ -14,20 +14,15 @@
 
 // A save replaces one key. Preferences calls nvs_commit after the single NVS
 // write; NVS recovers the old or new value after power loss. Never erase first.
-PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readBytes(
-    const char *key, uint8_t *bytes, size_t capacity, size_t *length)
+PreferenceHelper::Read PreferenceHelper::CheckedPreferences::openRead(const char *name)
 {
-    if (const size_t size = getBytes(key, bytes, capacity); size && (length || size == capacity))
-    {
-        if (length)
-            *length = size;
+    // Preferences::begin hides the difference between an absent namespace and an open failure.
+    _readOnly = true;
+    const auto error = nvs_open(name, NVS_READONLY, &_handle);
+    _started = error == ESP_OK; // Let Preferences close the handle it now owns.
+    if (_started)
         return Read::Loaded;
-    }
-    // Preferences returns zero both for missing records and for read errors.
-    if (nvs_find_key(_handle, key, nullptr) == ESP_ERR_NVS_NOT_FOUND)
-        return Read::Missing;
-    appLog("NVS", "Unreadable record: %s", key);
-    return Read::Unreadable;
+    return error == ESP_ERR_NVS_NOT_FOUND ? Read::Missing : Read::Unavailable;
 }
 
 PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readSnapshot(
@@ -37,6 +32,8 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readSnapshot(
     const auto error = nvs_get_blob(_handle, key, record, &length);
     if (error != ESP_OK)
         return readFailure(key, error);
+    if (!length)
+        return Read::Unreadable;
     if (actual)
         *actual = length;
     else if (length != size)
@@ -71,12 +68,9 @@ network::Packet PreferenceHelper::readNetwork(Read *result)
 {
     CheckedPreferences store;
     network::Packet packet;
-    auto status = Read::Missing; // Read-only begin also fails before the namespace exists.
-    if (store.begin("network", true))
-    {
-        status = store.readBytes("config", packet.bytes, sizeof(packet.bytes), &packet.length);
-        store.end();
-    }
+    auto status = store.openRead("network");
+    if (status == Read::Loaded)
+        status = store.readSnapshot("config", packet.bytes, sizeof(packet.bytes), &packet.length);
     if (result)
         *result = status;
     return packet;
@@ -98,27 +92,32 @@ bool PreferenceHelper::writeNetwork(const network::Packet &packet)
     return saved;
 }
 
-void PreferenceHelper::readMachineName(std::string &name)
+PreferenceHelper::Read PreferenceHelper::readMachineName(std::string &name)
 {
     name.clear();
     CheckedPreferences store;
     std::array<char, 33> stored{};
-    if (!store.begin("brewpilot", true))
-        return;
-    const auto result = store.readBytes("MACHINE_NAME", reinterpret_cast<uint8_t *>(stored.data()), stored.size());
-    store.end();
-    if (result == Read::Loaded && stored.back() == '\0' && DoseSettings::validName(stored.data()))
-        name = stored.data();
+    if (const auto status = store.openRead("brewpilot"); status != Read::Loaded)
+        return status;
+    if (const auto status = store.readSnapshot("MACHINE_NAME", stored.data(), stored.size()); status != Read::Loaded)
+        return status;
+    if (stored.back() != '\0' || !DoseSettings::validName(stored.data()))
+        return Read::Unreadable;
+    name = stored.data();
+    return Read::Loaded;
 }
 
 bool PreferenceHelper::writeMachineName(std::string_view name)
 {
     if (!DoseSettings::validName(name))
         return false;
-    Preferences store;
+    CheckedPreferences store;
     if (!store.begin("brewpilot", false))
         return false;
     std::array<char, 33> stored{};
+    if (store.readSnapshot("MACHINE_NAME", stored.data(), stored.size()) == Read::Unavailable)
+        return false;
+    stored.fill('\0');
     std::copy(name.begin(), name.end(), stored.begin());
     const bool saved = store.putBytes("MACHINE_NAME", stored.data(), stored.size()) == stored.size();
     store.end();
@@ -416,20 +415,24 @@ PreferenceHelper::Read PreferenceHelper::reserveShotEpoch(uint32_t &epoch, uint3
     uint32_t marker = 0;
     const auto status = preferences.readULong(key, saved);
     const auto seen = preferences.readULong(markerKey, marker);
+    if (status == Read::Unavailable || seen == Read::Unavailable)
+        return Read::Unavailable;
     // If the counter disappears after use, do not start again at epoch one.
-    if (status == Read::Unreadable || status == Read::Unavailable || seen == Read::Unreadable ||
-        seen == Read::Unavailable || (seen == Read::Loaded && marker != 1) ||
+    if (status == Read::Unreadable || seen == Read::Unreadable || (seen == Read::Loaded && marker != 1) ||
         saved < highestStoredEpoch || saved == UINT32_MAX)
         return Read::Unreadable;
     if (!saved)
     {
         if (status == Read::Loaded || seen == Read::Loaded || unreadableSlots)
             return Read::Unreadable;
-        if (uint32_t namespaceSeen = 0; preferences.readULong(shotNamespaceMarker, namespaceSeen) != Read::Missing)
-            return Read::Unreadable;
+        uint32_t namespaceSeen = 0;
+        const auto namespaceMarker = preferences.readULong(shotNamespaceMarker, namespaceSeen);
+        if (namespaceMarker != Read::Missing)
+            return namespaceMarker == Read::Unavailable ? Read::Unavailable : Read::Unreadable;
         std::array<uint8_t, sizeof(uint64_t)> bytes{};
-        if (preferences.readBytes(shotNamespaceKey, bytes.data(), bytes.size()) != Read::Missing)
-            return Read::Unreadable;
+        const auto namespaceRecord = preferences.readSnapshot(shotNamespaceKey, bytes.data(), bytes.size());
+        if (namespaceRecord != Read::Missing)
+            return namespaceRecord == Read::Unavailable ? Read::Unavailable : Read::Unreadable;
     }
     if (preferences.putULong(key, saved + 1) != sizeof(saved))
         return Read::Unavailable;
@@ -442,10 +445,12 @@ PreferenceHelper::Read PreferenceHelper::reserveShotEpoch(uint32_t &epoch, uint3
 PreferenceHelper::Read PreferenceHelper::loadHistoryNamespace(uint64_t &value, bool epochReserved)
 {
     std::array<uint8_t, sizeof(uint64_t)> bytes{};
-    const auto status = preferences.readBytes(shotNamespaceKey, bytes.data(), bytes.size());
+    const auto status = preferences.readSnapshot(shotNamespaceKey, bytes.data(), bytes.size());
     uint32_t marker = 0;
     const auto seen = preferences.readULong(shotNamespaceMarker, marker);
-    if (status == Read::Unreadable || seen == Read::Unreadable || seen == Read::Unavailable ||
+    if (status == Read::Unavailable || seen == Read::Unavailable)
+        return Read::Unavailable;
+    if (status == Read::Unreadable || seen == Read::Unreadable ||
         (seen == Read::Loaded && marker != 1))
         return Read::Unreadable;
     uint64_t candidate;

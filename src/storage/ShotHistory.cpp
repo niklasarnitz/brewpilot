@@ -62,7 +62,7 @@ void ShotHistory::load(PreferenceHelper &preferences)
         return;
     }
     retryLoadAt = 0;
-    if (status != Read::Unreadable)
+    if (!bootUnreadable)
         preferences.setULong(PreferenceKey::BootCount, log.boot);
 }
 
