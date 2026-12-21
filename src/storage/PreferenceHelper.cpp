@@ -69,11 +69,11 @@ bool PreferenceHelper::writeNetwork(const network::Packet &packet)
     return saved;
 }
 
-PreferenceHelper::Read PreferenceHelper::readDiagnostics(void *bytes, size_t size)
+PreferenceHelper::Read PreferenceHelper::readDiagnostics(void *bytes, size_t capacity, size_t &length)
 {
     if (!open())
         return Read::Unreadable;
-    const auto result = preferences.readBytes("DIAG", bytes, size);
+    const auto result = preferences.readBytes("DIAG", bytes, capacity, &length);
     close();
     return result;
 }
@@ -162,14 +162,13 @@ bool PreferenceHelper::readDoses(DoseValues &values)
 
 bool PreferenceHelper::writeDoses(const DoseValues &values)
 {
-    if (!open())
+    bool saved = false;
+    if (open())
     {
-        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
-        return false;
+        // Never publish the marker before a complete record has reached NVS.
+        saved = storeDoses(preferences, values) && preferences.markDoses();
+        close();
     }
-    // Never publish the marker before a complete record has reached NVS.
-    const bool saved = storeDoses(preferences, values) && preferences.markDoses();
-    close();
     if (!saved)
         diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
     return saved;
@@ -182,13 +181,12 @@ PreferenceHelper::Read PreferenceHelper::readScale(scale::Request &settings)
 
 bool PreferenceHelper::writeScale(const scale::Request &settings)
 {
-    if (!open())
+    bool saved = false;
+    if (open())
     {
-        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
-        return false;
+        saved = preferences.putBytes("SCALE", settings.data(), settings.size()) == settings.size();
+        close();
     }
-    const bool saved = preferences.putBytes("SCALE", settings.data(), settings.size()) == settings.size();
-    close();
     if (!saved)
         diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
     return saved;

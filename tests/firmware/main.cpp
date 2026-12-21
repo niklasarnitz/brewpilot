@@ -1,6 +1,8 @@
 #include "StateMachineFixture.h"
 #include "Scenarios.h"
 #include "input/GroupHeadButtonHandler.h"
+#include "storage/Diagnostics.h"
+#include <esp_system.h>
 
 namespace
 {
@@ -17,7 +19,14 @@ struct Machine : StateMachineFixture
 
 void failedStoragePreservesSettings()
 {
+    using diagnostics::Code;
+    using diagnostics::journal;
+    using diagnostics::Setting;
+    using diagnostics::Severity;
+    using diagnostics::Source;
     Machine machine;
+    journal.begin(machine.preferences, ESP_RST_POWERON, "test");
+    const auto &log = journal.entries();
     for (bool failOpen : {true, false})
     {
         testFailOpen = failOpen;
@@ -42,12 +51,22 @@ void failedStoragePreservesSettings()
             "successful dose must survive reboot");
     require(rebootVolumes.getTeaWaterSetting() == 7000, "successful tea duration must survive reboot");
 
+    require(log.size == 4, "only the two dose and two tea storage failures are recorded");
+    for (unsigned i = 0; i < log.size; ++i)
+    {
+        const auto &event = log.events[i];
+        require(event.code == Code::SettingsWrite && event.severity == Severity::Error && event.source == Source::Storage &&
+                    event.context == uint8_t(i % 2 ? Setting::Tea : Setting::Doses),
+                "settings storage failures identify the affected setting");
+    }
     testFailAckKey = "T_M";
     require(!machine.volumes.writeTeaWaterSetting(4500) && machine.volumes.getTeaWaterSetting() == 7000,
             "an unacknowledged write reports failure without applying the value in RAM");
     testFailAckKey.clear();
     rebootVolumes.setup();
     require(rebootVolumes.getTeaWaterSetting() == 4500, "an unacknowledged write can still survive reboot");
+    require(log.size == 5 && log.events[4].code == Code::SettingsWrite && log.events[4].context == uint8_t(Setting::Tea),
+            "an unacknowledged write records a settings error even when the value reaches storage");
 }
 
 void programmingDoesNotCaptureOtherDrinks()

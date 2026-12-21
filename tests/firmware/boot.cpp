@@ -226,6 +226,7 @@ void testFirmwareBoot()
     releasePanel();
     testDigitalReadHook = readPanelPin;
     testStorage.clear();
+    testBlobs.clear();
     testFailOpen = testFailWrite = false;
     testProbe = 0;
     testMillis = 1;
@@ -237,13 +238,25 @@ void testFirmwareBoot()
     testStorage["FM_P_L_D"] = 4;
     testStorage["FM_P_R_S"] = 5;
     testStorage["FM_P_R_D"] = 6;
+    PreferenceHelper bootStore;
+    diagnostics::Journal previous;
+    previous.begin(bootStore, ESP_RST_POWERON, "previous-image");
+    previous.persist(bootStore, true);
+    testResetReason = ESP_RST_BROWNOUT;
     testLoopWdtEnabled = false;
     testFailLoopWdt = true;
     setup();
     loop();
     loop();
-    require(journal.entries().events[0].code == Code::WatchdogUnavailable && testBlobs.count("DIAG"),
-            "failed watchdog registration remains available in the persistent journal");
+    require(diagnostics::health().resetReason == ESP_RST_BROWNOUT, "boot health exposes the actual reset reason");
+    testResetReason = ESP_RST_POWERON;
+    previous.begin(bootStore, ESP_RST_POWERON, "readback");
+    const auto &afterReset = previous.entries();
+    require(afterReset.size == 2 && afterReset.events[0].code == Code::AbnormalReset &&
+                afterReset.events[0].measurement == ESP_RST_BROWNOUT && afterReset.events[0].at.boot == 2 &&
+                std::string(afterReset.events[0].firmware) == "previous-image" &&
+                afterReset.events[1].code == Code::WatchdogUnavailable,
+            "setup persists abnormal reset attribution and failed watchdog registration even when disabled");
     require(!bleStarted && !updatePolled && testPins[17] == LOW && Serial.lastLine.find("watchdog") != std::string::npos,
             "a failed loop watchdog registration must report the fault and disable operation and OTA");
     std::vector<int> relays{4, 5, 15, 18};
@@ -261,12 +274,16 @@ void testFirmwareBoot()
         loop();
         require(!bleStarted && !updatePolled && Serial.lastLine.find("Flow interrupts") != std::string::npos,
                 "an unavailable flow counter prevents machine operation");
+        const auto &log = journal.entries();
+        require(log.events[log.size - 1].code == Code::FlowSetup &&
+                    log.totals[unsigned(Code::FlowSetup)].count == unsigned(failure),
+                "each failed interrupt setup emits one FlowSetup occurrence");
     }
     interruptFailure = InterruptFailure::None;
     setup();
     const auto &diagnosticsLog = journal.entries();
     const auto offline = diagnostics::health();
-    require(offline.resetReason == ESP_RST_POWERON && offline.boot == 5 && offline.wifiRssi == 0 &&
+    require(offline.resetReason == ESP_RST_POWERON && offline.boot == 6 && offline.wifiRssi == 0 &&
                 offline.freeHeap == 43800 && offline.minimumHeap == 32100 && !offline.probe.sampled &&
                 offline.storageStatsAvailable && offline.nvsUsed == 91 && offline.nvsFree == 401 && offline.nvsTotal == 630 &&
                 std::string(offline.hardware) == "9.8" && std::string(offline.firmware) == "v7.6.5-test" &&
@@ -666,8 +683,10 @@ void testFirmwareBoot()
     for (int i = 0; i < 5; ++i)
         loop();
     releasePanel();
+    testMillis += 60000;
+    loop();
     require(!state.groupOne.open() && !journal.activeContexts(Code::NoFlow) && testBlobs.at("DIAG") != durable,
-            "STOP clears the condition and idle loops persist the event");
+            "STOP clears the condition and idle loops persist the event after the write interval");
 
     testProbe = 3000;
     testMillis += 2100;
@@ -682,6 +701,9 @@ void testFirmwareBoot()
     require(state.outputs().fill && published.machine.boilerFillWarning && fill.code == Code::BoilerFill &&
                 fill.measurement == 3000 && diagnosticsLog.totals[unsigned(Code::BoilerFill)].count == 1,
             "real prolonged fill records one warning without stopping water");
+    previous.begin(bootStore, ESP_RST_POWERON, "readback");
+    require(!previous.entries().totals[unsigned(Code::BoilerFill)].count,
+            "a restart during a stuck fill loses the uncommitted warning");
     journal.clear();
     loop();
     require(published.machine.boilerFillWarning && journal.activeContexts(Code::BoilerFill) && !diagnosticsLog.size,

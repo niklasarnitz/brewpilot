@@ -37,7 +37,7 @@ public:
     static network::Packet readNetwork(Read *result = nullptr);
     static bool writeNetwork(const network::Packet &packet);
 
-    Read readDiagnostics(void *bytes, size_t size);
+    Read readDiagnostics(void *bytes, size_t capacity, size_t &length);
     bool writeDiagnostics(const void *bytes, size_t size);
 
     bool readDoses(DoseValues &values);

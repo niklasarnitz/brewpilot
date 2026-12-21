@@ -13,8 +13,11 @@ namespace diagnostics
 {
 namespace
 {
-constexpr uint32_t format = 1;
-constexpr int64_t writeIntervalUs = 5000000;
+constexpr uint32_t format = 2;
+constexpr size_t v1Size = 1672; // Same prefix, but only the first 15 aggregate slots.
+constexpr int64_t writeIntervalUs = 60'000'000;
+constexpr int64_t firstRetryUs = 5'000'000;
+constexpr int64_t maxRetryUs = 300'000'000;
 std::atomic<bool> clockSynchronized{false};
 constexpr struct { Source source; Severity severity; } kinds[] = {
     {Source::Storage, Severity::Error},   // SettingsUnreadable
@@ -49,13 +52,22 @@ time_t synchronizedTime() { return clockSynchronized ? time(nullptr) : 0; }
 void Journal::begin(PreferenceHelper &store, int resetReason, const char *firmware)
 {
     *this = {};
-    const auto read = store.readDiagnostics(&log, sizeof(log));
-    writeBlocked = read == PreferenceHelper::Read::Unreadable ||
-                   (read == PreferenceHelper::Read::Loaded && (log.format != format || log.size > log.events.size()));
+    size_t length = 0;
+    const auto read = store.readDiagnostics(&log, sizeof(log), length);
+    const bool legacy = length == v1Size && log.format == 1;
+    const bool current = length == sizeof(log) && log.format == format;
+    writeBlocked = read != PreferenceHelper::Read::Missing &&
+                   ((!legacy && !current) || log.size > log.events.size());
     if (writeBlocked)
         log = {};
     else
+    {
         ++log.boot;
+        if (legacy)
+            for (unsigned i = 0; i < log.size; ++i)
+                if (log.events[i].code == Code::ScaleAborted)
+                    log.events[i].measurement = int32_t(ScaleAbort::Unknown);
+    }
     log.format = format;
     // A reset belongs to the image that was running, not necessarily this image after rollback.
     if (resetReason == ESP_RST_PANIC || resetReason == ESP_RST_INT_WDT || resetReason == ESP_RST_TASK_WDT ||
@@ -119,11 +131,19 @@ void Journal::persist(PreferenceHelper &store, bool idle)
     const auto now = esp_timer_get_time();
     if (now < nextWriteAt)
         return;
-    nextWriteAt = now + writeIntervalUs;
     const bool saved = store.writeDiagnostics(&log, sizeof(log));
     condition(Code::JournalWrite, 0, !saved);
     if (saved)
+    {
         condition(Code::JournalUnreadable, 0, false);
+        retryDelayUs = 0;
+        nextWriteAt = now + writeIntervalUs;
+    }
+    else
+    {
+        retryDelayUs = retryDelayUs ? std::min(retryDelayUs * 2, maxRetryUs) : firstRetryUs;
+        nextWriteAt = now + retryDelayUs;
+    }
     dirty = !saved;
 }
 
