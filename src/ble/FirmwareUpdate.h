@@ -24,4 +24,7 @@ void publishPending();
 // once settled, advertising() was called and uptime reached 30 s; until then any reset, including
 // switching the machine off, rolls back to the previous one.
 bool loop(bool settled, bool boilerFilling);
+
+// Machine task, after loop(). False while boot state is unknown or automatic rollback is armed.
+bool canWriteNewShotSlots();
 } // namespace firmwareUpdate

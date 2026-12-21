@@ -366,12 +366,18 @@ void shotEpochPowerCuts()
 
 void shotEpochFailureAndRecovery()
 {
+    using diagnostics::Code;
+    using diagnostics::journal;
+    constexpr auto identity = uint32_t{1} << unsigned(diagnostics::Setting::ShotIdentity);
     StateMachineFixture m;
     testFailAckKey = "SHOT_EPOCH_SEEN";
     m.history.load(m.preferences);
     m.tick(Event::CONTINUOUS);
     require(m.state.groupOne.open() && m.handler.liveShot(1).id() == 0 && m.history.storageFault(),
             "an unconfirmed marker cannot release live IDs or block water");
+    require((journal.activeContexts(Code::SettingsWrite) & identity) &&
+                !(journal.activeContexts(Code::SettingsUnreadable) & identity),
+            "an uncertain reservation reports a write fault");
     testFailOpen = true;
     m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
     require(!shots::newest(m.history.entries()), "no summary with an unconfirmed ID leaves RAM");
@@ -389,6 +395,9 @@ void shotEpochFailureAndRecovery()
     require(missing.storageFault() && !missing.startShot() && !testStorage.count("SHOT_EPOCH") &&
                 missing.entries().records[1].id == 0x200000001,
             "a surviving marker prevents reuse of a lost epoch, without hiding readable history");
+    require((journal.activeContexts(Code::SettingsUnreadable) & identity) &&
+                !(journal.activeContexts(Code::SettingsWrite) & identity),
+            "a lost epoch reports unreadable identity rather than a failed write");
 
     testStorage["SHOT_EPOCH"] = 2;
     for (const char *key : {"SHOT_EPOCH", "SHOT_EPOCH_SEEN"})
@@ -400,7 +409,7 @@ void shotEpochFailureAndRecovery()
                 "an unreadable counter or marker is never overwritten");
     }
     testFailReadKey.clear();
-    for (uint32_t invalid : {0u, UINT32_MAX})
+    for (uint32_t invalid : {0u, 1u, UINT32_MAX})
     {
         testStorage["SHOT_EPOCH"] = invalid;
         ShotHistory exhausted;
@@ -410,6 +419,13 @@ void shotEpochFailureAndRecovery()
     }
 
     testStorage["SHOT_EPOCH"] = 2;
+    testStorage["SHOT_EPOCH_SEEN"] = 9;
+    ShotHistory corruptMarker;
+    corruptMarker.load(m.preferences);
+    require(!corruptMarker.startShot() && (journal.activeContexts(Code::SettingsUnreadable) & identity),
+            "a malformed first-use marker blocks new IDs");
+    testStorage["SHOT_EPOCH_SEEN"] = 1;
+
     testFailWriteKey = "SHOT_EPOCH";
     ShotHistory renewal;
     renewal.load(m.preferences);
@@ -422,6 +438,34 @@ void shotEpochFailureAndRecovery()
     require(!renewal.startShot() && testStorage.at("SHOT_EPOCH") == 3, "a busy loop cannot cross the reservation fence");
     renewal.save(m.preferences);
     require(renewal.startShot() == 0x400000001, "the next idle pass reserves another range");
+}
+
+void shotHistoryOtaProbation()
+{
+    StateMachineFixture m;
+    shots::Record shot{};
+    shot.group = 1;
+    shot.seq = 1;
+    shot.pulses = 73;
+    const auto legacy = shots::encode(shot);
+    require(m.preferences.writeShot(1, legacy.data(), legacy.size()), "seed the slot the queued history will wrap onto");
+    m.history.load(m.preferences);
+    for (unsigned i = 0; i < shots::capacity; ++i)
+    {
+        shot.pulses = uint16_t(i + 100);
+        m.history.submit(shot);
+        require(m.handler.persist(m.preferences, false), "during OTA probation a finished shot is published in RAM");
+    }
+    const auto &slot = testBlobs.at("SHOT01");
+    require(slot == std::string_view(reinterpret_cast<const char *>(legacy.data()), legacy.size()) && stored(1).pulses == 73,
+            "before confirmation a rollback can still read the unchanged legacy record");
+    require(!testBlobs.count("SHOT02") && !testBlobs.count("SHOT00") && shots::newest(m.history.entries()) == 21,
+            "new slots stay in RAM, even when they would not overwrite a legacy record");
+    for (unsigned i = 0; i < shots::capacity; ++i)
+        m.handler.persist(m.preferences, true);
+    require(testBlobs.at("SHOT01").size() == shots::StoredBytes{}.size() && stored(21).pulses == 119 &&
+                stored(2).pulses == 100,
+            "after confirmation idle saves flush the entire queued window as atomic records");
 }
 
 void liveShotWindows()
@@ -536,6 +580,7 @@ void shotHistory()
     startupHistoryRecovery();
     shotEpochPowerCuts();
     shotEpochFailureAndRecovery();
+    shotHistoryOtaProbation();
     liveShotWindows();
     repeatedClosuresDuringProgramming();
     StateMachineFixture m;

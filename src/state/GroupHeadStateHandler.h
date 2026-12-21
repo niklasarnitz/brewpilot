@@ -52,7 +52,7 @@ public:
     struct Input { FlowMeter::Sample flow; bool requiresScale; };
     Input sample() const;
     void handleState(Input input, uint32_t now);
-    void outputsApplied(bool otherGroupOpen = false);
+    void outputsApplied();
     void saveCompleted();
     telemetry::Group snapshot() const;
     const shots::LiveShot &liveShot() const;
@@ -64,8 +64,8 @@ public:
     void abort();
 
 private:
-    int16_t liveWeight(const ScaleControl::Channel &scale, bool otherGroupOpen) const;
-    void openShot(const ScaleControl::Channel &scale, bool otherGroupOpen);
+    int16_t liveWeight(const ScaleControl::Channel &scale) const;
+    void openShot(const ScaleControl::Channel &scale);
     void finishAppliedPour(ScaleControl::Channel &scale);
     void closeShot(uint32_t pulses, uint32_t elapsed);
 

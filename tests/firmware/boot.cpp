@@ -38,6 +38,7 @@ bool firmwareUpdate::loop(bool settled, bool)
     testMillis += updateWorkMs;
     return updating;
 }
+bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 void network::processSettings(bool) {}
 static bool networkFault;
 bool network::settingsUnreadable() { return networkFault; }
@@ -848,7 +849,8 @@ void sharedScaleLiveWeights()
         return live.at(live.nextIndex() - 1).weight;
     };
     continuous(true);
-    require(state.groupOne.open() && latest(1) == 42, "a lone manual pour can sample the unowned scale");
+    require(state.groupOne.open() && latest(1) == (groupCount == 2 ? shots::unknownWeight : 42),
+            "a lone manual pour cannot attribute a shared M29 scale to its group; S27 can");
     for (const int reading : {-32769, 32768})
     {
         testMillis += 250;

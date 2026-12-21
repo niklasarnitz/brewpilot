@@ -397,7 +397,7 @@ scale::Link ScaleControl::Channel::link(uint32_t now) const
 
 int16_t ScaleControl::Channel::liveWeight(uint32_t now) const
 {
-    if (control.selectionSince || link(now) != scale::Link::Ready ||
+    if (control.selectionSince.has_value() || link(now) != scale::Link::Ready ||
         sample.tenths <= shots::unknownWeight || sample.tenths > INT16_MAX)
         return shots::unknownWeight;
     return int16_t(sample.tenths);

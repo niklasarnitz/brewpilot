@@ -135,6 +135,19 @@ void setup()
     machineReady = true;
 }
 
+static void processProtocolRequest(bool busy)
+{
+    static protocol::Session bleSession;
+    protocol::Request request;
+    if (const auto token = takeProtocolRequest(request))
+    {
+        if (bleSession.token != token)
+            bleSession = {token, 0};
+        publishProtocolReply(protocol::execute({volumetricsHelper, stateHandler, shotHistory, preferenceHelper, busy},
+                                               bleSession, request));
+    }
+}
+
 void loop()
 {
     if (!machineReady)
@@ -157,7 +170,7 @@ void loop()
     inputHandler.readInputs(state, {beforePoll, armedGroup()}, volumetricsHelper.dose.intent());
     stateHandler.handleState();
     stateHandler.applyOutputs(stateActor);
-    if (stateHandler.persist(preferenceHelper))
+    if (stateHandler.persist(preferenceHelper, firmwareUpdate::canWriteNewShotSlots()))
         publishHistory(shotHistory.entries());
     const bool busy = wasBusy || state.backflushSettingBusy();
     network::pause(state.updatingFirmware);
@@ -193,15 +206,7 @@ void loop()
     doses::Request doseRequest;
     if (takeDoseRequest(doseRequest))
         volumetricsHelper.configureDoses(doseRequest, busy || programming());
-    static protocol::Session bleSession;
-    protocol::Request machineRequest;
-    if (const auto token = takeProtocolRequest(machineRequest))
-    {
-        if (bleSession.token != token)
-            bleSession = {token, 0};
-        publishProtocolReply(protocol::execute({volumetricsHelper, stateHandler, shotHistory, preferenceHelper,
-                                                busy || programming()}, bleSession, machineRequest));
-    }
+    processProtocolRequest(busy || programming());
     network::setCommandBusy(state.backflushSettingBusy(), state.programming.busy());
     const auto snapshot = stateHandler.snapshot();
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Network), network::settingsUnreadable());

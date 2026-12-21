@@ -70,10 +70,14 @@ void ShotHistory::reserveIdentity(PreferenceHelper &preferences)
     uint32_t highestStoredEpoch = 0;
     for (const auto &record : log.records)
         highestStoredEpoch = std::max(highestStoredEpoch, uint32_t(record.id >> 32));
-    const bool saved = preferences.reserveShotEpoch(epoch, highestStoredEpoch);
+    using Read = PreferenceHelper::Read;
+    const auto status = preferences.reserveShotEpoch(epoch, highestStoredEpoch);
+    const bool saved = status == Read::Loaded;
     if (saved)
         serial = 0;
-    journal.condition(Code::SettingsWrite, uint8_t(diagnostics::Setting::ShotIdentity), !saved);
+    constexpr auto context = uint8_t(diagnostics::Setting::ShotIdentity);
+    journal.condition(Code::SettingsUnreadable, context, status == Read::Unreadable);
+    journal.condition(Code::SettingsWrite, context, status == Read::Unavailable);
     retryIdentityAt = saved ? 0 : esp_timer_get_time() + retryMicros;
 }
 
@@ -162,25 +166,29 @@ bool ShotHistory::appendReady()
     return true;
 }
 
-bool ShotHistory::save(PreferenceHelper &preferences)
+void ShotHistory::retryMetadata(PreferenceHelper &preferences, int64_t now)
 {
-    const auto now = esp_timer_get_time();
     const bool reserve = (retryIdentityAt || serial == shotsPerEpoch) && now >= retryIdentityAt;
     const bool reloadNamespace = retryNamespaceAt && now >= retryNamespaceAt;
-    if (reserve || reloadNamespace)
+    if (!reserve && !reloadNamespace)
+        return;
+    if (preferences.open())
     {
-        if (preferences.open())
-        {
-            if (reserve) reserveIdentity(preferences);
-            if (reloadNamespace) loadNamespace(preferences);
-            preferences.close();
-        }
-        else
-        {
-            if (reserve) retryIdentityAt = now + retryMicros;
-            if (reloadNamespace) retryNamespaceAt = now + retryMicros;
-        }
+        if (reserve) reserveIdentity(preferences);
+        if (reloadNamespace) loadNamespace(preferences);
+        preferences.close();
     }
+    else
+    {
+        if (reserve) retryIdentityAt = now + retryMicros;
+        if (reloadNamespace) retryNamespaceAt = now + retryMicros;
+    }
+}
+
+bool ShotHistory::save(PreferenceHelper &preferences, bool writeSlots)
+{
+    const auto now = esp_timer_get_time();
+    retryMetadata(preferences, now);
     const bool recovering = retryLoadAt != 0;
     if (recovering)
     {
@@ -191,6 +199,8 @@ bool ShotHistory::save(PreferenceHelper &preferences)
             return false;
     }
     const bool committed = appendReady();
+    if (!writeSlots)
+        return recovering || committed;
     // Start at the oldest slot, including across ring wrap. Even a failed attempt
     // consumes this pass's write budget, but its backoff won't block later shots.
     const auto newest = shots::newest(log);

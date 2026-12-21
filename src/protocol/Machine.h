@@ -56,5 +56,5 @@ uint32_t token(const Request &request);
 Reply hello(uint32_t session);
 Reply replyTo(const Request &request, Result result);
 // The adapter authenticates before enqueueing. Execute only on the machine task.
-Reply execute(Machine machine, Session &session, const Request &request);
+Reply execute(const Machine &machine, Session &session, const Request &request);
 } // namespace protocol

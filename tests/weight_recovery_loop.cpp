@@ -12,6 +12,7 @@ backflush::Mailbox backflushMailbox;
 void queueBleLog(LogLine &) {}
 void startBle() { scale::startClient(); }
 bool firmwareUpdate::loop(bool, bool) { return false; }
+bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 void network::processSettings(bool) {}
 bool network::settingsUnreadable() { return false; }
 void network::setCommandBusy(bool, bool) {}

@@ -22,6 +22,7 @@ class ShotHistory
     uint32_t serial = 0;
     void reserveIdentity(PreferenceHelper &preferences);
     void loadNamespace(PreferenceHelper &preferences);
+    void retryMetadata(PreferenceHelper &preferences, int64_t now);
     // A slot known to exist stays suspect until it reads successfully, even if NVS drops it.
     uint32_t unreadableSlots = 0;
     bool appendReady();
@@ -41,7 +42,7 @@ public:
     // Moves the finished shots into the log in RAM, save() writes them to flash. True when the log changed.
     bool commit(const std::array<std::optional<int16_t>, 2> &weights);
     // Attempts at most one dirty slot per idle pass. True if recovery changed the published log.
-    bool save(PreferenceHelper &preferences);
+    bool save(PreferenceHelper &preferences, bool writeSlots = true);
     bool storageFault() const;
     uint64_t historyNamespace() const;
     const shots::Log &entries() const;

@@ -21,7 +21,6 @@ private:
     BoilerStateHandler boilerStateHandler;
     GroupHeadStateHandler groups[groupCount];
     TeaStateHandler teaStateHandler;
-    std::array<bool, 2> previousGroupOpen{};
 
 public:
     StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper, ShotHistory &history);
@@ -32,7 +31,7 @@ public:
     // Apply only after the last live safety check, before any persistence.
     void applyOutputs(StateActor &actor);
     // After applying outputs. Returns true when the BLE history needs refreshing.
-    bool persist(PreferenceHelper &preferences);
+    bool persist(PreferenceHelper &preferences, bool writeShotSlots = true);
     telemetry::Snapshot snapshot() const;
     // Read on the machine task, using an installed physical group number.
     const shots::LiveShot &liveShot(int group) const;

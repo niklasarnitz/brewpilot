@@ -410,8 +410,8 @@ PreferenceHelper::Read PreferenceHelper::readShot(unsigned slot, shots::Record &
 {
     shots::StoredBytes bytes{};
     size_t length = 0;
-    const auto status = preferences.readBytes(shotKey(slot).data(), bytes.data(), bytes.size(), &length);
-    if (status != Read::Loaded)
+    if (const auto status = preferences.readBytes(shotKey(slot).data(), bytes.data(), bytes.size(), &length);
+        status != Read::Loaded)
         return status;
     return shots::decodeStored(bytes, length, slot, record) ? Read::Loaded : Read::Unreadable;
 }
@@ -425,7 +425,7 @@ bool PreferenceHelper::writeShot(unsigned slot, const uint8_t *bytes, size_t len
     return saved;
 }
 
-bool PreferenceHelper::reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredEpoch)
+PreferenceHelper::Read PreferenceHelper::reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredEpoch)
 {
     constexpr char key[] = "SHOT_EPOCH";
     constexpr char markerKey[] = "SHOT_EPOCH_SEEN";
@@ -434,25 +434,25 @@ bool PreferenceHelper::reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredE
     const auto status = preferences.readULong(key, saved);
     const auto seen = preferences.readULong(markerKey, marker);
     // If the counter disappears after use, do not start again at epoch one.
-    if (status == Read::Unreadable || seen == Read::Unreadable || saved < highestStoredEpoch || saved == UINT32_MAX)
-        return false;
+    if (status == Read::Unreadable || seen == Read::Unreadable || (seen == Read::Loaded && marker != 1) ||
+        saved < highestStoredEpoch || saved == UINT32_MAX)
+        return Read::Unreadable;
     if (!saved)
     {
         if (status == Read::Loaded || seen == Read::Loaded)
-            return false;
-        uint32_t namespaceSeen = 0;
-        if (preferences.readULong(shotNamespaceMarker, namespaceSeen) != Read::Missing)
-            return false;
+            return Read::Unreadable;
+        if (uint32_t namespaceSeen = 0; preferences.readULong(shotNamespaceMarker, namespaceSeen) != Read::Missing)
+            return Read::Unreadable;
         std::array<uint8_t, sizeof(uint64_t)> bytes{};
         if (preferences.readBytes(shotNamespaceKey, bytes.data(), bytes.size()) != Read::Missing)
-            return false;
+            return Read::Unreadable;
     }
     if (preferences.putULong(key, saved + 1) != sizeof(saved))
-        return false;
+        return Read::Unavailable;
     if (seen == Read::Missing && preferences.putULong(markerKey, 1) != sizeof(marker))
-        return false;
+        return Read::Unavailable;
     epoch = saved + 1;
-    return true;
+    return Read::Loaded;
 }
 
 PreferenceHelper::Read PreferenceHelper::loadHistoryNamespace(uint64_t &value, bool epochReserved)

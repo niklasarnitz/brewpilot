@@ -60,22 +60,15 @@ void StateHandler::applyOutputs(StateActor &actor)
         appLog("SCALE", "Group %d: weight dose stopped, scale lost", group);
     }
     const auto frame = state.outputs();
-    if constexpr (groupCount == 2)
-    {
-        // The scale reading precedes this frame. Closing a valve in this pass does not make it unambiguous.
-        groups[0].outputsApplied(previousGroupOpen[1] || frame.two);
-        groups[1].outputsApplied(previousGroupOpen[0] || frame.one);
-        previousGroupOpen = {frame.one, frame.two};
-    }
-    else
-        groups[0].outputsApplied();
+    for (auto &group : groups)
+        group.outputsApplied();
     counters.sample(millis(), frame.fill, frame.tea, pumpMs);
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
     actor.ledActor.loop(state);
 #endif
 }
 
-bool StateHandler::persist(PreferenceHelper &preferences)
+bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
 {
     // Flash can stall the next STOP or probe sample. Only RAM may change while water flows.
     const auto frame = state.outputs();
@@ -93,7 +86,7 @@ bool StateHandler::persist(PreferenceHelper &preferences)
         if (channel.settled()) weights[i] = channel.lastShotWeight();
     }
     const bool committed = history.commit(weights);
-    const bool restored = idle && history.save(preferences);
+    const bool restored = idle && history.save(preferences, writeShotSlots);
     const bool settingsIdle = !state.backflushSettingBusy() && !state.programming.busy();
     if (settingsIdle)
     {
