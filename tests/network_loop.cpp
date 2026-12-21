@@ -2,6 +2,7 @@
 #include <WiFi.h>
 #include <mqtt_client.h>
 #include "ble/Ble.h"
+#include "network/Lan.h"
 #include "network/Network.h"
 #include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
@@ -21,6 +22,35 @@ void appLog(const char *, const char *format, ...)
 {
     if (std::string_view(format).substr(0, 4) == "TLS ")
         tlsLog = format;
+}
+static bool lanOnline;
+static bool lanCorrupt;
+static unsigned lanStops;
+static unsigned enrollmentAttempts;
+static constexpr char factoryId[] = "0001ABCDEF23";
+bool lan::identityCorrupt() { return lanCorrupt; }
+lan::EnrollmentState lan::enroll(Enrollment &out)
+{
+    assert(!WiFi.isConnected()); // This scenario enrolls without Wi-Fi or MQTT.
+    if (++enrollmentAttempts == 1)
+        return EnrollmentState::Retry;
+    out.certificateSha256.fill(0x5a);
+    out.bearer.fill('e');
+    out.bearer.back() = '\0';
+    return EnrollmentState::Ready;
+}
+void lan::poll(const char *name, const char *id, uint32_t now)
+{
+    assert(WiFi.isConnected() && std::string_view(name) == "test" && std::string_view(id) == factoryId && now == millis());
+    lanOnline = true;
+}
+void lan::stop()
+{
+    if (lanOnline && WiFi.available)
+        assert(WiFi.isConnected()); // Withdraw discovery before deliberately tearing Wi-Fi down.
+    if (lanOnline)
+        ++lanStops;
+    lanOnline = false;
 }
 static Published snapshot{};
 static bool snapshotReady;
@@ -279,8 +309,36 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     switch (step++)
     {
     case 0:
+    {
+        assert(wait == 250 && !WiFi.isConnected());
+        auto &characteristic = *service.characteristics[3];
+        NimBLEConnInfo peer(1);
+        peer.encrypted = false;
+        assert(characteristic.read(peer).empty());
+        // Check the callback guard too, independent of the stack's encrypted characteristic flag.
+        characteristic.readEvent(peer);
+        assert((characteristic.getValue() == std::vector<uint8_t>{0}));
+        peer.encrypted = true;
+        lanCorrupt = true;
+        assert((characteristic.read(peer) == std::vector<uint8_t>{1, 3}));
+        lanCorrupt = false;
+        const auto reply = characteristic.read(peer);
+        if (enrollmentAttempts < 2)
+        {
+            assert((reply == std::vector<uint8_t>{1, uint8_t(1 + enrollmentAttempts)}));
+            assert((characteristic.read(peer) == std::vector<uint8_t>{1, 1}));
+            --step;
+            break;
+        }
+        std::vector<uint8_t> expected{1, 0};
+        expected.insert(expected.end(), 32, 0x5a);
+        expected.insert(expected.end(), 64, 'e');
+        assert(reply == expected && characteristic.read(peer) == expected);
+        peer.encrypted = false;
+        assert(characteristic.read(peer).empty());
         *settings = saved;
         return true;
+    }
     case 1:
         testSettingsReplacement(*settings);
         return true;
@@ -298,7 +356,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 4:
     case 5:
         // A timeout must not fall through to the 30 s Wi-Fi retry during a long OTA.
-        assert(wait > 0 && wait <= 1000 && WiFi.ssid.empty() && broker.host.empty());
+        assert(wait > 0 && wait <= 1000 && WiFi.ssid.empty() && broker.host.empty() && !lanOnline);
         fake::now += 31000;
         break;
     case 6:
@@ -316,7 +374,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         return true;
     case 9:
         // Re-enable the link and work through Wi-Fi, broker and discovery failures in order.
-        assert(wait == portMAX_DELAY && WiFi.ssid.empty() && broker.host.empty());
+        assert(wait == 250 && WiFi.ssid.empty() && broker.host.empty());
         network::pause(false);
         WiFi.available = false;
         *settings = saved;
@@ -337,11 +395,15 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         broker.failure = FakeBroker::Failure::Init;
         break;
     case 13:
-        assert(wait == 1000 && broker.host.empty() && !broker.destroys);
+        assert(wait == 1000 && broker.host.empty() && !broker.destroys && lanOnline);
+        lanStops = 0;
+        WiFi.event(ARDUINO_EVENT_WIFI_STA_DISCONNECTED); // The station has recovered before the next poll.
+        assert(WiFi.isConnected());
         broker.failure = FakeBroker::Failure::Register;
         break;
     case 14:
         assert(wait == 1000 && broker.host.empty() && !broker.event && broker.destroys == 1);
+        assert(lanStops == 1 && lanOnline);
         broker.failure = FakeBroker::Failure::Start;
         break;
     case 15:
@@ -391,12 +453,12 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         WiFi.available = false;
         break;
     case 25:
-        assert(wait == 1000 && broker.states == 3);
+        assert(wait == 1000 && broker.states == 3 && !lanOnline);
         WiFi.available = true;
         broker.event(nullptr, nullptr, MQTT_EVENT_DISCONNECTED, nullptr);
         break;
     case 26:
-        assert(wait == 1000 && broker.states == 3);
+        assert(wait == 1000 && broker.states == 3 && lanOnline);
         network::pause(true);
         break;
     case 27:
@@ -410,18 +472,18 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         return true;
     }
     case 28:
-        assert(wait == 1000 && WiFi.isConnected() && WiFi.ssid == "Cafe" && linkStatus() == 3);
+        assert(wait == 1000 && WiFi.isConnected() && WiFi.ssid == "Cafe" && linkStatus() == 3 && lanOnline);
         assert(broker.host.empty() && broker.plainClients == plainClients && !broker.tlsClients);
         assert((configReadback() == std::vector<uint8_t>{1, 1, 0, 0, 'C', 'a', 'f', 'e', 0, 0, 0}));
         WiFi.available = false;
         break;
     case 29:
-        assert(wait == 1000 && linkStatus() == 1 && !network::takeCommand(command));
+        assert(wait == 1000 && linkStatus() == 1 && !lanOnline && !network::takeCommand(command));
         WiFi.available = true;
         break;
     case 30:
     {
-        assert(wait == 1000 && WiFi.isConnected() && linkStatus() == 3 && broker.host.empty());
+        assert(wait == 1000 && WiFi.isConnected() && linkStatus() == 3 && broker.host.empty() && lanOnline);
         bundleAvailable = false;
         auto keepFromWifiOnly = network::encode({8883, "Cafe", "\xff", "broker.net", "u", "\xff", 0, true});
         submitPacket(keepFromWifiOnly.bytes, keepFromWifiOnly.length, 3);
@@ -500,42 +562,42 @@ int main()
     for (auto allocation : {QueueAllocation::Transfer, QueueAllocation::Settings, QueueAllocation::Commands})
     {
         failQueue = allocation;
-        network::start(&service, "test");
+        network::start(&service, "test", factoryId);
         assert(!networkTask && service.characteristics.empty());
     }
     failQueue = QueueAllocation::None;
     failNetworkTask = true;
-    network::start(&service, "test");
+    network::start(&service, "test", factoryId);
     assert(!networkTask && service.characteristics.empty());
     failNetworkTask = false;
 
     NimBLEService inactive;
     failRead = true;
-    network::start(&inactive, "test");
-    assert(networkTask && inactive.characteristics.size() == 3 && !saved.port && network::settingsUnreadable());
+    network::start(&inactive, "test", factoryId);
+    assert(networkTask && inactive.characteristics.size() == 4 && !saved.port && network::settingsUnreadable());
     failRead = false;
     const auto enabled = stored;
     stored = {};
     NimBLEService unconfigured;
-    network::start(&unconfigured, "test");
+    network::start(&unconfigured, "test", factoryId);
     assert(!network::settingsUnreadable() && !saved.port);
     NimBLEConnInfo peer(1);
     assert((unconfigured.characteristics[1]->read(peer) == std::vector<uint8_t>{1, 0, 0, 0, 0, 0, 0}));
     stored = {{99}, 1};
     NimBLEService corrupt;
-    network::start(&corrupt, "test");
+    network::start(&corrupt, "test", factoryId);
     assert(network::settingsUnreadable() && !saved.port && stored.bytes[0] == 99);
     stored = network::encode({});
     NimBLEService disabled;
-    network::start(&disabled, "test");
-    assert(networkTask && disabled.characteristics.size() == 3 && !saved.port && !network::settingsUnreadable());
+    network::start(&disabled, "test", factoryId);
+    assert(networkTask && disabled.characteristics.size() == 4 && !saved.port && !network::settingsUnreadable());
     stored = network::encode({0, "wifi-only", "password"});
     NimBLEService wifiOnly;
-    network::start(&wifiOnly, "test");
+    network::start(&wifiOnly, "test", factoryId);
     assert(networkTask && !saved.port && !strcmp(saved.ssid, "wifi-only") && !network::settingsUnreadable());
     stored = enabled;
-    network::start(&service, "test");
-    assert(networkTask && service.characteristics.size() == 3 && saved.port == 1883);
+    network::start(&service, "test", factoryId);
+    assert(networkTask && service.characteristics.size() == 4 && saved.port == 1883);
     try { networkTask(nullptr); }
     catch (const Finished &)
     {

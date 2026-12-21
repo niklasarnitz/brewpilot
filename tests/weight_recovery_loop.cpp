@@ -2,6 +2,7 @@
 #include "Log.h"
 #include "ble/Ble.h"
 #include "ble/ScaleClient.h"
+#include "network/Lan.h"
 #include "network/Network.h"
 #include "storage/Diagnostics.h"
 #include <NimBLEDevice.h>
@@ -13,6 +14,7 @@ void queueBleLog(LogLine &) {}
 void startBle() { scale::startClient(); }
 bool firmwareUpdate::loop(bool, bool) { return false; }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
+bool lan::identityCorrupt() { return false; }
 void network::processSettings(bool) {}
 bool network::settingsUnreadable() { return false; }
 void network::setCommandBusy(bool, bool) {}

@@ -6,7 +6,7 @@
 class NimBLEService;
 namespace network
 {
-void start(NimBLEService *service, const char *name);
+void start(NimBLEService *service, const char *name, const char *factoryId);
 void disconnected();
 void processSettings(bool busy);
 bool settingsUnreadable();

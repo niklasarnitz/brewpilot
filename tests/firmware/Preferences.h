@@ -25,8 +25,11 @@ inline unsigned testNextNvsHandle = 0;
 enum class PowerCut { None, BeforeCommit, AfterCommit };
 inline PowerCut testPowerCut = PowerCut::None;
 inline std::string testPowerCutKey;
+inline void (*testBeforeFlashCommit)(const char *key) = nullptr;
 template <typename Write> bool commitToFlash(const char *key, Write write)
 {
+    if (testBeforeFlashCommit)
+        testBeforeFlashCommit(key);
     const auto cut = testPowerCutKey.empty() || testPowerCutKey == key ? testPowerCut : PowerCut::None;
     if (cut != PowerCut::None)
         testPowerCut = PowerCut::None;

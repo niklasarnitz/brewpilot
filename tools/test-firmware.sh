@@ -74,7 +74,7 @@ unity="$project_dir/tests/vendor/unity"
 sources=$(find "$project_dir/src" -name '*.cpp' \
     ! -path '*/ble/Ble.cpp' ! -path '*/ble/FirmwareUpdate.cpp' ! -path '*/ble/FirmwareSignature.cpp' \
     ! -path '*/ble/ScaleClient.cpp' \
-    ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' | LC_ALL=C sort)
+    ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' ! -path '*/network/Lan.cpp' | LC_ALL=C sort)
 firmware_tests=$(find "$project_dir/tests/firmware" -name '*.cpp' | LC_ALL=C sort)
 "${CC:-cc}" -std=c99 -DUNITY_EXCLUDE_SETJMP_H -c "$unity/unity.c" -o "$build_dir/unity.o"
 
@@ -102,6 +102,10 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         "$out/firmware_update_loop" "$boot"
     done
     adapter ble_loop -I "$project_dir/tests/ble" "$project_dir/src/ble/Ble.cpp" "$project_dir/src/protocol/Envelope.cpp"
+    # shellcheck disable=SC2086
+    adapter lan_loop $mbedtls_cflags -I "$project_dir/tests/lan" -I "$project_dir/tests/firmware" \
+        -include "$project_dir/tests/lan/CryptoFaults.h" "$project_dir/src/network/Lan.cpp" \
+        "$project_dir/src/protocol/Envelope.cpp" -lmbedx509 $mbedtls_ldflags
     adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" \
         "$project_dir/src/network/Network.cpp"
     adapter network_settings
@@ -143,7 +147,8 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         "$llvm_profdata" merge -sparse "$build_dir"/*.profraw "$out"/*.profraw -o "$out/coverage.profdata"
         set -- "$binary" -instr-profile "$out/coverage.profdata" -object "$build_dir/scale_packets" \
             -object "$build_dir/ota_signature" -object "$out/firmware_update_loop" -object "$out/network_loop" \
-            -object "$out/network_settings" -object "$out/home_assistant" -object "$out/ble_loop" "$project_dir/src"
+            -object "$out/network_settings" -object "$out/home_assistant" -object "$out/ble_loop" \
+            -object "$out/lan_loop" "$project_dir/src"
         "$llvm_cov" report "$@" > "$report_dir/summary.txt"
         cat "$report_dir/summary.txt"
         "$llvm_cov" show "$@" -show-branches=count -format=html -output-dir="$report_dir/html"

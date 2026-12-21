@@ -1,12 +1,14 @@
 #include "Network.h"
 #include "Settings.h"
 #include "HomeAssistant.h"
+#include "Lan.h"
 #include "Log.h"
 #include "config/SelectedMachine.h"
 #include "ble/Ble.h"
 #include "ble/NimBLE.h"
 #include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
+#include <algorithm>
 #include <WiFi.h>
 #include <ctime>
 #include <esp_crt_bundle.h>
@@ -44,6 +46,7 @@ std::atomic<uint32_t> cycleEpoch{1};
 std::atomic<uint32_t> settingEpoch{1};
 QueueHandle_t commands;
 std::atomic<bool> paused{false};
+std::atomic<bool> wifiDisconnected{false};
 std::atomic configFault{false};
 std::atomic<QueueHandle_t> requests{nullptr};
 QueueHandle_t configurations;
@@ -133,7 +136,42 @@ public:
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
 };
 
+using lan::EnrollmentState;
+std::atomic<EnrollmentState> enrollmentState{EnrollmentState::Idle};
+lan::Enrollment enrollment;
+
+class LanEnrollment : public NimBLECharacteristic
+{
+    void readEvent(NimBLEConnInfo &connection) override
+    {
+        if (!connection.isEncrypted())
+        {
+            const uint8_t denied = 0;
+            setValue(&denied, 1);
+            return;
+        }
+        const auto state = lan::identityCorrupt() ? EnrollmentState::Corrupt : enrollmentState.load();
+        if (state == EnrollmentState::Idle || state == EnrollmentState::Retry)
+            enrollmentState = EnrollmentState::Pending;
+        if (state != EnrollmentState::Ready)
+        {
+            const uint8_t bytes[]{1, uint8_t(state == EnrollmentState::Idle ? EnrollmentState::Pending : state)};
+            setValue(bytes, sizeof(bytes));
+            return;
+        }
+        uint8_t bytes[2 + 32 + 64]{1, 0};
+        auto *bearer = std::copy(enrollment.certificateSha256.begin(), enrollment.certificateSha256.end(), bytes + 2);
+        std::copy_n(enrollment.bearer.begin(), enrollment.bearer.size() - 1, bearer);
+        setValue(bytes, sizeof(bytes));
+    }
+
+public:
+    LanEnrollment() : NimBLECharacteristic("6E400010-B5A3-F393-E0A9-E50E24DCCA9E",
+        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
+};
+
 std::string device;
+std::string deviceId;
 std::string commandPrefix;
 std::string availability;
 std::atomic<bool> connected{false};
@@ -267,6 +305,7 @@ struct Connection
 
     void restart(bool held)
     {
+        lan::stop();
         if (client)
         {
             publishRetained(availability.c_str(), "offline");
@@ -290,8 +329,12 @@ struct Connection
 
     bool wifiReady()
     {
+        // The event also catches a disconnect and reconnect between network task polls.
+        if (wifiDisconnected.exchange(false))
+            lan::stop();
         if (!WiFi.isConnected())
         {
+            lan::stop();
             if (link != Link::Wifi)
                 appLog("WIFI", "Disconnected");
             link = Link::Wifi;
@@ -299,6 +342,7 @@ struct Connection
                 connectWifi();
             return false;
         }
+        lan::poll(device.c_str(), deviceId.c_str(), millis());
         if (link == Link::Wifi)
         {
             appLog("WIFI", "Connected");
@@ -373,13 +417,14 @@ struct Connection
 [[noreturn]] void run(void *)
 {
     WiFi.persistent(false); // Only our single NVS record owns the credentials.
+    WiFi.onEvent([](arduino_event_id_t) { wifiDisconnected = true; }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
     const auto base = "brewpilot/" + device;
     availability = base + "/availability";
     commandPrefix = base + "/";
     const auto subscription = base + "/+/set";
     const auto stateTopic = base + "/state";
     Connection connection;
-    TickType_t wait = portMAX_DELAY;
+    TickType_t wait = pdMS_TO_TICKS(250);
     bool held = false;
     for (;;)
     {
@@ -391,10 +436,12 @@ struct Connection
             connection.restart(held);
             appliedGeneration = connection.settings.generation;
         }
+        if (!held && enrollmentState == EnrollmentState::Pending)
+            enrollmentState = lan::enroll(enrollment);
         if (!connection.settings.ssid[0] || held)
         {
-            // Nothing to resume without settings; otherwise look for the end of the pause.
-            wait = connection.settings.ssid[0] ? pdMS_TO_TICKS(250) : portMAX_DELAY;
+            // BLE enrollment must run even with no Wi-Fi settings.
+            wait = pdMS_TO_TICKS(250);
             continue;
         }
         if (!connection.wifiReady() || !connection.brokerReady(subscription))
@@ -408,13 +455,14 @@ struct Connection
 }
 } // namespace
 
-void start(NimBLEService *service, const char *name)
+void start(NimBLEService *service, const char *name, const char *factoryId)
 {
     device = name;
+    deviceId = factoryId;
     configurations = xQueueCreate(1, sizeof(Settings));
     commands = xQueueCreate(commandDepth, sizeof(QueuedCommand));
     auto queue = xQueueCreate(1, sizeof(Transfer));
-    if (!queue || !configurations || !commands || xTaskCreatePinnedToCore(run, "network", 6144, nullptr, 1, nullptr, 0) != pdPASS)
+    if (!queue || !configurations || !commands || xTaskCreatePinnedToCore(run, "network", 8192, nullptr, 1, nullptr, 0) != pdPASS)
         return;
     Settings settings;
     if (loadSettings(settings) && settings.ssid[0])
@@ -423,6 +471,7 @@ void start(NimBLEService *service, const char *name)
     service->addCharacteristic(new NetworkSetting());
     service->addCharacteristic(new NetworkConfig());
     service->addCharacteristic(new NetworkTlsIssue());
+    service->addCharacteristic(new LanEnrollment());
 }
 
 void disconnected() { transfer = {}; }

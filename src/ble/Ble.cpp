@@ -197,7 +197,7 @@ std::atomic activityPeer{noPeer};
 std::atomic dosesPeer{noPeer};
 std::atomic historyPeer{noPeer};
 
-void notify(NimBLEServer &server, NimBLECharacteristic &characteristic, uint16_t peer, const uint8_t *data, size_t size)
+void notify(const NimBLEServer &server, NimBLECharacteristic &characteristic, uint16_t peer, const uint8_t *data, size_t size)
 {
     if (peer != noPeer && server.getPeerInfoByHandle(peer).isEncrypted())
         characteristic.notify(data, size, peer);
@@ -364,7 +364,7 @@ void runBle(void *)
     service->addCharacteristic(callbacks.commands);
     publishTelemetry(*server, callbacks); // Wait for the first machine snapshot before advertising.
     firmwareUpdate::start(service);
-    network::start(service, name.data());
+    network::start(service, name.data(), telemetry::factoryId(mac).data());
     auto *advertising = NimBLEDevice::getAdvertising();
     advertising->addServiceUUID(serviceId);
     advertising->enableScanResponse(true);

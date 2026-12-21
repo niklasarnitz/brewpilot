@@ -1,6 +1,6 @@
 # Machine protocol 3
 
-The public BLE Info characteristic (`6E400005-B5A3-F393-E0A9-E50E24DCCA9E`) advertises protocol 3. Its JSON `id` is the ESP32 factory eFuse MAC in byte order, encoded as exactly 12 uppercase hexadecimal characters, without separators and with leading zeros preserved (for example, `0001ABCDEF23`). It is independent of the advertised or display name and of the phone's BLE peripheral identifier. Older firmware may omit `id`. Slice 15 should match the canonical ID across transports and tolerate older Info replies without it. The LAN prep currently advertises the full default device name in mDNS TXT `id`; LAN integration should emit this same 12-character factory ID instead.
+The public BLE Info characteristic (`6E400005-B5A3-F393-E0A9-E50E24DCCA9E`) advertises protocol 3. Its JSON `id` is the factory eFuse MAC in byte order: 12 uppercase hex characters, no separators, with leading zeros preserved (for example `0001ABCDEF23`). The ID is independent of the advertised name, display name and phone’s BLE peripheral identifier. Older firmware can omit `id`.
 
 All other machine reads and writes require an encrypted BLE connection. Open pairing remains available without physical confirmation; it is not an ownership or proximity check. Notifications go only to an encrypted subscriber. Read protected telemetry before subscribing to trigger pairing if needed, even if public Info is unavailable. An early CCCD subscription cannot take over a stream from another peer; if a stream already had a subscriber, subscribe again once the link is encrypted.
 
@@ -14,7 +14,7 @@ Encode all integers little endian. The request header is `u8 version=1, u8 opera
 | 2 Health | Empty | Length-prefixed firmware, board, model; uptime seconds, boot, free heap, minimum heap, reset reason, loop and max loop µs (`u32` each); RSSI `i16`; storage stats available `u8`, used, free and total NVS entries (`u32` each); probe sampled `u8`, status and raw (`i32` each); two flow tuples `(u64 sample ms, u32 pulses, u32 last edge ms)` |
 | 3 Counters | Empty | Reliable `u8`, group 1 then group 2 counters in `usage::Group` order, machine counters in `usage::Machine` order, then two cleaning counts (all counters `u64`). The final `u8` reports cleaning reminders for groups 1 and 2 (bits 0 and 1) and concurrent cleaning/brewing (bit 2). |
 | 4 Diagnostics | `u8 kind, u8 index` | Kind 0: event count `u8`, then the selected event if present: stamp, measurement `i32`, code, context, source, severity (`u8` each), length-prefixed firmware. Kind 1: count and active-context mask (`u32` each), first and last stamps. Stamp is three `u32`: boot, uptime seconds, Unix seconds (zero if unavailable). |
-| 5 History | `u8 starting slot` (0–19) | `u64 history namespace`, `u8 next slot` (20 ends the scan), `u8 storage fault`, then zero to five non-empty summaries. Each summary is the 30-byte legacy shot record followed by its `u64` durable ID. |
+| 5 History | `u8 starting slot` (0–19) | `u64 history namespace`, `u8 next slot` (20 ends the scan), `u8 storage fault`, then the non-empty summaries from up to five slots. Each summary is the 30-byte legacy shot record followed by its `u64` durable ID. |
 | 6 Live | `u8 group, u64 expected shot ID, u64 next sample index` | `u64 history namespace`, `u64 shot ID, u8 active, u64 first returned index, u64 next available index`, then up to 14 samples `(u64 elapsed ms, u32 pulses, i16 weight tenths)`. |
 | 7 Set mode | `u32 dose revision, u8 mode, u8 confirmation=1` | Empty |
 | 8 Set targets | `u32 dose revision`, four `u32` targets | Empty |
@@ -25,7 +25,7 @@ Encode all integers little endian. The request header is `u8 version=1, u8 opera
 | 13 Clear diagnostics | `u8 confirmation=1` | Empty |
 | 14 Repair doses | `u32 dose revision, u8 mode, u8 confirmation=1`, four `u32` targets, four length-prefixed names | Empty |
 | 15 Set tea | `u32 milliseconds` | Empty |
-| 16 Scale assignments | Empty | `u8 primary present`, primary identity if present, `u8 secondary present`, secondary identity if present |
+| 16 Scale assignments | Empty | `u8 primary present`, primary identity if present, `u8 secondary present`, secondary identity if present. This read remains available when the machine blocks settings changes. |
 
 Strings carry a `u8` byte length unless stated otherwise. Names are at most 32 UTF-8 bytes and empty clears the name. Targets use pulses, tenths of a gram or milliseconds depending on mode; zero is unset. A confirmed mode change clears targets and corrections while retaining names. Counter scopes 0–4 are one group counter, one machine counter, all counters in a group, one group's cleaning count, and all usage counters excluding cleaning. Unused group and counter fields must be zero. Counter resets and diagnostic clears update RAM and schedule persistence through their existing idle-write policies.
 
@@ -61,8 +61,36 @@ SNTP starts after Wi-Fi connects even without a broker. A cold boot needs a sync
 
 Firmware from before these modes cannot read Wi-Fi-only or TLS records. It leaves networking off and the record in storage; reinstall compatible firmware to read it again, unless it was replaced or erased in the meantime. The type 1 guard on compatible firmware prevents a direct legacy overwrite of a TLS broker. It does not prevent someone with provisioning access from first forgetting the configuration or switching to Wi-Fi-only, then saving plain MQTT.
 
-## LAN commands build on the Wi-Fi lifecycle
+## Enroll for LAN over encrypted BLE
 
-Add LAN polling after Wi-Fi connects and before testing broker readiness. Stop LAN on Wi-Fi loss, reconfiguration or radio pause. MQTT availability must not control HTTPS or mDNS.
+Read characteristic `6E400010-B5A3-F393-E0A9-E50E24DCCA9E` on an encrypted BLE connection. Reads start enrollment when needed and return one of these byte sequences:
 
-The LAN adapter on slice 14 should authenticate HTTPS requests with `lan::authorized` before enqueueing the bounded envelope. Keep one `protocol::Session` per authorized ingress session on the machine task and pass both transports through `protocol::execute`; HTTPS handlers must not touch state, flash or live rings directly. Keep credential provisioning separate from command dispatch. Check pairing and notification delivery on a phone after integration.
+| Bytes | Meaning |
+| --- | --- |
+| `[0]` | Unauthorized if the callback runs without encryption. The GATT security gate normally rejects the read before the callback runs. |
+| `[1, 1]` | Pending. Read again until ready or failed. |
+| `[1, 2]` | Retryable enrollment failure. This read requests another attempt. If a save failed after key generation, the network task retries with the same credentials while the machine stays powered. |
+| `[1, 3]` | Stored identity is corrupt, or the identity is missing but its issued marker survives. Stop polling and show a setup error. The machine keeps the stored record, logs `SettingsUnreadable` with setting context 11 (`LanIdentity`), and provides no automatic rotation or repair. |
+| `[1, 0, 32-byte certificate SHA-256, 64 lowercase ASCII hex bearer bytes]` | Ready. The 98-byte GATT value has no terminator; use a long read if needed. |
+
+Enrollment works without Wi-Fi or MQTT. Store the pin and bearer securely against the immutable machine identity from BLE. Repeated enrollment returns the same machine credentials. The certificate private key and Wi-Fi/MQTT passwords never leave the machine.
+
+## LAN carries the same protocol 3 envelopes over HTTPS
+
+Discover `_brewpilot._tcp` or enter the machine's IP. Port is 443. TXT `id` matches the factory ID in BLE Info: 12 uppercase hex characters in eFuse MAC byte order, including leading zeros (for example `0001ABCDEF23`). The ID stays fixed when a name changes. Discovery is untrusted: verify SHA-256 of the presented leaf certificate's DER against the BLE pin during the TLS handshake, **before** sending the bearer. The machine uses a self-signed certificate; hostname and IP are not its trust anchors. Never fall back to HTTP, accept an unknown pin, or forward credentials on redirects.
+
+Send `Authorization: Bearer <64 ASCII hex bytes>` on every route. Success responses use `Content-Type: application/octet-stream` and `Cache-Control: no-store`.
+
+Use **one HTTPS connection per machine and serialize all routes**, including status polls, session creation and commands. The firmware supports one socket and one LAN command session across all enrolled phones. A second phone opening a session replaces the first phone’s LAN token; a new connection can also evict an idle socket. Use BLE as a fallback when LAN is contended or unavailable.
+
+| Route | Body | HTTP 200 response |
+| --- | --- | --- |
+| `POST /v3/session` | Empty | The same 11-byte `Hello` reply as BLE, with a new nonzero LAN session token and request ID zero. Opens a session that survives HTTP connections and replaces any previous LAN session. It does not replace a BLE session. |
+| `POST /v3/command` | One 10–172 byte protocol 3 request envelope, with `Content-Length` | One complete protocol 3 reply envelope (11–244 bytes), including the dispatcher result. |
+| `GET /v3/status` | Empty | The existing 20-byte snapshot from BLE characteristic `6E400004-B5A3-F393-E0A9-E50E24DCCA9E`, with no envelope or session token required. Use the BLE decoder. It carries the same boiler, pump, tea, programming and warning bits. |
+
+HTTP 401 means the bearer is missing or incorrect; 400 means the body was too short or the route requires an empty body; 408 means the body read failed or timed out; 413 means the request exceeds the size limit. A command with a body in range gets its validation result in the HTTP 200 protocol reply. HTTP 503 means no snapshot, a busy command slot, or no command reply within 500 ms. Non-200 responses are not protocol envelopes.
+
+A request already claimed by the machine can complete after a timeout or disconnect. If the outcome of a write is uncertain, read back the affected setting or counter through LAN or BLE before deciding whether to write again. Never replay the original request automatically. `Duplicate` means the current request ID was consumed and carries no original result; `Stale` does not tell you whether an earlier write succeeded either.
+
+The network task withdraws discovery and stops HTTPS on Wi-Fi disconnect, reconfiguration, or radio pause. A station disconnect event latches until the task can act, even if Wi-Fi reconnects between polls. Shutdown is asynchronous; it drops unclaimed work and invalidates the LAN session when the listener stops. Open a new session after reconnect. MQTT availability does not control HTTPS or mDNS.
