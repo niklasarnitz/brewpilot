@@ -1692,6 +1692,14 @@ void calibrationOf(int number)
         require(state() == Calibration::Running && !f.observed.open(), "Continuous on the armed group starts taring");
         tare = f.tare();
     };
+    // Save a new calibration after a failed boot open, before the first idle retry.
+    testStorage["FM_PPL_" + std::to_string(other)] = 1777;
+    testFailOpen = true;
+    v.setup();
+    testFailOpen = false;
+    const auto recoveryAt = testMillis + 5000;
+    require(v.writeTeaWaterSetting(3100) && v.saveCleaningSettings({}, false) == backflush::Result::Saved,
+            "confirm the other settings before calibration recovery");
     start();
     require(send(1) == 1, "a running calibration cannot be armed again");
     f.flow(399);
@@ -1712,6 +1720,15 @@ void calibrationOf(int number)
     require(state() == Calibration::Saved && perLitre() == 1990 &&
                 testStorage.at(perLitreKey) == 1990 && !shots::newest(f.history.entries()),
             "save pulses per litre, rounded, without recording a shot");
+    journal.clear();
+    testFailReadKey = perLitreKey;
+    testMillis = recoveryAt;
+    f.save();
+    testFailReadKey.clear();
+    const auto status = v.doseStatus();
+    const auto otherSlot = 13 + 2 * (other - 1);
+    require(perLitre() == 1990 && (status[otherSlot] | (status[otherSlot + 1] << 8)) == 1777 && journal.entries().size == 0,
+            "idle recovery reads the other calibration and skips the newly saved one");
     const auto &usage = f.handler.usageCounters().values().groups[number - 1];
     require(usage[size_t(usage::Group::Pulses)] == 400 && usage[size_t(usage::Group::ValveMs)] == 200 &&
                 usage[size_t(usage::Group::Continuous)] == 0 && usage[size_t(usage::Group::Extractions)] == 0,

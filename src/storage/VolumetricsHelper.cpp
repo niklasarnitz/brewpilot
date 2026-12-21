@@ -65,36 +65,46 @@ VolumetricsHelper::VolumetricsHelper(PreferenceHelper &preferenceHelper)
 void VolumetricsHelper::setup()
 {
     scale.loadSelection(preferenceHelper);
+    teaLoadPending = true;
+    calibrationLoadPending.fill(true);
     if (!preferenceHelper.open())
     {
         cleaningRead = Read::Unavailable;
-        cleaningLoadAttempt = millis();
+        settingsLoadAttempt = millis();
         journal.condition(Code::SettingsUnreadable, backflushContext, true);
         dose.storageUnavailable();
         return;
     }
 
     dose.load();
-    uint32_t stored = 0;
-    if (preferenceHelper.readULong(PreferenceKey::TeaWaterMilliseconds, stored) != Read::Unreadable)
-        teaWaterMilliseconds = stored;
-    else
-        journal.record(Code::SettingsUnreadable, uint8_t(Setting::Tea));
     readCleaningSettings();
-    for (unsigned i = 0; i < 2; ++i)
-    {
-        uint32_t perLitre = 0;
-        if (preferenceHelper.readULong(perLitreKeys[i], perLitre) != Read::Unreadable)
-            pulsesPerLitre[i] = perLitre <= UINT16_MAX ? uint16_t(perLitre) : 0;
-        else
-            journal.record(Code::SettingsUnreadable, uint8_t(Setting::CalibrationOne) + i);
-        if (perLitre > UINT16_MAX)
-            journal.record(Code::SettingsUnreadable, uint8_t(Setting::CalibrationOne) + i);
-    }
-
+    readPendingTeaAndCalibration();
     preferenceHelper.close();
 
     logDoseSettings();
+}
+
+void VolumetricsHelper::readPendingTeaAndCalibration()
+{
+    if (std::exchange(teaLoadPending, false))
+    {
+        uint32_t stored = 0;
+        if (preferenceHelper.readULong(PreferenceKey::TeaWaterMilliseconds, stored) != Read::Unreadable)
+            teaWaterMilliseconds = stored;
+        else
+            journal.record(Code::SettingsUnreadable, uint8_t(Setting::Tea));
+    }
+    for (unsigned i = 0; i < calibrationLoadPending.size(); ++i)
+    {
+        if (!std::exchange(calibrationLoadPending[i], false))
+            continue;
+        uint32_t perLitre = 0;
+        const auto status = preferenceHelper.readULong(perLitreKeys[i], perLitre);
+        if (status != Read::Unreadable)
+            pulsesPerLitre[i] = perLitre <= UINT16_MAX ? uint16_t(perLitre) : 0;
+        if (status == Read::Unreadable || perLitre > UINT16_MAX)
+            journal.record(Code::SettingsUnreadable, uint8_t(Setting::CalibrationOne) + i);
+    }
 }
 
 void VolumetricsHelper::readCleaningSettings()
@@ -125,16 +135,20 @@ void VolumetricsHelper::readCleaningSettings()
     journal.condition(Code::SettingsUnreadable, backflushContext, cleaningRead == Read::Unreadable);
 }
 
-void VolumetricsHelper::recoverCleaningSettings()
+void VolumetricsHelper::recoverSettings()
 {
     constexpr uint32_t retryMs = 5000;
     const uint32_t now = millis();
-    if (cleaningRead != Read::Unavailable || now - cleaningLoadAttempt < retryMs)
+    const bool cleaningPending = cleaningRead == Read::Unavailable;
+    if ((!cleaningPending && !teaLoadPending && !calibrationLoadPending[0] && !calibrationLoadPending[1]) ||
+        now - settingsLoadAttempt < retryMs)
         return;
-    cleaningLoadAttempt = now;
+    settingsLoadAttempt = now;
     if (preferenceHelper.open())
     {
-        readCleaningSettings();
+        if (cleaningPending)
+            readCleaningSettings();
+        readPendingTeaAndCalibration();
         preferenceHelper.close();
     }
 }
@@ -263,7 +277,10 @@ void VolumetricsHelper::saveLearnedSettings()
         const int group = learned.group;
         const bool saved = preferenceHelper.setULong(perLitreKeys[group - 1], learned.pulses);
         if (saved)
+        {
             pulsesPerLitre[group - 1] = uint16_t(learned.pulses);
+            calibrationLoadPending[group - 1] = false;
+        }
         appLog("BREW", "Group %d: %" PRIu32 " pulses per litre %s", group, learned.pulses, saved ? "saved" : "NOT saved");
         scale.finishSession(saved);
     }
@@ -303,6 +320,7 @@ bool VolumetricsHelper::writeTeaWaterSetting(uint32_t value)
         return false;
 
     teaWaterMilliseconds = value;
+    teaLoadPending = false;
 
     logDoseSettings();
     return true;

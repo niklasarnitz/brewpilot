@@ -323,6 +323,7 @@ int main(int argc, char **argv)
     SCENARIO(legacyDoseMigration);
     SCENARIO(unconfirmedModeCommit);
     SCENARIO(doseRecoveryAndRepair);
+    SCENARIO(teaAndCalibrationRecovery);
     SCENARIO(corruptStorageIsIsolated);
     SCENARIO(backflushSetting);
     SCENARIO(cleaningSettings);

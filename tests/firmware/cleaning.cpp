@@ -69,16 +69,16 @@ void cleaningSettings()
     require(reboot.saveBackflushCycles(4, false) == Result::StorageError && testBlobs.at("CLEANING") == original,
             "legacy writes must not replace settings whose siblings are still unknown");
     testMillis += 4999;
-    reboot.recoverCleaningSettings();
+    reboot.recoverSettings();
     expect(reboot, {});
     ++testMillis;
-    reboot.recoverCleaningSettings(); // Still unavailable; wait another five seconds.
+    reboot.recoverSettings(); // Still unavailable; wait another five seconds.
     testFailOpen = false;
     testMillis += 4999;
-    reboot.recoverCleaningSettings();
+    reboot.recoverSettings();
     expect(reboot, {});
     ++testMillis;
-    reboot.recoverCleaningSettings();
+    reboot.recoverSettings();
     expect(reboot, custom);
     backflush::Mailbox legacy;
     reboot.processBackflushSetting(legacy, false);

@@ -42,6 +42,7 @@ void doseMarkerFaults();
 void legacyDoseMigration();
 void unconfirmedModeCommit();
 void doseRecoveryAndRepair();
+void teaAndCalibrationRecovery();
 void corruptStorageIsIsolated();
 void backflushSetting();
 void standaloneDeviceDrivers();
