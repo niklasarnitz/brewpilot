@@ -7,7 +7,6 @@ namespace homeAssistant::firmware
 {
 namespace
 {
-constexpr std::string_view checkPayload = "check";
 constexpr uint64_t checkInterval = 24 * 60 * 60;
 constexpr auto releasesUrl = "https://github.com/niklasarnitz/brewpilot/releases";
 

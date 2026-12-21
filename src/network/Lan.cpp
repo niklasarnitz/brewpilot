@@ -2,6 +2,7 @@
 #include "LanCommands.h"
 #include "Log.h"
 #include "ble/Ble.h"
+#include "network/HomeAssistantUpdate.h"
 #include "network/ReleaseService.h"
 #include <esp_https_server.h>
 #include <esp_random.h>
@@ -52,7 +53,7 @@ static_assert(sizeof(Identity) == 680);
 Identity credentials;
 Identity candidate;
 bool pendingSave = false;
-std::atomic<bool> corrupt{false};
+std::atomic corrupt{false};
 enum class Stored { Missing, Unmarked, Ready, Retry, Corrupt };
 
 Stored read()
@@ -301,6 +302,20 @@ esp_err_t firmwareInstall(httpd_req_t *request)
     return httpd_resp_send(request, nullptr, 0);
 }
 
+esp_err_t firmwareCheck(httpd_req_t *request)
+{
+    if (!authorized(request))
+        return reject(request, HTTPD_401_UNAUTHORIZED);
+    if (request->content_len)
+        return reject(request, HTTPD_400_BAD_REQUEST);
+
+    // Receipt does not guarantee a scan. Use the same admission rules as Home Assistant.
+    releaseService::mqttCommand(homeAssistant::firmware::checkKey, homeAssistant::firmware::checkPayload);
+    httpd_resp_set_status(request, "202 Accepted");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    return httpd_resp_send(request, nullptr, 0);
+}
+
 bool registerRoutes()
 {
     httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, noRoute);
@@ -326,6 +341,10 @@ bool registerRoutes()
         return false;
     route.method = HTTP_POST;
     route.handler = firmwareInstall;
+    if (httpd_register_uri_handler(server, &route) != ESP_OK)
+        return false;
+    route.uri = "/v3/firmware/check";
+    route.handler = firmwareCheck;
     return httpd_register_uri_handler(server, &route) == ESP_OK;
 }
 

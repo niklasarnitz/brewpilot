@@ -1,4 +1,4 @@
-import { use } from 'react';
+import { use, useState } from 'react';
 import { Alert, ScrollView } from 'react-native';
 import { Stack } from 'expo-router';
 import { Action } from '@/components/ui/action';
@@ -8,6 +8,7 @@ import { Installation } from '@/components/update-progress';
 import { MachineContext } from '@/context/machine';
 import type { useLanFirmware } from '@/hooks/use-lan-firmware';
 import { isBusy } from '@/lib/activities';
+import { FirmwareHttpError } from '@/lib/lan-firmware';
 
 export default function FirmwareSettings() {
   const session = use(MachineContext)!;
@@ -88,7 +89,7 @@ export default function FirmwareSettings() {
       {board?.install && !release && (
         <Action
           primary
-          label={checking ? 'Checking…' : checkLabel}
+          label={checking ? 'Checking…' : `${checkLabel} over Bluetooth`}
           off={checking}
           run={check}
         />
@@ -100,6 +101,7 @@ export default function FirmwareSettings() {
 function WifiFirmware({ busy }: Readonly<{ busy: boolean }>) {
   const { lanFirmware: wifi } = use(MachineContext)!;
   const { state, offer, attempt } = wifi;
+  const [sendingCheck, setSendingCheck] = useState(false);
   if (!wifi.connected && !attempt) return null;
 
   const messages = {
@@ -120,6 +122,22 @@ function WifiFirmware({ busy }: Readonly<{ busy: boolean }>) {
     }
   }
 
+  async function requestCheck() {
+    setSendingCheck(true);
+    try {
+      if (await wifi.check()) {
+        Alert.alert('Check requested', 'The machine skips checks while busy or if it checked recently. Watch the Wi-Fi status for updates.');
+      }
+    } catch (error) {
+      const unsupported = error instanceof FirmwareHttpError && error.status === 404;
+      Alert.alert('Could not request a check', unsupported
+        ? 'This firmware does not support manual checks over Wi-Fi.'
+        : 'Check the Wi-Fi status before trying again.');
+    } finally {
+      setSendingCheck(false);
+    }
+  }
+
   return (
     <Card className="gap-3">
       <Text variant="headline">Install over Wi-Fi</Text>
@@ -135,6 +153,11 @@ function WifiFirmware({ busy }: Readonly<{ busy: boolean }>) {
               { text: 'Install over Wi-Fi', onPress: () => void submit() },
             ]);
         }} />
+      )}
+      {state && (
+        <Action label={sendingCheck ? 'Requesting check…' : 'Check for updates over Wi-Fi'}
+          off={busy || sendingCheck || state.phase !== 'idle' || attempt?.stage === 'sending' || attempt?.stage === 'accepted'}
+          run={() => void requestCheck()} />
       )}
     </Card>
   );

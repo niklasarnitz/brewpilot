@@ -113,6 +113,8 @@ Record `boot_id` before `POST`. If the response is lost, a matching `request_id`
 
 ## Firmware discovery and Home Assistant status
 
+`POST /v3/firmware/check` uses the same pinned HTTPS and bearer, needs no session token, and takes an empty body. An empty `202` acknowledges the request. It does not guarantee that a scan started: the machine drops the request when busy or on cooldown. Poll `GET /v3/firmware` for status. This route never installs firmware and does not require an MQTT broker.
+
 The machine scans GitHub one release per page in batches of at most 40 requests. It accepts fixed-length and chunked replies up to 24 KiB per page. A batch pauses between pages when the machine is busy, heap is low, or the batch has run for 30 seconds. It keeps the next page and best candidate and resumes when ready after a cooldown of 90 operating seconds per request.
 
 During the pause, tickets may authorize only the last fully checked offer, under normal install admission rules. Starting another batch revokes outstanding tickets. Admitting an install discards the paused scan. A disconnect, invalid response, or scan limit also discards the partial result and withdraws tickets while keeping the previous release details visible. The scan can read at most 160 pages and expires after six operating hours, including time spent paused. Failed scans add exponential backoff starting at two minutes for transport failures or 15 minutes for bad catalogs or exceeded limits, up to one hour. Manual checks respect the cooldown and are dropped when the machine is busy or a scan is already in progress.

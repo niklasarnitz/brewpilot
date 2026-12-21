@@ -100,6 +100,7 @@ export function useMachine() {
     close: () => void;
     firmware: ReturnType<typeof lanConnection>['firmware'];
     installFirmware: ReturnType<typeof lanConnection>['installFirmware'];
+    checkFirmware: ReturnType<typeof lanConnection>['checkFirmware'];
   }>();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [hasLogs, setHasLogs] = useState(false);
@@ -395,6 +396,7 @@ export function useMachine() {
             close: () => signal.abort(),
             firmware: link.firmware,
             installFirmware: link.installFirmware,
+            checkFirmware: link.checkFirmware,
           });
           publishTransports();
           acceptStatus(state, 'lan');

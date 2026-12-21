@@ -27,7 +27,8 @@ export async function allowLan() {
 let scan: Promise<{ identity: string; address: string }[]> | undefined;
 export async function discoverLan() {
   if (!native) return [];
-  const found = await (scan ??= native.discover().finally(() => { scan = undefined; }));
+  scan ??= native.discover().finally(() => { scan = undefined; });
+  const found = await scan;
   return found.flatMap(({ identity, address: locator }) => {
     const id = hardwareId(identity);
     const address = locator.toLowerCase();
@@ -39,9 +40,10 @@ export async function discoverLan() {
 export function lanConnection(id: string, address: string, credential: LanCredential, signal: AbortSignal) {
   return connect(id, signal, async (route, body) => {
     if (!native) throw new Error('LAN connection ended');
+    const firmwareAction = route === 'firmwareInstall' || route === 'firmware/check';
     const reply = await native.exchange(address, route, credential.pin, credential.bearer, fromByteArray(body));
-    if (reply.status !== (route === 'firmwareInstall' ? 202 : 200)) {
-      if (route === 'firmware' || route === 'firmwareInstall') throw new FirmwareHttpError(reply.status);
+    if (reply.status !== (firmwareAction ? 202 : 200)) {
+      if (route === 'firmware' || firmwareAction) throw new FirmwareHttpError(reply.status);
       throw new Error('LAN request failed');
     }
     return toByteArray(reply.body);

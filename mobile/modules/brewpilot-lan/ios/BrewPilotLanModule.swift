@@ -81,12 +81,13 @@ public class BrewPilotLanModule: Module {
 
     AsyncFunction("exchange") { (host: String, route: String, pin: String, bearer: String, payload: String) async throws -> [String: Any] in
       let install = route == "firmwareInstall"
+      let check = route == "firmware/check"
       let read = route == "status" || route == "firmware"
       guard let digest = Data(base64Encoded: pin), digest.count == 32,
             bearer.utf8.count == 64, bearer.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
             let body = Data(base64Encoded: payload), body.count <= 172,
-            read || install || route == "session" || route == "command",
-            !read || body.isEmpty,
+            read || install || check || route == "session" || route == "command",
+            !(read || check) || body.isEmpty,
             !install || (body.count == 32 && body.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }))
       else { throw LanFailure("Invalid LAN request") }
       var components = URLComponents()
@@ -118,10 +119,10 @@ public class BrewPilotLanModule: Module {
       let (bytes, response) = try await session.bytes(for: request)
       guard let http = response as? HTTPURLResponse else { throw LanFailure("Invalid LAN response") }
       let status = http.statusCode
-      let expectedStatus = install ? 202 : 200
+      let expectedStatus = install || check ? 202 : 200
       guard status == expectedStatus else { return ["status": status, "body": ""] }
       let limit = switch route {
-      case "firmwareInstall": 0
+      case "firmwareInstall", "firmware/check": 0
       case "firmware": 4096
       default: 244
       }
