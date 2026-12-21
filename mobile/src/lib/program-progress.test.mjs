@@ -40,12 +40,12 @@ test('the learned dose is the key whose count changed', () => {
   assert.equal(learnedDose([10, 20, 30, 40], [10, 20, 30, 40]), undefined);
 });
 
-test('leaving ends programming through the reconnected balance only for the owning request', async () => {
-  const request = async () => new Uint8Array();
+test('leaving disarms through the reconnected balance only for the owning machine', async () => {
+  const machineId = '123456789ABC';
   const calls = [];
-  await endWeightLearning(request, { request, balance: { end: async () => calls.push('reconnected') } });
-  await endWeightLearning(request, { request: async () => new Uint8Array(), balance: { end: async () => calls.push('other machine') } });
-  await endWeightLearning(undefined, { request, balance: { end: async () => calls.push('no ownership') } });
+  await endWeightLearning(machineId, { machineId, balance: { end: async () => calls.push('reconnected') } });
+  await endWeightLearning(machineId, { machineId: '223456789ABC', balance: { end: async () => calls.push('other machine') } });
+  await endWeightLearning(undefined, { machineId: undefined, balance: { end: async () => calls.push('no ownership') } });
   assert.deepEqual(calls, ['reconnected']);
 });
 

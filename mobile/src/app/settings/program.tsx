@@ -239,17 +239,22 @@ export default function ProgramByWeight() {
   const latest = useRef({ session, blocked });
   const mounted = useRef(false);
   const inFlight = useRef(false);
-  const owner = useRef<Session['request']>(undefined);
+  const owner = useRef(session.machineId);
   useEffect(() => {
     latest.current = { session, blocked };
   });
 
   async function send(command: 'open' | 'arm' | 'cancel', targetTenths?: number) {
     const current = latest.current;
-    const { balance, request, dosing } = current.session;
+    const { balance, request, dosing, machineId } = current.session;
     const arming = command === 'arm';
     const canceling = command === 'cancel';
-    if ((owner.current ?? request) !== request || inFlight.current || !balance?.program) return;
+    const cancelWarning = 'Cancel not confirmed. If water is still running, press STOP on the machine.';
+    if (inFlight.current) return;
+    if (!machineId || owner.current !== machineId || !balance?.program || !supportsCommands(current.session)) {
+      if (canceling) setError(cancelWarning);
+      return;
+    }
     if (!canceling && current.blocked) return;
     if (arming && !canArmWeight(balance, false)) return;
     const sameConnection = () => mounted.current && latest.current.session.request === request &&
@@ -266,7 +271,6 @@ export default function ProgramByWeight() {
       if (targets && !canArmWeight(live.balance, timedBlocked)) {
         throw new Error('The machine or scale changed. Wait until it is ready and try again.');
       }
-      owner.current = request;
       await balance.program(command, targetTenths);
       if (!sameConnection() || canceling) return;
       if (arming) {
@@ -279,7 +283,7 @@ export default function ProgramByWeight() {
       setTimedBefore(targets && { targets, request });
     } catch (e) {
       setError(canceling
-        ? 'Cancel not confirmed. If water is still running, press STOP on the machine.'
+        ? cancelWarning
         : errorText(e, 'Not confirmed. Check your connection to the machine.'));
     } finally {
       inFlight.current = false;
@@ -289,15 +293,14 @@ export default function ProgramByWeight() {
 
   useEffect(() => {
     mounted.current = true;
-    const { balance, request } = latest.current.session;
-    const initial = balance?.programState;
-    if (initial === 'running' || initial === 'saving') owner.current = request;
-    else void send('open');
+    const machineId = owner.current;
+    const initial = latest.current.session.balance?.programState;
+    if (initial !== 'running' && initial !== 'saving') void send('open');
     // Leaving before a dose key was pressed ends the session and releases the scale.
     // end() queues behind a write still in flight and checks the machine's own state.
     return () => {
       mounted.current = false;
-      void endWeightLearning(owner.current, latest.current.session)?.catch(() => {});
+      void endWeightLearning(machineId, latest.current.session)?.catch(() => {});
     };
     // Runs once per visit; send reads the latest session through the ref.
   }, []);

@@ -1,7 +1,6 @@
-import { use, useCallback, useState } from 'react';
+import { use } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
-import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
+import type { MachineSettings } from '@/ble/machine-settings';
 import { buttons, type Snapshot } from '@/ble/protocol';
 import { LiveShot } from '@/components/machine/live-shot';
 import { Panel } from '@/components/machine/panel';
@@ -9,7 +8,7 @@ import { ScaleCard } from '@/components/machine/scale-card';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
-import { MachineContext, supportsCommands } from '@/context/machine';
+import { MachineContext } from '@/context/machine';
 import { activitiesFor } from '@/lib/activities';
 import { pulseCount } from '@/lib/shot-format';
 
@@ -47,24 +46,7 @@ function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: Ma
 
 export default function Dashboard() {
   const session = use(MachineContext)!;
-  const { snapshot, balance, reconnecting, live, transport, available, request, machineId } = session;
-  const modern = supportsCommands(session);
-  const [loaded, setLoaded] = useState<{ machineId: string; settings: MachineSettings }>();
-  useFocusEffect(useCallback(() => {
-    if (!modern || !machineId || !transport || reconnecting) return;
-    const commands = machineCommands(request);
-    let focused = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      const settings = await commands.settings().catch(() => undefined);
-      if (!focused) return;
-      if (settings) setLoaded({ machineId, settings });
-      timer = setTimeout(refresh, 8000);
-    };
-    void refresh();
-    return () => { focused = false; clearTimeout(timer); };
-  }, [modern, request, machineId, transport, reconnecting]));
-  const settings = loaded?.machineId === machineId ? loaded?.settings : undefined;
+  const { snapshot, balance, reconnecting, live, transport, available, settings } = session;
   const names = settings?.doseState === 'loaded' ? settings.names.map((name) => name.trim()) : undefined;
   const { fontScale } = useWindowDimensions();
   const state = snapshot!;

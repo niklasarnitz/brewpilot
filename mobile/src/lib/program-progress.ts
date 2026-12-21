@@ -43,13 +43,13 @@ export function supportsWeightLearning(mode: number, hasProgram: boolean, hasSet
   return hasProgram && (mode === 0 || (mode === 2 && hasSettings));
 }
 
-// BLE reconnects replace the command queue, but keep the selected request. The current end()
-// reads firmware state and cancels only an open or armed session.
+// Reconnects can replace the request function. Cancel only through the current connection
+// to the same machine. The firmware ends only an open or armed session.
 export function endWeightLearning(
-  owner: Session['request'] | undefined,
-  { request, balance }: { request: Session['request']; balance?: Pick<NonNullable<Session['balance']>, 'end'> },
+  owner: Session['machineId'],
+  { machineId, balance }: { machineId: Session['machineId']; balance?: Pick<NonNullable<Session['balance']>, 'end'> },
 ) {
-  if (owner === request) return balance?.end();
+  if (owner && owner === machineId) return balance?.end();
 }
 
 export function programFailure(step: number, timed: boolean) {
