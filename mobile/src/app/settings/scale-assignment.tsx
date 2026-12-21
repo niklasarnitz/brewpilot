@@ -9,6 +9,7 @@ import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { MachineCommandRejected } from '@/lib/machine-commands';
+import { supportsWeightLearning } from '@/lib/program-progress';
 
 const addressTypes = ['Public', 'Random', 'Resolved public', 'Resolved random'];
 
@@ -19,7 +20,8 @@ async function loadAssignment(commands: MachineCommands) {
     if (error instanceof MachineCommandRejected && error.result === 3) return undefined;
     throw error;
   });
-  return { mode: settings.mode, assignments, primary: assignments ? assignments.primary : settings.scale };
+  return { mode: settings.mode, doseState: settings.doseState, assignments,
+    primary: assignments ? assignments.primary : settings.scale };
 }
 
 export default function ScaleAssignment() {
@@ -53,8 +55,9 @@ function Assignment({ data, blocked, run }: CommandForm<Awaited<ReturnType<typeo
           scale={secondary} blocked={blocked} save={(value) => run((commands) => commands.setScale(primary, value))}
           remove={secondary ? () => removeSecondary(primary) : undefined} />
       ) : <Text variant="detail" tone="muted">Save a primary scale before assigning a scale to group 2.</Text>)}
-      {data.mode === 0 && balance?.program && (
-        <Action label="Program by weight" off={blocked} run={() => router.push('/settings/program')} />
+      {supportsWeightLearning(data.mode, !!balance?.program, true) && (
+        <Action label="Program by weight" off={blocked || data.doseState !== 'loaded' || !!balance?.monitorLost}
+          run={() => router.push('/settings/program')} />
       )}
       {calibrationGroups.map((group) => (
         <Action key={group} label={`Calibrate group ${group}`} off={blocked}

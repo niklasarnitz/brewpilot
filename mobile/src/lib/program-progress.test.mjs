@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { doneStep, learnedDose, programStep, programSteps, weightBar } from './program-progress.ts';
+import { machineCommands } from '../ble/machine-settings.ts';
+import { capabilities, decode, decodeScale, scale } from '../ble/protocol.ts';
+import { isBusy } from './activities.ts';
+import {
+  canArmWeight, doneStep, learnedDose, learnedDuration, programStep, programSteps,
+  supportsWeightLearning, timedTargets, weightBar,
+} from './program-progress.ts';
 
 test('program steps follow the session state and the scale phase', () => {
   const step = (state, phase) => programSteps[programStep(state, phase).step];
@@ -32,4 +38,53 @@ test('the weight bar fills to the target and shows the drip past it', () => {
 test('the learned dose is the key whose count changed', () => {
   assert.deepEqual(learnedDose([10, 20, 30, 40], [10, 24, 30, 40]), { key: 1, before: 20, after: 24 });
   assert.equal(learnedDose([10, 20, 30, 40], [10, 20, 30, 40]), undefined);
+});
+
+test('Timed learning can arm without meters, but needs live writable Bluetooth and Settings', () => {
+  const characteristic = { uuid: scale, isReadable: true, isWritableWithResponse: true, isNotifiable: true };
+  const { program } = capabilities([characteristic], 3);
+  assert.equal(supportsWeightLearning(2, program, true), true);
+  assert.equal(supportsWeightLearning(2, capabilities([], 3).program, true), false);
+  assert.equal(supportsWeightLearning(2, capabilities([{ ...characteristic, isNotifiable: false }], 3).program, true), false);
+  const legacy = capabilities([characteristic], 2).program;
+  assert.equal(supportsWeightLearning(2, legacy, false), false);
+  assert.equal(supportsWeightLearning(0, legacy, false), true);
+  assert.equal(supportsWeightLearning(1, program, true), false);
+
+  const frame = Buffer.alloc(20);
+  frame.set([1, 0, 7, 7, 0, 0, 0, 1]);
+  const session = { snapshot: decode(frame) };
+  assert.equal(session.snapshot.meters, false);
+  const opened = decodeScale(Uint8Array.of(2, 1, 0, 2, 3, 1, ...new Uint8Array(14)));
+  assert.equal(canArmWeight(opened, isBusy(session)), true);
+  assert.equal(canArmWeight({ ...opened, programState: 'armed' }, isBusy(session)), true);
+  assert.equal(canArmWeight({ ...opened, programState: 'running' }, isBusy(session)), false);
+  assert.equal(canArmWeight({ ...opened, link: 4 }, isBusy(session)), false);
+  for (const busy of [
+    {}, { ...session, reconnecting: true }, { ...session, updating: {} },
+    { snapshot: decode(frame.with(1, 2)) }, // pump
+    { snapshot: decode(frame.with(1, 4)) }, // tea
+    { snapshot: decode(frame.with(4, 1)) }, // keypad programming
+  ]) assert.equal(canArmWeight(opened, isBusy(busy)), false);
+});
+
+test('Timed result uses full 32-bit Settings durations, not legacy pulse or scale targets', async () => {
+  const reply = Buffer.alloc(47);
+  reply[4] = 2;
+  reply.writeUInt32LE(12345, 14);
+  const commands = machineCommands(async (op, payload) => {
+    assert.equal(op, 1);
+    assert.equal(payload.length, 0);
+    return Uint8Array.from(reply);
+  });
+  const before = timedTargets(await commands.settings());
+  reply.writeUInt32LE(70031, 14);
+  assert.deepEqual(learnedDuration(before, await commands.settings()), { key: 2, change: '12345 ms → 70031 ms' });
+  assert.equal(learnedDuration(timedTargets(await commands.settings()), await commands.settings()), undefined);
+  for (const [mode, state] of [[2, 1], [2, 2], [0, 0], [1, 0]]) {
+    reply.set([mode, state], 4);
+    const settings = await commands.settings();
+    assert.throws(() => timedTargets(settings), /Timed dose settings are unavailable/);
+    assert.throws(() => learnedDuration(before, settings), /Timed dose settings are unavailable/);
+  }
 });

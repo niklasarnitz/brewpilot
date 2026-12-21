@@ -1,4 +1,5 @@
 import type { programStates } from '@/ble/protocol';
+import type { MachineSettings } from '@/ble/machine-settings';
 
 // The steps of one program-by-weight shot as the page lists them.
 export const programSteps = ['Arm', 'Tare', 'Pour', 'Measure drip', 'Save', 'Done'] as const;
@@ -39,9 +40,33 @@ export function weightBar(grams: number | null, target: number) {
   };
 }
 
-// The dose key the shot taught: the one whose saved count changed. A learned count equal to
+export function supportsWeightLearning(mode: number, hasProgram: boolean, hasSettings: boolean) {
+  return hasProgram && (mode === 0 || (mode === 2 && hasSettings));
+}
+
+export function canArmWeight(
+  balance: { link: number; programState: ProgramState } | undefined,
+  busy: boolean,
+) {
+  return !busy && balance?.link === 3 &&
+    (balance.programState === 'open' || balance.programState === 'armed');
+}
+
+// The dose key the shot taught: the one whose saved value changed. A learned value equal to
 // the old one changes nothing, so the summary then names no key.
-export function learnedDose(before: number[], after: number[]) {
-  const key = after.findIndex((pulses, i) => pulses !== before[i]);
+export function learnedDose(before: readonly number[], after: readonly number[]) {
+  const key = after.findIndex((target, i) => target !== before[i]);
   return key < 0 ? undefined : { key, before: before[key], after: after[key] };
+}
+
+export function timedTargets(settings: Pick<MachineSettings, 'mode' | 'doseState' | 'targets'>) {
+  if (settings.mode !== 2 || settings.doseState !== 'loaded') {
+    throw new Error('Timed dose settings are unavailable.');
+  }
+  return settings.targets;
+}
+
+export function learnedDuration(before: readonly number[], settings: Parameters<typeof timedTargets>[0]) {
+  const dose = learnedDose(before, timedTargets(settings));
+  return dose && { key: dose.key, change: `${dose.before} ms → ${dose.after} ms` };
 }
