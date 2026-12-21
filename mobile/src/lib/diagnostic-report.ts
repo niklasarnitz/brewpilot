@@ -9,7 +9,7 @@ type DiagnosticInput = {
   wash?: Pick<ReturnType<typeof decodeBackflush>, 'count'>;
   dosing?: Pick<ReturnType<typeof decodeDoses>, 'pulses' | 'perLitre'>;
   balance?: Pick<ReturnType<typeof decodeScale>, 'mode' | 'targets' | 'link'> & { monitorLost?: boolean };
-  mqtt?: { link: ReturnType<typeof decodeNetwork>['link'] | null };
+  mqtt?: { link: ReturnType<typeof decodeNetwork>['link'] | 'applying' | null };
   lines?: readonly LogLine[];
   settings?: MachineSettings;
   health?: MachineHealth;

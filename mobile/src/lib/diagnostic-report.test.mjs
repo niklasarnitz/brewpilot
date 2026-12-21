@@ -53,6 +53,11 @@ test('report keeps diagnostic settings and live health without exporting credent
   });
 });
 
+test('report exports network apply status without exporting TLS diagnostic text', () => {
+  const report = JSON.parse(diagnosticReport({ mqtt: { link: 'applying', tlsIssue: 'private broker details' } }));
+  assert.deepEqual(report, { availability: unavailable, settings: {}, health: { networkLink: 'applying' } });
+});
+
 test('report exports known log lines in order and drops unknown content without echoing it', () => {
   const time = '03:15:48';
   const lines = [
