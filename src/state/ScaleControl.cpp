@@ -188,7 +188,7 @@ void ScaleControl::cancelCorrection()
 
 uint8_t ScaleControl::program(scale::Program command, uint16_t weight)
 {
-    return change(false, command, weight);
+    return change(command, weight, 0);
 }
 
 scale::Program ScaleControl::teachingState() const
@@ -210,16 +210,16 @@ void ScaleControl::disarmCalibration(int group)
 
 uint8_t ScaleControl::calibrate(uint8_t command, int group)
 {
-    return change(true, command ? scale::Program::Armed : scale::Program::Idle, group);
+    return change(command ? scale::Program::Armed : scale::Program::Idle, 0, group);
 }
 
-uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t weightOrGroup)
+uint8_t ScaleControl::change(scale::Program state, uint16_t targetWeight, int targetGroup)
 {
     using scale::Program;
     if (state == Program::Idle)
     {
         // A running shot aborts in progress(); a reached target is always saved.
-        if (bool(calibrationGroup) != calibrating || (calibrating && weightOrGroup != calibrationGroup))
+        if (targetGroup != calibrationGroup)
             return 0;
         if (session == Program::Saving)
             return 1;
@@ -227,6 +227,7 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
         session = session == Program::Running ? Program::Failed : Program::Idle;
         return 0;
     }
+    const bool calibrating = targetGroup != 0;
     // The other kind's open session, and any session shot until its result is saved, come first.
     if (anyActive() ||
         (reservesProgramming() && (bool(calibrationGroup) != calibrating || session >= Program::Running)))
@@ -240,8 +241,8 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
             return 1;
     }
     session = state;
-    teachingTarget = calibrating ? 0 : weightOrGroup;
-    calibrationGroup = calibrating ? weightOrGroup : 0;
+    teachingTarget = targetWeight;
+    calibrationGroup = targetGroup;
     sessionAt = millis();
     calibrationReady = calibrationGroup && forGroup(calibrationGroup).link(sessionAt) == scale::Link::Ready;
     return 0;

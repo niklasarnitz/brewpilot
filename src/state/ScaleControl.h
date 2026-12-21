@@ -113,7 +113,7 @@ private:
 
     void updateSession(const Channel &channel, uint32_t now, uint32_t previousGeneration);
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
-    uint8_t change(bool calibrating, scale::Program state, uint16_t weightOrGroup);
+    uint8_t change(scale::Program state, uint16_t targetWeight, int targetGroup);
 
 public:
     explicit ScaleControl(Programming &reservation);
