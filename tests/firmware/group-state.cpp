@@ -147,6 +147,9 @@ void weightDoses()
     require(!f.observed.open(), "continuous cannot bypass required scale");
     uint32_t id = 0;
     auto weight = [&](int value) { control.update({scale::Link::Ready, value, millis(), id}); };
+    weight(-2);
+    f.step(doseKeys[1]);
+    require(!control.owns(1) && !f.observed.open(), "a reading below the zero tolerance cannot start a tare");
     weight(0);
     f.step(doseKeys[1]);
     id = f.tare();

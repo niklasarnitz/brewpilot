@@ -25,12 +25,16 @@ void doseSettings()
     require(status() == doses::Status{1}, "a new machine reports no doses and no calibration");
     v.configureDoses({1, 0, 10, 0}, false);
     require(status()[1] == 0, "ID 0 is reserved and ignored");
+    for (auto [command, size] : {std::pair{1u, 10u}, {2u, 4u}, {3u, 18u}})
+        require(doses::requestSize(command) == size, "BLE write length matches the dose command");
+    v.configureDoses({1, 4}, false);
+    require(status()[2] == 3 && !testBlobs.count("DOSES"), "reject a completely blank dose set");
 
     // Home Assistant sets one dose while the other three are still unset, and leaves the app's acknowledgement alone.
     v.setDose(2, 250, false);
     require(le16(status(), 9) == 250 && testStoredDose(2) == 250 && !testStoredDose(0) &&
-                status()[1] == 0 && status()[2] == 0,
-            "a Home Assistant dose is stored without the other doses and without a BLE request ID");
+                status()[1] == 4 && status()[2] == 3,
+            "a Home Assistant dose is stored without the other doses and preserves the BLE acknowledgement");
 
     v.configureDoses({1, 5, 0, 0, 0, 0, 0x10, 0x27, 0, 0}, false);
     require(status()[2] == 0 && doses::statusSize(status()) == 17 && testStoredDose(2) == 10000 &&
