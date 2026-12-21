@@ -481,7 +481,10 @@ void testFirmwareBoot()
         networkCommand = {network::Command::Kind::Cycles, 0, 8};
         scaleRequest = settings;
         loop();
-        require(backflushMailbox.read().count == 8 && testStorage.at("BF_CYCLES") == 8,
+        PreferenceHelper rebootStore;
+        VolumetricsHelper reboot{rebootStore};
+        reboot.setup();
+        require(backflushMailbox.read().count == 8 && reboot.backflushCycles() == 8,
                 "network changes must reach BLE and flash when idle");
         require(publishedScale[2] == 0 && publishedScale[6] == 100 && testStorage.count("SCALE"),
                 "the idle loop must save and publish BLE scale changes");

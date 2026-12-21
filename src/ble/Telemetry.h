@@ -1,6 +1,8 @@
 #pragma once
 
+#include "Backflush.h"
 #include "Scale.h"
+#include <algorithm>
 #include <array>
 #include <stdint.h>
 #include <stdio.h>
@@ -85,8 +87,10 @@ inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime)
 {
     const auto targetAndWarnings = uint8_t(s.programming | (s.one.noFlow << 5) |
                                           (s.two.noFlow << 6) | (s.boilerFillWarning << 7));
+    // V1 app decoders reject the whole frame if either cycle exceeds their setting range.
     std::array<uint8_t, 20> bytes{1, s.flags, s.one.button, s.two.button, targetAndWarnings,
-                                  s.one.cycle, s.two.cycle, model};
+                                  std::min(s.one.cycle, backflush::maxCount),
+                                  std::min(s.two.cycle, backflush::maxCount), model};
     unsigned offset = 8;
     for (uint32_t pulses : {s.one.current, s.one.target, s.two.current, s.two.target})
     {

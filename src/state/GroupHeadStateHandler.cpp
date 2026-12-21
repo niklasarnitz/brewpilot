@@ -67,7 +67,7 @@ void GroupHeadStateHandler::closeShot(FlowMeter::Sample flow)
 {
     const auto elapsed = flow.at - baseline.at;
     if (recording && !programmingEntry)
-        counters.extraction(groupNumber, shot.button, interrupted);
+        counters.extraction(groupNumber, shot.button, interrupted, elapsed);
     if (recording && elapsed >= shots::minimumMs)
     {
         shot.durationTenths = uint16_t(std::min<uint32_t>(elapsed / 100, UINT16_MAX));
@@ -208,7 +208,7 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
 telemetry::Group GroupHeadStateHandler::snapshot() const
 {
     if (group.washing())
-        return {uint8_t(group.active), uint8_t(autoBackflushCycle / 2 + 1), 0, 0};
+        return {uint8_t(group.active), washCycle, 0, 0};
     telemetry::Group status{uint8_t(group.active), 0, 0, programming.keypad() == ownTarget ? 0 : targetPulses};
     if (group.open())
     {
@@ -273,8 +273,10 @@ void GroupHeadStateHandler::startAutoBackflush(uint32_t now)
     appLog("BACKFLUSH", "Group %d: starting auto backflush sequence", groupNumber);
     group.phase = Phase::Washing;
     group.active = GroupHeadButtonEvent::AUTO_BACKFLUSH;
-    autoBackflushCycle = 0;
-    autoBackflushStartTime = now;
+    washSettings = volumetricsHelper.cleaning();
+    washCycle = 1;
+    washSampledAt = now;
+    washRemainingMs = washSettings.pumpMs;
     targetPulses = 0;
 }
 
@@ -287,43 +289,38 @@ void GroupHeadStateHandler::handleAutoBackflush(uint32_t now)
         return;
     }
 
-    const auto elapsed = now - autoBackflushStartTime;
-
-    int currentCycle = (autoBackflushCycle / 2) + 1;
-    if (group.phase == Phase::Washing)
+    // Consume elapsed time between adjacent loop passes. A phase lasting UINT32_MAX ms
+    // can finish after the clock wraps past its start without missing the deadline.
+    const uint32_t elapsed = now - washSampledAt;
+    washSampledAt = now;
+    if (elapsed < washRemainingMs)
     {
-        if (elapsed >= EXTRACT_DURATION_MS)
-        {
-            if (currentCycle >= volumetricsHelper.backflushCycles())
-            {
-                appLog("BACKFLUSH", "Group %d: complete after %d cycles", groupNumber, currentCycle);
-                counters.backflush(groupNumber);
-                stopAutoBackflush();
-            }
-            else
-            {
-                appLog("BACKFLUSH", "Group %d: extract phase %d complete, starting pause", groupNumber, currentCycle);
-                group.phase = Phase::Paused;
-                autoBackflushCycle++;
-                autoBackflushStartTime = now;
-            }
-        }
+        washRemainingMs -= elapsed;
+        return;
     }
-    else // Pause phase
+    if (group.phase == Phase::Paused)
     {
-        if (elapsed >= PAUSE_DURATION_MS)
-        {
-            appLog("BACKFLUSH", "Group %d: pause complete, starting extract phase %d", groupNumber, currentCycle + 1);
-            group.phase = Phase::Washing;
-            autoBackflushCycle++;
-            autoBackflushStartTime = now;
-        }
+        ++washCycle;
+        appLog("BACKFLUSH", "Group %d: pause complete, starting extract phase %d", groupNumber, washCycle);
+        group.phase = Phase::Washing;
+        washRemainingMs = washSettings.pumpMs;
+    }
+    else if (washCycle == washSettings.cycles)
+    {
+        appLog("BACKFLUSH", "Group %d: complete after %d cycles", groupNumber, washCycle);
+        counters.backflush(groupNumber);
+        stopAutoBackflush();
+    }
+    else
+    {
+        appLog("BACKFLUSH", "Group %d: extract phase %d complete, starting pause", groupNumber, washCycle);
+        group.phase = Phase::Paused;
+        washRemainingMs = washSettings.pauseMs;
     }
 }
 
 void GroupHeadStateHandler::stopAutoBackflush()
 {
     group = {};
-    autoBackflushCycle = 0;
     targetPulses = 0;
 }

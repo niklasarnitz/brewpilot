@@ -128,7 +128,7 @@ void setup()
     volumetricsHelper.setup();
     shotHistory.load(preferenceHelper);
     stateHandler.usageCounters().load(preferenceHelper);
-    backflushMailbox.publish({1, 0, volumetricsHelper.backflushCycles(), backflush::Result::Saved});
+    backflushMailbox.publish(volumetricsHelper.backflushReadback());
     startSerialLog();
     startBle();
     publishHistory(shotHistory.entries());
@@ -173,12 +173,7 @@ void loop()
         switch (command.kind)
         {
         case Kind::Cycles:
-            if (volumetricsHelper.saveBackflushCycles(uint8_t(command.value), busy) == backflush::Result::Saved)
-            {
-                auto reply = backflushMailbox.read();
-                reply.count = uint8_t(command.value);
-                backflushMailbox.publish(reply);
-            }
+            volumetricsHelper.saveBackflushCycles(uint8_t(command.value), busy);
             break;
         case Kind::Mode:
             control.setMode(scale::Mode(command.value), busy || programming(), preferenceHelper);

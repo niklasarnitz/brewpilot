@@ -189,7 +189,7 @@ void usageRecovery()
     using diagnostics::Setting;
     constexpr auto usageBit = uint32_t{1} << uint8_t(Setting::Usage);
     require(testBlobs.at("USAGE") == old && count(c, 1, Group::Extractions) == 11 &&
-                (journal.activeContexts(Code::SettingsWrite) & usageBit),
+                (journal.activeContexts(Code::SettingsWrite) & usageBit) && !m.handler.cleaningStatus().countsReliable,
             "exhausted flash preserves the old batch, buffers new usage and raises a storage fault");
     const unsigned attempts = testBlobWrites;
     shortPour(m); // An already-due batch keeps collecting while flash is exhausted.
@@ -204,7 +204,7 @@ void usageRecovery()
     m.tick(Event::NONE, Event::NONE, false, 5000);
     reboot.load(m.preferences);
     require(count(reboot, 1, Group::Extractions) == 12 && count(reboot, Machine::PumpMs) == 411 &&
-                !(journal.activeContexts(Code::SettingsWrite) & usageBit),
+                !(journal.activeContexts(Code::SettingsWrite) & usageBit) && m.handler.cleaningStatus().countsReliable,
             "retry writes the latest snapshot once and resolves the storage fault");
 
     for (const auto cut : {PowerCut::BeforeCommit, PowerCut::AfterCommit})
@@ -234,7 +234,7 @@ void usageRecovery()
         testBlobs.at("USAGE") = corrupt;
         c.load(m.preferences);
         shortPour(m);
-        require(!c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) && !c.resetGroup(1),
+        require(!c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) && !c.resetGroup(1) && !c.resetCleaning(1),
                 "unreadable storage rejects all scoped resets");
         m.tick(Event::NONE, Event::NONE, false, 300000);
         m.save();
@@ -260,7 +260,7 @@ void usageLoadRetry()
             "v1 reserves two 64-bit cleaning counters in physical order");
     blob[208] = 7;
     blob[216] = 19;
-    const auto old = blob;
+    constexpr std::array<uint64_t, 2> cleaningCounts{7, 19};
     const auto previousUptime = count(c, Machine::UptimeMs);
 
     // Reboot the usage owner with the old snapshot intact but Preferences unavailable.
@@ -275,10 +275,12 @@ void usageLoadRetry()
     testFailOpen = false;
     m.tick(Event::CONTINUOUS, Event::NONE, false, 4999);
     m.tick(Event::NONE, Event::NONE, false, 1);
-    require(blob == old && count(c, 1, Group::Extractions) == 10,
+    usage::Counters reboot;
+    reboot.load(m.preferences);
+    require(count(reboot, Machine::UptimeMs) == previousUptime && reboot.values().sinceCleaning == cleaningCounts &&
+                count(c, 1, Group::Extractions) == 10,
             "the open pour defers the due reload and write");
     m.tick(Event::CONTINUOUS, Event::NONE, false, 22);
-    usage::Counters reboot;
     reboot.load(m.preferences);
     require(count(c, 1, Group::Continuous) == 21 && count(reboot, 1, Group::Extractions) == 21 &&
                 count(reboot, Machine::PumpMs) == 643 && count(reboot, Machine::UptimeMs) == previousUptime + 10022,
@@ -287,8 +289,7 @@ void usageLoadRetry()
     c.resetAll();
     m.save();
     reboot.load(m.preferences);
-    require(reboot.values().sinceCleaning == std::array<uint64_t, 2>{7, 19} && blob.substr(208) == old.substr(208),
-            "usage writes and resets preserve both reserved cleaning counters");
+    require(reboot.values().sinceCleaning == cleaningCounts, "usage writes and resets preserve both cleaning counters");
 }
 
 void usageWeightOutcomes()
@@ -299,7 +300,9 @@ void usageWeightOutcomes()
     constexpr int group = activeGroups.back();
     constexpr auto button = Event::RIGHT_SINGLE_ESPRESSO;
     const auto &head = group == 1 ? m.state.groupOne : m.state.groupTwo;
-    const auto key = [&](Event event) { m.tick(group == 1 ? event : Event::NONE, group == 2 ? event : Event::NONE); };
+    const auto key = [&](Event event, uint32_t elapsed = 50) {
+        m.tick(group == 1 ? event : Event::NONE, group == 2 ? event : Event::NONE, false, elapsed);
+    };
     const auto expect = [&](uint64_t beverages, uint64_t interrupted, const char *message) {
         require(count(c, group, Group::RightSingle) == beverages && count(c, group, Group::Extractions) == beverages &&
                     count(c, group, Group::Interrupted) == interrupted && !count(c, group, Group::Continuous), message);
@@ -313,8 +316,11 @@ void usageWeightOutcomes()
         tare = control.tareRequest();
         require(tare && !head.open(), "a weight preset never dispenses during tare");
     };
-    const auto readyToOpen = [&] {
+    const auto readyToOpen = [&](bool alongsideWash = false) {
         startTare();
+        if (alongsideWash)
+            require(m.state.groupOne.washing() && !m.handler.cleaningStatus().concurrentBrewing,
+                    "taring next to an active wash is not concurrent brewing");
         reading(0);
         m.tick(Event::NONE, Event::NONE, false, 0);
         testMillis += 100;
@@ -322,8 +328,8 @@ void usageWeightOutcomes()
         m.handler.handleState();
         require(head.open(), "a fresh tare prepares the wet frame");
     };
-    const auto open = [&] {
-        readyToOpen();
+    const auto open = [&](bool alongsideWash = false) {
+        readyToOpen(alongsideWash);
         m.handler.applyOutputs(m.actor);
         const auto pin = group == 1 ? pins::RELAY_GROUP_ONE : pins::RELAY_GROUP_TWO;
         const auto inverted = group == 1 ? machineConfig.relayConfig.groupOneInverted : machineConfig.relayConfig.groupTwoInverted;
@@ -345,17 +351,27 @@ void usageWeightOutcomes()
     require(!head.open() && !count(c, Machine::PumpMs), "an interlock before opening must leave the pump off");
     expect(0, 0, "an interlock before opening counts no beverage or interruption");
 
-    open();
+    if constexpr (GROUP_TWO_ACTIVE)
+        m.tick(Event::AUTO_BACKFLUSH);
+    open(GROUP_TWO_ACTIVE);
+    require(m.handler.cleaningStatus().concurrentBrewing == GROUP_TWO_ACTIVE, "warning starts when the weight pour opens");
+    testMillis += 4999;
     reading(240);
-    m.tick();
+    m.tick(Event::NONE, Event::NONE, false, 0);
     require(!head.open() && !control.settled(), "target closes the valve before weight settles");
     expect(1, 0, "a weight preset counts once at target closure");
+    require(!m.handler.cleaningStatus().concurrentBrewing && !c.values().sinceCleaning[group - 1],
+            "weight tare does not make 4,999 ms qualify, and settlement does not sustain the brewing warning");
     dropScale();
     expect(1, 0, "loss during post-close settlement neither recounts nor interrupts a beverage");
+    require(!c.values().sinceCleaning[group - 1], "time spent settling does not count toward dispensing");
+    if constexpr (GROUP_TWO_ACTIVE)
+        m.tick(Event::CONTINUOUS);
 
     open();
-    key(Event::CONTINUOUS);
+    key(Event::CONTINUOUS, 5000);
     expect(2, 1, "manual STOP interrupts an open weight preset");
+    require(c.values().sinceCleaning[group - 1] == 1, "a weight preset stopped at exactly 5,000 ms qualifies");
 
     open();
     dropScale();
@@ -400,17 +416,29 @@ void usageConcurrentOperations()
     {
         StateMachineFixture m;
         auto &c = m.handler.usageCounters();
+        const usage::Record baseline{1, {{}, {}, {8, 13}}};
+        require(m.preferences.writeUsage(baseline), "seed different counters for overlapping washes");
+        c.load(m.preferences);
         m.volumes.saveBackflushCycles(1, false);
         m.tick(Event::AUTO_BACKFLUSH);
+        require(!m.handler.cleaningStatus().concurrentBrewing, "washing alone is not concurrent brewing");
         m.tick(Event::NONE, Event::AUTO_BACKFLUSH, false, 200);
-        require(m.state.groupOne.open() && m.state.groupTwo.open(), "both groups can wash in parallel");
+        require(m.state.groupOne.open() && m.state.groupTwo.open() && !m.handler.cleaningStatus().concurrentBrewing,
+                "both groups can wash in parallel without a brewing warning");
         m.tick(Event::NONE, Event::NONE, false, 9800);
-        require(count(c, 1, Group::Backflushes) == 1 && !count(c, 2, Group::Backflushes),
-                "the first completed wash increments only its own counter");
+        require(count(c, 1, Group::Backflushes) == 1 && !count(c, 2, Group::Backflushes) &&
+                    m.handler.cleaningStatus().sinceCleaning == std::array<uint64_t, 2>{0, 13},
+                "the first completed wash increments and clears only its own counters");
+        usage::Counters reboot;
+        reboot.load(m.preferences);
+        require(reboot.values().sinceCleaning == baseline.totals.sinceCleaning,
+                "the first completion waits for both washes before writing flash");
         m.tick(Event::NONE, Event::NONE, false, 200);
+        reboot.load(m.preferences);
         require(count(c, 2, Group::Backflushes) == 1 && !count(c, 1, Group::Extractions) && !count(c, 2, Group::Extractions) &&
                     count(c, 1, Group::ValveMs) == 10000 && count(c, 2, Group::ValveMs) == 10000 &&
-                    count(c, Machine::PumpMs) == 10200, "overlapping washes share one pump interval but retain independent wear");
+                    count(c, Machine::PumpMs) == 10200 && reboot.values().sinceCleaning == std::array<uint64_t, 2>{},
+                "overlapping washes share pump time and persist both completed clears when idle");
     }
     {
         StateMachineFixture m;

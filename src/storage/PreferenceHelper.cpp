@@ -1,6 +1,7 @@
 #include "storage/PreferenceHelper.h"
 
 #include "Log.h"
+#include "storage/CleaningSettings.h"
 #include "storage/Diagnostics.h"
 #include "storage/UsageCounters.h"
 #include <cstring>
@@ -101,6 +102,39 @@ bool PreferenceHelper::writeUsage(const usage::Record &record)
     if (!open())
         return false;
     const bool saved = preferences.putBytes("USAGE", &record, sizeof(record)) == sizeof(record);
+    close();
+    return saved;
+}
+
+namespace
+{
+constexpr char cleaningKey[] = "CLEANING";
+struct CleaningRecord
+{
+    uint32_t version;
+    cleaning::Settings settings;
+};
+static_assert(sizeof(CleaningRecord) == 20);
+} // namespace
+
+PreferenceHelper::Read PreferenceHelper::readCleaning(cleaning::Settings &settings)
+{
+    CleaningRecord record{};
+    if (const auto result = preferences.readBytes(cleaningKey, reinterpret_cast<uint8_t *>(&record), sizeof(record));
+        result != Read::Loaded)
+        return result;
+    if (record.version != 1)
+        return Read::Unreadable;
+    settings = record.settings;
+    return Read::Loaded;
+}
+
+bool PreferenceHelper::writeCleaning(const cleaning::Settings &settings)
+{
+    if (!open())
+        return false;
+    const CleaningRecord record{1, settings};
+    const bool saved = preferences.putBytes(cleaningKey, &record, sizeof(record)) == sizeof(record);
     close();
     return saved;
 }

@@ -10,6 +10,7 @@
 
 namespace diagnostics { struct Log; }
 namespace usage { struct Record; }
+namespace cleaning { struct Settings; }
 
 enum class PreferenceKey
 {
@@ -45,6 +46,9 @@ public:
 
     Read readUsage(usage::Record &record);
     bool writeUsage(const usage::Record &record);
+
+    Read readCleaning(cleaning::Settings &settings);
+    bool writeCleaning(const cleaning::Settings &settings);
 
     bool readDoses(DoseValues &values);
     bool writeDoses(const DoseValues &values);

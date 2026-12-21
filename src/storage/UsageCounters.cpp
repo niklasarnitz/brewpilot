@@ -19,6 +19,7 @@ constexpr auto context = uint8_t(diagnostics::Setting::Usage);
 constexpr uint64_t batchMs = 300000;
 constexpr uint64_t retryMs = 5000;
 constexpr unsigned batchSize = 10;
+constexpr uint32_t qualifyingMs = 5000;
 
 bool installed(int group)
 {
@@ -32,6 +33,15 @@ void Counters::load(PreferenceHelper &store)
     read(store);
 }
 
+void Counters::mergeStoredUsage(const Totals &stored)
+{
+    for (size_t group = 0; group < totals.groups.size(); ++group)
+        for (size_t n = 0; n < totals.groups[group].size(); ++n)
+            totals.groups[group][n] += stored.groups[group][n];
+    for (size_t n = 0; n < totals.machine.size(); ++n)
+        totals.machine[n] += stored.machine[n];
+}
+
 void Counters::read(PreferenceHelper &store)
 {
     Record record{};
@@ -39,22 +49,27 @@ void Counters::read(PreferenceHelper &store)
     if (const auto result = store.readUsage(record); result == Read::Loaded && record.version == format)
     {
         // While the namespace was unavailable, the loop still collected usage in RAM.
-        for (size_t group = 0; group < totals.groups.size(); ++group)
-            for (size_t n = 0; n < totals.groups[group].size(); ++n)
-                totals.groups[group][n] += record.totals.groups[group][n];
-        for (size_t n = 0; n < totals.machine.size(); ++n)
-            totals.machine[n] += record.totals.machine[n];
-        totals.sinceCleaning = record.totals.sinceCleaning;
+        if (!discardStoredUsage)
+            mergeStoredUsage(record.totals);
+        for (size_t group = 0; group < totals.sinceCleaning.size(); ++group)
+            if (!cleaned[group])
+                totals.sinceCleaning[group] += record.totals.sinceCleaning[group];
     }
     else if (result != Read::Missing)
     {
+        storageReliable = false;
         loadState = result == Read::Unavailable ? LoadState::Retry : LoadState::Blocked;
         if (loadState == LoadState::Retry)
             retryAt = clock + retryMs;
         diagnostics::journal.condition(diagnostics::Code::SettingsUnreadable, context, true);
-        return;
+        if (loadState == LoadState::Retry || !discardStoredUsage)
+            return;
+        // A full usage reset already authorized replacing an unreadable snapshot.
+        loadState = LoadState::Ready;
+        return; // Keep the fault active until the replacement saves.
     }
     loadState = LoadState::Ready;
+    storageReliable = true;
     diagnostics::journal.condition(diagnostics::Code::SettingsUnreadable, context, false);
 }
 
@@ -82,13 +97,15 @@ void Counters::groupWear(int group, uint32_t valveMs, uint32_t pulses)
     values[size_t(Group::Pulses)] += pulses;
 }
 
-void Counters::extraction(int group, uint8_t button, bool interrupted)
+void Counters::extraction(int group, uint8_t button, bool interrupted, uint32_t elapsedMs)
 {
     auto &values = totals.groups[group - 1];
     ++values[button];
     ++values[size_t(Group::Extractions)];
     if (interrupted)
         ++values[size_t(Group::Interrupted)];
+    if (elapsedMs >= qualifyingMs)
+        ++totals.sinceCleaning[group - 1];
     if (extractions < batchSize)
         ++extractions;
 }
@@ -96,6 +113,14 @@ void Counters::extraction(int group, uint8_t button, bool interrupted)
 void Counters::backflush(int group)
 {
     ++totals.groups[group - 1][size_t(Group::Backflushes)];
+    clearCleaning(group);
+}
+
+void Counters::clearCleaning(int group)
+{
+    totals.sinceCleaning[group - 1] = 0;
+    cleaned[group - 1] = true; // Never bring back the pre-wash count during a delayed load.
+    resetPending = true;
 }
 
 void Counters::persist(PreferenceHelper &store, bool idle)
@@ -111,6 +136,7 @@ void Counters::persist(PreferenceHelper &store, bool idle)
         return;
     const Record record{format, totals};
     const bool saved = store.writeUsage(record);
+    storageReliable = saved;
     diagnostics::journal.condition(diagnostics::Code::SettingsWrite, context, !saved);
     if (!saved)
     {
@@ -124,6 +150,8 @@ void Counters::persist(PreferenceHelper &store, bool idle)
 }
 
 const Totals &Counters::values() const { return totals; }
+
+bool Counters::countsReliable() const { return storageReliable; }
 
 bool Counters::reset(int group, Group counter)
 {
@@ -152,11 +180,22 @@ bool Counters::resetGroup(int group)
     return true;
 }
 
+bool Counters::resetCleaning(int group)
+{
+    if (loadState != LoadState::Ready || !installed(group))
+        return false;
+    clearCleaning(group);
+    return true;
+}
+
 void Counters::resetAll()
 {
     totals.groups = {};
     totals.machine = {};
-    loadState = LoadState::Ready;
+    if (loadState == LoadState::Retry)
+        discardStoredUsage = true; // Recover the cleaning counts only.
+    else
+        loadState = LoadState::Ready;
     resetPending = true;
 }
 } // namespace usage
