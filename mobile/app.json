@@ -3,13 +3,13 @@
     "name": "BrewPilot",
     "slug": "brewpilot",
     "scheme": "brewpilot",
-    "version": "0.1.2",
+    "version": "0.1.4",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#000000",
     "ios": {
-      "buildNumber": "3",
+      "buildNumber": "5",
       "bundleIdentifier": "com.niklasarnitz.brewpilot",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Find your BrewPilot and connect directly on your Wi-Fi network.",
@@ -17,7 +17,7 @@
       }
     },
     "android": {
-      "versionCode": 2,
+      "versionCode": 4,
       "package": "com.niklasarnitz.brewpilot",
       "adaptiveIcon": {
         "backgroundColor": "#000000",
