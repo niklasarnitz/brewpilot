@@ -166,7 +166,8 @@ void consider(Selector &selector, const cJSON *candidate)
 
 ScanResult page(unsigned number, AttachTrust trust, Headers &headers, std::string &body)
 {
-    const auto url = std::string(api) + std::to_string(number);
+    std::string url(api);
+    url.append(std::to_string(number));
     const auto client = open(url, trust, headers);
     if (!client)
         return ScanResult::Transport;
@@ -260,11 +261,16 @@ ScanResult scanGitHub(Selector &selector, AttachTrust trust, unsigned &requests,
 
 std::optional<Download> prepareGitHubDownload(const Update &update, AttachTrust trust)
 {
-    const auto root = std::string(assets).append(update.tag).append("/");
-    const auto signature = asset(root + update.signatureName, ota::Verifier::signatureSize, true, trust);
+    std::string url(assets);
+    url.append(update.tag).append("/");
+    const auto rootSize = url.size();
+    url.append(update.signatureName);
+    const auto signature = asset(url, ota::Verifier::signatureSize, true, trust);
     if (!signature)
         return std::nullopt;
-    const auto image = asset(root + update.imageName, update.imageSize, false, trust);
+    url.resize(rootSize);
+    url.append(update.imageName);
+    const auto image = asset(std::move(url), update.imageSize, false, trust);
     if (!image)
         return std::nullopt;
     Download download{image->url, {}};
