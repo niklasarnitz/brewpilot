@@ -4,6 +4,7 @@
 #include "config/SelectedMachine.h"
 #include "storage/CleaningSettings.h"
 #include "storage/Diagnostics.h"
+#include "storage/DoseControl.h"
 #include "storage/UsageCounters.h"
 #include <algorithm>
 #include <esp_random.h>
@@ -210,13 +211,6 @@ struct DoseRecord
     decltype(DoseSettings::corrections) corrections;
 };
 static_assert(sizeof(DoseRecord) == 192 && std::has_unique_object_representations_v<DoseRecord>);
-
-bool validWeights(const DoseValues &weights)
-{
-    return std::all_of(weights.begin(), weights.end(), [](uint32_t value) {
-        return value == 0 || validDoseWeight(value);
-    });
-}
 } // namespace
 
 bool PreferenceHelper::CheckedPreferences::markDoseSettings(bool replaceUnreadable)
@@ -267,7 +261,7 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseRecord(Dose
     const auto &[version, mode, targets, names, corrections] = record;
     if (version != 2 || mode > uint8_t(DoseMode::Timed))
         return Read::Unreadable;
-    if (mode == uint8_t(DoseMode::BrewByWeight) && !validWeights(targets))
+    if (!DoseControl::validTargets(DoseMode(mode), targets))
         return Read::Unreadable;
     for (const auto &group : corrections)
         if (!std::all_of(group.begin(), group.end(), [](const RollingCorrection &window) { return window.valid(); }))

@@ -8,23 +8,12 @@
 
 namespace protocol
 {
-uint32_t doseRevision(const DoseControl &dose)
-{
-    return (dose.intent().settingsRevision << 2) | uint8_t(dose.storageState());
-}
-
-Result setMode(Machine machine, uint8_t mode, uint32_t expectedRevision)
-{
-    auto &dose = machine.settings.dose;
-    if (expectedRevision != doseRevision(dose))
-        return Result::Stale;
-    return Result(dose.setMode(DoseMode(mode), true, machine.busy));
-}
-
 namespace
 {
 constexpr size_t replyHeader = headerSize + 1;
 constexpr size_t textLimit = 48;
+static_assert(Result(DoseControl::Ok) == Result::Ok && Result(DoseControl::Busy) == Result::Busy &&
+              Result(DoseControl::StorageError) == Result::Storage && Result(DoseControl::Invalid) == Result::Invalid);
 
 struct Writer
 {
@@ -57,7 +46,7 @@ bool installed(unsigned group) { return group >= unsigned(firstGroup) && group <
 uint32_t doseRevision(const DoseControl &dose, uint32_t sessionToken)
 {
     // An ingress session has a fresh token, even when a reboot repeats the RAM revision.
-    return sessionToken ^ protocol::doseRevision(dose);
+    return sessionToken ^ dose.editRevision();
 }
 
 constexpr size_t identitySize = 8;
@@ -257,17 +246,10 @@ Result setTargets(const Machine &machine, const uint8_t *in, size_t size, uint32
         return Result::Invalid;
     if (shots::get<uint32_t>(in) != revision)
         return Result::Stale;
-    if (machine.busy || machine.settings.scale.anyActive() || machine.settings.programming.busy())
-        return Result::Busy;
     DoseValues values{};
     for (auto &value : values)
         value = shots::get<uint32_t>(in);
-    const auto mode = dose.settings().mode;
-    if (mode == DoseMode::BrewByWeight && std::any_of(values.begin(), values.end(), [](uint32_t value) {
-        return value && !validDoseWeight(value);
-    }))
-        return Result::Invalid;
-    return Result(dose.setTargets(mode, values));
+    return Result(dose.setTargets(dose.settings().mode, values, machine.busy));
 }
 
 Result setScale(const Machine &machine, const uint8_t *data, size_t size)
@@ -316,7 +298,7 @@ Result repairDoses(const Machine &machine, const uint8_t *in, size_t size, uint3
         if (end - in < length)
             return Result::Invalid;
         const std::string_view text(reinterpret_cast<const char *>(in), length);
-        if (!DoseSettings::validName(text))
+        if (text.size() > name.size() || text.find('\0') != std::string_view::npos)
             return Result::Invalid;
         std::copy(text.begin(), text.end(), name.begin());
         in += length;
@@ -343,9 +325,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         if (!size)
             return Result::Invalid;
         const std::string_view name(reinterpret_cast<const char *>(data + 1), size - 1);
-        if (!DoseSettings::validName(name))
-            return Result::Invalid;
-        return Result(dose.setName(data[0], name, machine.busy));
+        return Result(dose.setName(Preset(data[0]), name, machine.busy));
     }
     case Operation::SetCleaning:
     case Operation::RepairCleaning:

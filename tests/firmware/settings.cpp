@@ -28,7 +28,7 @@ void settingsKeyMapping()
     const auto keys = testStorage;
     for (unsigned i = 0; i < 4; ++i)
     {
-        require(volumes.setDose(unsigned(doses[i]), values[i] + 10, false) == 0, "each dose must be writable");
+        require(volumes.dose.setTarget(Preset(doses[i]), DoseMode::Volumetric, values[i] + 10, false) == 0, "each dose must be writable");
         require(testStorage == keys, "dose writes use the same record and leave other keys alone");
         for (unsigned j = 0; j < 4; ++j)
             require(testStoredDose(j) == values[j] + (j <= i ? 10 : 0), "only the requested target changes");
@@ -42,7 +42,7 @@ void settingsKeyMapping()
     testFailReadKey = "DOSE_CFG";
     reboot.setup();
     testFailReadKey.clear();
-    require(reboot.setDose(0, 888, false) == 2, "never overwrite unreadable siblings");
+    require(reboot.dose.setTarget(Preset(0), DoseMode::Volumetric, 888, false) == 2, "never overwrite unreadable siblings");
     testBlobs.at("DOSE_CFG")[0] = 3;
     VolumetricsHelper unknown{preferences};
     unknown.setup();
@@ -124,12 +124,12 @@ void settingsInvalidAndLoadFailure()
     for (Event event : {Event::CONTINUOUS, Event::CONTINUOUS_HELD, Event::AUTO_BACKFLUSH, Event::NONE})
     {
         require(volumes.getFlowMeterSetting(event) == 0, "non-dose events must have no dose setting");
-        require(volumes.setDose(unsigned(event), 123, false) != 0, "non-dose events must not save a dose");
+        require(volumes.dose.setTarget(Preset(event), DoseMode::Volumetric, 123, false) != 0, "non-dose events must not save a dose");
     }
     require(testStorage == startupStorage && testBlobs == startupBlobs,
             "invalid settings must not change NVS");
 
-    require(volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 71, false) == 0, "seed active dose");
+    require(volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 71, false) == 0, "seed active dose");
     require(volumes.writeTeaWaterSetting(8000), "seed active tea");
     require(preferences.writeDoseSettings({DoseMode::Volumetric, {99, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Saved,
             "change stored dose independently");
@@ -189,7 +189,7 @@ void persistencePowerCuts()
         if (!committed)
             require(reloaded.dose.setTargets(first.mode, first.targets) == 0, "program the presets again after a cut before commit");
 
-        require(reloaded.dose.setName(3, "Long black", false) == 0, "name a physical button before the cut");
+        require(reloaded.dose.setName(Preset::RightDouble, "Long black", false) == 0, "name a physical button before the cut");
         const auto names = reloaded.dose.settings().names;
         const network::Packet oldNetwork{{0}, 1};
         const network::Packet newNetwork{{1, 0x5b, 7, 'A', 0, 0, 'h', 'a', 0, 0, 0}, 11};
@@ -323,7 +323,7 @@ void doseSnapshotValidation()
     obsolete[0] = 1;
     testBlobs["DOSE_CFG"] = obsolete;
     m.volumes.setup();
-    require(!m.volumes.dose.ready() && m.volumes.dose.setName(0, "Unsafe", false) == 2 && testBlobs.at("DOSE_CFG") == obsolete,
+    require(!m.volumes.dose.ready() && m.volumes.dose.setName(Preset::LeftSingle, "Unsafe", false) == 2 && testBlobs.at("DOSE_CFG") == obsolete,
             "a v1 snapshot stays on flash until explicit full repair");
 
     for (const auto &corrupt : {DoseSettings{DoseMode(3), {}}, DoseSettings{DoseMode::BrewByWeight, {1001, 0, 0, 0}}})
@@ -345,10 +345,10 @@ void unconfirmedModeCommit()
         if (durable)
         {
             require(m.volumes.dose.setMode(before, true, false) == 0, "confirm weight mode");
-            require(m.volumes.dose.setWeightTarget(0, 170, false) == 0, "seed a saved weight target");
+            require(m.volumes.dose.setTarget(Preset(0), DoseMode::BrewByWeight, 170, false) == 0, "seed a saved weight target");
         }
         else
-            require(m.volumes.setDose(0, 17, false) == 0, "seed a saved pulse target");
+            require(m.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 17, false) == 0, "seed a saved pulse target");
         if (durable)
             testFailAckKey = "DOSE_CFG";
         else
@@ -364,7 +364,7 @@ void unconfirmedModeCommit()
         require(m.state.outputs().pump() == durable, "manual water can start or stop in both storage states");
         if (durable)
         {
-            require(m.volumes.dose.setWeightTarget(1, 185, false) == 2, "never write a stale partial update");
+            require(m.volumes.dose.setTarget(Preset(1), DoseMode::BrewByWeight, 185, false) == 2, "never write a stale partial update");
             m.tick(Event::NONE, Event::NONE, false, 5000);
             require(!m.volumes.dose.ready() && m.volumes.dose.settings().mode == before, "live water postpones the retry");
             m.tick(Event::CONTINUOUS);
@@ -383,7 +383,7 @@ void doseRecoveryAndRepair()
 {
     StateMachineFixture m;
     auto &store = m.preferences;
-    require(m.volumes.setDose(1, 57, false) == 0, "seed a durable pulse target");
+    require(m.volumes.dose.setTarget(Preset(1), DoseMode::Volumetric, 57, false) == 0, "seed a durable pulse target");
     testFailOpen = true;
     m.volumes.setup();
     m.tick(Event::NONE, Event::NONE, false, 5000);
@@ -394,7 +394,7 @@ void doseRecoveryAndRepair()
     require(m.volumes.dose.ready() && m.volumes.dose.settings().targets == DoseValues{0, 57, 0, 0},
             "retry a boot open failure without rebooting");
 
-    m.volumes.queueLearnedDose(Event::LEFT_SINGLE_ESPRESSO, 219);
+    m.volumes.queueLearnedDose(Preset::LeftSingle, 219);
     testFailAckKey = "DOSE_CFG";
     testFailReadKey = "DOSE_CFG";
     m.save();
@@ -441,14 +441,23 @@ void doseRecoveryAndRepair()
     testStorage["DOSE_CFG_SEEN"] = 1;
 
     const auto writes = testBlobWrites;
-    require(m.volumes.dose.setWeightTarget(4, 183, false) == 3, "a nonexistent dose slot cannot be set");
-    require(m.volumes.dose.setWeightTarget(1, 183, false) == 0 && m.volumes.dose.setName(0, "Short", false) == 0 &&
+    require(m.volumes.dose.setTarget(Preset(4), DoseMode::BrewByWeight, 183, false) == 3, "a nonexistent dose slot cannot be set");
+    require(m.volumes.dose.clearTarget(Preset::None, false) == DoseControl::Invalid &&
+                m.volumes.dose.clearTarget(Preset::LeftDouble, true) == DoseControl::Busy,
+            "clear rejects both a non-preset and an edit during a water operation");
+    m.volumes.queueLearnedDose(Preset::LeftDouble, 185);
+    require(m.volumes.dose.clearTarget(Preset::LeftDouble, false) == DoseControl::Busy,
+            "a reserved internal write holds off external edits");
+    m.save();
+    require(testBlobWrites == writes && m.volumes.dose.settings() == replacement,
+            "a learned pulse or time cannot be stored as a weight target");
+    require(m.volumes.dose.setTarget(Preset(1), DoseMode::BrewByWeight, 183, false) == 0 && m.volumes.dose.setName(Preset::LeftSingle, "Short", false) == 0 &&
                 testBlobWrites == writes, "unchanged targets and names skip flash");
     testFailAckKey = "DOSE_CFG";
     const auto edit = m.volumes.dose.setTargets(DoseMode::BrewByWeight, {211, 173, 99, 299});
     testFailAckKey.clear();
     require(edit == 2 && !m.volumes.dose.ready() && m.volumes.dose.settings() == replacement &&
-                m.volumes.dose.setName(1, "Stale", false) == 2, "ambiguous weight edit blocks all stale partial writes");
+                m.volumes.dose.setName(Preset::LeftDouble, "Stale", false) == 2, "ambiguous weight edit blocks all stale partial writes");
     m.tick(Event::NONE, Event::NONE, false, 5000);
     require(m.volumes.dose.ready() &&
                 m.volumes.dose.settings().targets == DoseValues{211, 173, 99, 299} && m.volumes.dose.settings().names == replacement.names,

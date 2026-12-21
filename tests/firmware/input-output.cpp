@@ -3,6 +3,7 @@
 #include "Scenarios.h"
 #include "StateMachineFixture.h"
 #include "input/InputHandler.h"
+#include "input/Preset.h"
 #include "input/matrix/LaCimbaliM29ButtonMatrixHandler.h"
 #include <esp_timer.h>
 
@@ -135,7 +136,7 @@ struct GpioMachine : StateMachineFixture
         testDigitalReadHook = readPanelPin;
         const unsigned settings[] = {5, 8, 11, 14};
         for (unsigned key = 0; key < 4; ++key)
-            require(volumes.setDose(unsigned(panelEvents[key]), settings[key], false) == 0, "seed physical panel dose");
+            require(volumes.dose.setTarget(Preset(panelEvents[key]), DoseMode::Volumetric, settings[key], false) == 0, "seed physical panel dose");
         if (teaDuration != 0)
             require(volumes.writeTeaWaterSetting(teaDuration), "seed physical panel tea duration");
     }
@@ -628,9 +629,9 @@ void physicalDoseSettingChanges()
         scan(3);
         const unsigned key = pending ? 0 : 1;
         if (byWeight)
-            require(m.volumes.dose.setWeightTarget(key, 180, false) == 0, "seed a weight target");
+            require(m.volumes.dose.setTarget(Preset(key), DoseMode::BrewByWeight, 180, false) == 0, "seed a weight target");
         else
-            require(m.volumes.setDose(key, 5, false) == 0, "seed five-pulse dose");
+            require(m.volumes.dose.setTarget(Preset(key), DoseMode::Volumetric, 5, false) == 0, "seed five-pulse dose");
         panelKeys[group - 1][key] = true;
         scan(pending ? 3 : 1);
         if (pending)
@@ -643,12 +644,12 @@ void physicalDoseSettingChanges()
             require(!busy && m.volumes.dose.setTargets(DoseMode::Volumetric, {2, 9999, 3, 4}) == 0,
                     "save current volumetric targets");
         else if (source == Source::Mqtt)
-            require(m.volumes.setDose(key, 9, busy) == 0, "save MQTT dose");
+            require(m.volumes.dose.setTarget(Preset(key), DoseMode::Volumetric, 9, busy) == 0, "save MQTT dose");
         else if (byWeight)
-            require(m.volumes.dose.setWeightTarget(key, 425, busy) == 0, "change only the weight target");
+            require(m.volumes.dose.setTarget(Preset(key), DoseMode::BrewByWeight, 425, busy) == 0, "change only the weight target");
         else
         {
-            m.volumes.queueLearnedDose(panelEvents[key], 9);
+            m.volumes.queueLearnedDose(presetFor(panelEvents[key]), 9);
             m.volumes.saveLearnedSettings();
         }
         scan(20);
@@ -762,7 +763,7 @@ void physicalDoseIntentChanges()
             else
             {
                 require(machine.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm volumetric mode");
-                require(machine.volumes.setDose(0, 8, false) == 0, "program a new target after switching modes");
+                require(machine.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 8, false) == 0, "program a new target after switching modes");
             }
         }
         dry(20);
@@ -1157,7 +1158,7 @@ void timedDoseFromPanel()
 {
     GpioMachine m;
     m.history.load(m.preferences);
-    require(m.volumes.dose.setName(1, "House", false) == 0, "name a shared dose");
+    require(m.volumes.dose.setName(Preset::LeftDouble, "House", false) == 0, "name a shared dose");
     const auto pulseSettings = m.volumes.dose.settings();
     const auto writes = testBlobWrites;
     require(m.volumes.dose.setMode(DoseMode::Timed, false, false) == 3 &&
@@ -1197,7 +1198,7 @@ void timedDoseFromPanel()
     require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0 && testBlobWrites == savedWrites,
             "reselecting Timed leaves the learned target in place");
     require(testBlobs.at("DOSE_CFG").compare(4, 4, "\x02\0\0\0", 4) == 0, "Timed still uses mode 2 in the persisted record");
-    require(m.volumes.setDose(1, 22, false) == 3 && m.volumes.dose.setWeightTarget(1, 180, false) == 3 &&
+    require(m.volumes.dose.setTarget(Preset(1), DoseMode::Volumetric, 22, false) == 3 && m.volumes.dose.setTarget(Preset(1), DoseMode::BrewByWeight, 180, false) == 3 &&
                 m.volumes.dose.setMode(DoseMode::BrewByWeight, false, false) == 3 && m.volumes.dose.settings() == savedSettings,
             "pulse and weight edits cannot read milliseconds as pulses or edit Timed");
 
@@ -1311,7 +1312,7 @@ void presetKeepsModeAtStart()
             m.tick(Event::CONTINUOUS, Event::NONE, false, duration);
         }
         else
-            require(m.volumes.setDose(unsigned(dose), 7, false) == 0, "seed a seven-pulse preset");
+            require(m.volumes.dose.setTarget(Preset(dose), DoseMode::Volumetric, 7, false) == 0, "seed a seven-pulse preset");
 
         m.tick(dose);
         require(m.state.outputs().one, "the preset opens before the mode changes");

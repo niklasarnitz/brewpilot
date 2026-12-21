@@ -71,9 +71,6 @@ inline ReadingValidity &readingValidity(ClientSlot slot)
     return slot == ClientSlot::Primary ? Sample::primaryValidity : Sample::secondaryValidity;
 }
 
-// Weight targets in tenths of a gram.
-constexpr uint16_t minTarget = 10;
-constexpr uint16_t maxTarget = 1000;
 // A one-time program-by-weight session started from the app. It is never saved.
 enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed };
 // An open or armed session of program by weight or calibration (ble/Doses.h) ends unused after two minutes.

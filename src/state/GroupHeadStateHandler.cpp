@@ -2,6 +2,7 @@
 
 #include "Log.h"
 #include "config/SelectedMachine.h"
+#include "input/Preset.h"
 #include "storage/Diagnostics.h"
 #include <algorithm>
 #include <esp_timer.h>
@@ -116,9 +117,8 @@ void GroupHeadStateHandler::finishAppliedPour(ScaleControl::Channel &scale, int1
     // Learn only from the applied valve-open interval.
     if (group.phase == Phase::ClosingDose)
     {
-        const auto dose = group.active;
         stop();
-        volumetricsHelper.queueLearnedDose(dose, timed ? elapsed : pulses);
+        volumetricsHelper.queueLearnedDose(activePreset, timed ? elapsed : pulses);
     }
     else if (group.phase == Phase::Settling)
     {
@@ -185,8 +185,8 @@ void GroupHeadStateHandler::handleState(Input input, uint32_t now)
         if (!programming.busy())
             startAutoBackflush(now);
     }
-    else if (event != GroupHeadButtonEvent::NONE && event != GroupHeadButtonEvent::CONTINUOUS_HELD)
-        startExtraction(input, now);
+    else if (const auto preset = presetFor(event); isPreset(preset) || event == GroupHeadButtonEvent::CONTINUOUS)
+        startExtraction(preset, input, now);
 }
 
 void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now)
@@ -195,7 +195,7 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     auto &control = volumetricsHelper.scale;
     auto &scale = control.forGroup(groupNumber);
     const bool cancel = event == GroupHeadButtonEvent::CONTINUOUS && scale.phase() != scale::Phase::Settling;
-    auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now, volumetricsHelper.dose);
+    auto progress = cancel ? Progress::Abort : scale.progress(activePreset, flow.count - baseline.count, now, volumetricsHelper.dose);
     if (progress == Progress::Reached && scale.programming() && !queueScaleDose())
     {
         control.finishSession(false);
@@ -239,7 +239,8 @@ bool GroupHeadStateHandler::queueScaleDose()
         diagnostics::journal.record(diagnostics::Code::ScaleAborted, uint8_t(groupNumber), int32_t(cause));
         return false;
     }
-    volumetricsHelper.queueLearnedWeightDose(group.active, uint32_t(value));
+    // The scale already owns the reservation through the pending save.
+    volumetricsHelper.dose.queueLearnedTarget(activePreset, value);
     return true;
 }
 
@@ -334,9 +335,9 @@ void GroupHeadStateHandler::startScaleExtraction(bool isContinuous, uint32_t now
 {
     auto &scale = volumetricsHelper.scale;
     const auto &settings = volumetricsHelper.dose.settings();
-    if (!isContinuous && !settings.targets[unsigned(event)] && !scale.armedWeight())
+    if (!isContinuous && !settings.targets[unsigned(activePreset)] && !scale.armedWeight())
     {
-        appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
+        appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(activePreset) + 1);
         return;
     }
     if constexpr (GROUP_ONE_ACTIVE && GROUP_TWO_ACTIVE)
@@ -359,9 +360,10 @@ void GroupHeadStateHandler::startScaleExtraction(bool isContinuous, uint32_t now
     group.phase = Phase::Taring;
 }
 
-void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
+void GroupHeadStateHandler::startExtraction(Preset preset, Input input, uint32_t now)
 {
     const bool isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
+    activePreset = preset;
     const auto &dose = volumetricsHelper.dose;
     const auto &settings = dose.settings();
     if (!isContinuous && !dose.ready())
@@ -370,7 +372,7 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
         return startScaleExtraction(isContinuous, now);
     timed = settings.mode == DoseMode::Timed;
     const bool learning = programming.keypad() == ownTarget;
-    target = isContinuous || learning ? 0 : settings.targets[unsigned(event)];
+    target = isContinuous || learning ? 0 : settings.targets[unsigned(activePreset)];
     if (isContinuous || learning || target != 0)
     {
         group.active = event;
@@ -383,7 +385,7 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
             appLog("BREW", "Group %d: start extraction targeting %" PRIu32 " %s", groupNumber, target, timed ? "ms" : "pulses");
     }
     else
-        appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
+        appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(activePreset) + 1);
 }
 
 void GroupHeadStateHandler::startAutoBackflush(uint32_t now)

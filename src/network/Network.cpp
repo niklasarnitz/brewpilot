@@ -472,7 +472,7 @@ struct Connection
         fullDiscoveryPending |= nameChanged.exchange(false);
         const auto serial = actionSerial.load();
         Published latest;
-        const auto revision = latestSnapshot(latest) ? latest.doseRevision : announcedRevision;
+        const auto revision = latestSnapshot(latest) ? latest.doseFreshness : announcedRevision;
         if (reconnect || fullDiscoveryPending || serial != announcedSerial || revision != announcedRevision)
         {
             const bool full = reconnect || fullDiscoveryPending;
@@ -523,7 +523,7 @@ struct Connection
             machine.two.button, machine.updatingFirmware, uint8_t(latest.mode), count,
             uint8_t(activity.groups[0].link), uint8_t(activity.groups[1].link),
             uint8_t(activity.groups[0].phase), uint8_t(activity.groups[1].phase),
-            uint8_t(latest.doseRevision), uint8_t(shots::newest(history))};
+            uint8_t(latest.doseFreshness), uint8_t(shots::newest(history))};
         if (current == previous && millis() - lastPublish < 1000)
             return;
         previous = current;

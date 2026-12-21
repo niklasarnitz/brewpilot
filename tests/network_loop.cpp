@@ -544,7 +544,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(savedName.empty());
         network::setDisplayName("");
         network::setDisplayName("New Café");
-        snapshot.doseRevision = 1234;
+        snapshot.doseFreshness = 1234;
         snapshot.cleaningCycles = 255;
         assert(network::maintenanceRequested() && !network::maintenanceRequested());
         {
@@ -604,7 +604,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(broker.maintenance == 1 && broker.diagnostics == 1);
         broker.failedTopic.clear();
         configsBefore = broker.configs;
-        snapshot.doseRevision = 4321;
+        snapshot.doseFreshness = 4321;
         homeAssistant::Maintenance changed{};
         changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
         network::publishMaintenance(changed);

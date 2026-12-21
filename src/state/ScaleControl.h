@@ -16,7 +16,7 @@ class ScaleControl
 public:
     // A settled session's pulse estimate until finishSession(), or pulses per litre for CONTINUOUS.
     // A nonzero group identifies the settled session even if no flow estimate was possible.
-    struct Learned { GroupHeadButtonEvent dose; int group; uint32_t pulses; };
+    struct Learned { Preset preset; int group; uint32_t pulses; };
     enum class Progress { Taring, Running, Settling, Reached, Abort };
 
     class Channel
@@ -39,7 +39,7 @@ public:
         int16_t liveWeight(uint32_t now) const;
         scale::ClientSlot clientSlot() const;
         void confirmClosure(uint32_t now, uint32_t pulses);
-        Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings);
+        Progress progress(Preset preset, uint32_t pulses, uint32_t now, DoseControl &settings);
 
     private:
         friend class ScaleControl;
@@ -57,7 +57,7 @@ public:
         {
             DoseControl &settings;
             unsigned group;
-            unsigned dose;
+            Preset preset;
         };
         std::optional<CorrectionSlot> learning;
         int cutoff = 0;
@@ -75,9 +75,9 @@ public:
         enum class Plateau { Waiting, Stable, Invalid };
         Plateau plateau(uint32_t now);
         Progress abortShot(diagnostics::ScaleAbort cause) const;
-        Progress settleSession(GroupHeadButtonEvent dose, uint32_t now);
-        Progress progressTare(GroupHeadButtonEvent dose, uint32_t now, const DoseControl &settings);
-        Progress progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings);
+        Progress settleSession(Preset preset, uint32_t now);
+        Progress progressTare(Preset preset, uint32_t now, const DoseControl &settings);
+        Progress progressPour(Preset preset, uint32_t pulses, uint32_t now, DoseControl &settings);
         uint32_t estimatePulses() const;
         bool saving() const;
         scale::Link link(uint32_t now) const;
@@ -108,6 +108,8 @@ private:
     uint16_t teachingTarget = 0; // Tenths of a gram.
     uint8_t calibrationGroup = 0;
     Learned sessionResult{};
+    std::array<uint16_t, 2> pulsesPerLitre{};
+    std::array<bool, 2> pendingCalibrationRead{};
 
     void updateSession(const Channel &channel, uint32_t now, uint32_t previousGeneration);
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
@@ -130,6 +132,11 @@ public:
     void cancelCorrection();
     bool reservesProgramming() const;
     bool anyActive() const;
+    void beginCalibrationRead();
+    bool calibrationReadPending() const;
+    void readCalibration(PreferenceHelper &preferences); // The caller has opened preferences.
+    void saveCalibration(PreferenceHelper &preferences, const Learned &learned);
+    const std::array<uint16_t, 2> &calibrationValues() const;
     uint8_t program(scale::Program command, uint16_t weight);
     scale::Program teachingState() const;
     void disarmTeaching();

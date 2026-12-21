@@ -5,11 +5,16 @@
 #include <stdint.h>
 #include <string_view>
 
-// Keep the numeric values stored in DOSE_CFG. Legacy BLE settings writes accept only 0 and 1.
+// Keep the numeric values stored in DOSE_CFG.
 enum class DoseMode : uint8_t { Volumetric = 0, BrewByWeight = 1, Timed = 2 };
+enum class Preset : unsigned { LeftSingle, LeftDouble, RightSingle, RightDouble, None };
+
+bool isPreset(Preset preset);
 
 using DoseValues = std::array<uint32_t, 4>;
 using DoseNames = std::array<std::array<char, 32>, 4>;
+constexpr uint16_t minDoseWeightTenths = 10;
+constexpr uint16_t maxDoseWeightTenths = 1000;
 bool validDoseWeight(uint32_t tenths);
 
 struct DoseSettings

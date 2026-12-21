@@ -429,7 +429,7 @@ network::Command maintenanceCommand(std::string_view key, std::string_view value
     }
     if (key == "program_weight")
     {
-        const auto weight = number(value, scale::minTarget, scale::maxTarget, true);
+        const auto weight = number(value, minDoseWeightTenths, maxDoseWeightTenths, true);
         return weight ? network::Command{Kind::ProgramWeight, 0, *weight} : network::Command{};
     }
     if (value != press)

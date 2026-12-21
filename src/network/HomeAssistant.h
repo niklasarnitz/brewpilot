@@ -47,7 +47,7 @@ inline void legacyProperties(std::string &json, EntityKind kind, std::string_vie
     if (kind == Kind::Dose)
         json += R"(,"command_template":"{{ value | int }}")";
     if (kind == Kind::Target)
-        range(scale::minTarget / 10, scale::maxTarget / 10, R"(,"step":0.1,"mode":"box")");
+        range(minDoseWeightTenths / 10, maxDoseWeightTenths / 10, R"(,"step":0.1,"mode":"box")");
     if (kind == Kind::Dose)
         range(1, UINT32_MAX, R"(,"step":1,"mode":"box")");
     json += '}';
@@ -169,7 +169,7 @@ inline network::Command command(std::string_view key, const char *data, size_t l
     {
         if (key == std::string("scale_") + suffixes[i])
         {
-            const auto tenths = number(value, scale::minTarget, scale::maxTarget, true);
+            const auto tenths = number(value, minDoseWeightTenths, maxDoseWeightTenths, true);
             return tenths ? network::Command{Kind::Target, i, *tenths} : network::Command{};
         }
         if (key == std::string("dose_") + suffixes[i])

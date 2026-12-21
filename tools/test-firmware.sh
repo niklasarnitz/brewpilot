@@ -73,6 +73,12 @@ fi
     "$project_dir/src/ble/FirmwareSignature.cpp" "$project_dir/tests/ota_signature.cpp" \
     $mbedtls_ldflags -o "$build_dir/ota_signature"
 OTA_SIGNATURE_CHECK="$build_dir/ota_signature" python3 -m unittest discover -s "$project_dir/tests"
+# This decision target has only application headers: no Arduino, radio, or NVS doubles.
+# shellcheck disable=SC2086
+"$compiler" $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I "$project_dir/src" "$project_dir/tests/dose_decisions.cpp" "$project_dir/src/input/Preset.cpp" \
+    "$project_dir/src/storage/DoseDecisions.cpp" "$project_dir/src/state/RollingCorrection.cpp" -o "$build_dir/dose_decisions"
+"$build_dir/dose_decisions"
 scales="$project_dir/src/ble/scales"
 # shellcheck disable=SC2086
 "$compiler" $profile_flags -std=c++20 -pthread -fno-rtti -Wall -Wextra -Werror \
@@ -212,7 +218,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
             "$project_dir/src" > "$report_dir/ota-machine-loop.txt"
         "$llvm_profdata" merge -sparse "$build_dir"/*.profraw "$out"/*.profraw -o "$out/coverage.profdata"
         set -- "$binary" -instr-profile "$out/coverage.profdata" -object "$build_dir/scale_packets" \
-            -object "$build_dir/ota_signature" -object "$out/firmware_update_loop" -object "$out/network_loop" \
+            -object "$build_dir/dose_decisions" -object "$build_dir/ota_signature" -object "$out/firmware_update_loop" -object "$out/network_loop" \
             -object "$out/network_settings" -object "$out/home_assistant" -object "$out/ble_loop" \
             -object "$out/lan_loop" -object "$out/release_update_loop" "$project_dir/src"
         "$llvm_cov" report "$@" > "$report_dir/summary.txt"

@@ -6,6 +6,8 @@
 #include "storage/Diagnostics.h"
 #include <Arduino.h>
 #include <algorithm>
+#include <inttypes.h>
+#include <utility>
 
 namespace
 {
@@ -13,7 +15,6 @@ using diagnostics::Code;
 using diagnostics::journal;
 using Read = PreferenceHelper::Read;
 using DoseWrite = PreferenceHelper::DoseWrite;
-using scale::Result;
 } // namespace
 
 DoseControl::DoseControl(PreferenceHelper &preferences, const Programming &reservation, ScaleControl &scale)
@@ -21,20 +22,17 @@ DoseControl::DoseControl(PreferenceHelper &preferences, const Programming &reser
 
 const DoseSettings &DoseControl::settings() const { return doses; }
 
-bool DoseControl::ready() const { return settingsRead == Read::Loaded; }
+bool DoseControl::ready() const { return stored == StorageState::Loaded; }
 
-DoseControl::StorageState DoseControl::storageState() const
-{
-    if (ready()) return StorageState::Loaded;
-    if (settingsRead == Read::Unreadable) return StorageState::Unreadable;
-    return StorageState::Unavailable;
-}
+DoseControl::StorageState DoseControl::storageState() const { return stored; }
+
+uint32_t DoseControl::editRevision() const { return (revision << 2) | uint8_t(stored); }
 
 DoseIntent DoseControl::intent() const { return {revision, scale.armedWeight(), doses.mode, ready()}; }
 
 void DoseControl::storageUnavailable()
 {
-    settingsRead = Read::Unavailable;
+    stored = StorageState::Unavailable;
     settingsLoadAttempt = millis();
     journal.record(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Doses));
 }
@@ -43,7 +41,9 @@ void DoseControl::load()
 {
     scale.cancelCorrection(); // Never settle against settings whose durable state was unknown.
     DoseSettings next;
-    settingsRead = preferences.readDoseSettings(next);
+    const auto read = preferences.readDoseSettings(next);
+    stored = read == Read::Loaded ? StorageState::Loaded :
+             read == Read::Unreadable ? StorageState::Unreadable : StorageState::Unavailable;
     if (ready())
         applySettings(next);
     else
@@ -57,7 +57,7 @@ void DoseControl::recover()
 {
     constexpr uint32_t retryMs = 5000;
     const uint32_t now = millis();
-    if (settingsRead != Read::Unavailable || now - settingsLoadAttempt < retryMs)
+    if (stored != StorageState::Unavailable || now - settingsLoadAttempt < retryMs)
         return;
     settingsLoadAttempt = now;
     if (preferences.open())
@@ -84,9 +84,9 @@ void DoseControl::applySettings(const DoseSettings &next)
     correctionDirty = false;
 }
 
-void DoseControl::recordCorrection(unsigned group, unsigned dose, int32_t settled, uint16_t cutoff)
+void DoseControl::recordCorrection(unsigned group, Preset preset, int32_t settled, uint16_t cutoff)
 {
-    doses.corrections[group][dose].record(settled, cutoff);
+    doses.corrections[group][unsigned(preset)].record(settled, cutoff);
     correctionDirty = true;
 }
 
@@ -103,110 +103,138 @@ void DoseControl::persistCorrection()
     correctionDirty = !preferences.writeDoseCorrection(doses);
 }
 
-uint8_t DoseControl::commit(DoseSettings next)
+DoseControl::Result DoseControl::commit(DoseSettings next)
 {
-    const bool repair = settingsRead == Read::Unreadable;
+    const bool repair = stored == StorageState::Unreadable;
     if (!repair && next == doses)
-        return uint8_t(Result::Ok);
-    if (repair || next.mode != doses.mode)
-        next.corrections = {};
-    else
-    {
-        next.corrections = doses.corrections;
-        for (unsigned i = 0; i < next.targets.size(); ++i)
-            if (next.targets[i] != doses.targets[i])
-                next.corrections[0][i] = next.corrections[1][i] = {};
-    }
+        return Ok;
+    preserveCorrections(doses, next, repair);
     const auto write = preferences.writeDoseSettings(next, repair ? nullptr : &doses, repair);
     if (write == DoseWrite::Uncertain)
     {
         // Keep the last readback but block presets and partial edits pending an idle reload.
-        settingsRead = Read::Unavailable;
+        stored = StorageState::Unavailable;
         settingsLoadAttempt = millis();
         scale.cancelCorrection();
     }
     if (write != DoseWrite::Saved)
-        return uint8_t(Result::StorageError);
+        return StorageError;
     applySettings(next);
-    settingsRead = Read::Loaded;
+    stored = StorageState::Loaded;
     correctionWriteAt = millis();
-    return uint8_t(Result::Ok);
+    return Ok;
 }
 
-uint8_t DoseControl::setMode(DoseMode value, bool confirmed, bool busy)
+bool DoseControl::editBlocked(bool busy) const { return busy || scale.anyActive() || reservation.busy(); }
+
+DoseControl::Result DoseControl::setMode(DoseMode value, bool confirmed, bool busy)
 {
     if (value > DoseMode::Timed)
-        return uint8_t(Result::Invalid);
+        return Invalid;
     if (!ready())
-        return uint8_t(Result::StorageError);
+        return StorageError;
     if (value == doses.mode)
-        return uint8_t(Result::Ok);
+        return Ok;
     if (!confirmed)
-        return uint8_t(Result::Invalid);
-    if (busy || scale.anyActive() || reservation.busy())
-        return uint8_t(Result::Busy);
+        return Invalid;
+    if (editBlocked(busy))
+        return Busy;
     auto next = doses;
     next.mode = value;
     next.targets = {};
     return commit(next);
 }
 
-uint8_t DoseControl::repair(const DoseSettings &next, bool confirmed, bool busy)
+DoseControl::Result DoseControl::repair(const DoseSettings &next, bool confirmed, bool busy)
 {
-    if (!confirmed || next.mode > DoseMode::Timed)
-        return uint8_t(Result::Invalid);
-    if (next.mode == DoseMode::BrewByWeight && std::any_of(next.targets.begin(), next.targets.end(), [](uint32_t weight) {
-        return weight != 0 && !validDoseWeight(weight);
-    }))
-        return uint8_t(Result::Invalid);
+    if (!confirmed || !validTargets(next.mode, next.targets))
+        return Invalid;
     for (const auto &name : next.names)
-        if (std::any_of(std::find(name.begin(), name.end(), '\0'), name.end(), [](char c) { return c != '\0'; }))
-            return uint8_t(Result::Invalid);
-    if (busy || scale.anyActive() || reservation.busy())
-        return uint8_t(Result::Busy);
-    if (settingsRead != Read::Unreadable)
-        return uint8_t(Result::StorageError);
+    {
+        const auto end = std::find(name.begin(), name.end(), '\0');
+        if (!DoseSettings::validName({name.data(), size_t(end - name.begin())}) ||
+            std::any_of(end, name.end(), [](char c) { return c != '\0'; }))
+            return Invalid;
+    }
+    if (editBlocked(busy))
+        return Busy;
+    if (stored != StorageState::Unreadable)
+        return StorageError;
     return commit(next);
 }
 
-uint8_t DoseControl::setWeightTarget(unsigned index, uint16_t tenths, bool busy)
+DoseControl::Result DoseControl::setTargets(DoseMode mode, const DoseValues &values, bool busy)
 {
-    if (index >= doses.targets.size() || !validDoseWeight(tenths))
-        return uint8_t(Result::Invalid);
-    if (busy || scale.anyActive())
-        return uint8_t(Result::Busy);
-    auto values = doses.targets;
-    values[index] = tenths;
-    return setTargets(DoseMode::BrewByWeight, values);
-}
-
-uint8_t DoseControl::setTargets(DoseMode mode, const DoseValues &values)
-{
+    if (editBlocked(busy))
+        return Busy;
     if (!ready())
-        return uint8_t(Result::StorageError);
-    if (doses.mode != mode)
-        return uint8_t(Result::Invalid);
+        return StorageError;
+    if (doses.mode != mode || !validTargets(mode, values))
+        return Invalid;
     auto next = doses;
     next.targets = values;
     return commit(next);
 }
 
-uint8_t DoseControl::setName(unsigned index, std::string_view name, bool busy)
+DoseControl::Result DoseControl::updateTarget(Preset preset, DoseMode mode, uint32_t value)
 {
-    if (index >= doses.names.size() || name.size() > doses.names.front().size() || name.find('\0') != std::string_view::npos)
-        return uint8_t(Result::Invalid);
-    if (busy || scale.anyActive() || reservation.busy())
-        return uint8_t(Result::Busy);
     if (!ready())
-        return uint8_t(Result::StorageError);
+        return StorageError;
+    if (doses.mode != mode)
+        return Invalid;
     auto next = doses;
-    auto &slot = next.names[index];
-    slot = {};
-    std::copy(name.begin(), name.end(), slot.begin());
+    next.targets[unsigned(preset)] = value;
     return commit(next);
 }
 
-bool validDoseWeight(uint32_t tenths)
+DoseControl::Result DoseControl::setTarget(Preset preset, DoseMode mode, uint32_t value, bool busy)
 {
-    return tenths >= scale::minTarget && tenths <= scale::maxTarget;
+    if (!isPreset(preset) || !value || (mode == DoseMode::BrewByWeight && !validDoseWeight(value)))
+        return Invalid;
+    return editBlocked(busy) ? Busy : updateTarget(preset, mode, value);
+}
+
+DoseControl::Result DoseControl::clearTarget(Preset preset, bool busy)
+{
+    if (!isPreset(preset))
+        return Invalid;
+    return editBlocked(busy) ? Busy : updateTarget(preset, doses.mode, 0);
+}
+
+DoseControl::Result DoseControl::saveLearnedTarget(Preset preset, DoseMode mode, uint64_t value)
+{
+    if (!isPreset(preset) || !value || value > UINT32_MAX || mode == DoseMode::BrewByWeight)
+        return Invalid;
+    return updateTarget(preset, mode, uint32_t(value));
+}
+
+void DoseControl::queueLearnedTarget(Preset preset, uint64_t value)
+{
+    learnedTarget = {preset, doses.mode, value};
+}
+
+std::optional<DoseControl::Result> DoseControl::persistLearnedTarget()
+{
+    const auto learned = std::exchange(learnedTarget, std::nullopt);
+    if (!learned)
+        return std::nullopt;
+    const auto result = saveLearnedTarget(learned->preset, learned->mode, learned->value);
+    appLog("BREW", "Dose %u: %" PRIu64 " %s; %s", unsigned(learned->preset) + 1, learned->value,
+           learned->mode == DoseMode::Timed ? "ms" : "pulses", result == Ok ? "saved" : "save not confirmed");
+    return result;
+}
+
+DoseControl::Result DoseControl::setName(Preset preset, std::string_view name, bool busy)
+{
+    if (!isPreset(preset) || !DoseSettings::validName(name))
+        return Invalid;
+    if (editBlocked(busy))
+        return Busy;
+    if (!ready())
+        return StorageError;
+    auto next = doses;
+    auto &slot = next.names[unsigned(preset)];
+    slot = {};
+    std::copy(name.begin(), name.end(), slot.begin());
+    return commit(next);
 }

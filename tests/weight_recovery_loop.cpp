@@ -268,7 +268,7 @@ int main() try
     auto &control = volumetricsHelper.scale;
     auto &dose = volumetricsHelper.dose;
     require(dose.setMode(DoseMode::BrewByWeight, true, false) == 0 &&
-            dose.setWeightTarget(0, 100, false) == 0, "enable the ordinary weight dose");
+            dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == 0, "enable the ordinary weight dose");
     loop(); // Hand off the stored assignment while radio polling is disabled.
     loop();
     connect();

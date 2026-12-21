@@ -1,6 +1,7 @@
 #include "StateMachineFixture.h"
 #include "Scenarios.h"
 #include "RelayInterlock.h"
+#include "input/Preset.h"
 #include <esp_timer.h>
 #include "storage/Diagnostics.h"
 
@@ -93,7 +94,7 @@ void weightDoses()
     GroupFixture f;
     auto &control = f.volumes.scale;
     f.enableWeight(brew);
-    require(f.volumes.setDose(unsigned(doseKeys[1]), 1, false) != 0, "inactive pulse edits are rejected");
+    require(f.volumes.dose.setTarget(Preset(doseKeys[1]), DoseMode::Volumetric, 1, false) != 0, "inactive pulse edits are rejected");
     journal.clear();
     f.step(doseKeys[1]);
     require(!f.observed.open(), "never fall back to pulses without the scale");
@@ -134,13 +135,13 @@ void weightDoses()
     require(!control.begin(0, doseKeys[0], millis(), true) && !control.begin(3, doseKeys[0], millis(), true),
             "only the two physical groups can own the scale");
     auto &channel = control.forGroup(1);
-    require(channel.progress(doseKeys[0], 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
+    require(channel.progress(presetFor(doseKeys[0]), 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
             "a ready scale with no owner cannot advance a dose");
     f.step(doseKeys[1]);
     id = control.forGroup(1).tareRequest();
-    require(channel.progress(Event::NONE, 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
-            "an invalid button cannot advance a dose");
-    require(channel.progress(Event::CONTINUOUS, 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
+    require(channel.progress(Preset(5), 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
+            "an invalid preset cannot advance a dose");
+    require(channel.progress(Preset::None, 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
             "an unarmed Continuous event cannot advance a weighed shot");
     control.update({scale::Link::Ready, 0, millis(), id, -1000, 0});
     f.step();
@@ -292,7 +293,7 @@ void weightProgramming()
     const auto command = [&](Program kind, uint8_t result, uint16_t weight = 0) {
         require(f.volumes.teach(kind, weight, false) == result, "program command result");
     };
-    f.volumes.setDose(unsigned(doseKeys[0]), 4, false);
+    f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 4, false);
     command(Program::Armed, 3, 181);
     require(!f.volumes.scaleEnabled(), "arming needs an open session");
     f.select();
@@ -496,7 +497,7 @@ void weightProgramming()
         // Settled at 36.4 g: 36.2 - 0.4 = 35.8 g. After 5 s at 36.6 g: 36.2 - 0.6 = 35.6 g.
         require(session() == Program::Saved && f.volumes.getFlowMeterSetting(doseKeys[0]) == (noisy ? 356u : 358u),
                 "a jittering or still dripping weight teaches its dose instead of failing");
-        f.volumes.setDose(unsigned(doseKeys[0]), 396, false);
+        f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 396, false);
     }
     for (bool failWrite : {true, false})
     {
@@ -511,7 +512,7 @@ void weightProgramming()
         report(id, 350, 15);
         report(id, 359, 10);
         report(id, 362, 5);
-        f.volumes.queueLearnedDose(doseKeys[1], 5);
+        f.volumes.queueLearnedDose(presetFor(doseKeys[1]), 5);
         f.save();
         require(session() == Program::Saving, "another dose's save cannot finish a settling program shot");
         report(id, 364, 0, 600);
@@ -593,7 +594,7 @@ struct TimedWeightFixture : GroupFixture
         journal.clear();
         require(volumes.dose.setMode(DoseMode::Timed, true, false) == 0 &&
                     volumes.dose.setTargets(DoseMode::Timed, {123, 97, 0, 456}) == 0 &&
-                    volumes.dose.setName(1, "House", false) == 0,
+                    volumes.dose.setName(Preset::LeftDouble, "House", false) == 0,
                 "seed a distinct Timed dose and its siblings");
         previous = volumes.dose.settings();
         persisted = testBlobs.at(doseKey);
@@ -801,8 +802,8 @@ void programResultBlocksItsGroup()
     m.history.load(m.preferences);
     auto &control = m.volumes.scale;
     const auto session = [&] { return m.volumes.scale.teachingState(); };
-    m.volumes.setDose(unsigned(doseKeys[0]), 4, false);
-    m.volumes.setDose(unsigned(doseKeys[1]), 3, false);
+    m.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 4, false);
+    m.volumes.dose.setTarget(Preset(doseKeys[1]), DoseMode::Volumetric, 3, false);
     m.volumes.teach(scale::Program::Open, 0, false);
     m.volumes.teach(scale::Program::Armed, 181, false);
     m.tick(Event::NONE, Event::CONTINUOUS);
@@ -878,7 +879,7 @@ void doseContracts()
             f.step(Event::CONTINUOUS_HELD);
             f.step(dose);
             require(!f.observed.open(), "unset doseKeys and idle held events must not start water");
-            require(f.volumes.setDose(unsigned(dose), 7, false) == 0, "seed dose");
+            require(f.volumes.dose.setTarget(Preset(dose), DoseMode::Volumetric, 7, false) == 0, "seed dose");
             f.flow(20);
             f.step(dose);
             require(f.observed.open(), "configured dose starts");
@@ -935,7 +936,7 @@ void continuousAndOwnership()
         f.group.stop();
         require(!f.observed.open() && f.state.programming.keypad() == other,
                 "public stop preserves another owner's programming");
-        require(f.volumes.setDose(unsigned(doseKeys[0]), 3, false) == 0, "seed other-owner dose");
+        require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 3, false) == 0, "seed other-owner dose");
         f.step(doseKeys[0]);
         f.flow(3);
         f.step();
@@ -1051,7 +1052,7 @@ void backflushContracts()
             require(!f.observed.open(), "stop cancels both phases permanently");
         }
 
-    require(f.volumes.setDose(unsigned(doseKeys[0]), 2, false) == 0, "seed a two-pulse dose");
+    require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 2, false) == 0, "seed a two-pulse dose");
     f.step(doseKeys[0]);
     f.flow(1);
     f.step(Event::AUTO_BACKFLUSH);
@@ -1084,7 +1085,7 @@ void pulseBoundaryContracts()
         for (Event dose : doseKeys)
         {
             GroupFixture f(number);
-            require(f.volumes.setDose(unsigned(dose), 2, false) == 0, "seed two-pulse dose");
+            require(f.volumes.dose.setTarget(Preset(dose), DoseMode::Volumetric, 2, false) == 0, "seed two-pulse dose");
             f.flow(1); // Immediately before start: excluded by the start snapshot.
             f.step(dose);
             f.flow(1); // Immediately after start: included without a clock tick.
@@ -1095,7 +1096,7 @@ void pulseBoundaryContracts()
             require(!f.observed.open() && f.volumes.getFlowMeterSetting(dose) == 2,
                     "last pulse with normal STOP stops without changing the dose");
 
-            require(f.volumes.setDose(unsigned(dose), 5, false) == 0, "seed distinct prior learning dose");
+            require(f.volumes.dose.setTarget(Preset(dose), DoseMode::Volumetric, 5, false) == 0, "seed distinct prior learning dose");
             f.select();
             f.flow(1);
             f.step(dose);
@@ -1194,7 +1195,7 @@ void learningStopBoundary(int number, uint32_t start)
         GroupFixture f(number);
         f.history.load(f.preferences);
         testMillis = start;
-        require(f.volumes.setDose(unsigned(doseKeys[0]), 77, false) == 0, "seed previous dose");
+        require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 77, false) == 0, "seed previous dose");
         f.select();
         f.step(doseKeys[0]);
         f.flow(3);
@@ -1217,7 +1218,7 @@ void weightedLearningGap(int number)
     {
         journal.clear();
         GroupFixture f(number);
-        require(f.volumes.setDose(unsigned(doseKeys[0]), 80, false) == 0, "seed previous dose");
+        require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 80, false) == 0, "seed previous dose");
         auto &control = f.volumes.scale;
         f.volumes.teach(scale::Program::Open, 0, false);
         f.volumes.teach(scale::Program::Armed, 360, false);
@@ -1247,7 +1248,7 @@ void weightedLearningGap(int number)
     {
         GroupFixture f(number);
         f.history.load(f.preferences);
-        require(f.volumes.setDose(unsigned(doseKeys[0]), 80, false) == 0, "seed previous weighted dose");
+        require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 80, false) == 0, "seed previous weighted dose");
         auto &control = f.volumes.scale;
         f.volumes.teach(scale::Program::Open, 0, false);
         f.volumes.teach(scale::Program::Armed, 360, false);
@@ -1288,7 +1289,7 @@ void appliedFlowWindow(int number)
     for (unsigned delay : {0u, 1u, 2u})
     {
         StateMachineFixture m;
-        m.volumes.setDose(unsigned(doseKeys[0]), 80, false);
+        m.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 80, false);
         m.selectProgramming(number);
         auto &key = number == 1 ? m.events.groupOne : m.events.groupTwo;
         key = doseKeys[0];
@@ -1349,7 +1350,7 @@ void noPulseContracts(int number)
         // Interrupts can land between the meter snapshot and the shared machine tick.
         {
             GroupFixture split(number);
-            split.volumes.setDose(unsigned(doseKeys[0]), 3, false);
+            split.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 3, false);
             testMillis = start;
             split.event = doseKeys[0];
             const auto initial = split.group.sample();
@@ -1372,7 +1373,7 @@ void noPulseContracts(int number)
             GroupFixture burst(number);
             burst.history.load(burst.preferences);
             testMillis = start;
-            require(burst.volumes.setDose(unsigned(doseKeys[0]), 100, false) == 0, "seed burst dose");
+            require(burst.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 100, false) == 0, "seed burst dose");
             burst.step(doseKeys[0]);
             if (!first)
                 burst.flow(1);
@@ -1389,7 +1390,7 @@ void noPulseContracts(int number)
         testMillis = start;
 
         // A dose that never sees a pulse: dead flow meter.
-        require(f.volumes.setDose(unsigned(doseKeys[0]), 100, false) == 0, "seed a dose");
+        require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 100, false) == 0, "seed a dose");
         f.step(doseKeys[0]);
         f.step(Event::NONE, noPulseLimit - 1);
         require(f.observed.open() && !f.group.snapshot().noFlow, "no warning at 14999 ms without a pulse");
@@ -1460,7 +1461,7 @@ void noPulseContracts(int number)
         // Flow that keeps arriving is never cut off, however long the shot runs.
         for (bool learning : {false, true})
         {
-            require(f.volumes.setDose(unsigned(doseKeys[0]), 7, false) == 0, "seed safety dose");
+            require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 7, false) == 0, "seed safety dose");
             if (learning)
             {
                 f.select();
@@ -1596,7 +1597,7 @@ void calibrationOf(int number)
                 "reconnecting cannot reclaim Continuous without a new arm");
     }
     require(f.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0 &&
-                f.volumes.dose.setWeightTarget(0, 190, false) == 0, "configure one weight dose for the calibration scenario");
+                f.volumes.dose.setTarget(Preset(0), DoseMode::BrewByWeight, 190, false) == 0, "configure one weight dose for the calibration scenario");
     require(send(1) == 0, "calibration can arm with an already connected scale");
     f.step(doseKeys[1]);
     require(!control.forGroup(number).tareRequest() && state() == Calibration::Armed, "an unset weight dose cannot start or cancel calibration");
@@ -1813,7 +1814,7 @@ void confirmedDoseChanges()
             return f.volumes.dose.setMode(mode, confirmed, busy);
         };
         const auto rename = [&](unsigned i, std::string_view name, bool busy = false) {
-            return f.volumes.dose.setName(i, name, busy);
+            return f.volumes.dose.setName(Preset(i), name, busy);
         };
         const auto doses = [&]() -> const DoseSettings & { return f.volumes.dose.settings(); };
         const std::string fullName(32, 'Z');
@@ -1824,7 +1825,7 @@ void confirmedDoseChanges()
         f.volumes.teach(scale::Program::Open, 0, false);
         require(rename(1, "Reserved") == 1, "an open program reserves settings");
         f.volumes.teach(scale::Program::Idle, 0, false);
-        require(f.volumes.setDose(2, 19, false) == 0, "program a pulse dose");
+        require(f.volumes.dose.setTarget(Preset(2), DoseMode::Volumetric, 19, false) == 0, "program a pulse dose");
         f.step(doseKeys[2]);
         require(f.observed.open() && select(DoseMode::BrewByWeight, true, f.state.backflushSettingBusy()) == 1,
                 "a running extraction blocks a confirmed mode change");
@@ -1840,8 +1841,8 @@ void confirmedDoseChanges()
         require(!f.observed.open() && !control.forGroup(number).tareRequest() && journal.entries().size == 0 &&
                     Serial.lastLine.find("dose 3 is unset") != std::string::npos,
                 "an unset weight dose reports a transient notice without requesting tare");
-        require(f.volumes.dose.setWeightTarget(2, 9, false) == 3 && f.volumes.dose.setWeightTarget(2, 1001, false) == 3 &&
-                    f.volumes.dose.setWeightTarget(2, 240, false) == 0, "validate the active weight target");
+        require(f.volumes.dose.setTarget(Preset(2), DoseMode::BrewByWeight, 9, false) == 3 && f.volumes.dose.setTarget(Preset(2), DoseMode::BrewByWeight, 1001, false) == 3 &&
+                    f.volumes.dose.setTarget(Preset(2), DoseMode::BrewByWeight, 240, false) == 0, "validate the active weight target");
         auto start = [&] {
             control.update({scale::Link::Ready, 50, millis()});
             f.step(doseKeys[2]);
@@ -1855,7 +1856,7 @@ void confirmedDoseChanges()
         auto tare = start();
         require(select(DoseMode::Volumetric) == 1 && rename(2, "Busy") == 1, "a scale owner blocks a confirmed change");
         require(f.volumes.dose.repair({}, true, false) == 1, "a scale owner also blocks confirmed repair");
-        require(f.volumes.dose.setWeightTarget(2, 250, false) == 1, "an active shot keeps its weight target");
+        require(f.volumes.dose.setTarget(Preset(2), DoseMode::BrewByWeight, 250, false) == 1, "an active shot keeps its weight target");
         weigh(240, tare, 50);
         weigh(252, tare, 600);
         weigh(252, tare, 900);
@@ -1875,7 +1876,7 @@ void confirmedDoseChanges()
                 "neither mode restores the old targets on return");
         require(doses().names == names && f.handler.usageCounters().values().groups == counters,
                 "names and usage survive the mode changes");
-        require(f.volumes.dose.setWeightTarget(2, 240, false) == 0, "reprogram the same weight");
+        require(f.volumes.dose.setTarget(Preset(2), DoseMode::BrewByWeight, 240, false) == 0, "reprogram the same weight");
         tare = start();
         weigh(235, tare, 50);
         require(f.observed.open(), "the old correction cannot cut off the reprogrammed dose early");
@@ -1895,7 +1896,7 @@ void weightSessionsAreGroupScoped()
     {
         StateMachineFixture both;
         auto &scale = both.volumes.scale;
-        both.volumes.setDose(unsigned(doseKeys[0]), 7, false);
+        both.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 7, false);
         both.volumes.teach(scale::Program::Open, 0, false);
         both.volumes.teach(scale::Program::Armed, 181, false);
         scale.update({scale::Link::Ready, 50, millis()});
@@ -1907,7 +1908,7 @@ void weightSessionsAreGroupScoped()
     m.history.load(m.preferences);
     auto &control = m.volumes.scale;
     auto &v = m.volumes;
-    v.setDose(unsigned(doseKeys[0]), 7, false);
+    v.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 7, false);
     uint32_t tare = 0;
     const auto weigh = [&](int tenths, unsigned ms, Event one = Event::NONE) {
         testMillis += ms;

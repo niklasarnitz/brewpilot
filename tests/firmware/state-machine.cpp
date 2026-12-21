@@ -18,8 +18,8 @@ void bleTelemetry()
 
     StateMachineFixture machine;
     auto frame = [&] { return telemetry::encode(machine.handler.snapshot(), 0x12345678); };
-    machine.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 0x1234, false);
-    machine.volumes.setDose(unsigned(Event::RIGHT_DOUBLE_ESPRESSO), 70000, false);
+    machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 0x1234, false);
+    machine.volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 70000, false);
     machine.pulses(1, 4);
     machine.tick(Event::LEFT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO);
     machine.pulses(1, 0x102);
@@ -117,8 +117,8 @@ void simultaneousProgrammingHasOneOwner()
                 "both stops cancel the winner's selection and stop the non-owner normally");
     }
     StateMachineFixture machine;
-    machine.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 9, false);
-    machine.volumes.setDose(unsigned(Event::RIGHT_DOUBLE_ESPRESSO), 15, false);
+    machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 9, false);
+    machine.volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 15, false);
     machine.volumes.writeTeaWaterSetting(3000);
     machine.selectProgramming();
     machine.tick(Event::LEFT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO, true);
@@ -138,7 +138,7 @@ void simultaneousProgrammingHasOneOwner()
             "simultaneous drinks must not overwrite each other's settings");
 
     StateMachineFixture pending;
-    pending.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 9, false);
+    pending.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 9, false);
     pending.selectProgramming();
     pending.tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
     pending.pulses(1, 17);
@@ -161,8 +161,8 @@ void programmingIsGroupScoped()
     for (int group : {1, 2})
     {
         StateMachineFixture machine;
-        machine.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 9, false);
-        machine.volumes.setDose(unsigned(Event::RIGHT_DOUBLE_ESPRESSO), 15, false);
+        machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 9, false);
+        machine.volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 15, false);
         const auto owner = group == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO;
         machine.selectProgramming(group);
         require(machine.state.programming.keypad() == owner,
@@ -216,7 +216,7 @@ void teaAndGroupProgrammingAreExclusive()
         for (bool learning : {false, true})
         {
             StateMachineFixture machine;
-            machine.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 5, false);
+            machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 5, false);
             machine.volumes.writeTeaWaterSetting(3000);
             machine.selectProgramming(group);
             const auto owner = group == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO;
@@ -244,7 +244,7 @@ void teaAndGroupProgrammingAreExclusive()
     for (bool learning : {false, true})
     {
         StateMachineFixture machine;
-        machine.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 5, false);
+        machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 5, false);
         machine.volumes.writeTeaWaterSetting(3000);
         machine.tick(Event::NONE, Event::NONE, false, 2000, true);
         if (learning)

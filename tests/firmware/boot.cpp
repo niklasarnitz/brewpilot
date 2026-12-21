@@ -64,7 +64,7 @@ static protocol::Request doseTargets(const DoseControl &dose, DoseValues targets
 {
     auto request = commandFrame(Operation::SetTargets);
     auto *out = request.bytes.data() + protocol::headerSize;
-    shots::put(out, uint32_t(41) ^ protocol::doseRevision(dose));
+    shots::put(out, uint32_t(41) ^ dose.editRevision());
     for (auto target : targets) shots::put(out, target);
     request.size += 20;
     return request;
@@ -327,12 +327,20 @@ void homeAssistantMaintenance(PreferenceHelper &store)
         require(maintenance.scale && maintenance.scale->address.back() == 0x16 && !maintenance.secondaryScale,
                 "clearing the second assignment keeps the current primary");
     }
-    const auto stale = std::to_string(protocol::doseRevision(dose));
-    require(volumetricsHelper.setDose(0, 849, false) == 0, "a keypad edit changes the dose revision");
+    const auto stale = std::to_string(dose.editRevision());
+    require(volumetricsHelper.dose.setTarget(Preset(0), DoseMode::Volumetric, 849, false) == 0, "a keypad edit changes the dose revision");
+    const auto bytesBefore = testBlobs.at("DOSE_CFG");
+    networkCommand = {network::Command::Kind(255), 0, 97};
+    loop();
+    require(testBlobs.at("DOSE_CFG") == bytesBefore, "an unrecognized command never writes a dose");
     command("confirm_mode_timed", stale.c_str());
     require(maintenance.doses.mode == DoseMode::Volumetric && maintenance.doses.targets[0] == 849,
             "a stale HA confirmation cannot clear the changed targets");
-    const auto current = std::to_string(protocol::doseRevision(dose));
+    const auto current = std::to_string(dose.editRevision());
+    const auto appRevision = std::to_string(uint32_t(41) ^ dose.editRevision());
+    command("confirm_mode_timed", appRevision.c_str());
+    require(maintenance.doses.mode == DoseMode::Volumetric && testBlobs.at("DOSE_CFG") == bytesBefore,
+            "an app session revision is not MQTT freshness");
     command("confirm_mode_timed", current.c_str());
     require(maintenance.doses.mode == DoseMode::Timed && maintenance.doses.targets == DoseValues{} &&
             std::string_view(maintenance.doses.names[3].data()) == "Café", "fresh confirmation clears only targets");
@@ -341,7 +349,7 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     command("clear_target_right_double", current.c_str());
     require(maintenance.doses.targets[3] == 27435, "an old revision cannot clear a newly edited target");
     command("timed_left_single", "6312");
-    const auto edited = std::to_string(protocol::doseRevision(dose));
+    const auto edited = std::to_string(dose.editRevision());
     command("clear_target_right_double", edited.c_str());
     require(maintenance.doses.targets == DoseValues{6312, 0, 0, 0}, "fresh confirmation clears only the selected slot");
     command("cancel_arm");
@@ -352,7 +360,7 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     require(maintenance.program == scale::Program::Armed, "HA arms Timed learning without starting water");
     teach(0);
     loop();
-    const auto timedRevision = std::to_string(protocol::doseRevision(dose));
+    const auto timedRevision = std::to_string(dose.editRevision());
     command("confirm_mode_weight", timedRevision.c_str());
     command("program_weight", "26.4");
     require(maintenance.doses.mode == DoseMode::BrewByWeight && maintenance.program == scale::Program::Idle,
@@ -363,7 +371,7 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     require(maintenance.groupScales[0].link == scale::Link::Off, "maintenance treats the scale radio as unavailable during OTA");
     updating = false;
     loop();
-    const auto weightRevision = std::to_string(protocol::doseRevision(dose));
+    const auto weightRevision = std::to_string(dose.editRevision());
     command("confirm_mode_timed", weightRevision.c_str());
     dose.storageUnavailable();
     command("program_weight", "26.4");
@@ -871,7 +879,7 @@ void assignDualScales(PreferenceHelper &store, const scale::Identity &left, cons
     require(scaleWanted && secondScaleWanted && matches(radioIdentity, left) && matches(secondRadioIdentity, right),
             "the loop starts both saved peers");
     auto &dose = volumetricsHelper.dose;
-    require(dose.setWeightTarget(0, 150, false) == 0 && dose.setWeightTarget(0, 100, false) == 0,
+    require(dose.setTarget(Preset(0), DoseMode::BrewByWeight, 150, false) == 0 && dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == 0,
             "reset both correction windows for the test button");
 }
 
@@ -1441,7 +1449,7 @@ void testFirmwareBoot()
     require(published.mode == DoseMode::Volumetric &&
                 storedDoses(3, 4, 5, 6) && !testStorage.count("SCALE"),
             "an active dose must reject Home Assistant settings");
-    volumetricsHelper.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 4);
+    volumetricsHelper.queueLearnedDose(Preset::LeftDouble, 44);
     teach(1);
     loop();
     teach(2, 180);
@@ -1456,6 +1464,7 @@ void testFirmwareBoot()
         testMillis += 5000; // Long enough to count as a shot.
         for (int i = 0; i < 3; ++i)
             testInterrupts[16].callback(testInterrupts[16].context);
+        networkCommand = {Kind::CancelArm};
         loop();
         require(!state.groupOne.open(), "GPIO16 callbacks must finish group one's dose");
         if (machineConfig.groupTwoActive)
@@ -1465,10 +1474,12 @@ void testFirmwareBoot()
                     "the finished shot is in the log, but not in flash while group two's valve is open");
             for (int i = 0; i < 3; ++i)
                 testInterrupts[35].callback(testInterrupts[35].context);
+            networkCommand = {Kind::Dose, 1, 999};
             loop();
             require(!state.groupTwo.open(), "GPIO35 callbacks must finish group two's dose");
         }
-        require(busyAtDequeue && !commandsBusy, "STOP blocks queued commands before reopening admission");
+        require(busyAtDequeue && !commandsBusy && storedDoses(3, 44, 5, 6),
+                "the final closure saves the reserved dose before reopening external admission");
         const time_t clockAfter = time(nullptr);
         const unsigned shotCount = 1 + machineConfig.groupTwoActive;
         require(shots::newest(publishedHistory) == shotCount && testStorage.count("SHOT01") && !testStorage.count("SHOT02"),
@@ -1494,9 +1505,9 @@ void testFirmwareBoot()
         releasePanel();
         machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
         loop();
-        require(commandResult() == Result::Busy && storedDoses(3, 4, 5, 6), "selection must block dose changes");
+        require(commandResult() == Result::Busy && storedDoses(3, 44, 5, 6), "selection must block dose changes");
         sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
-        require(storedDoses(3, 4, 5, 6) && published.mode == DoseMode::Volumetric &&
+        require(storedDoses(3, 44, 5, 6) && published.mode == DoseMode::Volumetric &&
                     !testStorage.count("SCALE"),
                 "Home Assistant settings must wait while programming is selected");
         const auto previousCycles = published.cleaningCycles;
@@ -1881,7 +1892,7 @@ void testFirmwareBoot()
             timedLiveWeights();
         }
         require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm return to volumetric mode");
-        require(volumetricsHelper.setDose(0, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
+        require(volumetricsHelper.dose.setTarget(Preset(0), DoseMode::Volumetric, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
         learningRecovery();
         cancelLearningPour();
         testRssi = 0; // The Wi-Fi adapter is offline and contributes no commands.

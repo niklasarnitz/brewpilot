@@ -29,8 +29,8 @@ void usageDispensing()
     StateMachineFixture m;
     auto &c = m.handler.usageCounters();
     c.load(m.preferences);
-    m.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 5, false);
-    m.volumes.setDose(unsigned(Event::RIGHT_DOUBLE_ESPRESSO), 9, false);
+    m.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 5, false);
+    m.volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 9, false);
     m.volumes.editCleaning(4, {10000, 5000, 2, 100}, false);
     m.volumes.queueLearnedTea(500);
     m.save();

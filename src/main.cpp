@@ -15,7 +15,7 @@
 #include "ble/Ble.h"
 #include "network/Lan.h"
 #include "network/LanCommands.h"
-#include "network/Maintenance.h"
+#include "network/HomeAssistantMachine.h"
 #include "network/Network.h"
 #include "network/ReleaseService.h"
 #include "config/BoardPins.h"
@@ -145,12 +145,13 @@ void setup()
     machineReady = true;
 }
 
-static void processProtocolRequests(bool busy, bool wasProgramming)
+static void processProtocolRequests(bool waterOperationBlocked, bool ownedAtStart)
 {
     const auto machine = [&] {
-        const bool programming = wasProgramming || state.programming.busy();
-        return protocol::Machine{volumetricsHelper, stateHandler, shotHistory, preferenceHelper, busy || programming,
-                                 busy || (programming && !volumetricsHelper.scale.reservesProgramming())};
+        const bool programming = ownedAtStart || state.programming.busy();
+        return protocol::Machine{volumetricsHelper, stateHandler, shotHistory, preferenceHelper,
+                                 waterOperationBlocked || programming,
+                                 waterOperationBlocked || (programming && !volumetricsHelper.scale.reservesProgramming())};
     };
     static protocol::Session bleSession;
     protocol::Request request;
@@ -188,118 +189,19 @@ void loop()
     stateHandler.applyOutputs(stateActor);
     if (stateHandler.persist(preferenceHelper, firmwareUpdate::canWriteNewShotSlots()))
         publishHistory(shotHistory.entries());
-    const bool busy = wasBusy || state.backflushSettingBusy();
-    network::pause(firmwareUpdate::needsBleRadio());
-    network::processSettings(busy);
-    // Protect the stop pass and re-evaluate ownership between independent request queues.
+    // Preserve the stop pass, and re-check reservations after each independent queue.
+    const bool waterOperationBlocked = wasBusy || state.backflushSettingBusy();
     const auto programming = [&] { return wasProgramming || state.programming.busy(); };
-    network::setCommandBusy(busy, programming());
-    network::Command command;
-    if (network::takeCommand(command))
-    {
-        using Kind = network::Command::Kind;
-        switch (command.kind)
-        {
-        case Kind::Target:
-            volumetricsHelper.dose.setWeightTarget(command.index, command.value, busy || programming());
-            break;
-        // The setting epoch blocks maintenance while busy and on the pass that closes the outputs.
-        case Kind::Cleaning:
-        {
-            cleaning::Settings values;
-            values.*cleaning::fields[command.index] = command.value;
-            volumetricsHelper.editCleaning(1u << command.index, values, busy || programming());
-        }
-            break;
-        case Kind::ResetAll:
-            stateHandler.usageCounters().resetAll();
-            break;
-        case Kind::ResetGroup:
-            stateHandler.usageCounters().resetGroup(command.index);
-            break;
-        case Kind::ResetGroupCounter:
-            stateHandler.usageCounters().reset(command.index, usage::Group(command.value));
-            break;
-        case Kind::ResetMachineCounter:
-            stateHandler.usageCounters().reset(usage::Machine(command.index));
-            break;
-        case Kind::ResetCleaning:
-            stateHandler.usageCounters().resetCleaning(command.index);
-            break;
-        case Kind::ClearDiagnostics:
-            journal.clear();
-            break;
-        case Kind::DoseName:
-        case Kind::MachineName:
-        {
-            const auto end = std::find(command.text.begin(), command.text.end(), '\0');
-            const std::string_view name(command.text.data(), size_t(end - command.text.begin()));
-            if (command.kind == Kind::MachineName)
-                network::setDisplayName(name);
-            else
-                dose.setName(command.index, name, false);
-        }
-            break;
-        case Kind::ConfirmMode:
-            protocol::setMode({volumetricsHelper, stateHandler, shotHistory, preferenceHelper, false},
-                              command.index, command.value);
-            break;
-        case Kind::TeaTime:
-            volumetricsHelper.writeTeaWaterSetting(command.value);
-            break;
-        case Kind::ClearTarget:
-            if (command.value == protocol::doseRevision(dose))
-            {
-                auto targets = dose.settings().targets;
-                targets[command.index] = 0;
-                dose.setTargets(dose.settings().mode, targets);
-            }
-            break;
-        case Kind::CancelArm:
-            control.disarmCalibration(control.calibrationTarget());
-            control.disarmTeaching();
-            break;
-        case Kind::TimedDose:
-        {
-            auto targets = dose.settings().targets;
-            targets[command.index] = command.value;
-            dose.setTargets(DoseMode::Timed, targets);
-        }
-            break;
-        case Kind::ProgramWeight:
-            if (dose.ready() && dose.settings().mode != DoseMode::BrewByWeight &&
-                volumetricsHelper.teach(scale::Program::Open, 0, false) == 0)
-                volumetricsHelper.teach(scale::Program::Armed, command.value, false);
-            break;
-        case Kind::Calibrate:
-            control.calibrate(1, command.index);
-            break;
-        case Kind::AssignScale:
-        {
-            scale::Identity primary{{}, uint8_t(command.text[6]), scale::Driver(command.text[7])};
-            std::copy_n(command.text.begin(), primary.address.size(), primary.address.begin());
-            auto secondary = control.secondaryIdentity();
-            if constexpr (groupCount == 2)
-            {
-                if (command.index == 1)
-                {
-                    secondary = command.value ? std::optional(primary) : std::nullopt;
-                    // The shared setter rejects an empty primary before touching either assignment.
-                    primary = control.scaleIdentity().value_or(scale::Identity{});
-                }
-            }
-            control.setScaleAssignments(primary, secondary, false, preferenceHelper);
-            break;
-        }
-        default: // The network task queues only valid settings, never Kind::None.
-            volumetricsHelper.setDose(command.index, command.value, busy || programming());
-            break;
-        }
-    }
-    processProtocolRequests(busy, wasProgramming);
+    const auto externalEditAllowed = [&] { return !waterOperationBlocked && !programming(); };
+    network::pause(firmwareUpdate::needsBleRadio());
+    network::processSettings(!externalEditAllowed());
+    network::setCommandBusy(waterOperationBlocked, programming());
+    homeAssistant::processCommand(volumetricsHelper, stateHandler, preferenceHelper,
+                                  waterOperationBlocked, externalEditAllowed());
+    processProtocolRequests(waterOperationBlocked, wasProgramming);
     network::setCommandBusy(state.backflushSettingBusy(), state.programming.busy());
-    releaseService::setMachineReady(!busy && !programming() && stateHandler.readyForFirmwareUpdate(),
-                                    firmwareUpdate::bootConfirmed());
+    const bool safeForUpdate = externalEditAllowed() && stateHandler.readyForFirmwareUpdate();
+    releaseService::setMachineReady(safeForUpdate, firmwareUpdate::bootConfirmed());
     const auto snapshot = stateHandler.snapshot();
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Network), network::settingsUnreadable());
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::LanIdentity), lan::identityCorrupt());
@@ -311,33 +213,11 @@ void loop()
     const auto cleaningStorage = volumetricsHelper.cleaningStorage();
     const auto activity = volumetricsHelper.activity(state.updatingFirmware);
     publishSnapshot({snapshot, dose.settings().names,
-                     protocol::doseRevision(dose),
+                     dose.editRevision(),
                      uint8_t(cleaningStorage == cleaning::Storage::Ready ? volumetricsHelper.cleaning().cycles : 0),
                      activity, dose.settings().mode, dose.settings().targets});
-    if (network::maintenanceRequested())
-    {
-        static homeAssistant::Maintenance maintenance;
-        maintenance.settings = volumetricsHelper.cleaning();
-        maintenance.cleaningStorage = cleaningStorage;
-        maintenance.cleaning = stateHandler.cleaningStatus();
-        maintenance.usage = stateHandler.usageCounters().values();
-        maintenance.health = diagnostics::health();
-        maintenance.diagnostics = journal.entries();
-        maintenance.doses = dose.settings();
-        maintenance.scale = control.scaleIdentity();
-        maintenance.program = activity.teaching;
-        maintenance.calibration = control.calibrationState();
-        maintenance.teaMs = volumetricsHelper.getTeaWaterSetting();
-        maintenance.secondaryScale = control.secondaryIdentity();
-        maintenance.calibrationGroup = uint8_t(control.calibrationTarget());
-        for (int group = firstGroup; group < int(firstGroup + groupCount); ++group)
-        {
-            const auto &reading = activity.groups[group - 1];
-            maintenance.groupScales[group - 1] = {reading.link, reading.tenths == INT32_MIN ? shots::unknownWeight : reading.tenths};
-        }
-        network::publishMaintenance(maintenance);
-    }
-    journal.persist(preferenceHelper, !busy && !programming());
+    homeAssistant::publishMaintenance(volumetricsHelper, stateHandler, activity);
+    journal.persist(preferenceHelper, externalEditAllowed());
     loopWorkUs = uint32_t(esp_timer_get_time() - startedAt);
     maxLoopWorkUs = std::max(maxLoopWorkUs, loopWorkUs);
 

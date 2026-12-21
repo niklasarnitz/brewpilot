@@ -528,14 +528,14 @@ void guardedValveTimeline()
         testMillis = 899; // Tare opens at 999 ms. The 5-second shot closes just before 6 s.
         auto &scale = m.volumes.scale;
         require(m.volumes.dose.setTargets(DoseMode::Volumetric, {0, 0, 50, 0}) == 0, "set an independent pulse dose");
-        m.volumes.configureScale({2, 50, 1}, false);
-        m.volumes.configureScale({2, 52, 2, 181}, false);
+        m.volumes.teach(scale::Program::Open, 0, false);
+        m.volumes.teach(scale::Program::Armed, 181, false);
         const auto keys = [&](Event own, Event other = Event::NONE) {
             m.tick(group == 1 ? own : other, group == 2 ? own : other, false, 0);
         };
         scale.update({scale::Link::Ready, 500, millis()});
         keys(Event::LEFT_SINGLE_ESPRESSO);
-        const auto tare = scale.tareRequest();
+        const auto tare = scale.forGroup(group).tareRequest();
         scale.update({scale::Link::Ready, 0, millis(), tare});
         keys(Event::NONE);
         testMillis += 100;
@@ -655,7 +655,7 @@ void shotHistory()
     repeatedClosuresDuringProgramming();
     StateMachineFixture m;
     auto &history = m.history;
-    m.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 7, false);
+    m.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 7, false);
     m.volumes.setup();
     history.load(m.preferences);
     require(history.entries().boot == 1 && testStorage.at("BOOTS") == 1, "the first power-on is boot 1");
@@ -777,7 +777,7 @@ void flashWritesWaitForClosedValves()
     const auto startupWrites = testBlobWrites;
     auto &v = m.volumes;
     // A learned dose reserves the write. No competing result may displace it.
-    v.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 33);
+    v.queueLearnedDose(Preset::LeftDouble, 33);
     v.queueLearnedTea(4200);
     shots::Record shot;
     shot.group = 1;
@@ -800,7 +800,7 @@ void flashWritesWaitForClosedValves()
     const auto written = testBlobWrites;
     m.save();
     require(testBlobWrites == written, "each write happens once");
-    v.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 44);
+    v.queueLearnedDose(Preset::LeftDouble, 44);
     testFailWrite = true;
     m.save();
     testFailWrite = false;

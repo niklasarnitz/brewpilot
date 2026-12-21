@@ -12,7 +12,7 @@ inline uint32_t prepareScaleOpening(StateMachineFixture &m, int group, bool cali
     else
     {
         require(m.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "enable weight dosing");
-        require(m.volumes.dose.setWeightTarget(0, 100, false) == 0, "set the weight target");
+        require(m.volumes.dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == 0, "set the weight target");
     }
     control.update({scale::Link::Ready, 500, millis()});
     const auto key = calibration ? Event::CONTINUOUS : Event::LEFT_SINGLE_ESPRESSO;

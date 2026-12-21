@@ -258,12 +258,12 @@ void doseConfirmationsAfterReboot()
 {
     Client before;
     before.f.volumes.setup();
-    require(before.f.volumes.setDose(0, 57, false) == 0, "store the first non-default target");
+    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 57, false) == 0, "store the first non-default target");
     const auto oldRevision = before.revision();
     auto switchMode = words({oldRevision});
     switchMode.insert(switchMode.end(), {2, 1});
     const auto replaceTargets = words({oldRevision, 81, 0, 73, 0});
-    require(before.f.volumes.setDose(0, 92, false) == 0, "another writer changes the target before reboot");
+    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 92, false) == 0, "another writer changes the target before reboot");
     const auto savedStorage = testStorage;
     const auto savedBlobs = testBlobs;
     Client reboot;

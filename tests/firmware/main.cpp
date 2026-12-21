@@ -10,8 +10,8 @@ struct Machine : StateMachineFixture
 {
     Machine()
     {
-        volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 7, false);
-        volumes.setDose(unsigned(Event::RIGHT_DOUBLE_ESPRESSO), 13, false);
+        volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 7, false);
+        volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 13, false);
         volumes.writeTeaWaterSetting(3000);
     }
 };
@@ -31,7 +31,7 @@ void failedStoragePreservesSettings()
     {
         testFailOpen = failOpen;
         testFailWrite = !failOpen;
-        require(machine.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 19, false) != 0,
+        require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 19, false) != 0,
                 "dose write failure must be reported to its caller");
         require(!machine.volumes.writeTeaWaterSetting(7000), "tea write failure must be reported to its caller");
         require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 7,
@@ -40,9 +40,9 @@ void failedStoragePreservesSettings()
                 "failed NVS write must preserve the active tea duration");
     }
     testFailOpen = testFailWrite = false;
-    require(machine.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 0, false) != 0, "zero pulses must not erase a dose");
+    require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 0, false) != 0, "zero pulses must not erase a dose");
     require(!machine.volumes.writeTeaWaterSetting(0), "zero duration must not erase tea setting");
-    require(machine.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 19, false) == 0, "valid dose must save");
+    require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 19, false) == 0, "valid dose must save");
     require(machine.volumes.writeTeaWaterSetting(7000), "valid tea duration must save");
     PreferenceHelper rebootPreferences;
     VolumetricsHelper rebootVolumes{rebootPreferences};

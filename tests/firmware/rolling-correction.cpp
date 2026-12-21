@@ -1,5 +1,6 @@
 #include "state/RollingCorrection.h"
 #include "StateMachineFixture.h"
+#include "input/Preset.h"
 #include "storage/Diagnostics.h"
 #include <initializer_list>
 #include <unity.h>
@@ -69,18 +70,19 @@ uint32_t reachCutoff(VolumetricsHelper &volumes, int group, Event button, int cu
     using Progress = ScaleControl::Progress;
     auto &scale = volumes.scale;
     auto &channel = scale.forGroup(group);
+    const auto preset = presetFor(button);
     scale.update({scale::Link::Ready, 50, millis()});
     require(scale.begin(group, button, millis(), true), "ready scale accepts the dose");
     const auto tare = channel.tareRequest();
     scale.update({scale::Link::Ready, 0, millis(), tare});
-    require(channel.progress(button, 0, millis(), volumes.dose) == Progress::Taring, "require a second fresh tare reading");
+    require(channel.progress(preset, 0, millis(), volumes.dose) == Progress::Taring, "require a second fresh tare reading");
     testMillis += 100;
     scale.update({scale::Link::Ready, 0, millis(), tare});
-    require(channel.progress(button, 0, millis(), volumes.dose) == Progress::Running, "fresh zero allows the pour");
+    require(channel.progress(preset, 0, millis(), volumes.dose) == Progress::Running, "fresh zero allows the pour");
     scale.update({scale::Link::Ready, cutoff - 1, millis(), tare});
-    require(channel.progress(button, 10, millis(), volumes.dose) == Progress::Running, "stay open below the expected cutoff");
+    require(channel.progress(preset, 10, millis(), volumes.dose) == Progress::Running, "stay open below the expected cutoff");
     scale.update({scale::Link::Ready, cutoff, millis(), tare});
-    require(channel.progress(button, 10, millis(), volumes.dose) == Progress::Reached, "close at the expected cutoff");
+    require(channel.progress(preset, 10, millis(), volumes.dose) == Progress::Reached, "close at the expected cutoff");
     scale.release(group);
     return tare;
 }
@@ -191,7 +193,7 @@ void correctionWriteFaults()
             VolumetricsHelper reboot(m.preferences);
             reboot.setup();
             reachCutoff(reboot, 1, first, 230);
-            require(dose.setWeightTarget(1, 310, false) == 2 && !dose.ready() && dose.settings().targets[1] == 240,
+            require(dose.setTarget(Preset(1), DoseMode::BrewByWeight, 310, false) == 2 && !dose.ready() && dose.settings().targets[1] == 240,
                     "an explicit edit still needs the marker before applying or acknowledging its settings");
             testFailReadKey.clear();
             reboot.setup();
@@ -263,7 +265,7 @@ void correctionSettlementDuringEdits()
             m.enableWeight(weightSettings);
         }
         else
-            require(volumes.dose.setWeightTarget(1, 310, false) == 0, "edit a different button while a shot is settling");
+            require(volumes.dose.setTarget(Preset(1), DoseMode::BrewByWeight, 310, false) == 0, "edit a different button while a shot is settling");
         reportPlateau(volumes.scale, tare, 252);
         reachCutoff(volumes, 1, first, modeChange ? 240 : 228);
         reachCutoff(volumes, 1, second, modeChange ? 240 : 310);
@@ -275,11 +277,11 @@ void correctionSettlementDuringEdits()
     m.enableWeight(weightSettings);
     learn(volumes, 1, first, 240, 250);
     const auto tare = reachCutoff(volumes, 1, first, 230);
-    require(dose.setWeightTarget(0, 260, false) == 0, "edit the settling button's own target");
+    require(dose.setTarget(Preset(0), DoseMode::BrewByWeight, 260, false) == 0, "edit the settling button's own target");
     reportPlateau(volumes.scale, tare, 252);
     learn(volumes, 1, first, 260, 275);
     testFailWriteKey = testFailReadKey = "DOSE_CFG";
-    require(dose.setWeightTarget(1, 310, false) == 2 && !dose.ready(),
+    require(dose.setTarget(Preset(1), DoseMode::BrewByWeight, 310, false) == 2 && !dose.ready(),
             "a failed edit with no readback cannot safely keep dosing");
     testFailWriteKey.clear();
     testFailReadKey.clear();
@@ -300,7 +302,7 @@ void checkInvalidation(bool modeChange, bool published)
     learn(volumes, 1, first, 240, 253);
     learn(volumes, 2, first, 240, 260);
     learn(volumes, 2, second, 240, 248);
-    require(dose.setName(0, "House", false) == 0, "rename saves learning without invalidating it");
+    require(dose.setName(Preset::LeftSingle, "House", false) == 0, "rename saves learning without invalidating it");
     const auto tare = reachCutoff(volumes, 1, first, 227);
     testMillis += 600;
     auto reading = scale::Sample{scale::Link::Ready, 250, millis(), tare};
@@ -318,7 +320,7 @@ void checkInvalidation(bool modeChange, bool published)
     }
     else
         testFailWriteKey = "DOSE_CFG";
-    const auto result = modeChange ? dose.setMode(DoseMode::Volumetric, true, false) : dose.setWeightTarget(0, 260, false);
+    const auto result = modeChange ? dose.setMode(DoseMode::Volumetric, true, false) : dose.setTarget(Preset(0), DoseMode::BrewByWeight, 260, false);
     testFailAckKey.clear();
     testFailWriteKey.clear();
     require(result == 2 && dose.ready() != published, "keep confirmed old data or wait for durable reconciliation");
@@ -338,7 +340,7 @@ void checkInvalidation(bool modeChange, bool published)
         {
             require(mode.settings().mode == DoseMode::Volumetric && mode.settings().targets == DoseValues{},
                     "a published mode change clears every target with its corrections");
-            require(mode.setMode(DoseMode::BrewByWeight, true, false) == 0 && mode.setWeightTarget(1, 240, false) == 0,
+            require(mode.setMode(DoseMode::BrewByWeight, true, false) == 0 && mode.setTarget(Preset(1), DoseMode::BrewByWeight, 240, false) == 0,
                     "re-enter weight mode and reprogram an old target");
             reachCutoff(*control, 2, second, 240);
             continue;
