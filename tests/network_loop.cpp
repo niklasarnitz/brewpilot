@@ -195,6 +195,7 @@ void testBleSettings()
     network::processSettings(false);
     connection.encrypted = false;
     assert(setting.read(connection).empty() && config.read(connection).empty());
+    assert(service.characteristics[2]->read(connection).empty());
     write({1, 70, 0x80, 0});
     network::processSettings(false);
     assert(writes == before);
@@ -258,6 +259,14 @@ std::vector<uint8_t> configReadback()
 {
     NimBLEConnInfo connection(1);
     return service.characteristics[1]->read(connection);
+}
+
+uint8_t tlsIssueReadback()
+{
+    NimBLEConnInfo connection(1);
+    const auto status = service.characteristics[2]->read(connection);
+    assert(status.size() == 1);
+    return status.front();
 }
 
 // Each queue wait gives the test control between iterations of the real FreeRTOS task.
@@ -430,6 +439,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     }
     case 31:
         assert(tlsLog == "TLS trust bundle unavailable");
+        assert(tlsIssueReadback() == 4);
         [[fallthrough]];
     case 32:
     case 33:
@@ -450,22 +460,26 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         tlsLog = {};
         broker.connect();
         if (step == 32 || step == 33)
-            assert(tlsLog == "TLS certificate verification failed");
+            assert(tlsLog == "TLS certificate verification failed" && tlsIssueReadback() == 3);
         else if (step == 34 || step == 35)
-            assert(tlsLog == "TLS certificate outside its validity dates");
+            assert(tlsLog == "TLS certificate outside its validity dates" && tlsIssueReadback() == 2);
         else if (step == 36 || step == 37)
-            assert(tlsLog == "TLS needs a synchronized clock");
+            assert(tlsLog == "TLS needs a synchronized clock" && tlsIssueReadback() == 1);
         break;
     case 38:
     {
         assert(wait == 100 && linkStatus() == 3 && broker.states == 4 && broker.subscriptions == 6);
-        assert(broker.plainClients == plainClients && broker.availability == "online");
+        assert(broker.plainClients == plainClients && broker.availability == "online" && tlsIssueReadback() == 0);
+        broker.hostnameMatches = false;
+        broker.connect();
+        assert(tlsIssueReadback() == 3);
         auto keepOnDowngrade = network::encode({8883, "Cafe", "\xff", "broker.net", "u", "\xff"});
         keepOnDowngrade.bytes[0] = 2;
         submitPacket(keepOnDowngrade.bytes, keepOnDowngrade.length, 3);
         auto plain = stored;
         plain.bytes[0] = 2;
         submitPacket(plain.bytes, plain.length, 0);
+        assert(tlsIssueReadback() == 0); // The old client's failure no longer describes the saved endpoint.
         *settings = saved;
         return true;
     }
@@ -498,7 +512,7 @@ int main()
     NimBLEService inactive;
     failRead = true;
     network::start(&inactive, "test");
-    assert(networkTask && inactive.characteristics.size() == 2 && !saved.port && network::settingsUnreadable());
+    assert(networkTask && inactive.characteristics.size() == 3 && !saved.port && network::settingsUnreadable());
     failRead = false;
     const auto enabled = stored;
     stored = {};
@@ -514,14 +528,14 @@ int main()
     stored = network::encode({});
     NimBLEService disabled;
     network::start(&disabled, "test");
-    assert(networkTask && disabled.characteristics.size() == 2 && !saved.port && !network::settingsUnreadable());
+    assert(networkTask && disabled.characteristics.size() == 3 && !saved.port && !network::settingsUnreadable());
     stored = network::encode({0, "wifi-only", "password"});
     NimBLEService wifiOnly;
     network::start(&wifiOnly, "test");
     assert(networkTask && !saved.port && !strcmp(saved.ssid, "wifi-only") && !network::settingsUnreadable());
     stored = enabled;
     network::start(&service, "test");
-    assert(networkTask && service.characteristics.size() == 2 && saved.port == 1883);
+    assert(networkTask && service.characteristics.size() == 3 && saved.port == 1883);
     try { networkTask(nullptr); }
     catch (const Finished &)
     {

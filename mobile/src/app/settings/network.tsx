@@ -3,7 +3,9 @@ import { Alert, ScrollView, View } from 'react-native';
 import { Host, Switch, type TextInputRef } from '@expo/ui';
 import { Stack } from 'expo-router';
 import {
+  defaultMqttPort,
   matchingNetworkPasswords,
+  mqttPortDraft,
   networkPayload,
   networkSettings,
   networkStatus,
@@ -32,7 +34,7 @@ type Secret = 'wifiPassword' | 'mqttPassword';
 const plainHelp = 'Use a trusted local network. Plain MQTT sends credentials and data without encryption.';
 const modeHelp: Record<NetworkMode, string> = {
   wifi: 'Wi-Fi only. The machine will not connect to a broker.',
-  tls: 'The broker needs a trusted certificate that matches its address. The machine never falls back to plain MQTT.',
+  tls: 'Use a publicly trusted certificate that matches the broker hostname. Private CAs are not supported. TLS never falls back to plain MQTT.',
   plain: plainHelp,
   legacy: plainHelp,
 };
@@ -52,6 +54,7 @@ function NetworkForm() {
   const { config, configFailed, networkModes } = mqtt;
   const busy = isBusy(session);
   const supportsModes = networkModes || config?.tls || (!!config?.ssid && !config.port);
+  const legacyOff = !supportsModes && !config?.ssid && !configFailed && mqtt.link === 0;
   const brokerMode = config?.tls ? 'tls' : 'plain';
   const configuredMode = config?.port ? brokerMode : 'wifi';
   const initialMode = supportsModes ? configuredMode : 'legacy';
@@ -60,7 +63,7 @@ function NetworkForm() {
     ssid: config?.ssid ?? '',
     wifiPassword: '',
     host: config?.host ?? '',
-    port: config?.port ? String(config.port) : '',
+    port: config?.port ? mqttPortDraft(String(config.port), initialMode) : '',
     username: config?.username ?? '',
     mqttPassword: '',
   });
@@ -74,7 +77,7 @@ function NetworkForm() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const inputs = useRef<(TextInputRef | null)[]>([]);
-  const defaultPort = mode === 'tls' ? '8883' : '1883';
+  const defaultPort = defaultMqttPort(mode);
   const settings = { ...draft, mode, port: draft.port || defaultPort };
   const matching = matchingNetworkPasswords(settings, config);
   const kept = {
@@ -87,6 +90,11 @@ function NetworkForm() {
     Object.values(removed).some(Boolean) ||
     visibleFields.some(([key]) => draft[key] !== initial[key]);
   const leave = useLeaveGuard(dirty, saving);
+
+  function changeMode(next: NetworkMode) {
+    if (mode !== 'wifi') setDraft((old) => ({ ...old, port: mqttPortDraft(old.port, mode) }));
+    setMode(next);
+  }
 
   async function retry() {
     setRetrying(true);
@@ -128,9 +136,16 @@ function NetworkForm() {
       contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
     >
       <Stack.Screen options={{ headerBackVisible: !saving, gestureEnabled: !saving }} />
-      <Card className="flex-row items-center justify-between gap-3">
-        <Text className="font-medium">Status</Text>
-        <Text tone={mqtt.link === 3 ? 'live' : 'muted'}>{networkStatus(mqtt.link, config)}</Text>
+      <Card className="gap-2">
+        <View className="flex-row items-center justify-between gap-3">
+          <Text className="font-medium">Status</Text>
+          <Text tone={mqtt.link === 3 ? 'live' : 'muted'}>{networkStatus(mqtt.link, config)}</Text>
+        </View>
+        {mqtt.tlsIssue && (
+          <Text variant="detail" tone="error" accessibilityRole="alert" selectable>
+            {mqtt.tlsIssue}
+          </Text>
+        )}
       </Card>
       {configFailed ? (
         <Card className="gap-2">
@@ -155,7 +170,7 @@ function NetworkForm() {
                   label="Use MQTT"
                   value={mode !== 'wifi'}
                   disabled={saving}
-                  onValueChange={(on) => setMode(on ? 'tls' : 'wifi')}
+                  onValueChange={(on) => changeMode(on ? 'tls' : 'wifi')}
                 />
               </Host>
               {mode !== 'wifi' && (
@@ -164,7 +179,7 @@ function NetworkForm() {
                     label="Require TLS"
                     value={mode === 'tls'}
                     disabled={saving}
-                    onValueChange={(on) => setMode(on ? 'tls' : 'plain')}
+                    onValueChange={(on) => changeMode(on ? 'tls' : 'plain')}
                   />
                 </Host>
               )}
@@ -176,7 +191,13 @@ function NetworkForm() {
           {!supportsModes && (
             <Text variant="detail" tone="muted">
               {plainHelp}
-              {!config && ' Saving replaces all network settings on this firmware.'}
+              {!config && !legacyOff && ' Saving replaces all network settings on this firmware.'}
+            </Text>
+          )}
+          {legacyOff && (
+            <Text variant="detail" tone="muted">
+              If Wi-Fi worked before a downgrade, this firmware may not be able to read the saved settings.
+              Reinstall compatible firmware to recover them before saving or forgetting the network here.
             </Text>
           )}
           <Card className="gap-3">
@@ -201,6 +222,7 @@ function NetworkForm() {
                     )}
                   </View>
                   <Field
+                    key={key === 'port' ? mode : key}
                     className="px-3"
                     ref={(input) => {
                       inputs.current[i] = input;
@@ -244,7 +266,7 @@ function NetworkForm() {
           Saving is available when the machine is idle.
         </Text>
       )}
-      {(configFailed || config?.ssid || mqtt.link !== 0) && (
+      {(configFailed || config?.ssid || mqtt.link !== 0 || legacyOff) && (
         <Action label="Forget network…" off={saving || busy} run={forget} />
       )}
     </ScrollView>

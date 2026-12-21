@@ -22,6 +22,7 @@ These decisions explain the [specification](specification.md) and constrain the 
 - Q37–43, Q48–58: No recipe profiles, per-button modes, preinfusion, dedicated flush shortcut, programming inactivity timeout, programming lock, keypad factory reset or unprogrammed tea dispensing. A short programmed dose can serve as a flush.
 - Q59–80: No separate detergent and rinse programs. The controller cannot tell which cleaning agent was used.
 - Q90–97: No remote water commands or BrewPilot cloud service. Existing HA or VPN access remains possible.
+- Slice 13 MQTT trust: TLS uses the firmware's public CA bundle and verifies the broker hostname and certificate dates. Private CAs and certificate pins are not provisioned. The app selects TLS when enabling MQTT; plain MQTT requires an explicit choice on a trusted local network. TLS failures never switch the transport.
 - Q124–128: Keep compile-time images for S27 and M29 Select. Both have flowmeters. A future meterless configuration must omit volumetric functions and retain timed, weight and manual use. No third machine, dynamic capability negotiation or app simulator. Target the latest app and firmware together.
 - Q129–139: Firmware alone has a 100% coverage requirement. No randomized endurance suite, numerical performance gate or mandatory physical release checklist. Simplify where needed rather than rewriting the architecture.
 

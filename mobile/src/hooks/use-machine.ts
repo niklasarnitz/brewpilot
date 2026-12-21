@@ -20,12 +20,14 @@ import {
   readHistory,
   decodeNetwork,
   decodeNetworkConfig,
+  decodeNetworkTlsIssue,
   decodeScale,
   logReader,
   logs,
   machineName,
   network,
   networkConfig,
+  networkTlsIssue,
   saveCycles,
   saveNetwork,
   scale,
@@ -84,7 +86,8 @@ export function useMachine() {
   >();
   const [updating, setUpdating] = useState<UpdateProgress>();
   const [mqtt, setMqtt] = useState<{
-    link: number | null;
+    link: number | 'applying' | null;
+    tlsIssue?: string;
     // Undefined on firmware that cannot report its saved settings, or when reading them failed.
     config?: ReturnType<typeof decodeNetworkConfig>;
     // The characteristic exists but its read failed. Don't replace unknown settings.
@@ -234,11 +237,11 @@ export function useMachine() {
       timer = setTimeout(() => fail(message, retry), ms);
     }
 
-    function watchNetwork(device: Device, configurable: boolean, networkModes: boolean) {
+    function watchNetwork(device: Device, features: ReturnType<typeof capabilities>, networkModes: boolean) {
       let config: ReturnType<typeof decodeNetworkConfig> | undefined;
       let configFailed = false;
       async function loadConfig(attempts = 3) {
-        if (!configurable) return;
+        if (!features.networkConfig) return;
         for (let i = 0; i < attempts && active; i++) {
           try {
             const data = await device.readCharacteristicForService(service, networkConfig);
@@ -262,6 +265,14 @@ export function useMachine() {
         if (!active) throw new Error('Disconnected');
         await device.writeCharacteristicWithResponseForService(service, network, fromByteArray(packet));
       }
+      async function readTlsIssue() {
+        try {
+          const data = await device.readCharacteristicForService(service, networkTlsIssue);
+          return decodeNetworkTlsIssue(toByteArray(data.value ?? ''));
+        } catch {
+          return undefined; // An optional diagnostic read must not hide the normal link status.
+        }
+      }
       async function poll() {
         if (!active) return;
         if (!writing()) {
@@ -270,28 +281,29 @@ export function useMachine() {
             () => null,
           );
           if (!active) return;
+          const tlsIssue = link === 2 && features.networkTlsIssue && !writing() ? await readTlsIssue() : undefined;
+          if (!active) return;
           if (!writing())
             setMqtt((previous) =>
               link === null && !previous
                 ? undefined
-                : { link, config, configFailed, networkModes, reload, save },
+                : { link, tlsIssue, config, configFailed, networkModes, reload, save },
             );
           if (!writing() && link === 3) await refreshWash?.();
         }
         if (active) networkTimer = setTimeout(poll, 3000);
       }
       // Reading is queued like a write, so it never overlaps a save.
-      function reload() {
-        return enqueue(async () => {
-          await loadConfig(1);
-          if (active) setMqtt((previous) => previous && { ...previous, config, configFailed });
-        });
+      async function refreshConfig() {
+        await loadConfig(1);
+        if (active) setMqtt((previous) => previous && { ...previous, config, configFailed });
       }
+      const reload = () => enqueue(refreshConfig);
       async function applySettings(payload: Uint8Array) {
         const reply = await saveNetwork(payload, read, write);
-        const link = reply.result === 0 ? null : reply.link;
+        const link = reply.result === 0 ? 'applying' : reply.link;
         if (reply.result === 0) {
-          if (active) setMqtt((previous) => previous && { ...previous, link: null });
+          if (active) setMqtt((previous) => previous && { ...previous, link, tlsIssue: undefined });
           await loadConfig();
         }
         if (active) setMqtt({ link, config, configFailed, networkModes, reload, save });
@@ -760,7 +772,7 @@ export function useMachine() {
               }
             }),
           );
-        if (features.network) watchNetwork(device, features.networkConfig, info?.networkModes === true);
+        if (features.network) watchNetwork(device, features, info?.networkModes === true);
         if (features.scale)
           void watchScale(device, features.program, features.scaleFeed).catch(() => {
             if (active) setNotice('Scale status unavailable. Reconnect to retry.');

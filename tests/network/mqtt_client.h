@@ -25,6 +25,7 @@ struct esp_mqtt_client_config_t
     struct { const char *client_id, *username; struct { const char *password; } authentication; } credentials;
     struct { struct { const char *topic, *msg; bool retain; } last_will; int keepalive; } session;
     struct { int timeout_ms; } network;
+    struct { int priority; } task;
 };
 
 struct FakeBroker
@@ -55,6 +56,7 @@ using esp_mqtt_client_handle_t = FakeBroker *;
 inline FakeBroker *esp_mqtt_client_init(const esp_mqtt_client_config_t *config)
 {
     assert(broker.host.empty());
+    assert(config->task.priority == 1); // MQTT setup and TLS must not outrank the control loop.
     if (broker.failure == FakeBroker::Failure::Init)
         return nullptr;
     broker.host = config->broker.address.hostname;

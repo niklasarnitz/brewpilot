@@ -375,7 +375,8 @@ bleibt nur für dieselbe SSID bzw. denselben Broker-Host, Port und Benutzernamen
 Auf neuer Firmware schaltet **Use MQTT** den Broker ein oder aus. **Require TLS**
 prüft die Broker-Adresse gegen das Zertifikat, die Zertifikatskette gegen das
 integrierte CA-Bundle und die Gültigkeitsdaten gegen die per SNTP gesetzte Uhr.
-Schlägt die Prüfung fehl, bleibt MQTT offline. MQTT ohne TLS nur in einem
+Private CAs werden nicht unterstützt. Schlägt die Prüfung fehl, zeigt die App
+den Grund an und MQTT bleibt offline. MQTT ohne TLS nur in einem
 vertrauenswürdigen lokalen Netz verwenden. Beim Wechsel von TLS zu unverschlüsseltem
 MQTT muss ein benötigtes MQTT-Passwort neu eingegeben werden. Die Bedientasten
 funktionieren auch ohne WLAN und Broker.
@@ -433,8 +434,9 @@ abgelaufene Zertifikate sowie ein erfolgreiches TLS-Login. Bei verbundenem WLAN
 und bis zu drei BLE-Verbindungen wiederholt erfolgreiche und fehlerhafte TLS-Versuche
 auslösen. Dabei maximale Laufzeit der Steuerungsschleife, Dauer des TLS-Handshakes,
 freien und minimal freien Heap sowie den größten zusammenhängenden freien Block messen.
-Der MQTT-Task hat Priorität 5 ohne feste Kernzuordnung, der Netzwerk-Timeout beträgt
-3 Sekunden. TLS benötigt bereits für die Ein- und Ausgabepuffer rund 33 KB.
+Der MQTT-Task hat wie die Steuerungsschleife Priorität 1 und keine feste Kernzuordnung.
+Gleiche Priorität garantiert keine Reaktionszeit. Der Netzwerk-Timeout beträgt 3 Sekunden.
+TLS benötigt bereits für die Ein- und Ausgabepuffer rund 33 KB.
 Bedientasten und STOP dabei auch ohne erreichbaren Broker prüfen.
 
 ## Firmware über Bluetooth aktualisieren

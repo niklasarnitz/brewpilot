@@ -23,7 +23,9 @@ namespace network
 namespace
 {
 enum class Link : uint8_t { Off, Wifi, Broker, Online };
+enum class TlsIssue : uint8_t { None = 0, Clock = 1, Dates = 2, Certificate = 3, TrustBundle = 4 };
 std::atomic<Link> link{Link::Off};
+std::atomic<TlsIssue> tlsIssue{TlsIssue::None};
 constexpr int commandDepth = 4;
 // Home Assistant shows only the group heads this machine has.
 constexpr uint8_t groups = (GROUP_ONE_ACTIVE ? homeAssistant::groupOne : 0) | (GROUP_TWO_ACTIVE ? homeAssistant::groupTwo : 0);
@@ -115,6 +117,22 @@ public:
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
 };
 
+// Keep the original four-byte settings acknowledgement readable by older apps.
+class NetworkTlsIssue : public NimBLECharacteristic
+{
+    void readEvent(NimBLEConnInfo &) override
+    {
+        const auto applied = appliedGeneration.load();
+        const auto issue = tlsIssue.load();
+        const auto status = uint8_t(applied == savedGeneration.load() ? issue : TlsIssue::None);
+        setValue(&status, sizeof(status));
+    }
+
+public:
+    NetworkTlsIssue() : NimBLECharacteristic("6E400011-B5A3-F393-E0A9-E50E24DCCA9E",
+        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
+};
+
 std::string device;
 std::string commandPrefix;
 std::string availability;
@@ -126,6 +144,7 @@ void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
     const auto message = static_cast<esp_mqtt_event_handle_t>(raw);
     if (type == MQTT_EVENT_CONNECTED)
     {
+        tlsIssue = TlsIssue::None;
         announce = true;
         connected = true;
         appLog("MQTT", "Broker connected");
@@ -161,18 +180,23 @@ int verifyBrokerCertificate(void *context, mbedtls_x509_crt *cert, int depth, ui
     std::tm utc{};
     if (now <= 0 || !gmtime_r(&now, &utc))
     {
+        tlsIssue = TlsIssue::Clock;
         appLog("MQTT", "TLS needs a synchronized clock");
         return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
     }
     const std::array current{utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec};
     if (current < date(cert->valid_from) || current > date(cert->valid_to))
     {
+        tlsIssue = TlsIssue::Dates;
         appLog("MQTT", "TLS certificate outside its validity dates");
         return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
     }
     const auto result = esp_crt_verify_callback(context, cert, depth, flags);
     if (result != ESP_OK || *flags)
+    {
+        tlsIssue = TlsIssue::Certificate;
         appLog("MQTT", "TLS certificate verification failed");
+    }
     return result;
 }
 
@@ -182,7 +206,10 @@ esp_err_t attachBrokerTrust(void *config)
     if (result == ESP_OK)
         mbedtls_ssl_conf_verify(static_cast<mbedtls_ssl_config *>(config), verifyBrokerCertificate, nullptr);
     else
+    {
+        tlsIssue = TlsIssue::TrustBundle;
         appLog("MQTT", "TLS trust bundle unavailable");
+    }
     return result;
 }
 
@@ -207,6 +234,7 @@ esp_mqtt_client_handle_t startBroker(const Settings &settings)
     config.session.last_will.retain = true;
     config.session.keepalive = 30;
     config.network.timeout_ms = 3000;
+    config.task.priority = 1; // The SDK default (5) can preempt the Arduino control loop during TLS handshakes.
     auto client = esp_mqtt_client_init(&config);
     if (client && (esp_mqtt_client_register_event(client, MQTT_EVENT_ANY, onMqttEvent, nullptr) != ESP_OK ||
                    esp_mqtt_client_start(client) != ESP_OK))
@@ -247,6 +275,7 @@ struct Connection
             connected = false;
             xQueueReset(commands);
         }
+        tlsIssue = TlsIssue::None;
         WiFi.mode(WIFI_OFF);
         if (!settings.ssid[0] || held)
         {
@@ -393,6 +422,7 @@ void start(NimBLEService *service, const char *name)
     requests = queue;
     service->addCharacteristic(new NetworkSetting());
     service->addCharacteristic(new NetworkConfig());
+    service->addCharacteristic(new NetworkTlsIssue());
 }
 
 void disconnected() { transfer = {}; }

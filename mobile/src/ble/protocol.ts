@@ -10,7 +10,9 @@ export const doses = '6e40000c-b5a3-f393-e0a9-e50e24dcca9e';
 export const history = '6e40000d-b5a3-f393-e0a9-e50e24dcca9e';
 export const scaleActivity = '6e40000e-b5a3-f393-e0a9-e50e24dcca9e';
 export const machineCommands = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
-export function networkStatus(link: number | null, config?: ReturnType<typeof decodeNetworkConfig>) {
+export const networkTlsIssue = '6e400011-b5a3-f393-e0a9-e50e24dcca9e';
+export function networkStatus(link: number | 'applying' | null, config?: ReturnType<typeof decodeNetworkConfig>) {
+  if (link === 'applying') return 'Applying settings…';
   if (link === 3) {
     if (!config) return 'Connected';
     return config.port === 0 ? 'Wi-Fi connected' : 'MQTT connected';
@@ -48,6 +50,7 @@ export function capabilities(characteristics: {
     program: supported && protocol >= 2 && writable(scale) && !!find(scale)?.isNotifiable,
     network: writable(network),
     networkConfig: writable(network) && !!find(networkConfig)?.isReadable,
+    networkTlsIssue: writable(network) && !!find(networkTlsIssue)?.isReadable,
     backflush: writable(backflush),
     doses: writable(doses) && !!find(doses)?.isNotifiable,
     history: writable(history) && !!find(history)?.isNotifiable,
@@ -62,8 +65,30 @@ export function decodeNetwork(bytes: Uint8Array) {
   return { id, result, link };
 }
 
-// A null password keeps the one saved on the machine (firmware with networkConfig only).
+const tlsIssues = [
+  undefined,
+  'TLS needs a synchronized clock. Check that this Wi-Fi network allows internet time sync.',
+  'The broker certificate is expired or not yet valid.',
+  'The broker certificate could not be verified. Check its hostname and public certificate chain.',
+  'The machine could not load its TLS trust bundle.',
+];
+
+export function decodeNetworkTlsIssue(bytes: Uint8Array) {
+  return bytes.length === 1 ? tlsIssues[bytes[0]] : undefined;
+}
+
 export type NetworkMode = 'legacy' | 'wifi' | 'plain' | 'tls';
+
+export function defaultMqttPort(mode: NetworkMode) {
+  return mode === 'tls' ? '8883' : '1883';
+}
+
+// Keep custom ports explicit. A blank draft follows the selected transport's default.
+export function mqttPortDraft(port: string, mode: NetworkMode) {
+  return port === defaultMqttPort(mode) ? '' : port;
+}
+
+// A null password keeps the one saved on the machine (firmware with networkConfig only).
 export type NetworkSettings = {
   mode?: NetworkMode;
   ssid: string;
