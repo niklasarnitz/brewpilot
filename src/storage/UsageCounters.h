@@ -48,6 +48,7 @@ class Counters
     LoadState loadState = LoadState::Ready;
 
     void read(PreferenceHelper &store);
+    void mergeStoredUsage(const Totals &stored);
     void clearCleaning(int group);
 
 public:

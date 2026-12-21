@@ -120,8 +120,8 @@ static_assert(sizeof(CleaningRecord) == 20);
 PreferenceHelper::Read PreferenceHelper::readCleaning(cleaning::Settings &settings)
 {
     CleaningRecord record{};
-    const auto result = preferences.readBytes(cleaningKey, reinterpret_cast<uint8_t *>(&record), sizeof(record));
-    if (result != Read::Loaded)
+    if (const auto result = preferences.readBytes(cleaningKey, reinterpret_cast<uint8_t *>(&record), sizeof(record));
+        result != Read::Loaded)
         return result;
     if (record.version != 1)
         return Read::Unreadable;

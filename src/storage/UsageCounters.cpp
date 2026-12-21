@@ -33,6 +33,15 @@ void Counters::load(PreferenceHelper &store)
     read(store);
 }
 
+void Counters::mergeStoredUsage(const Totals &stored)
+{
+    for (size_t group = 0; group < totals.groups.size(); ++group)
+        for (size_t n = 0; n < totals.groups[group].size(); ++n)
+            totals.groups[group][n] += stored.groups[group][n];
+    for (size_t n = 0; n < totals.machine.size(); ++n)
+        totals.machine[n] += stored.machine[n];
+}
+
 void Counters::read(PreferenceHelper &store)
 {
     Record record{};
@@ -41,13 +50,7 @@ void Counters::read(PreferenceHelper &store)
     {
         // While the namespace was unavailable, the loop still collected usage in RAM.
         if (!discardStoredUsage)
-        {
-            for (size_t group = 0; group < totals.groups.size(); ++group)
-                for (size_t n = 0; n < totals.groups[group].size(); ++n)
-                    totals.groups[group][n] += record.totals.groups[group][n];
-            for (size_t n = 0; n < totals.machine.size(); ++n)
-                totals.machine[n] += record.totals.machine[n];
-        }
+            mergeStoredUsage(record.totals);
         for (size_t group = 0; group < totals.sinceCleaning.size(); ++group)
             if (!cleaned[group])
                 totals.sinceCleaning[group] += record.totals.sinceCleaning[group];
