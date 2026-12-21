@@ -8,18 +8,27 @@ namespace diagnostics
 struct Probe
 {
     bool sampled;
-    int status, raw;
+    int status;
+    int raw;
 };
 
 struct Health
 {
-    const char *firmware, *hardware, *machine;
-    uint32_t uptimeSeconds, boot, freeHeap, minimumHeap;
+    const char *firmware;
+    const char *hardware;
+    const char *machine;
+    uint32_t uptimeSeconds;
+    uint32_t boot;
+    uint32_t freeHeap;
+    uint32_t minimumHeap;
     int resetReason;
-    uint32_t loopWorkUs, maxLoopWorkUs;
+    uint32_t loopWorkUs;
+    uint32_t maxLoopWorkUs;
     int16_t wifiRssi; // 0 when no association is available.
     bool storageStatsAvailable;
-    size_t nvsUsed, nvsFree, nvsTotal;
+    size_t nvsUsed;
+    size_t nvsFree;
+    size_t nvsTotal;
     Probe probe;
     FlowMeter::Sample flow[2]; // Total pulses, sample time and last edge (milliseconds).
 };

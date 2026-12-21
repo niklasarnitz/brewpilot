@@ -31,9 +31,14 @@ void check(bool condition, const char *message)
     }
 }
 
-constexpr uint8_t idle = 0, waiting = 1, restarting = 3;
+constexpr uint8_t idle = 0;
+constexpr uint8_t waiting = 1;
+constexpr uint8_t restarting = 3;
 constexpr uint8_t busy = 1, timeout = 4, installed = 10, badSignature = 11;
-constexpr uint8_t tooLarge = 3, disconnected = 5, flashError = 7, wrongImage = 8;
+constexpr uint8_t tooLarge = 3;
+constexpr uint8_t disconnected = 5;
+constexpr uint8_t flashError = 7;
+constexpr uint8_t wrongImage = 8;
 constexpr uint32_t imageSize = 0x200;
 
 void checkVerifier(const TestSigner &signer, const uint8_t (&image)[imageSize], const uint8_t (&signature)[64])
@@ -125,7 +130,11 @@ int main(int argc, char **argv)
 
     if (boot != "pending")
     {
-        fake::readImageState = boot == "usb" ? ESP_ERR_NOT_FOUND : boot == "read-error" ? ESP_FAIL : ESP_OK;
+        fake::readImageState = ESP_OK;
+        if (boot == "usb")
+            fake::readImageState = ESP_ERR_NOT_FOUND;
+        else if (boot == "read-error")
+            fake::readImageState = ESP_FAIL;
         const bool failedProbation = boot == "read-error" || boot == "mark-error";
         if (failedProbation)
             fake::imageState = ESP_OTA_IMG_PENDING_VERIFY;

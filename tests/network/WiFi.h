@@ -29,8 +29,11 @@ inline QueueAllocation failQueue;
 inline QueueHandle_t xQueueCreate(int count, size_t size)
 {
     static constexpr size_t settings = sizeof(network::Settings), transfer = sizeof(network::Transfer);
-    const auto kind = size == settings ? QueueAllocation::Settings :
-                      size == transfer ? QueueAllocation::Transfer : QueueAllocation::Commands;
+    auto kind = QueueAllocation::Commands;
+    if (size == settings)
+        kind = QueueAllocation::Settings;
+    else if (size == transfer)
+        kind = QueueAllocation::Transfer;
     if (failQueue == kind)
         return nullptr;
     if (size == settings || size == transfer)

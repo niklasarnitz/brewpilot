@@ -12,7 +12,8 @@
 
 using TickType_t = uint32_t;
 constexpr TickType_t portMAX_DELAY = UINT32_MAX;
-constexpr int pdTRUE = 1, pdPASS = 1;
+constexpr int pdTRUE = 1;
+constexpr int pdPASS = 1;
 constexpr TickType_t pdMS_TO_TICKS(TickType_t ms) { return ms; }
 
 namespace fake
@@ -41,12 +42,16 @@ inline void nextEvent()
 
 struct Queue
 {
-    size_t capacity, itemSize;
+    size_t capacity;
+    size_t itemSize;
     std::deque<std::vector<uint8_t>> items;
 };
 inline std::vector<std::unique_ptr<Queue>> queues;
-inline unsigned allocations = 0, failAllocation = 0, taskCreates = 0;
-inline bool failTask = false, taskDeleted = false;
+inline unsigned allocations = 0;
+inline unsigned failAllocation = 0;
+inline unsigned taskCreates = 0;
+inline bool failTask = false;
+inline bool taskDeleted = false;
 inline bool failNextPeek = false;
 inline void (*task)(void *) = nullptr;
 }
@@ -56,7 +61,7 @@ inline QueueHandle_t xQueueCreate(size_t count, size_t size)
 {
     if (++fake::allocations == fake::failAllocation)
         return nullptr;
-    auto &queue = fake::queues.emplace_back(new fake::Queue{count, size, {}});
+    const auto &queue = fake::queues.emplace_back(new fake::Queue{count, size, {}});
     return queue.get();
 }
 

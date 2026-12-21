@@ -2,10 +2,14 @@
 
 #include "Arduino.h"
 #include <string>
+#include <string_view>
 
 namespace NIMBLE_PROPERTY
 {
-constexpr uint32_t READ = 1, WRITE = 2, NOTIFY = 4, WRITE_ENC = 8;
+constexpr uint32_t READ = 1;
+constexpr uint32_t WRITE = 2;
+constexpr uint32_t NOTIFY = 4;
+constexpr uint32_t WRITE_ENC = 8;
 }
 
 using Bytes = std::vector<uint8_t>;
@@ -47,7 +51,7 @@ public:
 
     void setCallbacks(NimBLECharacteristicCallbacks *cb) { callbacks = cb; }
     void setValue(const uint8_t *data, size_t size) { value.assign(data, data + size); }
-    void setValue(const std::string &text) { value.assign(text.begin(), text.end()); }
+    void setValue(std::string_view text) { value.assign(text.begin(), text.end()); }
     bool notify(const uint8_t *data, size_t size)
     {
         notifications.push_back({fake::now, Bytes(data, data + size)});
@@ -66,11 +70,11 @@ public:
         assert(properties & NIMBLE_PROPERTY::WRITE);
         writeEvent(data.data(), uint16_t(data.size()), info);
     }
-    void subscribe(NimBLEConnInfo &info, uint16_t value)
+    void subscribe(NimBLEConnInfo &info, uint16_t flags)
     {
         assert(properties & NIMBLE_PROPERTY::NOTIFY);
         assert(callbacks);
-        callbacks->onSubscribe(this, info, value);
+        callbacks->onSubscribe(this, info, flags);
     }
 };
 
@@ -80,11 +84,9 @@ public:
     std::string uuid;
     std::vector<std::unique_ptr<NimBLECharacteristic>> characteristics;
     void addCharacteristic(NimBLECharacteristic *characteristic) { characteristics.emplace_back(characteristic); }
-    NimBLECharacteristic *createCharacteristic(const char *uuid, uint32_t properties)
+    NimBLECharacteristic *createCharacteristic(const char *id, uint32_t properties)
     {
-        auto *characteristic = new NimBLECharacteristic(uuid, properties);
-        addCharacteristic(characteristic);
-        return characteristic;
+        return characteristics.emplace_back(std::make_unique<NimBLECharacteristic>(id, properties)).get();
     }
 };
 
@@ -109,8 +111,11 @@ struct NimBLEAdvertisementData
 
 struct NimBLEAdvertising
 {
-    std::string uuid, name;
-    bool scanResponse = false, fail = false, started = false;
+    std::string uuid;
+    std::string name;
+    bool scanResponse = false;
+    bool fail = false;
+    bool started = false;
 
     void addServiceUUID(const char *value) { uuid = value; }
     void enableScanResponse(bool enabled) { scanResponse = enabled; }
@@ -121,7 +126,9 @@ struct NimBLEAdvertising
 struct NimBLEDevice
 {
     inline static std::string name;
-    inline static bool bonding = false, mitm = false, secureConnections = false;
+    inline static bool bonding = false;
+    inline static bool mitm = false;
+    inline static bool secureConnections = false;
     inline static NimBLEServer server;
     inline static NimBLEAdvertising advertising;
 

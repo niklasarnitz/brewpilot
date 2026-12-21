@@ -11,10 +11,9 @@
 // A save replaces one key. Preferences calls nvs_commit after the single NVS
 // write; NVS recovers the old or new value after power loss. Never erase first.
 PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readBytes(
-    const char *key, void *bytes, size_t capacity, size_t *length)
+    const char *key, uint8_t *bytes, size_t capacity, size_t *length)
 {
-    const size_t size = getBytes(key, bytes, capacity);
-    if (size && (length || size == capacity))
+    if (const size_t size = getBytes(key, bytes, capacity); size && (length || size == capacity))
     {
         if (length)
             *length = size;
@@ -70,20 +69,20 @@ bool PreferenceHelper::writeNetwork(const network::Packet &packet)
     return saved;
 }
 
-PreferenceHelper::Read PreferenceHelper::readDiagnostics(void *bytes, size_t capacity, size_t &length)
+PreferenceHelper::Read PreferenceHelper::readDiagnostics(diagnostics::Log &log, size_t &length)
 {
     if (!open())
         return Read::Unreadable;
-    const auto result = preferences.readBytes("DIAG", bytes, capacity, &length);
+    const auto result = preferences.readBytes("DIAG", reinterpret_cast<uint8_t *>(&log), sizeof(log), &length);
     close();
     return result;
 }
 
-bool PreferenceHelper::writeDiagnostics(const void *bytes, size_t size)
+bool PreferenceHelper::writeDiagnostics(const diagnostics::Log &log)
 {
     if (!open())
         return false;
-    const bool saved = preferences.putBytes("DIAG", bytes, size) == size;
+    const bool saved = preferences.putBytes("DIAG", &log, sizeof(log)) == sizeof(log);
     close();
     return saved;
 }
@@ -92,7 +91,7 @@ PreferenceHelper::Read PreferenceHelper::readUsage(usage::Record &record)
 {
     if (!open())
         return Read::Unavailable;
-    const auto result = preferences.readBytes("USAGE", &record, sizeof(record));
+    const auto result = preferences.readBytes("USAGE", reinterpret_cast<uint8_t *>(&record), sizeof(record));
     close();
     return result;
 }
@@ -138,8 +137,7 @@ bool PreferenceHelper::readDoses(DoseValues &values)
     const auto result = preferences.readBytes("DOSES", bytes.data(), bytes.size());
     if (result == Read::Missing)
     {
-        uint32_t marker = 0;
-        if (preferences.readULong(doseMarker, marker) != Read::Missing)
+        if (uint32_t marker = 0; preferences.readULong(doseMarker, marker) != Read::Missing)
         {
             appLog("NVS", "Dose record missing after migration or marker unreadable");
             return false;

@@ -80,7 +80,8 @@ void diagnosticJournal()
         require(testBlobWrites == attempts, "failed writes back off up to five minutes even if idle");
         ++testMillis;
         log.persist(store, true);
-        require(data.totals[unsigned(Code::JournalWrite)].count == 1 && testBlobWrites == ++attempts,
+        ++attempts;
+        require(data.totals[unsigned(Code::JournalWrite)].count == 1 && testBlobWrites == attempts,
                 "failed retries do not create more occurrences");
     }
     testFailWriteKey.clear();
@@ -135,7 +136,8 @@ void diagnosticJournalRecovery()
     log.persist(store, true);
     require(log.activeContexts(Code::JournalUnreadable) == 0, "confirmed explicit clear repairs the journal");
     const auto good = testBlobs.at("DIAG");
-    auto futureFormat = good, invalidSize = good;
+    auto futureFormat = good;
+    auto invalidSize = good;
     futureFormat[0] = 3;
     invalidSize[4] = 21;
     for (const auto &bad : {good.substr(1), futureFormat, invalidSize})

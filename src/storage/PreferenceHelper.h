@@ -8,6 +8,7 @@
 #include "network/Packet.h"
 #include "storage/VolumetricSettings.h"
 
+namespace diagnostics { struct Log; }
 namespace usage { struct Record; }
 
 enum class PreferenceKey
@@ -28,7 +29,7 @@ public:
 private:
     struct CheckedPreferences : Preferences
     {
-        Read readBytes(const char *key, void *bytes, size_t capacity, size_t *length = nullptr);
+        Read readBytes(const char *key, uint8_t *bytes, size_t capacity, size_t *length = nullptr);
         Read readULong(const char *key, uint32_t &value);
         bool markDoses();
     } preferences;
@@ -39,8 +40,8 @@ public:
     static network::Packet readNetwork(Read *result = nullptr);
     static bool writeNetwork(const network::Packet &packet);
 
-    Read readDiagnostics(void *bytes, size_t capacity, size_t &length);
-    bool writeDiagnostics(const void *bytes, size_t size);
+    Read readDiagnostics(diagnostics::Log &log, size_t &length);
+    bool writeDiagnostics(const diagnostics::Log &log);
 
     Read readUsage(usage::Record &record);
     bool writeUsage(const usage::Record &record);
