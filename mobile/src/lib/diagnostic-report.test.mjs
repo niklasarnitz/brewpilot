@@ -84,3 +84,33 @@ test('report leaves unavailable data out and ignores unused weight placeholders'
     mqtt: { link: null },
   })), { settings: { doseMode: 0 }, health: { networkLink: null, scaleLink: 0 } });
 });
+
+test('protocol 3 report keeps numeric history without exporting free text, scale identity or lossy integers', () => {
+  const sensitive = 'synthetic-secret';
+  const output = diagnosticReport({
+    settings: {
+      revision: 123, mode: 2, doseFault: false, targets: [1, 2, 3, 4], names: [sensitive],
+      cleaning: { pumpMs: 10000, pauseMs: 5000, cycles: 5, reminderEvery: 100, extra: sensitive },
+      teaMs: 90, scale: { address: [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff], addressType: 1, driver: 2 },
+    },
+    health: {
+      firmware: sensitive, board: `0.3 ${sensitive}`, model: sensitive,
+      uptimeSeconds: 61, boot: 2, freeHeap: 9999, minimumHeap: 5000, resetReason: 1,
+      loopUs: 500, maxLoopUs: 1000, rssi: -74, storage: { used: 5, free: 10, total: 15, extra: sensitive },
+      flow: [{ sampleMs: 9007199254740993n, pulses: 20, lastEdgeMs: 11 }],
+    },
+    counters: {
+      reliable: true, groups: [[9007199254740993n], [1n]], machine: [0n],
+      sinceCleaning: [100n, 2n], reminders: [true, false], concurrent: false, extra: sensitive,
+    },
+    events: [{ at: { boot: 2, uptimeSeconds: 59, unixSeconds: 0 }, code: 13, context: 2,
+      measurement: -8, source: 4, severity: 1, firmware: sensitive, detail: sensitive }],
+  });
+  assert.ok(!output.includes(sensitive));
+  const { settings, controller, counters, events } = JSON.parse(output);
+  assert.deepEqual(settings, { doseMode: 2, doseFault: false, targets: [1, 2, 3, 4], backflushCycles: 5,
+    pumpMs: 10000, pauseMs: 5000, reminderEvery: 100, teaMs: 90, scaleDriver: 2 });
+  assert.deepEqual(controller.flow, [{ sampleMs: '9007199254740993', pulses: 20, lastEdgeMs: 11 }]);
+  assert.deepEqual(counters.groups, [['9007199254740993'], ['1']]);
+  assert.deepEqual(events, [{ boot: 2, uptimeSeconds: 59, code: 13, context: 2, measurement: -8, source: 4, severity: 1 }]);
+});

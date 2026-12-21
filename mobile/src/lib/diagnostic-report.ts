@@ -1,4 +1,5 @@
 import type { Board } from '@/ble/firmware';
+import type { DiagnosticEvent, MachineCounters, MachineHealth, MachineSettings } from '@/ble/machine-settings';
 import type { decodeBackflush, decodeDoses, decodeNetwork, decodeScale, Snapshot } from '@/ble/protocol';
 import type { LogLine } from '@/hooks/use-machine';
 
@@ -10,6 +11,10 @@ type DiagnosticInput = {
   balance?: Pick<ReturnType<typeof decodeScale>, 'mode' | 'targets' | 'link'> & { monitorLost?: boolean };
   mqtt?: { link: ReturnType<typeof decodeNetwork>['link'] | null };
   lines?: readonly LogLine[];
+  settings?: MachineSettings;
+  health?: MachineHealth;
+  counters?: MachineCounters;
+  events?: readonly DiagnosticEvent[];
 };
 
 // Match whole messages emitted by current firmware (appLog calls in src/). A subsystem
@@ -46,17 +51,51 @@ function reportLogs(lines: readonly LogLine[]) {
   return { entries, omitted: lines.length - entries.length };
 }
 
+function firmwareLabel(value: string) {
+  return /^(?:v\d+\.\d+\.\d+(?:-\d+-g[\da-f]{7,40})?|[\da-f]{7,40})(?:-dirty)?$/.test(value) ? value : undefined;
+}
+
+function reportHealth(health: MachineHealth) {
+  return {
+    firmware: firmwareLabel(health.firmware),
+    board: /^\d+(?:\.\d+)+$/.test(health.board) ? health.board : undefined,
+    model: health.model === 'rancilio-s27' || health.model === 'la-cimbali-m29-select' ? health.model : undefined,
+    uptimeSeconds: health.uptimeSeconds,
+    boot: health.boot,
+    freeHeap: health.freeHeap,
+    minimumHeap: health.minimumHeap,
+    resetReason: health.resetReason,
+    loopUs: health.loopUs,
+    maxLoopUs: health.maxLoopUs,
+    rssi: health.rssi,
+    storage: health.storage && { used: health.storage.used, free: health.storage.free, total: health.storage.total },
+    probe: health.probe && { status: health.probe.status, raw: health.probe.raw },
+    flow: health.flow.map(({ sampleMs, pulses, lastEdgeMs }) => ({ sampleMs: String(sampleMs), pulses, lastEdgeMs })),
+  };
+}
+
 // A support snapshot, not a configuration backup. Do not spread session or decoded objects:
 // protocol additions and app state can carry credentials, identifiers, or user-entered text.
-export function diagnosticReport({ board, snapshot, wash, dosing, balance, mqtt, lines }: DiagnosticInput) {
+export function diagnosticReport({ board, snapshot, wash, dosing, balance, mqtt, lines, settings, health, counters, events }: DiagnosticInput) {
   return JSON.stringify({
     build: board && {
       machine: board.machine,
       pcb: board.pcb,
-      firmware: board.firmware,
+      firmware: firmwareLabel(board.firmware),
       protocol: board.protocol,
     },
-    settings: {
+    settings: settings ? {
+      doseMode: settings.mode,
+      doseFault: settings.doseFault,
+      targets: settings.doseFault ? undefined : Array.from(settings.targets),
+      pulsesPerLitre: dosing && Array.from(dosing.perLitre),
+      backflushCycles: settings.cleaning.cycles,
+      pumpMs: settings.cleaning.pumpMs,
+      pauseMs: settings.cleaning.pauseMs,
+      reminderEvery: settings.cleaning.reminderEvery,
+      teaMs: settings.teaMs,
+      scaleDriver: settings.scale?.driver,
+    } : {
       backflushCycles: wash?.count,
       dosePulses: dosing && Array.from(dosing.pulses),
       pulsesPerLitre: dosing && Array.from(dosing.perLitre),
@@ -74,6 +113,19 @@ export function diagnosticReport({ board, snapshot, wash, dosing, balance, mqtt,
       scaleLink: balance?.link,
       scaleMonitorLost: balance?.monitorLost,
     },
+    controller: health && reportHealth(health),
+    counters: counters && {
+      reliable: counters.reliable,
+      groups: counters.groups.map((group) => group.map(String)),
+      machine: counters.machine.map(String),
+      sinceCleaning: counters.sinceCleaning.map(String),
+      reminders: Array.from(counters.reminders),
+      concurrent: counters.concurrent,
+    },
+    events: events?.map(({ at, measurement, code, context, source, severity, firmware }) => ({
+      boot: at.boot, uptimeSeconds: at.uptimeSeconds, unixSeconds: at.unixSeconds || undefined,
+      measurement, code, context, source, severity, firmware: firmwareLabel(firmware),
+    })),
     logs: lines && reportLogs(lines),
   }, null, 2);
 }

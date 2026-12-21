@@ -1,13 +1,15 @@
-import { use } from 'react';
+import { use, useCallback, useState } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
-import { compatibility, type Snapshot } from '@/ble/protocol';
+import { useFocusEffect } from 'expo-router';
+import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
+import { buttons, compatibility, type Snapshot } from '@/ble/protocol';
 import { LiveShot } from '@/components/machine/live-shot';
 import { Panel } from '@/components/machine/panel';
 import { ScaleCard } from '@/components/machine/scale-card';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { MachineContext, supportsCommands } from '@/context/machine';
 import { activitiesFor } from '@/lib/activities';
 import { pulseCount } from '@/lib/shot-format';
 
@@ -23,13 +25,43 @@ function groupStatus(group: Group, cycles?: number) {
   return group.taring ? 'Taring' : 'Idle';
 }
 
-function groupDetail(group: Group) {
+function groupDetail(group: Group, names?: readonly string[]) {
   if (group.cycle) return group.extracting ? 'Flushing' : 'Paused';
-  return group.button === 'None' ? 'No dose' : group.button;
+  if (group.button === 'None') return 'No dose';
+  return names?.[buttons.indexOf(group.button)] || group.button;
+}
+
+function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseFault?: boolean) {
+  const warnings: string[] = [];
+  if (boilerFillWarning)
+    warnings.push('The boiler has been filling for 2 minutes. Check the water supply.');
+  if (doseFault)
+    warnings.push('Dose settings are unreadable. Continuous still works. Open Settings to replace the dose settings.');
+  if (groups.some((g) => g.cycle) && groups.some((g) => g.extracting && !g.cycle))
+    warnings.push('Cleaning and brewing are active at the same time.');
+  groups.forEach((group, i) => {
+    if (group.noFlow)
+      warnings.push(`Group ${i + 1}: No flow detected for 15 seconds. Check the shot or press STOP on the machine.`);
+  });
+  return warnings;
 }
 
 export default function Dashboard() {
-  const { snapshot, wash, balance, reconnecting, live, board, transport, available } = use(MachineContext)!;
+  const session = use(MachineContext)!;
+  const { snapshot, wash, balance, reconnecting, live, board, transport, available, request, machineId } = session;
+  const modern = supportsCommands(session);
+  const [loaded, setLoaded] = useState<{ machineId: string; settings: MachineSettings }>();
+  useFocusEffect(useCallback(() => {
+    if (!modern || !machineId || !transport || reconnecting) return;
+    let focused = true;
+    void machineCommands(request).settings().then(
+      (settings) => { if (focused) setLoaded({ machineId, settings }); },
+      () => { if (focused) setLoaded(undefined); },
+    );
+    return () => { focused = false; };
+  }, [modern, request, machineId, transport, reconnecting]));
+  const settings = loaded?.machineId === machineId ? loaded?.settings : undefined;
+  const names = settings?.doseFault ? undefined : settings?.names;
   const { fontScale } = useWindowDimensions();
   const state = snapshot!;
   const { groups, tea, filling, programming, pump, meters, uptime } = state;
@@ -44,13 +76,8 @@ export default function Dashboard() {
   ] as const;
   const status = reconnecting ? 'Reconnecting…' : activities.join(' · ') || 'Idle';
   const activityTone = activities.length ? 'live' : 'muted';
-  const warnings: string[] = [];
-  if (state.boilerFillWarning)
-    warnings.push('The boiler has been filling for 2 minutes. Check the water supply.');
-  groups.forEach((group, i) => {
-    if (group.noFlow)
-      warnings.push(`Group ${i + 1}: No flow detected for 15 seconds. Check the shot or press STOP on the machine.`);
-  });
+  const warnings = machineWarnings(state, settings?.doseFault);
+  const [activeLink, standbyLink] = transport === 'lan' ? ['Wi-Fi', 'Bluetooth'] : ['Bluetooth', 'Wi-Fi'];
   return (
     <ScrollView
       className="bg-page"
@@ -69,8 +96,8 @@ export default function Dashboard() {
       </View>
       {transport && (
         <Text accessibilityLiveRegion="polite" variant="detail" tone="muted">
-          {transport === 'lan' ? 'Wi-Fi active' : 'Bluetooth active'}
-          {available.length > 1 ? ` · ${transport === 'lan' ? 'Bluetooth' : 'Wi-Fi'} available` : ''}
+          {activeLink} active
+          {available.length > 1 ? ` · ${standbyLink} available` : ''}
         </Text>
       )}
       {appOutdated && (
@@ -91,7 +118,7 @@ export default function Dashboard() {
         </Card>
       )}
       {live.map((shot) => (
-        <LiveShot key={shot.group} shot={shot} meters={meters} />
+        <LiveShot key={shot.group} shot={shot} meters={meters} doseName={names?.[shot.button]} />
       ))}
       <View className={fontScale > 1.3 ? 'gap-3' : 'flex-row gap-3'}>
         {groups.map(
@@ -103,10 +130,10 @@ export default function Dashboard() {
                 </Text>
                 <Panel group={g} dual={dual} />
                 <Text variant="headline" tone={g.extracting ? 'accent' : 'text'}>
-                  {groupStatus(g, wash?.count)}
+                  {groupStatus(g, settings?.cleaning.cycles ?? wash?.count)}
                 </Text>
                 <Text variant="detail" tone="muted">
-                  {groupDetail(g)}
+                  {groupDetail(g, names)}
                 </Text>
                 {meters && g.extracting && !g.cycle && (
                   <>

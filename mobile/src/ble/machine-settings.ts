@@ -1,0 +1,247 @@
+// Protocol 3 OK payloads only; the transport owns pairing, framing and request IDs.
+import type { MachineRequest } from '@/lib/machine-commands';
+
+export const groupCounters = [
+  'Left single', 'Left double', 'Right single', 'Right double', 'Continuous',
+  'Extractions', 'Interrupted extractions', 'Completed backflushes', 'Valve open (ms)', 'Flow pulses',
+] as const;
+export const machineCounters = [
+  'Tea dispensations', 'Boiler fills', 'Boiler fill (ms)', 'Pump runtime (ms)', 'Cumulative uptime (ms)',
+] as const;
+export const diagnosticCodes = [
+  'Unreadable settings', 'Settings save failed', 'Unreadable shot history', 'Shot history save failed',
+  'Unreadable diagnostic journal', 'Diagnostic journal save failed', 'Unexpected reset',
+  'Watchdog unavailable', 'Flow sensors unavailable', 'Boiler probe read failed',
+  'Prolonged boiler fill', 'No flow detected', 'Scale unavailable', 'Weight operation stopped',
+  'Scale session failed', 'Scale handoff timed out',
+] as const;
+export const diagnosticSources = ['Storage', 'Boot', 'Boiler', 'Flow', 'Scale'] as const;
+export const scaleDrivers = ['Acaia', 'Bookoo', 'Felicita'] as const;
+
+function invalid(): never {
+  throw new Error('Invalid machine data. Check the firmware version.');
+}
+
+class Reader {
+  private offset = 0;
+  private readonly view: DataView;
+  private readonly bytes: Uint8Array;
+
+  constructor(bytes: Uint8Array) {
+    this.bytes = bytes;
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+
+  take(size: number) {
+    const index = this.offset;
+    this.offset += size;
+    if (this.offset > this.view.byteLength) invalid();
+    return index;
+  }
+
+  byte(max = 255) {
+    const value = this.view.getUint8(this.take(1));
+    return value > max ? invalid() : value;
+  }
+
+  flag() { return this.byte(1) === 1; }
+  u32() { return this.view.getUint32(this.take(4), true); }
+  u64() { return this.view.getBigUint64(this.take(8), true); }
+  i32() { return this.view.getInt32(this.take(4), true); }
+  i16() { return this.view.getInt16(this.take(2), true); }
+
+  text(limit = 48) {
+    const count = this.byte(limit);
+    const from = this.take(count);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(this.bytes.subarray(from, from + count));
+  }
+
+  end<T>(value: T) {
+    return this.offset === this.view.byteLength ? value : invalid();
+  }
+}
+
+export type ScaleIdentity = { address: number[]; addressType: number; driver: number };
+export type Cleaning = { pumpMs: number; pauseMs: number; cycles: number; reminderEvery: number };
+
+export function decodeSettings(bytes: Uint8Array) {
+  const r = new Reader(bytes);
+  const revision = r.u32();
+  const mode = r.byte(2);
+  const doseFault = r.flag();
+  const targets = Array.from({ length: 4 }, () => r.u32());
+  const names = Array.from({ length: 4 }, () => r.text(32));
+  const cleaning = { pumpMs: r.u32(), pauseMs: r.u32(), cycles: r.u32(), reminderEvery: r.u32() };
+  const teaMs = r.u32();
+  const scale = r.flag()
+    ? { address: Array.from({ length: 6 }, () => r.byte()), addressType: r.byte(3), driver: r.byte(2) }
+    : undefined;
+  return r.end({ revision, mode, doseFault, targets, names, cleaning, teaMs, scale });
+}
+
+export function decodeHealth(bytes: Uint8Array) {
+  const r = new Reader(bytes);
+  const firmware = r.text(), board = r.text(), model = r.text();
+  const uptimeSeconds = r.u32(), boot = r.u32(), freeHeap = r.u32(), minimumHeap = r.u32();
+  const resetReason = r.u32(), loopUs = r.u32(), maxLoopUs = r.u32(), rssi = r.i16();
+  const available = r.flag(), used = r.u32(), free = r.u32(), total = r.u32();
+  const sampled = r.flag(), status = r.i32(), raw = r.i32();
+  const flow = Array.from({ length: 2 }, () => ({ sampleMs: r.u64(), pulses: r.u32(), lastEdgeMs: r.u32() }));
+  return r.end({
+    firmware, board, model, uptimeSeconds, boot, freeHeap, minimumHeap, resetReason, loopUs, maxLoopUs, rssi,
+    storage: available ? { used, free, total } : undefined,
+    probe: sampled ? { status, raw } : undefined, flow,
+  });
+}
+
+export function decodeCounters(bytes: Uint8Array) {
+  const r = new Reader(bytes);
+  const reliable = r.flag();
+  const groups = Array.from({ length: 2 }, () => groupCounters.map(() => r.u64()));
+  const machine = machineCounters.map(() => r.u64());
+  const sinceCleaning = [r.u64(), r.u64()];
+  const flags = r.byte(7);
+  return r.end({ reliable, groups, machine, sinceCleaning, reminders: [!!(flags & 1), !!(flags & 2)], concurrent: !!(flags & 4) });
+}
+
+function stamp(r: Reader) {
+  return { boot: r.u32(), uptimeSeconds: r.u32(), unixSeconds: r.u32() };
+}
+
+export function decodeEvent(bytes: Uint8Array, index: number) {
+  const r = new Reader(bytes);
+  const count = r.byte(20);
+  const event = index < count ? {
+    at: stamp(r), measurement: r.i32(), code: r.byte(), context: r.byte(),
+    source: r.byte(), severity: r.byte(1), firmware: r.text(),
+  } : undefined;
+  return r.end({ count, event });
+}
+
+export function decodeDiagnosticTotal(bytes: Uint8Array) {
+  const r = new Reader(bytes);
+  return r.end({ count: r.u32(), active: r.u32(), first: stamp(r), last: stamp(r) });
+}
+
+export type MachineSettings = ReturnType<typeof decodeSettings>;
+export type MachineHealth = ReturnType<typeof decodeHealth>;
+export type MachineCounters = ReturnType<typeof decodeCounters>;
+export type DiagnosticEvent = NonNullable<ReturnType<typeof decodeEvent>['event']>;
+
+export type CounterReset =
+  | { scope: 'groupCounter'; group: number; counter: number }
+  | { scope: 'machineCounter'; counter: number }
+  | { scope: 'group' | 'cleaning'; group: number }
+  | { scope: 'usage' };
+
+export function parseUnsigned(text: string, min = 0, max = 0xffffffff) {
+  const value = text.trim();
+  const number = Number(value);
+  return /^\d+$/.test(value) && number >= min && number <= max ? number : undefined;
+}
+
+export function parseTarget(text: string, mode: number) {
+  const value = text.trim();
+  if (!value) return 0;
+  if (mode !== 1) return parseUnsigned(value, 1);
+  if (!/^\d{1,3}(?:[.,]\d)?$/.test(value)) return undefined;
+  const tenths = Math.round(Number(value.replace(',', '.')) * 10);
+  return tenths >= 10 && tenths <= 1000 ? tenths : undefined;
+}
+
+export function parseScaleAddress(text: string) {
+  const value = text.trim();
+  if (!/^(?:[\da-f]{2}:){5}[\da-f]{2}$/i.test(value)) return undefined;
+  const address = value.split(':').map((byte) => Number.parseInt(byte, 16)).reverse();
+  return address.some(Boolean) ? address : undefined;
+}
+
+export function formatScaleAddress(address: readonly number[]) {
+  return Array.from(address).reverse().map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(':');
+}
+
+export function validDoseName(name: string) {
+  return !Array.from(name).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) &&
+    new TextEncoder().encode(name).length <= 32;
+}
+
+function word(value: number) {
+  if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new Error('Enter a valid whole number.');
+  return [value & 255, (value >>> 8) & 255, (value >>> 16) & 255, value >>> 24];
+}
+
+function modeByte(mode: number) {
+  if (![0, 1, 2].includes(mode)) throw new Error('Select a dose mode.');
+  return mode;
+}
+
+function nameBytes(name: string) {
+  if (!validDoseName(name)) throw new Error('Dose names allow up to 32 UTF-8 bytes and no control characters.');
+  return new TextEncoder().encode(name);
+}
+
+function targetBytes(targets: readonly number[]) {
+  if (targets.length !== 4) throw new Error('Enter four dose targets.');
+  return targets.flatMap(word);
+}
+
+function ordinal(value: number, min: number, max: number) {
+  if (!Number.isInteger(value) || value < min || value > max) throw new Error('Invalid selection.');
+  return value;
+}
+
+function resetBytes(reset: CounterReset) {
+  switch (reset.scope) {
+    case 'groupCounter': return [0, ordinal(reset.group, 1, 2), ordinal(reset.counter, 0, groupCounters.length - 1), 1];
+    case 'machineCounter': return [1, 0, ordinal(reset.counter, 0, machineCounters.length - 1), 1];
+    case 'group': return [2, ordinal(reset.group, 1, 2), 0, 1];
+    case 'cleaning': return [3, ordinal(reset.group, 1, 2), 0, 1];
+    case 'usage': return [4, 0, 0, 1];
+  }
+}
+
+export function machineCommands(request: MachineRequest) {
+  const read = (op: number, bytes: number[] = []) => request(op, Uint8Array.from(bytes));
+  const write = async (op: number, bytes: number[]) => {
+    if ((await read(op, bytes)).length !== 0) invalid();
+  };
+  return {
+    settings: async () => decodeSettings(await read(1)),
+    health: async () => decodeHealth(await read(2)),
+    counters: async () => decodeCounters(await read(3)),
+    event: async (index: number) => decodeEvent(await read(4, [0, ordinal(index, 0, 19)]), index),
+    total: async (code: number) => decodeDiagnosticTotal(await read(4, [1, ordinal(code, 0, diagnosticCodes.length - 1)])),
+    setMode: (revision: number, mode: number) => write(7, [...word(revision), modeByte(mode), 1]),
+    setTargets: (revision: number, targets: readonly number[]) => write(8, [...word(revision), ...targetBytes(targets)]),
+    setName: (button: number, name: string) => write(9, [ordinal(button, 0, 3), ...nameBytes(name)]),
+    setCleaning: ({ pumpMs, pauseMs, cycles, reminderEvery }: Cleaning) =>
+      write(10, [...word(ordinal(pumpMs, 1, 0xffffffff)), ...word(pauseMs), ...word(ordinal(cycles, 1, 255)), ...word(reminderEvery)]),
+    setScale: ({ address, addressType, driver }: ScaleIdentity) => {
+      if (address.length !== 6 || !address.some(Boolean)) throw new Error('Enter a Bluetooth address.');
+      return write(11, [...address.map((byte) => ordinal(byte, 0, 255)), ordinal(addressType, 0, 3), ordinal(driver, 0, 2)]);
+    },
+    reset: (reset: CounterReset) => write(12, resetBytes(reset)),
+    clearDiagnostics: () => write(13, [1]),
+    repairDoses: (revision: number, mode: number, targets: readonly number[], names: readonly string[]) => {
+      if (names.length !== 4) throw new Error('Enter four dose names.');
+      const encoded = names.flatMap((name) => {
+        const bytes = nameBytes(name);
+        return [bytes.length, ...bytes];
+      });
+      return write(14, [...word(revision), modeByte(mode), 1, ...targetBytes(targets), ...encoded]);
+    },
+    setTea: (teaMs: number) => write(15, word(ordinal(teaMs, 1, 0xffffffff))),
+  };
+}
+
+export type MachineCommands = ReturnType<typeof machineCommands>;
+
+export async function readEvents(commands: Pick<MachineCommands, 'event'>) {
+  const events: DiagnosticEvent[] = [];
+  for (let index = 0; index < 20; index++) {
+    const { count, event } = await commands.event(index);
+    if (event) events.push(event);
+    if (index + 1 >= count) break;
+  }
+  return events;
+}

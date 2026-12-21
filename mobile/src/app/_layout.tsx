@@ -15,6 +15,7 @@ import { Action } from '@/components/ui/action';
 import { Image } from '@/components/ui/image';
 import { Text } from '@/components/ui/text';
 import { Banner } from '@/components/machine/banner';
+import { DiagnosticAlerts } from '@/components/machine/diagnostic-alerts';
 import { compatibility } from '@/ble/protocol';
 import { MachineContext } from '@/context/machine';
 import { useFirmware } from '@/hooks/use-firmware';
@@ -126,6 +127,7 @@ function MachineApp() {
           <Animated.View key="monitor" entering={FadeIn.duration(260)} style={{ flex: 1 }}>
             <MachineContext value={{ ...session, firmware }}>
               <Banner />
+              <DiagnosticAlerts />
               <FirmwarePrompt />
               <NativeTabs tintColor={c.accent}>
                 <NativeTabs.Trigger name="index">

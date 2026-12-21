@@ -1,34 +1,37 @@
-import { use, useCallback, useRef, useState } from 'react';
+import { use, useCallback, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
   Pressable,
-  ScrollView,
-  Share,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import { Choice } from '@/components/machine/command-page';
+import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Action } from '@/components/ui/action';
+import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import type { LogLine } from '@/hooks/use-machine';
+import { filterLogs, logSeverities } from '@/lib/log-filters';
 
-const filters = ['All', 'Boiler', 'Network', 'Hardware'] as const;
 // How close to the bottom a scroll has to stop to count as being at the latest line.
 const followSlack = 32;
 
 export default function Console() {
   const { lines, clear } = use(MachineContext)!;
   const [follow, setFollow] = useState(true);
-  const [filter, setFilter] = useState<(typeof filters)[number]>('All');
+  const [paused, setPaused] = useState<LogLine[]>();
+  const [source, setSource] = useState('');
+  const [severity, setSeverity] = useState(0);
+  const [search, setSearch] = useState('');
   const list = useRef<FlatList<LogLine>>(null);
-  const shown = filter === 'All' ? lines : lines.filter(({ source }) => {
-    if (source === 'BOILER') return filter === 'Boiler';
-    if (source === 'WIFI' || source === 'MQTT' || source === 'BLE') return filter === 'Network';
-    return filter === 'Hardware';
-  });
+  const buffer = paused ?? lines;
+  const sources = useMemo(() => ['', ...new Set(buffer.map((line) => line.source).filter(Boolean))].sort(), [buffer]);
+  const sourceIndex = Math.max(0, sources.indexOf(source));
+  const shown = useMemo(() => filterLogs(buffer, sources[sourceIndex], severity, search), [buffer, sources, sourceIndex, severity, search]);
 
   // Scrolling back down to the newest line resumes following, as if Jump to latest was tapped.
   const resumeAtEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -44,48 +47,23 @@ export default function Console() {
   function confirmClear() {
     Alert.alert('Clear logs?', 'This removes the lines shown in the app.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Clear', style: 'destructive', onPress: clear },
+      { text: 'Clear', style: 'destructive', onPress: () => { setPaused(undefined); clear(); } },
     ]);
   }
 
   return (
     <View className="flex-1 gap-3 bg-page px-4 ios:px-5">
       <TabHeader title="Logs" />
-      <View className="flex-row items-center justify-end gap-3">
-        <Action
-          label="Share"
-          off={!shown.length}
-          run={() =>
-            void Share.share({
-              message: shown.map((l) => `${l.time}  [${l.source}] ${l.text}`).join('\n'),
-            })
-          }
-        />
-        <Action label="Clear" off={!lines.length} run={confirmClear} />
+      <Field accessibilityLabel="Search logs" placeholder="Search logs" autoCorrect={false} onChangeText={setSearch} />
+      <View className="flex-row flex-wrap items-center justify-between gap-2">
+        <Choice label="Subsystem" options={['All', ...sources.slice(1)]} value={sourceIndex} onChange={(index) => setSource(sources[index])} />
+        <Choice label="Severity" options={logSeverities} value={severity} onChange={setSeverity} />
       </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        className="-mx-4 grow-0 ios:-mx-5"
-        contentContainerClassName="gap-2 px-4 ios:px-5"
-      >
-        {filters.map((item) => {
-          const selected = item === filter;
-          return (
-            <Pressable
-              key={item}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              onPress={() => setFilter(item)}
-              className={`min-h-9 justify-center rounded-full px-3.5 active:opacity-70 ${selected ? 'bg-accent' : 'bg-card'}`}
-            >
-              <Text variant="detail" className={selected ? 'font-semibold text-page' : undefined}>
-                {item}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      <View className="flex-row flex-wrap items-center justify-between gap-2">
+        <Action label={paused ? 'Resume' : 'Pause'} run={() => { setPaused(paused ? undefined : lines); if (paused) jump(); }} />
+        <Action label="Clear" off={!buffer.length && !lines.length} run={confirmClear} />
+        <ExportDiagnostics />
+      </View>
       <View className="mb-3 flex-1">
         <FlatList
           ref={list}
@@ -99,7 +77,8 @@ export default function Console() {
           onContentSizeChange={() => {
             if (follow) list.current?.scrollToEnd({ animated: false });
           }}
-          ListEmptyComponent={<Text tone="muted">{filter === 'All' ? 'Waiting for machine logs…' : `No ${filter.toLowerCase()} logs yet.`}</Text>}
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={<Text tone="muted">{buffer.length ? 'No matching logs.' : 'Waiting for machine logs…'}</Text>}
           renderItem={({ item }) => (
             <Text selectable variant="detail" className="font-mono">
               <Text variant="detail" tone="muted" className="font-mono">
