@@ -28,10 +28,9 @@ class GroupHeadStateHandler
 
     int groupNumber;
 
-    int autoBackflushCycle = 0;
-    uint32_t autoBackflushStartTime = 0;
-    static constexpr uint32_t EXTRACT_DURATION_MS = 10000;
-    static constexpr uint32_t PAUSE_DURATION_MS = 5000;
+    uint8_t washCycle = 0;
+    uint32_t washSampledAt = 0;
+    uint32_t washRemainingMs = 0;
 
     // The operation's shot record, from the first time water flows until the operation ends.
     shots::Record shot{};

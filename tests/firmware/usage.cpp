@@ -234,7 +234,7 @@ void usageRecovery()
         testBlobs.at("USAGE") = corrupt;
         c.load(m.preferences);
         shortPour(m);
-        require(!c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) && !c.resetGroup(1),
+        require(!c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) && !c.resetGroup(1) && !c.resetCleaning(1),
                 "unreadable storage rejects all scoped resets");
         m.tick(Event::NONE, Event::NONE, false, 300000);
         m.save();
@@ -260,7 +260,7 @@ void usageLoadRetry()
             "v1 reserves two 64-bit cleaning counters in physical order");
     blob[208] = 7;
     blob[216] = 19;
-    const auto old = blob;
+    constexpr std::array<uint64_t, 2> cleaningCounts{7, 19};
     const auto previousUptime = count(c, Machine::UptimeMs);
 
     // Reboot the usage owner with the old snapshot intact but Preferences unavailable.
@@ -275,10 +275,12 @@ void usageLoadRetry()
     testFailOpen = false;
     m.tick(Event::CONTINUOUS, Event::NONE, false, 4999);
     m.tick(Event::NONE, Event::NONE, false, 1);
-    require(blob == old && count(c, 1, Group::Extractions) == 10,
+    usage::Counters reboot;
+    reboot.load(m.preferences);
+    require(count(reboot, Machine::UptimeMs) == previousUptime && reboot.values().sinceCleaning == cleaningCounts &&
+                count(c, 1, Group::Extractions) == 10,
             "the open pour defers the due reload and write");
     m.tick(Event::CONTINUOUS, Event::NONE, false, 22);
-    usage::Counters reboot;
     reboot.load(m.preferences);
     require(count(c, 1, Group::Continuous) == 21 && count(reboot, 1, Group::Extractions) == 21 &&
                 count(reboot, Machine::PumpMs) == 643 && count(reboot, Machine::UptimeMs) == previousUptime + 10022,
@@ -287,8 +289,7 @@ void usageLoadRetry()
     c.resetAll();
     m.save();
     reboot.load(m.preferences);
-    require(reboot.values().sinceCleaning == std::array<uint64_t, 2>{7, 19} && blob.substr(208) == old.substr(208),
-            "usage writes and resets preserve both reserved cleaning counters");
+    require(reboot.values().sinceCleaning == cleaningCounts, "usage writes and resets preserve both cleaning counters");
 }
 
 void usageWeightOutcomes()
@@ -400,17 +401,29 @@ void usageConcurrentOperations()
     {
         StateMachineFixture m;
         auto &c = m.handler.usageCounters();
+        const usage::Record baseline{1, {{}, {}, {8, 13}}};
+        require(m.preferences.writeUsage(baseline), "seed different counters for overlapping washes");
+        c.load(m.preferences);
         m.volumes.saveBackflushCycles(1, false);
         m.tick(Event::AUTO_BACKFLUSH);
+        require(!m.handler.cleaningStatus().concurrentBrewing, "washing alone is not concurrent brewing");
         m.tick(Event::NONE, Event::AUTO_BACKFLUSH, false, 200);
-        require(m.state.groupOne.open() && m.state.groupTwo.open(), "both groups can wash in parallel");
+        require(m.state.groupOne.open() && m.state.groupTwo.open() && !m.handler.cleaningStatus().concurrentBrewing,
+                "both groups can wash in parallel without a brewing warning");
         m.tick(Event::NONE, Event::NONE, false, 9800);
-        require(count(c, 1, Group::Backflushes) == 1 && !count(c, 2, Group::Backflushes),
-                "the first completed wash increments only its own counter");
+        require(count(c, 1, Group::Backflushes) == 1 && !count(c, 2, Group::Backflushes) &&
+                    m.handler.cleaningStatus().sinceCleaning == std::array<uint64_t, 2>{0, 13},
+                "the first completed wash increments and clears only its own counters");
+        usage::Counters reboot;
+        reboot.load(m.preferences);
+        require(reboot.values().sinceCleaning == baseline.totals.sinceCleaning,
+                "the first completion waits for both washes before writing flash");
         m.tick(Event::NONE, Event::NONE, false, 200);
+        reboot.load(m.preferences);
         require(count(c, 2, Group::Backflushes) == 1 && !count(c, 1, Group::Extractions) && !count(c, 2, Group::Extractions) &&
                     count(c, 1, Group::ValveMs) == 10000 && count(c, 2, Group::ValveMs) == 10000 &&
-                    count(c, Machine::PumpMs) == 10200, "overlapping washes share one pump interval but retain independent wear");
+                    count(c, Machine::PumpMs) == 10200 && reboot.values().sinceCleaning == std::array<uint64_t, 2>{},
+                "overlapping washes share pump time and persist both completed clears when idle");
     }
     {
         StateMachineFixture m;

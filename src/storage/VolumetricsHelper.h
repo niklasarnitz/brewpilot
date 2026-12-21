@@ -6,6 +6,7 @@
 
 #include "input/ButtonEvents.h"
 #include "state/ScaleControl.h"
+#include "storage/CleaningSettings.h"
 #include "storage/PreferenceHelper.h"
 #include "storage/VolumetricSettings.h"
 
@@ -14,8 +15,9 @@ class VolumetricsHelper
 private:
     VolumetricSettings volumetricSettings{};
 
-    uint8_t cycles = backflush::defaultCount;
-    bool cyclesStored = false;
+    cleaning::Settings cleaningSettings{};
+    PreferenceHelper::Read cleaningRead = PreferenceHelper::Read::Missing;
+    uint32_t cleaningLoadAttempt = 0;
     PreferenceHelper &preferenceHelper;
     // A single keypad result owns programming through its flash write.
     struct LearnedDose
@@ -30,6 +32,7 @@ private:
 
     bool commitDoses(const DoseValues &values);
     uint8_t saveDoses(const doses::Request &request, bool busy);
+    void readCleaningSettings();
 
     void logVolumetricSettings() const;
 
@@ -40,7 +43,10 @@ public:
 
     void setup();
 
-    uint8_t backflushCycles() const;
+    const cleaning::Settings &cleaning() const;
+    backflush::Result saveCleaningSettings(const cleaning::Settings &settings, bool busy);
+    void recoverCleaningSettings(); // Call only when idle.
+    uint8_t backflushCycles() const; // Legacy readback, capped to the old client's range.
     backflush::Result saveBackflushCycles(uint8_t count, bool busy);
     void processBackflushSetting(backflush::Mailbox &mailbox, bool busy);
 

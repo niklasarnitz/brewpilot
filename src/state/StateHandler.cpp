@@ -78,7 +78,10 @@ bool StateHandler::persist(PreferenceHelper &preferences)
     }
     const bool committed = volumes.scale.settled() && history.commit(volumes.scale.lastShotWeight());
     const bool restored = idle && history.save(preferences);
-    counters.persist(preferences, !state.backflushSettingBusy() && !state.programming.busy());
+    const bool settingsIdle = !state.backflushSettingBusy() && !state.programming.busy();
+    if (settingsIdle)
+        volumes.recoverCleaningSettings();
+    counters.persist(preferences, settingsIdle);
     return committed || restored;
 }
 
@@ -108,6 +111,21 @@ telemetry::Snapshot StateHandler::snapshot() const
 FlowMeter &StateHandler::flowMeter(int group)
 {
     return groups[group - firstGroup].meter;
+}
+
+StateHandler::CleaningStatus StateHandler::cleaningStatus() const
+{
+    CleaningStatus status{volumes.cleaning().reminderEvery, counters.values().sinceCleaning, {}, false};
+    for (size_t i = firstGroup - 1; i < firstGroup - 1 + groupCount; ++i)
+        status.reminder[i] = status.reminderEvery != 0 && status.sinceCleaning[i] >= status.reminderEvery;
+    if constexpr (GROUP_ONE_ACTIVE && GROUP_TWO_ACTIVE)
+    {
+        const bool oneWashing = state.groupOne.washing();
+        const bool twoWashing = state.groupTwo.washing();
+        if (oneWashing != twoWashing)
+            status.concurrentBrewing = oneWashing ? state.groupTwo.open() : state.groupOne.open();
+    }
+    return status;
 }
 
 diagnostics::Probe StateHandler::probe() const { return boilerStateHandler.probe(); }

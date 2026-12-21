@@ -293,6 +293,10 @@ int main()
     SCENARIO(doseMarkerFaults);
     SCENARIO(corruptStorageIsIsolated);
     SCENARIO(backflushSetting);
+    SCENARIO(cleaningSettings);
+    SCENARIO(cleaningTiming);
+    SCENARIO(cleaningReminders);
+    SCENARIO(cleaningLoadRetry);
     SCENARIO(standaloneDeviceDrivers);
     if constexpr (GROUP_TWO_ACTIVE) // Interaction between two groups.
         SCENARIO(programmingIsGroupScoped);

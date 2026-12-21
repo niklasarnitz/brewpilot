@@ -87,6 +87,12 @@ Time counters use milliseconds. Group wear includes valve-open time and pulses f
 
 Save after ten closed beverages or five minutes since the last save, at the next pass with no active operation, programming or update. If opening storage at boot fails, retry after five seconds when idle and add the stored totals to the usage collected in RAM. Failed saves also retry after five seconds when idle. A missing record starts from zero; an unreadable record blocks automatic replacement until an explicit full usage reset. Refuse scoped resets while awaiting the baseline or if the record is unreadable. Accepted resets affect RAM immediately and queue a save; acceptance does not acknowledge a flash commit. Abrupt power loss before a save can discard pending usage or resets. Simulated power cuts and exhausted writes do not measure hardware flash occupancy or page recovery.
 
+## Slice 04 keeps cleaning counters independent of usage resets
+
+Reuse the two physical-group slots in `USAGE` v1. A completed wash or explicit cleaning reset clears that group's reminder count and schedules an idle save. A canceled wash leaves the count alone. During a delayed load, add qualifying pours to the stored count unless the group completed a wash in the meantime. A full usage reset during the outage skips the old usage totals but still recovers readable cleaning counts. Repairing an unreadable snapshot cannot recover counts from it.
+
+`CLEANING` v1 stores the shared pump milliseconds, pause milliseconds, cycles and reminder interval in one 20-byte record (three live NVS entries before page splits). If the new record is missing, read the original `BF_CYCLES` key without changing it. Older firmware still sees that original key. The firmware accepts positive pump times and nonnegative pause times up to 4,294,967,295 ms and 1–255 cycles. A zero pause still applies a closed-valve frame. Legacy controls retain the 1–10 range, and legacy BLE readers see a maximum of 10 so they can still decode the data. The new transports and UI will expose the full settings and warnings in their own slices.
+
 ## Recovery matrix for branch 08 (Q17–27)
 
 Check valve, pump, history and learning outcomes, not just reported status. Include a second group or boiler legitimately holding the shared pump on.

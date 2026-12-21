@@ -33,6 +33,14 @@ public:
     // After applying outputs. Returns true when the BLE history needs refreshing.
     bool persist(PreferenceHelper &preferences);
     telemetry::Snapshot snapshot() const;
+    struct CleaningStatus
+    {
+        uint32_t reminderEvery;
+        std::array<uint64_t, 2> sinceCleaning;
+        std::array<bool, 2> reminder;
+        bool concurrentBrewing;
+    };
+    CleaningStatus cleaningStatus() const;
     diagnostics::Probe probe() const;
     usage::Counters &usageCounters();
 

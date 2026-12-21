@@ -19,7 +19,7 @@ struct Totals
 {
     std::array<std::array<uint64_t, size_t(Group::Count)>, 2> groups;
     std::array<uint64_t, size_t(Machine::Count)> machine;
-    std::array<uint64_t, 2> sinceCleaning; // Reserved for the cleaning slice, by physical group.
+    std::array<uint64_t, 2> sinceCleaning;
 };
 
 // On-flash USAGE snapshot. Both variants share the same physical group order.
@@ -43,15 +43,18 @@ class Counters
     bool wasFilling = false;
     bool wasTea = false;
     bool resetPending = false;
+    bool discardStoredUsage = false;
+    std::array<bool, 2> cleaned{};
     LoadState loadState = LoadState::Ready;
 
     void read(PreferenceHelper &store);
+    void clearCleaning(int group);
 
 public:
     void load(PreferenceHelper &store);
     void sample(uint32_t now, bool filling, bool tea, uint32_t pumpMs);
     void groupWear(int group, uint32_t valveMs, uint32_t pulses);
-    void extraction(int group, uint8_t button, bool interrupted);
+    void extraction(int group, uint8_t button, bool interrupted, uint32_t elapsedMs);
     void backflush(int group);
     void persist(PreferenceHelper &store, bool idle);
 
@@ -59,6 +62,7 @@ public:
     bool reset(int group, Group counter);
     bool reset(Machine counter);
     bool resetGroup(int group);
+    bool resetCleaning(int group);
     void resetAll();
 };
 } // namespace usage

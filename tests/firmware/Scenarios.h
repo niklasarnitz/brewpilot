@@ -20,6 +20,11 @@ void usageLoadRetry();
 void usageWeightOutcomes();
 void usageConcurrentOperations();
 
+void cleaningSettings();
+void cleaningTiming();
+void cleaningReminders();
+void cleaningLoadRetry();
+
 // settings.cpp
 void settingsKeyMapping();
 void settingsInvalidAndLoadFailure();

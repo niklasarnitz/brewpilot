@@ -89,7 +89,10 @@ void backflushSetting()
     send({1, 3, 10});
     check(3, 1, Result::StorageError);
     testFailOpen = false;
-    require(testStorage.at("BF_CYCLES") == 1, "failed save retains persisted count");
+    PreferenceHelper retainedStore;
+    VolumetricsHelper retained{retainedStore};
+    retained.setup();
+    require(retained.backflushCycles() == 1, "failed save retains persisted count");
 
     for (uint8_t count : {1, 10})
     {
