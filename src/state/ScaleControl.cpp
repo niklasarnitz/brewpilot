@@ -373,15 +373,15 @@ ScaleControl::Channel::Plateau ScaleControl::Channel::plateau(uint32_t now)
         sample.tareId != tareId ||
         sample.low < cutoff - 2 || sample.high > cutoff + (calibrating() ? 300 : 50))
         return Plateau::Invalid;
-    if (std::abs(sample.tenths - stableWeight) > scale::settleTenths || sample.high - sample.low > scale::settleTenths)
+    if (std::abs(sample.tenths - settlement.stableWeight) > scale::settleTenths || sample.high - sample.low > scale::settleTenths)
     {
-        stableWeight = sample.tenths;
-        stableAt = sample.at;
+        settlement.stableWeight = sample.tenths;
+        settlement.stableAt = sample.at;
     }
     // Only fresh notifications can establish a plateau, never repeated polls.
-    if (int32_t(sample.at - closedAt) >= 1500 && int32_t(sample.at - stableAt) >= 500)
+    if (int32_t(sample.at - settlement.closedAt) >= 1500 && int32_t(sample.at - settlement.stableAt) >= 500)
         return Plateau::Stable;
-    if (uint32_t(now - closedAt) < 5000)
+    if (uint32_t(now - settlement.closedAt) < 5000)
         return Plateau::Waiting;
     // Only programming a dose can use a moving final weight, never meter calibration or automatic correction.
     return programming() ? Plateau::Stable : Plateau::Invalid;
@@ -474,10 +474,7 @@ void ScaleControl::Channel::release(int group)
 
 void ScaleControl::Channel::confirmClosure(uint32_t now, uint32_t pulses)
 {
-    closedPulses = pulses;
-    closedAt = now;
-    stableAt = now;
-    stableWeight = sample.tenths;
+    settlement = {sample.tenths, now, now, pulses};
 }
 
 ScaleControl::Progress ScaleControl::Channel::abortShot(ScaleAbort cause) const
@@ -494,7 +491,7 @@ ScaleControl::Progress ScaleControl::Channel::settleSession(GroupHeadButtonEvent
     if (state == Plateau::Invalid)
         return abortShot(ScaleAbort::InvalidSettlement);
     shotWeight = sample.tenths;
-    const auto learned = calibrating() ? perLitre(closedPulses, sample.tenths) : estimatePulses();
+    const auto learned = calibrating() ? perLitre(settlement.pulses, sample.tenths) : estimatePulses();
     if (calibrating() && learned < 2)
         return abortShot(ScaleAbort::NoLearnableFlow);
     control.sessionResult = {dose, owner, learned};
@@ -508,7 +505,6 @@ ScaleControl::Progress ScaleControl::Channel::progress(GroupHeadButtonEvent dose
         return Progress::Abort;
     if (sessionShot && control.session == scale::Program::Saving)
         return settleSession(dose, now);
-    const auto elapsed = uint32_t(now - started);
     if (sessionShot && control.session == scale::Program::Failed)
         return Progress::Abort; // The user canceled the session from the app.
     const bool ready = link(now) == scale::Link::Ready;
@@ -533,35 +529,38 @@ ScaleControl::Progress ScaleControl::Channel::progress(GroupHeadButtonEvent dose
     if (tared && sample.low < scale::minimumTenths)
         return abortShot(ScaleAbort::CupRemoved);
     if (taring)
-    {
-        if (elapsed >= 3000)
-            return abortShot(ScaleAbort::TareTimeout);
-        if (const bool zero = sample.tareId == tareId && sample.low >= -scale::zeroTenths && sample.high <= scale::zeroTenths;
-            !zero || !nearZero)
-        {
-            nearZero = zero;
-            zeroAt = sample.at;
-            return Progress::Taring;
-        }
-        if (uint32_t(sample.at - zeroAt) < 100)
-            return Progress::Taring;
-        taring = false;
-        started = now;
-        if (!calibrating())
-        {
-            const auto index = unsigned(dose);
-            const auto &config = settings.settings();
-            shotTarget = sessionShot ? control.sessionTarget : uint16_t(config.targets[index]);
-            shotCorrection = sessionShot ? 0 : config.corrections[owner - 1][index].offsetTenths(shotTarget);
-            cutoff = shotTarget - shotCorrection;
-        }
-        return Progress::Running;
-    }
+        return progressTare(dose, now, settings);
     if (sample.tareId != tareId)
         return abortShot(ScaleAbort::TareChanged);
-    if (elapsed >= 90000)
+    if (uint32_t(now - started) >= 90000)
         return abortShot(ScaleAbort::PourTimeout);
     return progressPour(dose, pulses, now, settings);
+}
+
+ScaleControl::Progress ScaleControl::Channel::progressTare(GroupHeadButtonEvent dose, uint32_t now, const DoseControl &settings)
+{
+    if (uint32_t(now - started) >= 3000)
+        return abortShot(ScaleAbort::TareTimeout);
+    if (const bool zero = sample.tareId == tareId && sample.low >= -scale::zeroTenths && sample.high <= scale::zeroTenths;
+        !zero || !nearZero)
+    {
+        nearZero = zero;
+        zeroAt = sample.at;
+        return Progress::Taring;
+    }
+    if (uint32_t(sample.at - zeroAt) < 100)
+        return Progress::Taring;
+    taring = false;
+    started = now;
+    if (!calibrating())
+    {
+        const auto index = unsigned(dose);
+        const auto &config = settings.settings();
+        shotTarget = sessionShot ? control.sessionTarget : uint16_t(config.targets[index]);
+        shotCorrection = sessionShot ? 0 : config.corrections[owner - 1][index].offsetTenths(shotTarget);
+        cutoff = shotTarget - shotCorrection;
+    }
+    return Progress::Running;
 }
 
 ScaleControl::Progress ScaleControl::Channel::progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings)

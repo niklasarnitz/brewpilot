@@ -13,7 +13,6 @@ bool selectClientScale(ClientSlot slot, std::optional<Identity> selection);
 bool selectClientScales(std::optional<Identity> primary, std::optional<Identity> secondary);
 // Synchronously revoke the current reading and any water still depending on it.
 void invalidateScale(ClientSlot slot = ClientSlot::Primary);
-void cancelTare();
 void cancelTare(ClientSlot slot);
 // Guard an opening tare or fail-closed learning session against an asynchronous cup removal.
 Sample pollClient(bool enabled, uint32_t tareId = 0, bool guarding = true);

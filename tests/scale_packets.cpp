@@ -31,12 +31,12 @@ static void advertise(const char *name, NimBLEAddress address, bool connectable 
     scan.callbacks->onResult(&device);
 }
 
-static void runUntil(auto done, unsigned worker = 0)
+static void runUntil(auto done, unsigned slotIndex = 0)
 {
     for (int steps = 0; !done(); ++steps)
     {
         assert(steps < 1000);
-        fake::step(worker);
+        fake::step(slotIndex);
     }
 }
 
@@ -219,7 +219,7 @@ static void dualRadioContracts()
     NimBLEDevice::phoneConnected = true;
 
     pollClient(false);
-    runUntil([&] { return selectClientScales(std::nullopt, right); });
+    runUntil([&right] { return selectClientScales(std::nullopt, right); });
     assert(!selectClientScales(shared, shared));
     pollClient(second, true);
     assert(!selectClientScales(shared, std::nullopt));
@@ -408,7 +408,7 @@ int main()
     pollClient(true, 101); // No valid reading yet.
     fake::step();
     assert(client->service.command.lastWrite.empty());
-    scale::cancelTare();
+    scale::cancelTare(ClientSlot::Primary);
     notify(grams);
     expectWeight(weight, 1234);
     expectIgnored({weight, 0});
@@ -436,7 +436,7 @@ int main()
     const auto afterGap = notify(weight, 101);
     assert(afterGap.link == Link::Ready && afterGap.interrupted && afterGap.tareId == 0);
     assert(notify(weight, 101).tareId == 0);
-    scale::cancelTare();
+    scale::cancelTare(ClientSlot::Primary);
     std::vector<uint8_t> joined(std::begin(weight), std::end(weight));
     joined.back() ^= 1;
     joined.insert(joined.end(), std::begin(ounces), std::end(ounces));
@@ -603,7 +603,7 @@ int main()
     pollClient(true, 201);
     fake::stallClock = true;
     fake::step(); // Worker has read request 201 and is checking the last report's age.
-    scale::cancelTare();
+    scale::cancelTare(ClientSlot::Primary);
     fake::step();
     assert(client->service.command.lastWrite.empty());
     client->service.command.stallWrite = true;

@@ -44,20 +44,22 @@ void StateActor::updatePump()
     for (size_t i = 0; i < groupCount; ++i)
     {
         if (!groupValves[i].isOpen()) continue;
-        if (const auto &guard = guards[i])
+        const auto &guard = guards[i];
+        if (!guard)
         {
-            auto &inhibitors = scale::readingValidity(guard->slot).pendingLosses;
-            if constexpr (groupCount == 2)
-                if (first)
-                {
-                    second.emplace(DigitalOutput::Permit{inhibitors, guard->sampleAt, scale::staleAfterMs});
-                    first->alternate = &*second;
-                    continue;
-                }
-            first.emplace(DigitalOutput::Permit{inhibitors, guard->sampleAt, scale::staleAfterMs});
-        }
-        else
             independent = true;
+            continue;
+        }
+        auto &inhibitors = scale::readingValidity(guard->slot).pendingLosses;
+        const DigitalOutput::Permit permit{inhibitors, guard->sampleAt, scale::staleAfterMs};
+        if constexpr (groupCount == 2)
+            if (first.has_value())
+            {
+                second.emplace(permit);
+                first->alternate = &*second;
+                continue;
+            }
+        first.emplace(permit);
     }
     pumpRelay.setEnabled(independent || first.has_value(), independent || !first ? nullptr : &*first);
 }

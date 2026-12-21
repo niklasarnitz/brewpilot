@@ -131,8 +131,8 @@ private:
     void publish(Sample sample);
     void reportWeight(float grams);
     TareResult handleTare(RemoteScales &driver, uint32_t request, uint32_t age);
-    void stream(RemoteScales &driver, std::unique_lock<std::mutex> &radio);
-    void connectMatched(std::unique_lock<std::mutex> &radio, std::unique_ptr<RemoteScales> &closing);
+    void service(RemoteScales &driver, bool connected);
+    std::unique_ptr<RemoteScales> connectMatched(bool &connected);
     void run();
 };
 
@@ -199,12 +199,36 @@ TareResult Client::handleTare(RemoteScales &driver, uint32_t request, uint32_t a
     return TareResult::Proceed;
 }
 
-void Client::stream(RemoteScales &driver, std::unique_lock<std::mutex> &radio)
+// Build directly into the base owner. Xtensa GCC misanalyzes the conversion from a derived unique_ptr here.
+std::unique_ptr<RemoteScales> Client::connectMatched(bool &connected)
 {
+    std::optional<DiscoveredDevice> peer;
+    Driver selectedDriver;
+    {
+        const std::lock_guard lock(discovery.mutex);
+        peer.swap(entry.peer);
+        // The worker is busy, so this slot cannot be reassigned between scanning and connecting.
+        selectedDriver = entry.selection->driver;
+    }
+    if (!entry.wanted || !peer) return nullptr;
+
+    std::unique_ptr<RemoteScales> driver;
+    switch (selectedDriver)
+    {
+    case Driver::Acaia: driver.reset(new AcaiaScales(*peer)); break;
+    case Driver::Bookoo: driver.reset(new BookooScales(*peer)); break;
+    case Driver::Felicita: driver.reset(new FelicitaScale(*peer)); break;
+    }
+    if (!driver) return nullptr;
+    {
+        const std::lock_guard lock(discovery.mutex);
+        entry.disconnected = false;
+        entry.ready = false;
+    }
     sentTare = 0;
     lastWeight = noReading;
     publish(reading(Link::Connecting));
-    driver.setDisconnectCallback([this] {
+    driver->setDisconnectCallback([this] {
         {
             const std::lock_guard lock(discovery.mutex);
             // Listen on a scan already in progress, even before this worker retires its handle.
@@ -213,9 +237,13 @@ void Client::stream(RemoteScales &driver, std::unique_lock<std::mutex> &radio)
         publish(reading(Link::Scanning));
     });
     // Unchanged readings are also proof that the scale is still reporting.
-    driver.setWeightUpdatedCallback([this](float grams) { reportWeight(grams); });
-    const bool connected = driver.connect();
-    radio.unlock();
+    driver->setWeightUpdatedCallback([this](float grams) { reportWeight(grams); });
+    connected = driver->connect();
+    return driver;
+}
+
+void Client::service(RemoteScales &driver, bool connected)
+{
     if (connected)
     {
         lastReport = millis();
@@ -242,39 +270,6 @@ void Client::stream(RemoteScales &driver, std::unique_lock<std::mutex> &radio)
     publish(reading(Link::Scanning));
 }
 
-// Build directly into the base owner. Xtensa GCC misanalyzes the conversion from a derived unique_ptr here.
-void Client::connectMatched(std::unique_lock<std::mutex> &radio, std::unique_ptr<RemoteScales> &closing)
-{
-    std::optional<DiscoveredDevice> peer;
-    Driver selectedDriver;
-    {
-        const std::lock_guard lock(discovery.mutex);
-        peer.swap(entry.peer);
-        // The worker is busy, so this slot cannot be reassigned between scanning and connecting.
-        selectedDriver = entry.selection->driver;
-    }
-    if (!entry.wanted || !peer) return;
-
-    std::unique_ptr<RemoteScales> driver;
-    switch (selectedDriver)
-    {
-    case Driver::Acaia: driver.reset(new AcaiaScales(*peer)); break;
-    case Driver::Bookoo: driver.reset(new BookooScales(*peer)); break;
-    case Driver::Felicita: driver.reset(new FelicitaScale(*peer)); break;
-    }
-    if (!driver) return;
-    {
-        const std::lock_guard lock(discovery.mutex);
-        entry.disconnected = false;
-        entry.ready = false;
-    }
-    stream(*driver, radio);
-    // Don't compete with the phone or the other scale for a new controller
-    // link until this slot's previous handle has actually been retired.
-    if (driver->cleanupPending())
-        closing = std::move(driver);
-}
-
 void Client::run()
 {
     std::unique_ptr<RemoteScales> closing;
@@ -286,6 +281,8 @@ void Client::run()
             if (!closing->cleanupPending()) closing.reset();
         }
         bool attempt;
+        bool connected = false;
+        std::unique_ptr<RemoteScales> driver;
         {
             std::unique_lock radio(discovery.radio, std::try_to_lock);
             bool scan;
@@ -298,7 +295,13 @@ void Client::run()
                 if (scan) discovery.scanning = true;
             }
             if (scan) discovery.scanOnce(*NimBLEDevice::getScan());
-            if (attempt) connectMatched(radio, closing);
+            if (attempt) driver = connectMatched(connected);
+        }
+        // Release the scanner lease before streaming or retiring a controller link.
+        if (driver)
+        {
+            service(*driver, connected);
+            if (driver->cleanupPending()) closing = std::move(driver);
         }
         // Back off after an attempt so the other worker can take the scanner.
         vTaskDelay(pdMS_TO_TICKS(!attempt && !closing ? 100 : 500));
@@ -412,7 +415,6 @@ bool selectClientScales(std::optional<Identity> first, std::optional<Identity> s
 }
 
 void cancelTare(ClientSlot slot) { (slot == ClientSlot::Primary ? primary : secondary).cancelTare(); }
-void cancelTare() { cancelTare(ClientSlot::Primary); }
 
 Sample pollClient(ClientSlot slot, bool enabled, uint32_t tareId, bool guarding)
 {

@@ -514,19 +514,9 @@ struct RestoreReadHook
     ~RestoreReadHook() { releasePanel(); testDigitalReadHook = previous; testTimerEpochMs = 0; }
 };
 
-void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const scale::Identity &right)
+void assignDualScales(PreferenceHelper &store, const scale::Identity &left, const scale::Identity &right)
 {
     auto &control = volumetricsHelper.scale;
-    if constexpr (groupCount == 1)
-    {
-        require(control.setScaleAssignments(left, right, false, store) == 3, "S27 cannot assign two scales");
-        scale::Identity ignored{};
-        std::optional<scale::Identity> second;
-        require(store.writeScaleIdentity(left, right) && store.readScaleIdentity(ignored, second) == PreferenceHelper::Read::Unreadable,
-                "S27 refuses a dual record carried over from an M29");
-        require(store.writeScaleIdentity(right), "restore the original shared record");
-        return;
-    }
     auto duplicate = right;
     duplicate.driver = left.driver;
     require(control.setScaleAssignments(right, duplicate, false, store) == 3, "one peer cannot serve two independent slots");
@@ -564,33 +554,62 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     auto &dose = volumetricsHelper.dose;
     require(dose.setWeightTarget(0, 150, false) == 0 && dose.setWeightTarget(0, 100, false) == 0,
             "reset both correction windows for the test button");
+}
 
-    uint32_t leftTare = 0, rightTare = 0;
-    const auto weigh = [&](int l, int r) {
-        scaleSample = {scale::Link::Ready, l, millis(), leftTare};
-        secondScaleSample = {scale::Link::Ready, r, millis(), rightTare, r, r, &scale::Sample::secondaryValidity};
-        loop();
-    };
-    const auto openBoth = [&] {
-        leftTare = rightTare = 0;
-        for (auto &panel : panelKeys) panel[0] = true;
-        for (int i = 0; i < 20; ++i) weigh(1100, 900);
-        releasePanel();
-        for (int i = 0; i < 3; ++i) weigh(1100, 900);
-        leftTare = requestedTare;
-        rightTare = secondRequestedTare;
-        require(leftTare && rightTare && !testPins[4] && !testPins[2] && !testPins[5], "both tare before opening water");
-        for (int i = 0; i < 12; ++i) weigh(0, 9);
-        require(testPins[4] && !testPins[2] && testPins[5], "primary zero opens only its own valve");
-        for (int i = 0; i < 12; ++i) weigh(15, 0);
-        require(testPins[4] && testPins[2] && testPins[5], "secondary zero permits concurrent water");
-        testMillis += shots::minimumMs;
-    };
+struct DualScaleRig
+{
+    uint32_t leftTare = 0;
+    uint32_t rightTare = 0;
+
+    void weigh(int l, int r, unsigned polls = 1) const
+    {
+        for (unsigned i = 0; i < polls; ++i)
+        {
+            scaleSample = {scale::Link::Ready, l, millis(), leftTare};
+            secondScaleSample = {scale::Link::Ready, r, millis(), rightTare, r, r, &scale::Sample::secondaryValidity};
+            loop();
+        }
+    }
+
+    void tareBoth();
+    void openBoth();
+    void ordinaryShots();
+    void primaryOpeningVeto();
+    void calibrationCutoff();
+    void timedLearning();
+};
+
+void DualScaleRig::tareBoth()
+{
+    leftTare = rightTare = 0;
+    for (auto &panel : panelKeys) panel[0] = true;
+    weigh(1100, 900, 20);
+    releasePanel();
+    weigh(1100, 900, 3);
+    leftTare = requestedTare;
+    rightTare = secondRequestedTare;
+    require(leftTare && rightTare && !testPins[4] && !testPins[2] && !testPins[5], "both tare before opening water");
+}
+
+void DualScaleRig::openBoth()
+{
+    tareBoth();
+    weigh(0, 9, 12);
+    require(testPins[4] && !testPins[2] && testPins[5], "primary zero opens only its own valve");
+    weigh(15, 0, 12);
+    require(testPins[4] && testPins[2] && testPins[5], "secondary zero permits concurrent water");
+    testMillis += shots::minimumMs;
+}
+
+void DualScaleRig::ordinaryShots()
+{
+    auto &control = volumetricsHelper.scale;
     const auto seq = [] { return shots::newest(publishedHistory); };
     const auto record = [](uint32_t seq) { return publishedHistory.records[seq % shots::capacity]; };
     auto before = seq();
     openBoth();
-    constexpr int leftCutoff = 100, rightCutoff = 100;
+    constexpr int leftCutoff = 100;
+    constexpr int rightCutoff = 100;
     weigh(leftCutoff, rightCutoff - 1);
     require(!testPins[4] && testPins[2] && testPins[5], "primary cutoff leaves secondary water on");
     weigh(leftCutoff + 5, rightCutoff);
@@ -608,18 +627,27 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
 
     before = seq();
     openBoth();
-    constexpr int l = 15, r = 8;
+    constexpr int l = 15;
+    constexpr int r = 8;
     require(control.forGroup(1).lastShotCorrection() == l && control.forGroup(2).lastShotCorrection() == r,
             "the same button learns a separate correction on each group");
+    auto &journal = diagnostics::journal;
+    constexpr auto lost = diagnostics::Code::ScaleReadingLost;
+    const auto &warningCount = journal.entries().totals[unsigned(lost)].count;
+    const auto warnings = warningCount;
     scale::invalidateScale(scale::ClientSlot::Secondary);
     secondScaleSample = {scale::Link::Scanning, 0, millis()};
     scaleSample = {scale::Link::Ready, 100 - l - 1, millis(), leftTare};
     loop();
     require(testPins[4] && testPins[2] && testPins[5] && !secondRequestedTare,
             "a secondary outage leaves both ordinary shots flowing without re-tare");
+    loop();
+    require(warningCount == warnings + 1 && journal.activeContexts(lost) == (1u << 2),
+            "repeated polls of one outage warn once for group two only");
     rightTare = 0;
     weigh(100 - l, 100 - r - 1);
     require(!testPins[4] && testPins[2] && testPins[5], "a fresh below-cutoff reading resumes only the recovering shot");
+    require(!journal.activeContexts(lost), "a fresh secondary reading clears its warning");
     weigh(100 - l + 8, 100 - r + 1);
     require(!testPins[2] && !testPins[5], "the recovering shot uses its original corrected cutoff");
     testMillis += 1500;
@@ -627,18 +655,53 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     require(seq() == before + 2 && record(before + 1).correction == l && record(before + 2).correction == r &&
                 record(before + 1).weight == 100 - l + 8 && record(before + 2).weight == 100 - r + 1,
             "the healthy shot settles while the recovered shot records its closing weight");
+    testMillis += 600;
+    weigh(100 - l + 8, 100 - r + 10);
+    const auto &secondaryCorrection = volumetricsHelper.dose.settings().corrections[1][0];
+    require(secondaryCorrection.offsetTenths(rightCutoff) == r, "the interrupted secondary shot cannot teach its correction");
+}
 
+void DualScaleRig::primaryOpeningVeto()
+{
+    tareBoth();
+    static bool pumpRoseWithBothValves;
+    pumpRoseWithBothValves = false;
+    testBeforeCritical = [] {
+        // Both valve writes passed. Model a primary callback waiting for waterLock during the pump write.
+        if (testPins[4] && testPins[2] && !testPins[5])
+        {
+            testBeforeCritical = nullptr;
+            ++scale::Sample::primaryValidity.pendingLosses;
+        }
+    };
+    testGpioChangeHook = [] {
+        pumpRoseWithBothValves |= scale::Sample::primaryValidity.pendingLosses && testPins[4] && testPins[2] && testPins[5];
+    };
+    for (int i = 0; i < 12 && testBeforeCritical; ++i) weigh(0, 0);
+    const bool vetoed = !testBeforeCritical;
+    testBeforeCritical = nullptr;
+    testGpioChangeHook = nullptr;
+    if (vetoed) --scale::Sample::primaryValidity.pendingLosses;
+    require(vetoed && pumpRoseWithBothValves && !testPins[4] && testPins[2] && testPins[5],
+            "the secondary permit powers the pump during a late primary veto, then only the primary valve closes");
+    ScaleRig{2}.key(stopKey, true);
+    ScaleRig{2}.key(stopKey, false);
+}
+
+void DualScaleRig::calibrationCutoff()
+{
+    auto &control = volumetricsHelper.scale;
     const auto settings = testBlobs.at("DOSE_CFG");
     require(control.calibrate(1, 2) == 0, "arm the secondary calibration");
     leftTare = rightTare = 0;
     panelKeys[0][0] = panelKeys[panelGroups - 1][stopKey] = true;
-    for (int i = 0; i < 20; ++i) weigh(1100, 900);
+    weigh(1100, 900, 20);
     releasePanel();
-    for (int i = 0; i < 3; ++i) weigh(1100, 900);
+    weigh(1100, 900, 3);
     leftTare = requestedTare;
     rightTare = secondRequestedTare;
     require(leftTare && rightTare, "secondary calibration and primary dose each use their own tare");
-    for (int i = 0; i < 12; ++i) weigh(0, 0);
+    weigh(0, 0, 12);
     require(testPins[4] && testPins[2] && testPins[5], "both guarded openings can share the pump");
     scale::invalidateScale(scale::ClientSlot::Secondary);
     require(testPins[4] && !testPins[2] && testPins[5], "an async secondary cutoff preserves primary water");
@@ -648,16 +711,11 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
             "a lost calibration cannot save or change the other dose");
     ScaleRig{1}.key(stopKey, true);
     ScaleRig{1}.key(stopKey, false);
+}
 
-    scaleClosingPolls = 1;
-    require(control.setScaleAssignments(right, left, false, store) == 0, "swap assignments as a pair");
-    loop();
-    require(!scaleWanted && !secondScaleWanted && matches(radioIdentity, left) && matches(secondRadioIdentity, right),
-            "both slots stay paused while either old worker closes");
-    loop();
-    require(!scaleWanted && !secondScaleWanted && matches(radioIdentity, right) && matches(secondRadioIdentity, left),
-            "the radio sees a complete swapped pair before resuming");
-
+void DualScaleRig::timedLearning()
+{
+    auto &dose = volumetricsHelper.dose;
     require(dose.setMode(DoseMode::Timed, true, false) == 0 &&
                 dose.setTargets(DoseMode::Timed, {345, 0, 0, 0}) == 0,
             "switch both heads to Timed mode and give the competing key a preset");
@@ -667,9 +725,9 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     leftTare = rightTare = 0;
     weigh(1100, 900);
     for (auto &panel : panelKeys) panel[0] = true;
-    for (int i = 0; i < 20; ++i) weigh(1100, 900);
+    weigh(1100, 900, 20);
     releasePanel();
-    for (int i = 0; i < 3; ++i) weigh(1100, 900);
+    weigh(1100, 900, 3);
     require(requestedTare && !secondRequestedTare && !testPins[4] && !testPins[2],
             "simultaneous keys take one programming arm and start no other preset");
     scaleRequest = {2, 93, 0};
@@ -680,21 +738,21 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     scaleRequest = {2, 95, 2, 200};
     weigh(1100, 900);
     panelKeys[panelGroups - 1][0] = true;
-    for (int i = 0; i < 20; ++i) weigh(1100, 900);
+    weigh(1100, 900, 20);
     releasePanel();
-    for (int i = 0; i < 3; ++i) weigh(1100, 900);
+    weigh(1100, 900, 3);
     rightTare = secondRequestedTare;
     require(rightTare && !requestedTare && !testPins[2], "a secondary Timed press tares only the secondary scale");
     static uint32_t openedAt;
     testGpioChangeHook = [] { if (testPins[2] && !openedAt) openedAt = millis(); };
     openedAt = 0;
-    for (int i = 0; i < 12; ++i) weigh(1100, 0);
+    weigh(1100, 0, 12);
     testGpioChangeHook = nullptr;
     require(openedAt && !testPins[4] && testPins[2] && testPins[5], "only the secondary learning valve opens");
     panelKeys[0][stopKey] = true;
-    for (int i = 0; i < 20; ++i) weigh(1100, 0);
+    weigh(1100, 0, 20);
     releasePanel();
-    for (int i = 0; i < 3; ++i) weigh(1100, 0);
+    weigh(1100, 0, 3);
     require(testPins[4] && testPins[2], "manual water can overlap secondary Timed learning");
     testMillis += 1234;
     const auto cutoffAt = millis();
@@ -706,13 +764,43 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
                 publishedScale[5] == uint8_t(scale::Program::Saving),
             "the secondary result settles but waits for primary manual water to stop before saving");
     panelKeys[0][stopKey] = true;
-    for (int i = 0; i < 20; ++i) weigh(1100, 201);
+    weigh(1100, 201, 20);
     releasePanel();
-    for (int i = 0; i < 3; ++i) weigh(1100, 201);
+    weigh(1100, 201, 3);
     require(dose.settings().targets[0] == cutoffAt - openedAt && publishedScale[5] == uint8_t(scale::Program::Saved),
             "secondary learning saves the valve-open interval without counting tare, settlement, or pulses");
+}
 
-    require(dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "return to Brew for the shared radio check");
+void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const scale::Identity &right)
+{
+    auto &control = volumetricsHelper.scale;
+    if constexpr (groupCount == 1)
+    {
+        require(control.setScaleAssignments(left, right, false, store) == 3, "S27 cannot assign two scales");
+        scale::Identity ignored{};
+        std::optional<scale::Identity> second;
+        require(store.writeScaleIdentity(left, right) && store.readScaleIdentity(ignored, second) == PreferenceHelper::Read::Unreadable,
+                "S27 refuses a dual record carried over from an M29");
+        require(store.writeScaleIdentity(right), "restore the original shared record");
+        return;
+    }
+    assignDualScales(store, left, right);
+    DualScaleRig rig;
+    rig.ordinaryShots();
+    rig.primaryOpeningVeto();
+    rig.calibrationCutoff();
+
+    scaleClosingPolls = 1;
+    require(control.setScaleAssignments(right, left, false, store) == 0, "swap assignments as a pair");
+    loop();
+    require(!scaleWanted && !secondScaleWanted && matches(radioIdentity, left) && matches(secondRadioIdentity, right),
+            "both slots stay paused while either old worker closes");
+    loop();
+    require(!scaleWanted && !secondScaleWanted && matches(radioIdentity, right) && matches(secondRadioIdentity, left),
+            "the radio sees a complete swapped pair before resuming");
+    rig.timedLearning();
+
+    require(volumetricsHelper.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "return to Brew for the shared radio check");
     require(control.setScaleIdentity(right, false, store) == 0, "restore the shared assignment");
     loop();
     loop();

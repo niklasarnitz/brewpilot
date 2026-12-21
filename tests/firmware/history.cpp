@@ -206,12 +206,12 @@ void startupHistoryRecovery()
     testFailOpen = true;
     history.load(m.preferences);
     history.submit(shot, 1800000000);
-    require(!history.commit(181) && !shots::newest(history.entries()), "no provisional IDs before loading the log");
+    require(!history.commit({181, std::nullopt}) && !shots::newest(history.entries()), "no provisional IDs before loading the log");
     testMillis += 5000;
     require(!history.save(m.preferences), "an unavailable log stays queued across a failed retry");
     require(log.totals[unsigned(Code::HistoryUnreadable)].count == 2, "a retry does not duplicate the unreadable episode");
     history.submit(shot);
-    history.commit(362);
+    history.commit({362, std::nullopt});
     testFailOpen = false;
     testMillis += 4999;
     require(!history.save(m.preferences) && stored(21).seq == 21 && testStorage.at("BOOTS") == 4,
@@ -223,7 +223,7 @@ void startupHistoryRecovery()
                 stored(22).seq == 22 && stored(22).boot == 5 && stored(22).unixTime == 1800000000 &&
                 stored(22).weight == 181 && history.entries().records[3].weight == 362,
             "recover the original log before assigning IDs, retaining each settled weight and cutoff time");
-    require(history.commit(250) && !history.save(m.preferences) && stored(23).weight == 362 &&
+    require(history.commit({250, std::nullopt}) && !history.save(m.preferences) && stored(23).weight == 362 &&
                 !history.save(m.preferences) && stored(24).weight == 250 && stored(24).outcome == uint8_t(shots::Outcome::Target) &&
                 testStorage.at("BOOTS") == 5,
             "recovery publishes once and leaves the unsettled shot for the next commit");
@@ -254,7 +254,7 @@ void startupHistoryRecovery()
         shot.flags = i >= shots::capacity ? shots::ByWeight : 0;
         outage.submit(shot);
         if (i >= shots::capacity)
-            outage.commit(200 + i);
+            outage.commit({int16_t(200 + i), std::nullopt});
     }
     testFailOpen = false;
     testMillis += 5000;
@@ -290,7 +290,7 @@ void startupHistoryRecovery()
     require(log.size == 5 && log.events[4].code == Code::HistoryUnreadable && log.events[4].measurement == (1 << 4),
             "an unreadable shot records the affected slot in the error mask");
     missingNewest.submit(shot);
-    require(missingNewest.storageFault() && shots::newest(missingNewest.entries()) == 43 && !missingNewest.commit(310),
+    require(missingNewest.storageFault() && shots::newest(missingNewest.entries()) == 43 && !missingNewest.commit({310, std::nullopt}),
             "keep readable history but never reuse the hidden seq 44");
     testMillis += 5000;
     require(!missingNewest.save(m.preferences) && testBlobs == beforeUnreadable && testStorage.at("BOOTS") == bootBefore,
@@ -478,7 +478,7 @@ void shotHistory()
         record.group = 1;
         record.durationTenths = 100;
         history.submit(record, clock);
-        history.commit(shots::unknownWeight);
+        history.commit({});
         history.save(m.preferences);
         const auto &log = history.entries();
         return log.records[shots::newest(log) % shots::capacity].unixTime;

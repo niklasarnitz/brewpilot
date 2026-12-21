@@ -65,23 +65,26 @@ void GroupHeadStateHandler::outputsApplied()
         shot.targetPulses = timed ? 0 : uint16_t(std::min<uint32_t>(target, UINT16_MAX));
     }
     else if (!group.open() && shot.group)
+        finishAppliedPour(scale);
+}
+
+void GroupHeadStateHandler::finishAppliedPour(ScaleControl::Channel &scale)
+{
+    const auto pulses = wearSample.count - baseline.count;
+    const auto elapsed = timed ? valveTimeMs() - valveOpenedAt : wearSample.at - baseline.at;
+    // Learn only from the applied valve-open interval.
+    if (group.phase == Phase::ClosingDose)
     {
-        const auto pulses = wearSample.count - baseline.count;
-        const auto elapsed = timed ? valveTimeMs() - valveOpenedAt : wearSample.at - baseline.at;
-        // Learn only from the applied valve-open interval.
-        if (group.phase == Phase::ClosingDose)
-        {
-            const auto dose = group.active;
-            stop();
-            volumetricsHelper.queueLearnedDose(dose, timed ? elapsed : pulses);
-        }
-        else if (group.phase == Phase::Settling)
-        {
-            settledPourMs = elapsed;
-            scale.confirmClosure(wearSample.at, pulses);
-        }
-        closeShot(pulses, uint32_t(std::min<uint64_t>(elapsed, UINT32_MAX)));
+        const auto dose = group.active;
+        stop();
+        volumetricsHelper.queueLearnedDose(dose, timed ? elapsed : pulses);
     }
+    else if (group.phase == Phase::Settling)
+    {
+        settledPourMs = elapsed;
+        scale.confirmClosure(wearSample.at, pulses);
+    }
+    closeShot(pulses, uint32_t(std::min<uint64_t>(elapsed, UINT32_MAX)));
 }
 
 void GroupHeadStateHandler::closeShot(uint32_t pulses, uint32_t elapsed)

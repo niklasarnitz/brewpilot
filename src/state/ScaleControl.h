@@ -59,9 +59,14 @@ public:
             unsigned dose;
         };
         std::optional<CorrectionSlot> learning;
-        int cutoff = 0, stableWeight = 0;
-        uint32_t closedAt = 0, stableAt = 0;
-        uint32_t closedPulses = 0;
+        int cutoff = 0;
+        struct Settlement
+        {
+            int stableWeight = 0;
+            uint32_t closedAt = 0;
+            uint32_t stableAt = 0;
+            uint32_t pulses = 0;
+        } settlement;
         bool sessionShot = false;
         int shotWeight = 0, shotCorrection = 0;
         uint16_t shotTarget = 0;
@@ -69,6 +74,7 @@ public:
         Plateau plateau(uint32_t now);
         Progress abortShot(diagnostics::ScaleAbort cause) const;
         Progress settleSession(GroupHeadButtonEvent dose, uint32_t now);
+        Progress progressTare(GroupHeadButtonEvent dose, uint32_t now, const DoseControl &settings);
         Progress progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings);
         uint32_t estimatePulses() const;
         bool saving() const;

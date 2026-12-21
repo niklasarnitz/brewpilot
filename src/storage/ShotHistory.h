@@ -29,7 +29,6 @@ public:
     void submit(shots::Record record, time_t now = time(nullptr));
     void abortSettlement(unsigned group);
     // Moves the finished shots into the log in RAM, save() writes them to flash. True when the log changed.
-    bool commit(int16_t weight);
     bool commit(const std::array<std::optional<int16_t>, 2> &weights);
     // Attempts at most one dirty record per idle pass. True if a startup retry restored the log for publication.
     bool save(PreferenceHelper &preferences);

@@ -86,11 +86,6 @@ void ShotHistory::abortSettlement(unsigned group)
             pending[i].record.outcome = uint8_t(shots::Outcome::Aborted);
 }
 
-bool ShotHistory::commit(int16_t weight)
-{
-    return commit({weight, weight});
-}
-
 bool ShotHistory::commit(const std::array<std::optional<int16_t>, 2> &weights)
 {
     // Freeze a group's reading while an earlier closure or startup delays assigning its sequence.
@@ -101,7 +96,7 @@ bool ShotHistory::commit(const std::array<std::optional<int16_t>, 2> &weights)
         if (record.flags & shots::ByWeight)
         {
             const auto &weight = weights[record.group - 1];
-            if (!weight) continue;
+            if (!weight.has_value()) continue;
             record.weight = *weight;
         }
         else
