@@ -618,6 +618,9 @@ void teaAndCalibrationRecovery()
             testFailReadKey = "T_M"; // Recovery has no reason to read an already confirmed edit.
             diagnostics::journal.clear();
         }
+        else
+            require(m.volumes.saveCleaningSettings({8000, 123, 17, 12}, false) == backflush::Result::Saved,
+                    "saving cleaning settings must not cancel outstanding tea and calibration recovery");
         m.tick(Event::NONE, Event::NONE, false, 4999);
         require(calibration(1) == 0 && calibration(2) == 0, "failed recovery waits another five seconds");
         m.tick(Event::CONTINUOUS, Event::NONE, false, 1);

@@ -140,8 +140,9 @@ void VolumetricsHelper::recoverSettings()
     constexpr uint32_t retryMs = 5000;
     const uint32_t now = millis();
     const bool cleaningPending = cleaningRead == Read::Unavailable;
-    if ((!cleaningPending && !teaLoadPending && !calibrationLoadPending[0] && !calibrationLoadPending[1]) ||
-        now - settingsLoadAttempt < retryMs)
+    const bool calibrationPending = std::any_of(calibrationLoadPending.begin(), calibrationLoadPending.end(),
+                                               [](bool pending) { return pending; });
+    if ((!cleaningPending && !teaLoadPending && !calibrationPending) || now - settingsLoadAttempt < retryMs)
         return;
     settingsLoadAttempt = now;
     if (preferenceHelper.open())
