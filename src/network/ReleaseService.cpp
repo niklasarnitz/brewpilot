@@ -178,7 +178,8 @@ struct Service
     bool working = false;
     bool wifi = false;
     bool internet = false;
-    bool manual = false;
+    bool mqttCheckPending = false;
+    bool lanCheckPending = false;
     uint64_t operatingSeconds = 0;
     uint64_t checkAfter = 0;
     uint64_t scanExpiresAt = 0;
@@ -200,7 +201,7 @@ struct Service
         {
             issuedBrokerEpoch = epoch;
             mqttTicket.clear();
-            manual = false;
+            mqttCheckPending = false;
         }
     }
 
@@ -225,7 +226,8 @@ struct Service
             work.scan.reset();
             catalog = ScanResult::Complete;
         }
-        manual = false;
+        mqttCheckPending = false;
+        lanCheckPending = false;
         mqttTicket.clear();
         lanTicket.clear();
         return true;
@@ -234,6 +236,16 @@ struct Service
     bool canCheck() const
     {
         return wifi && !working && !work.install && !(readiness.load() & 1) && releaseHeapAvailable();
+    }
+
+    std::string_view requestCheck(bool &pending) const
+    {
+        if (!canCheck() || work.scan)
+            return "busy";
+        if (operatingSeconds < checkAfter)
+            return "rate_limited";
+        pending = true; // Handoff to the next network poll only.
+        return {};
     }
 
     void expireLanTicket()
@@ -343,15 +355,18 @@ void mqttCommand(std::string_view key, std::string_view payload)
         updates.commandStatus = updates.claim(payload, true) ? "accepted" : "busy";
     else if (action == Command::Check)
     {
-        if (!updates.canCheck() || updates.work.scan)
-            updates.commandStatus = "busy";
-        else if (updates.operatingSeconds < updates.checkAfter)
-            updates.commandStatus = "rate_limited";
-        else
-            updates.manual = true; // Handoff to the next network poll only.
+        if (const auto refusal = updates.requestCheck(updates.mqttCheckPending); !refusal.empty())
+            updates.commandStatus = refusal;
     }
     else if (key == homeAssistant::firmware::installKey)
         updates.commandStatus = "stale";
+}
+
+void lanCheck()
+{
+    auto &updates = service();
+    std::lock_guard lock(updates.lock);
+    updates.requestCheck(updates.lanCheckPending);
 }
 
 bool lanInstall(std::string_view ticket)
@@ -399,8 +414,9 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
         updates.recovered = Attempt::load();
     if (confirmedBoot)
         updates.recovered->reconcile();
-    const bool manual = std::exchange(updates.manual, false);
-    if (manual)
+    const bool mqttCheck = std::exchange(updates.mqttCheckPending, false);
+    const bool lanCheck = std::exchange(updates.lanCheckPending, false);
+    if (mqttCheck)
         updates.commandStatus = "busy"; // A state change before this poll drops the press.
     if (updates.wifi && !wifi)
     {
@@ -442,7 +458,7 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
     else if (seconds >= updates.checkAfter && updates.canCheck())
     {
         const bool continuing = updates.work.scan.has_value();
-        if (updates.controller.beginCheck(seconds, true, manual || updates.failedChecks))
+        if (updates.controller.beginCheck(seconds, true, lanCheck || mqttCheck || updates.failedChecks))
         {
             if (!continuing)
             {
@@ -455,7 +471,7 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
             updates.work.scanResult = ScanResult::Transport;
             updates.mqttTicket.clear();
             updates.lanTicket.clear();
-            if (manual)
+            if (mqttCheck)
                 updates.commandStatus = "accepted";
             updates.launch();
         }

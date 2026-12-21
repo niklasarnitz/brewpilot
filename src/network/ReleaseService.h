@@ -9,9 +9,10 @@ inline constexpr size_t ticketSize = 32;
 // Nonblocking loop handoff. A busy/idle transition invalidates installs still being prepared.
 void setMachineReady(bool ready, bool bootConfirmed);
 
-// MQTT and LAN authorize the caller before dispatching. A broker reset revokes only MQTT tickets.
+// MQTT and LAN authorize the caller before dispatching. A broker reset revokes MQTT tickets and pending MQTT checks.
 void resetMqtt();
 void mqttCommand(std::string_view key, std::string_view payload);
+void lanCheck(); // Receipt only; consult lanStatus for scan progress.
 bool lanInstall(std::string_view ticket);
 std::string lanStatus();
 

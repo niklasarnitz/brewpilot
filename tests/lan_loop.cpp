@@ -49,11 +49,7 @@ void appLog(const char *, const char *, ...) {}
 static constexpr std::string_view installTicket = "0123456789abcdef0123456789abcdef";
 static unsigned releaseInstalls, releaseChecks;
 std::string releaseService::lanStatus() { return R"({"installed_version":"v1.0.0","ready":false})"; }
-void releaseService::mqttCommand(std::string_view key, std::string_view payload)
-{
-    assert(key == "firmware_check" && payload == "check");
-    ++releaseChecks;
-}
+void releaseService::lanCheck() { ++releaseChecks; }
 bool releaseService::lanInstall(std::string_view ticket)
 {
     if (ticket != installTicket || releaseInstalls)

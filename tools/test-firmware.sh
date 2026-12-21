@@ -130,6 +130,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         "$project_dir/src/network/ReleaseService.cpp" "$project_dir/src/network/GitHubFirmware.cpp" \
         "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/network/FirmwareReleases.cpp" \
         "-L$cjson_prefix/lib" -lcjson
+    "$out/release_update_loop" lan-check
     "$out/release_update_loop" reboot
     "$out/release_update_loop" 2 v1.1.0 failed
     "$out/release_update_loop" 2 v1.0.0 confirmed

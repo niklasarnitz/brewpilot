@@ -2,7 +2,6 @@
 #include "LanCommands.h"
 #include "Log.h"
 #include "ble/Ble.h"
-#include "network/HomeAssistantUpdate.h"
 #include "network/ReleaseService.h"
 #include <esp_https_server.h>
 #include <esp_random.h>
@@ -313,8 +312,8 @@ esp_err_t firmwareCheck(httpd_req_t *request)
     if (request->content_len)
         return reject(request, HTTPD_400_BAD_REQUEST);
 
-    // Receipt does not guarantee a scan. Use the same admission rules as Home Assistant.
-    releaseService::mqttCommand(homeAssistant::firmware::checkKey, homeAssistant::firmware::checkPayload);
+    // Receipt does not guarantee a scan.
+    releaseService::lanCheck();
     httpd_resp_set_status(request, "202 Accepted");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     return httpd_resp_send(request, nullptr, 0);
