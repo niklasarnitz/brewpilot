@@ -128,7 +128,7 @@ void setup()
     volumetricsHelper.setup();
     shotHistory.load(preferenceHelper);
     stateHandler.usageCounters().load(preferenceHelper);
-    backflushMailbox.publish({1, 0, volumetricsHelper.backflushCycles(), backflush::Result::Saved});
+    backflushMailbox.publish(volumetricsHelper.backflushReadback());
     startSerialLog();
     startBle();
     publishHistory(shotHistory.entries());

@@ -39,6 +39,7 @@ public:
         std::array<uint64_t, 2> sinceCleaning;
         std::array<bool, 2> reminder;
         bool concurrentBrewing;
+        bool countsReliable; // No unresolved storage fault; normal writes are still batched.
     };
     CleaningStatus cleaningStatus() const;
     diagnostics::Probe probe() const;

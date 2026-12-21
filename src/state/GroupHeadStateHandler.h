@@ -28,6 +28,7 @@ class GroupHeadStateHandler
 
     int groupNumber;
 
+    cleaning::Settings washSettings{};
     uint8_t washCycle = 0;
     uint32_t washSampledAt = 0;
     uint32_t washRemainingMs = 0;

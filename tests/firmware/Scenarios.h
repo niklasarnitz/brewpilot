@@ -21,6 +21,7 @@ void usageWeightOutcomes();
 void usageConcurrentOperations();
 
 void cleaningSettings();
+void cleaningPausedRecovery();
 void cleaningTiming();
 void cleaningReminders();
 void cleaningLoadRetry();

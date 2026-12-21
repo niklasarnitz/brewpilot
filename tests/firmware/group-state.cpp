@@ -1555,6 +1555,7 @@ void calibration()
         m.handler.applyOutputs(m.actor);
         require(m.volumes.scale.calibrationState() == doses::Calibration::Settling && m.state.programming.busy(),
                 "a gap expiring in the closing frame does not prevent calibration settlement");
+        require(!m.handler.cleaningStatus().sinceCleaning[group - 1], "a 15-second calibration pour never qualifies for cleaning");
         calibrationOf(group);
     }
 }

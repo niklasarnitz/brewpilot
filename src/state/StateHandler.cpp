@@ -115,7 +115,7 @@ FlowMeter &StateHandler::flowMeter(int group)
 
 StateHandler::CleaningStatus StateHandler::cleaningStatus() const
 {
-    CleaningStatus status{volumes.cleaning().reminderEvery, counters.values().sinceCleaning, {}, false};
+    CleaningStatus status{volumes.cleaning().reminderEvery, counters.values().sinceCleaning, {}, false, counters.countsReliable()};
     for (size_t i = firstGroup - 1; i < firstGroup - 1 + groupCount; ++i)
         status.reminder[i] = status.reminderEvery != 0 && status.sinceCleaning[i] >= status.reminderEvery;
     if constexpr (GROUP_ONE_ACTIVE && GROUP_TWO_ACTIVE)

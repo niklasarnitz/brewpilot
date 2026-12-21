@@ -47,6 +47,7 @@ public:
     backflush::Result saveCleaningSettings(const cleaning::Settings &settings, bool busy);
     void recoverCleaningSettings(); // Call only when idle.
     uint8_t backflushCycles() const; // Legacy readback, capped to the old client's range.
+    backflush::Reply backflushReadback() const;
     backflush::Result saveBackflushCycles(uint8_t count, bool busy);
     void processBackflushSetting(backflush::Mailbox &mailbox, bool busy);
 

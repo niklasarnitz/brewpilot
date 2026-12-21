@@ -189,7 +189,7 @@ void usageRecovery()
     using diagnostics::Setting;
     constexpr auto usageBit = uint32_t{1} << uint8_t(Setting::Usage);
     require(testBlobs.at("USAGE") == old && count(c, 1, Group::Extractions) == 11 &&
-                (journal.activeContexts(Code::SettingsWrite) & usageBit),
+                (journal.activeContexts(Code::SettingsWrite) & usageBit) && !m.handler.cleaningStatus().countsReliable,
             "exhausted flash preserves the old batch, buffers new usage and raises a storage fault");
     const unsigned attempts = testBlobWrites;
     shortPour(m); // An already-due batch keeps collecting while flash is exhausted.
@@ -204,7 +204,7 @@ void usageRecovery()
     m.tick(Event::NONE, Event::NONE, false, 5000);
     reboot.load(m.preferences);
     require(count(reboot, 1, Group::Extractions) == 12 && count(reboot, Machine::PumpMs) == 411 &&
-                !(journal.activeContexts(Code::SettingsWrite) & usageBit),
+                !(journal.activeContexts(Code::SettingsWrite) & usageBit) && m.handler.cleaningStatus().countsReliable,
             "retry writes the latest snapshot once and resolves the storage fault");
 
     for (const auto cut : {PowerCut::BeforeCommit, PowerCut::AfterCommit})
@@ -300,7 +300,9 @@ void usageWeightOutcomes()
     constexpr int group = activeGroups.back();
     constexpr auto button = Event::RIGHT_SINGLE_ESPRESSO;
     const auto &head = group == 1 ? m.state.groupOne : m.state.groupTwo;
-    const auto key = [&](Event event) { m.tick(group == 1 ? event : Event::NONE, group == 2 ? event : Event::NONE); };
+    const auto key = [&](Event event, uint32_t elapsed = 50) {
+        m.tick(group == 1 ? event : Event::NONE, group == 2 ? event : Event::NONE, false, elapsed);
+    };
     const auto expect = [&](uint64_t beverages, uint64_t interrupted, const char *message) {
         require(count(c, group, Group::RightSingle) == beverages && count(c, group, Group::Extractions) == beverages &&
                     count(c, group, Group::Interrupted) == interrupted && !count(c, group, Group::Continuous), message);
@@ -314,8 +316,11 @@ void usageWeightOutcomes()
         tare = control.tareRequest();
         require(tare && !head.open(), "a weight preset never dispenses during tare");
     };
-    const auto readyToOpen = [&] {
+    const auto readyToOpen = [&](bool alongsideWash = false) {
         startTare();
+        if (alongsideWash)
+            require(m.state.groupOne.washing() && !m.handler.cleaningStatus().concurrentBrewing,
+                    "taring next to an active wash is not concurrent brewing");
         reading(0);
         m.tick(Event::NONE, Event::NONE, false, 0);
         testMillis += 100;
@@ -323,8 +328,8 @@ void usageWeightOutcomes()
         m.handler.handleState();
         require(head.open(), "a fresh tare prepares the wet frame");
     };
-    const auto open = [&] {
-        readyToOpen();
+    const auto open = [&](bool alongsideWash = false) {
+        readyToOpen(alongsideWash);
         m.handler.applyOutputs(m.actor);
         const auto pin = group == 1 ? pins::RELAY_GROUP_ONE : pins::RELAY_GROUP_TWO;
         const auto inverted = group == 1 ? machineConfig.relayConfig.groupOneInverted : machineConfig.relayConfig.groupTwoInverted;
@@ -346,17 +351,27 @@ void usageWeightOutcomes()
     require(!head.open() && !count(c, Machine::PumpMs), "an interlock before opening must leave the pump off");
     expect(0, 0, "an interlock before opening counts no beverage or interruption");
 
-    open();
+    if constexpr (GROUP_TWO_ACTIVE)
+        m.tick(Event::AUTO_BACKFLUSH);
+    open(GROUP_TWO_ACTIVE);
+    require(m.handler.cleaningStatus().concurrentBrewing == GROUP_TWO_ACTIVE, "warning starts when the weight pour opens");
+    testMillis += 4999;
     reading(240);
-    m.tick();
+    m.tick(Event::NONE, Event::NONE, false, 0);
     require(!head.open() && !control.settled(), "target closes the valve before weight settles");
     expect(1, 0, "a weight preset counts once at target closure");
+    require(!m.handler.cleaningStatus().concurrentBrewing && !c.values().sinceCleaning[group - 1],
+            "weight tare does not make 4,999 ms qualify, and settlement does not sustain the brewing warning");
     dropScale();
     expect(1, 0, "loss during post-close settlement neither recounts nor interrupts a beverage");
+    require(!c.values().sinceCleaning[group - 1], "time spent settling does not count toward dispensing");
+    if constexpr (GROUP_TWO_ACTIVE)
+        m.tick(Event::CONTINUOUS);
 
     open();
-    key(Event::CONTINUOUS);
+    key(Event::CONTINUOUS, 5000);
     expect(2, 1, "manual STOP interrupts an open weight preset");
+    require(c.values().sinceCleaning[group - 1] == 1, "a weight preset stopped at exactly 5,000 ms qualifies");
 
     open();
     dropScale();

@@ -143,6 +143,13 @@ uint8_t VolumetricsHelper::backflushCycles() const
     return uint8_t(std::min<uint32_t>(cleaningSettings.cycles, backflush::maxCount));
 }
 
+backflush::Reply VolumetricsHelper::backflushReadback() const
+{
+    using backflush::Result;
+    const bool unknown = cleaningRead == Read::Unavailable || cleaningRead == Read::Unreadable;
+    return {1, 0, backflushCycles(), unknown ? Result::StorageError : Result::Saved};
+}
+
 void VolumetricsHelper::processBackflushSetting(backflush::Mailbox &mailbox, bool busy)
 {
     using backflush::Result;
@@ -154,7 +161,10 @@ void VolumetricsHelper::processBackflushSetting(backflush::Mailbox &mailbox, boo
         reply.result = request.valid ? saveBackflushCycles(request.count, busy) : Result::Invalid;
     }
     // Also reflect settings recovered at idle or changed by a different client.
-    reply.count = backflushCycles();
+    const auto current = backflushReadback();
+    reply.count = current.count;
+    if (reply.id == 0 && reply.result != Result::Invalid)
+        reply.result = current.result; // No write to acknowledge yet.
     mailbox.publish(reply);
 }
 

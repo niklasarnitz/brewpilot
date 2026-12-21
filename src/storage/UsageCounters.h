@@ -44,6 +44,7 @@ class Counters
     bool wasTea = false;
     bool resetPending = false;
     bool discardStoredUsage = false;
+    bool storageReliable = true;
     std::array<bool, 2> cleaned{};
     LoadState loadState = LoadState::Ready;
 
@@ -60,6 +61,7 @@ public:
     void persist(PreferenceHelper &store, bool idle);
 
     const Totals &values() const;
+    bool countsReliable() const;
     bool reset(int group, Group counter);
     bool reset(Machine counter);
     bool resetGroup(int group);

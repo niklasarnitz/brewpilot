@@ -294,6 +294,7 @@ int main()
     SCENARIO(corruptStorageIsIsolated);
     SCENARIO(backflushSetting);
     SCENARIO(cleaningSettings);
+    SCENARIO(cleaningPausedRecovery);
     SCENARIO(cleaningTiming);
     SCENARIO(cleaningReminders);
     SCENARIO(cleaningLoadRetry);

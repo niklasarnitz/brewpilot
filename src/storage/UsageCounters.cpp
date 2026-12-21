@@ -57,6 +57,7 @@ void Counters::read(PreferenceHelper &store)
     }
     else if (result != Read::Missing)
     {
+        storageReliable = false;
         loadState = result == Read::Unavailable ? LoadState::Retry : LoadState::Blocked;
         if (loadState == LoadState::Retry)
             retryAt = clock + retryMs;
@@ -68,6 +69,7 @@ void Counters::read(PreferenceHelper &store)
         return; // Keep the fault active until the replacement saves.
     }
     loadState = LoadState::Ready;
+    storageReliable = true;
     diagnostics::journal.condition(diagnostics::Code::SettingsUnreadable, context, false);
 }
 
@@ -134,6 +136,7 @@ void Counters::persist(PreferenceHelper &store, bool idle)
         return;
     const Record record{format, totals};
     const bool saved = store.writeUsage(record);
+    storageReliable = saved;
     diagnostics::journal.condition(diagnostics::Code::SettingsWrite, context, !saved);
     if (!saved)
     {
@@ -147,6 +150,8 @@ void Counters::persist(PreferenceHelper &store, bool idle)
 }
 
 const Totals &Counters::values() const { return totals; }
+
+bool Counters::countsReliable() const { return storageReliable; }
 
 bool Counters::reset(int group, Group counter)
 {
