@@ -6,6 +6,7 @@
 #include "ble/Shots.h"
 #include "network/Command.h"
 #include <algorithm>
+#include <ctime>
 #include "ble/Telemetry.h"
 #include <iterator>
 #include <string>
@@ -13,16 +14,22 @@
 
 namespace homeAssistant
 {
-// The caller publishes each config retained, before the first state message.
+// Bits of the group heads a machine has, as discovery and state take them.
+constexpr uint8_t groupOne = 1;
+constexpr uint8_t groupTwo = 2;
+
+// The caller publishes each config retained, before the first state message. Groups the machine lacks are left out.
 template <typename Publish>
-bool discovery(const char *device, Publish publish)
+bool discovery(const char *device, uint8_t groups, Publish publish)
 {
-    enum class Kind { Sensor, Binary, Problem, Weight, Duration, Pulses, Cycles, Mode, Target, Dose };
+    enum class Kind { Sensor, Binary, Problem, Weight, Duration, Uptime, Timestamp, Pulses, Cycles, Mode, Target, Dose };
     struct Entity
     {
         const char *key;
         const char *name;
         Kind kind;
+        // The group head this entity describes, or 0 for the whole machine.
+        uint8_t group = 0;
     };
     static constexpr Entity entities[] = {
         {"filling", "Boiler filling", Kind::Binary},
@@ -32,24 +39,24 @@ bool discovery(const char *device, Publish publish)
         {"meters", "Flow meters enabled", Kind::Binary},
         {"updating", "Firmware update in progress", Kind::Binary},
         {"programming", "Programming target", Kind::Sensor},
-        {"group1_enabled", "Group 1 enabled", Kind::Binary},
-        {"group1_extracting", "Group 1 extracting", Kind::Binary},
-        {"group1_no_flow", "Group 1 no flow", Kind::Problem},
-        {"group1_taring", "Group 1 taring", Kind::Binary},
-        {"group1_button", "Group 1 button", Kind::Sensor},
-        {"group1_cycle", "Group 1 backflush cycle", Kind::Sensor},
-        {"group1_pulses", "Group 1 pulses", Kind::Sensor},
-        {"group1_target", "Group 1 target pulses", Kind::Sensor},
-        {"group1_calibration", "Group 1 pulses per litre", Kind::Sensor},
-        {"group2_enabled", "Group 2 enabled", Kind::Binary},
-        {"group2_extracting", "Group 2 extracting", Kind::Binary},
-        {"group2_no_flow", "Group 2 no flow", Kind::Problem},
-        {"group2_taring", "Group 2 taring", Kind::Binary},
-        {"group2_button", "Group 2 button", Kind::Sensor},
-        {"group2_cycle", "Group 2 backflush cycle", Kind::Sensor},
-        {"group2_pulses", "Group 2 pulses", Kind::Sensor},
-        {"group2_target", "Group 2 target pulses", Kind::Sensor},
-        {"group2_calibration", "Group 2 pulses per litre", Kind::Sensor},
+        {"group1_enabled", "Group 1 enabled", Kind::Binary, groupOne},
+        {"group1_extracting", "Group 1 extracting", Kind::Binary, groupOne},
+        {"group1_no_flow", "Group 1 no flow", Kind::Problem, groupOne},
+        {"group1_taring", "Group 1 taring", Kind::Binary, groupOne},
+        {"group1_button", "Group 1 button", Kind::Sensor, groupOne},
+        {"group1_cycle", "Group 1 backflush cycle", Kind::Sensor, groupOne},
+        {"group1_pulses", "Group 1 pulses", Kind::Sensor, groupOne},
+        {"group1_target", "Group 1 target pulses", Kind::Sensor, groupOne},
+        {"group1_calibration", "Group 1 pulses per litre", Kind::Sensor, groupOne},
+        {"group2_enabled", "Group 2 enabled", Kind::Binary, groupTwo},
+        {"group2_extracting", "Group 2 extracting", Kind::Binary, groupTwo},
+        {"group2_no_flow", "Group 2 no flow", Kind::Problem, groupTwo},
+        {"group2_taring", "Group 2 taring", Kind::Binary, groupTwo},
+        {"group2_button", "Group 2 button", Kind::Sensor, groupTwo},
+        {"group2_cycle", "Group 2 backflush cycle", Kind::Sensor, groupTwo},
+        {"group2_pulses", "Group 2 pulses", Kind::Sensor, groupTwo},
+        {"group2_target", "Group 2 target pulses", Kind::Sensor, groupTwo},
+        {"group2_calibration", "Group 2 pulses per litre", Kind::Sensor, groupTwo},
         {"scale_mode", "Scale mode", Kind::Mode},
         {"scale_link", "Scale connection", Kind::Sensor},
         {"scale_left_single", "Left single target", Kind::Target},
@@ -67,7 +74,8 @@ bool discovery(const char *device, Publish publish)
         {"last_shot_duration", "Last shot duration", Kind::Duration},
         {"last_shot_pulses", "Last shot pulses", Kind::Pulses},
         {"last_shot_weight", "Last shot weight", Kind::Weight},
-        {"uptime", "Uptime", Kind::Duration},
+        {"uptime", "Uptime", Kind::Uptime},
+        {"last_boot", "Last boot", Kind::Timestamp},
         {"backflush_cycles", "Backflush cycles", Kind::Cycles},
     };
 
@@ -80,6 +88,8 @@ bool discovery(const char *device, Publish publish)
     };
     for (const auto &entity : entities)
     {
+        if (entity.group && !(groups & entity.group))
+            continue;
         if (entity.kind == Kind::Binary || entity.kind == Kind::Problem)
             topic = "homeassistant/binary_sensor";
         else if (entity.kind == Kind::Mode)
@@ -89,13 +99,6 @@ bool discovery(const char *device, Publish publish)
         else
             topic = "homeassistant/sensor";
         topic.append("/").append(device).append("/").append(entity.key).append("/config");
-        // Firmware 0.1 announced the scale mode and targets as sensors; an empty retained config removes those.
-        if (entity.kind == Kind::Mode || entity.kind == Kind::Target)
-        {
-            const std::string retired = std::string("homeassistant/sensor/") + device + "/" + entity.key + "/config";
-            if (!publish(retired.c_str(), ""))
-                return false;
-        }
 
         json = R"({"name":")";
         json.append(entity.name).append(R"(","unique_id":")").append(device).append("_").append(entity.key);
@@ -114,8 +117,14 @@ bool discovery(const char *device, Publish publish)
         }
         if (entity.kind == Kind::Weight || entity.kind == Kind::Target)
             json += R"(,"device_class":"weight","unit_of_measurement":"g")";
-        if (entity.kind == Kind::Duration)
+        if (entity.kind == Kind::Duration || entity.kind == Kind::Uptime)
             json += R"(,"device_class":"duration","unit_of_measurement":"s")";
+        if (entity.kind == Kind::Uptime)
+            json += R"(,"state_class":"total_increasing")";
+        if (entity.kind == Kind::Timestamp)
+            json += R"(,"device_class":"timestamp")";
+        if (entity.kind == Kind::Uptime || entity.kind == Kind::Timestamp)
+            json += R"(,"entity_category":"diagnostic")";
         if (entity.kind == Kind::Problem)
             json += R"(,"device_class":"problem")";
         if (entity.kind == Kind::Pulses || entity.kind == Kind::Dose)
@@ -199,6 +208,22 @@ struct StateWriter
         if (json.size() > 1)
             json += ',';
         return json.append("\"").append(key).append("\":");
+    }
+
+    // An ISO 8601 UTC time, or null for 0 while the clock is unset.
+    void timestamp(const char *key, time_t when)
+    {
+        if (!when)
+        {
+            field(key) += "null";
+            return;
+        }
+        // Every time after the SNTP threshold fits the text, so neither call can fail.
+        std::tm utc{};
+        char text[32];
+        gmtime_r(&when, &utc);
+        std::strftime(text, sizeof(text), "\"%Y-%m-%dT%H:%M:%S+00:00\"", &utc);
+        field(key) += text;
     }
 
     void binary(const char *key, bool on) { field(key) += on ? "\"ON\"" : "\"OFF\""; }
@@ -287,8 +312,16 @@ struct StateWriter
     }
 };
 
+// The wall clock at boot, rounded to the second, from the current time and uptime in microseconds; 0 while
+// the clock still reads its unset value from before SNTP.
+inline time_t bootTime(int64_t nowUs, int64_t uptimeUs)
+{
+    return nowUs > 1700000000LL * 1000000 ? time_t((nowUs - uptimeUs + 500000) / 1000000) : 0;
+}
+
 inline std::string state(const telemetry::Snapshot &machine, const scale::Status &scaleStatus,
-                         const doses::Status &doseStatus, const shots::Log &history, uint32_t uptime, uint8_t cycles)
+                         const doses::Status &doseStatus, const shots::Log &history, uint32_t uptime, time_t boot,
+                         uint8_t cycles, uint8_t groups)
 {
     static constexpr const char *programming[] = {"Off", "Group 1", "Group 2", "Hot water"};
     std::string json;
@@ -297,19 +330,25 @@ inline std::string state(const telemetry::Snapshot &machine, const scale::Status
     StateWriter writer{json};
     writer.binary("filling", machine.flags & 1);
     writer.binary("boiler_fill_warning", machine.boilerFillWarning);
-    writer.binary("group1_no_flow", machine.one.noFlow);
-    writer.binary("group2_no_flow", machine.two.noFlow);
+    if (groups & groupOne)
+        writer.binary("group1_no_flow", machine.one.noFlow);
+    if (groups & groupTwo)
+        writer.binary("group2_no_flow", machine.two.noFlow);
     writer.binary("pump", machine.flags & 2);
     writer.binary("tea", machine.flags & 4);
     writer.binary("meters", machine.flags & 128);
     writer.binary("updating", machine.updatingFirmware);
     writer.label("programming", programming, machine.programming);
-    writer.writeGroup(machine.one, machine.flags, 0, doseStatus[13] | (doseStatus[14] << 8));
-    writer.writeGroup(machine.two, machine.flags, 1, doseStatus[15] | (doseStatus[16] << 8));
+    if (groups & groupOne)
+        writer.writeGroup(machine.one, machine.flags, 0, doseStatus[13] | (doseStatus[14] << 8));
+    if (groups & groupTwo)
+        writer.writeGroup(machine.two, machine.flags, 1, doseStatus[15] | (doseStatus[16] << 8));
     writer.writeScale(scaleStatus);
     writer.writeDoses(doseStatus);
     writer.writeShots(history);
-    writer.field("uptime") += std::to_string(uptime);
+    // Whole minutes, like ESPHome's 60 s uptime sensor, so Home Assistant records one change a minute, not one a second.
+    writer.field("uptime") += std::to_string(uptime / 60 * 60);
+    writer.timestamp("last_boot", boot);
     writer.field("backflush_cycles") += std::to_string(cycles);
     json += '}';
     return json;

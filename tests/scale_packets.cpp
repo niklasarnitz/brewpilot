@@ -31,12 +31,12 @@ static void advertise(const char *name, NimBLEAddress address, bool connectable 
     scan.callbacks->onResult(&device);
 }
 
-static void runUntil(auto done, unsigned slotIndex = 0)
+static void runUntil(auto done, unsigned worker = 0)
 {
     for (int steps = 0; !done(); ++steps)
     {
         assert(steps < 1000);
-        fake::step(slotIndex);
+        fake::step(worker);
     }
 }
 
