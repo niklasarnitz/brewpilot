@@ -6,6 +6,52 @@
 >
 > BrewPilot ist ein unabhängiges Open-Source-Projekt. Die Mitwirkenden übernehmen keine freiwillige Garantie und schließen Gewährleistung und Haftung nur im gesetzlich zulässigen Umfang aus. Zwingende gesetzliche Rechte bleiben unberührt.
 
+## Beziehen und stoppen
+
+Die Maschine nur unter Aufsicht betreiben. Wasser direkt an der Maschine starten
+und stoppen, auch ohne Handy, WLAN oder MQTT. Nach einem Neustart setzt die
+Maschine keinen Bezug fort. Gehaltene Tasten erst loslassen und dann neu drücken.
+
+**Continuous** startet an der freien Gruppe einen Dauerbezug ohne Zeitlimit.
+Zum Stoppen **Continuous (STOP) an derselben Gruppe neu drücken**, auch wenn
+eine Dosistaste den Bezug gestartet hat. Die anderen Dosistasten stoppen einen
+laufenden Bezug nicht. Manueller Dauerbezug braucht keine Waage und erfasst
+auch bei verbundener Waage kein Bezugsgewicht. Eine ausdrücklich vorbereitete
+[Kalibrierung](#dosen-und-flowmeter-kalibrierung) ist ein eigener Ablauf.
+Im Gewichtsmodus bleibt auch beim Halten von Continuous der Dauerbezug aktiv.
+Bei [Waagenausfall](#bezug-mit-bluetooth-waage) kann auch eine Gewichtsdosis
+ohne Zeitlimit weiterlaufen. Dann sofort an derselben Gruppe stoppen.
+
+Beide Gruppen teilen sich vier Dosiseinstellungen. Eine unbelegte Dosistaste
+öffnet im normalen Betrieb kein Ventil. Tee läuft für die gespeicherte Zeit und
+lässt sich mit einem weiteren Druck auf **Tee** vorher stoppen. Ohne gespeicherte
+Zeit gibt die Teetaste im normalen Betrieb kein Wasser aus.
+
+## Einstellungen nach einem Update
+
+Beim ersten Start mit dem gemeinsamen Dosisformat übernimmt die Firmware den
+aktiven Modus und seine vier Ziele: Gewichte in **Brew by weight**, sonst Impulse.
+Der frühere Waagenmodus 2 wird zu **Volumetric**. Unbelegte Tasten bleiben frei. Ein Update
+ohne Löschen des Einstellungsbereichs erhält Teedauer, Kalibrierung, Kopplungen,
+Netzwerkeinstellungen und Bezugsverlauf. Eine gültige alte Rückspülzykluszahl
+wird übernommen. Neue Nutzungs- und Reinigungszähler beginnen bei null.
+
+Die alte Waagenkonfiguration enthält keine feste Zuordnung. Ohne gespeicherte
+Zuordnung sind Gewichtsbezug, Gewichtsprogrammierung und Kalibrierung nicht
+verfügbar; Continuous bleibt nutzbar. Die Waage unter **Settings → Scale assignment**
+zuweisen. Sind die Dosiseinstellungen nicht lesbar, bleiben die Dosistasten
+gesperrt und Continuous bleibt nutzbar. Ist der Speicher nur vorübergehend nicht
+verfügbar, die Maschine im Leerlauf erneut lesen lassen. Einen beschädigten
+Datensatz unter **Doses & hot water → Replace dose settings** ausdrücklich ersetzen.
+
+Ein Update ist kein Moduswechsel. In der App unter **Doses & hot water** den
+neuen Modus auswählen und **Change mode** bestätigen. Ein Wechsel löscht alle
+vier Ziele und ihre Nachlaufkorrekturen gemeinsam. Namen und Zähler bleiben
+erhalten. Nach einem Rollback auf Firmware mit dem alten Dosisformat können
+die alten Ziele wieder gelten. Änderungen an den beiden Formaten werden nicht
+zusammengeführt. WLAN ohne Broker und MQTT mit TLS brauchen eine Firmware, die
+das jeweilige Netzwerkformat lesen kann.
+
 ## Bauen und testen
 
 ```sh
@@ -45,9 +91,9 @@ trennen, bevor ein Handy die Verbindung übernimmt.
 Auf dem Handy in nRF Connect für das Log die Benachrichtigungen für
 Nordic UART TX (`6E400003-B5A3-F393-E0A9-E50E24DCCA9E`) einschalten.
 
-Geräte in Reichweite können ohne Kopplung ab dem Verbinden mitlesen. Änderungen
-an Rückspülzyklen, Waagenmodus, Zielgewichten, Dosen, Kalibrierung und WLAN sowie
-Firmware-Updates erfordern eine verschlüsselte Verbindung.
+Ab Protokoll 3 bleibt ohne Kopplung nur die Geräteinformation lesbar. Status,
+Logs und Einstellungen erfordern eine verschlüsselte Verbindung. Zum Lesen
+des Logs bei Bedarf zuerst den geschützten Status lesen und koppeln.
 Fragt das Handy nach einem Update bei jeder Änderung erneut nach der Kopplung,
 das Gerät in den Bluetooth-Einstellungen des Handys entfernen und neu koppeln
 ([Kopplung](#kopplung)).
@@ -87,6 +133,9 @@ alle Zahlen ohne Vorzeichen, mehrbyteige Werte in Little-Endian.
 | 12, 14 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 2 |
 | 16 | u32 | Sekunden seit dem Start |
 
+Status v1 zeigt bei längeren Rückspülprogrammen ab Zyklus 10 weiterhin 10.
+Status v2 (`6E400012-B5A3-F393-E0A9-E50E24DCCA9E`) meldet die tatsächliche
+Zyklusnummer je Gruppe, auch über 10; siehe [Maschinenprotokoll](machine-protocol.md).
 Impulswerte sind auf 65535 begrenzt. Im Leerlauf und beim Rückspülen sind
 beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
 
@@ -118,15 +167,18 @@ bietet die App das Firmware-Update an.
 ### Anzahl der Rückspülzyklen einstellen
 
 `6E400006-B5A3-F393-E0A9-E50E24DCCA9E` im selben Service gilt für beide Gruppen.
-Alle Felder sind einzelne Bytes ohne Vorzeichen. Fehlt beim Start ein gültiger
-Wert in NVS (`brewpilot/BF_CYCLES`), gelten fünf Zyklen.
+Alle Felder sind einzelne Bytes ohne Vorzeichen. Die bisherige Schnittstelle
+liest und schreibt nur die Zykluszahl (1–10), siehe [Rückspülen](#rückspülen).
+Ist in den vollständigen Reinigungseinstellungen mehr als 10 gespeichert, zeigt
+READ nur 10 an, ohne den Wert zu ändern. Ein ausdrückliches WRITE mit 10 ersetzt
+den gespeicherten Wert durch 10.
 
 1. READ liefert `[1, requestId, committedCount, result]`, beim Start `[1, 0, Anzahl, 0]`.
 2. Verschlüsseltes WRITE **mit Antwort**: genau `[1, requestId, count]`.
    Eine ID von 1 bis 255 wählen, die sich von der zuletzt gelesenen unterscheidet.
    `count` muss zwischen 1 und 10 liegen. Die Schreibantwort bestätigt nur den Empfang.
 3. READ wiederholen, bis die ID übereinstimmt. Erst dann die nächste Änderung senden.
-   `committedCount` ist die gültige Anzahl, auch bei Fehlern. `result`: 0 gespeichert
+   `committedCount` ist die gültige Anzahl, auf 10 begrenzt, auch bei Fehlern. `result`: 0 gespeichert
    oder Anfangswert, 1 belegt, 2 Speicherfehler, 3 ungültige Anfrage (ohne ID: 0).
 
 Bei Kesselfüllung, Tee, Gruppenbezug oder laufender Rückspülung einschließlich
@@ -137,29 +189,37 @@ Speichervorgang kann noch abschließen. Nach dem Verbinden erneut lesen.
 
 ### Bezug mit Bluetooth-Waage
 
-In der App den Modus und die vier Zielgewichte einstellen. Der ESP32 verbindet
-sich im Hintergrund mit der ersten passenden Waage (Acaia, Bookoo `BOOKOO_SC`,
-Felicita Arc). Nur die gewünschte Waage einschalten, auf Gramm stellen und
-andere Verbindungen zur Waage trennen. Acaia muss die Einheit Gramm per BLE
-bestätigen. Namenlose FFE0-Geräte werden nicht als Felicita erkannt.
-Das Handy darf danach offline gehen.
+Unter **Scale assignment** Marke, BLE-Adresse und Adresstyp der Waage eintragen.
+Der ESP32 verbindet sich auch nach Neustart nur mit zugewiesenen Waagen. Die
+Waage auf Gramm stellen und andere Verbindungen zu ihr trennen. Acaia muss die
+Einheit Gramm per BLE bestätigen.
 
 * **Volumetric (0):** Werkseinstellung. Die Dosistaste stoppt nach der gespeicherten
   Zahl von Flowmeter-Impulsen. Die Waage bleibt außer beim Programmieren nach
   Gewicht oder bei der Kalibrierung getrennt.
 * **Timed:** Die Dosistaste stoppt nach der gespeicherten Ventilöffnungszeit.
-  Dafür sind keine Flowmeter-Impulse nötig. In Home Assistant Timed über
-  **Confirm Timed** auswählen und die Ziele in Millisekunden einstellen.
-* **Brew by weight (1):** Tasse aufstellen,
-  Verbindung abwarten und Dosistaste drücken. Ohne Waage sind alle Bezüge
-  gesperrt, auch Dauerbezug. Bei Dauerbezug selbst mit STOP beenden.
-* **Program by weight:** In Volumetric oder Timed das Ziel in der App oder Home Assistant einstellen,
-  Tasse aufstellen und eine Dosistaste drücken. Continuous übernimmt das Ziel
-  nicht. STOP oder Abbrechen in der App vor Erreichen des Ziels beendet den
-  Lernbezug, ohne die Dosis zu ändern. Nach dem Schließen die Tasse bis zur
-  Speicherbestätigung stehen lassen und die Waage nicht berühren. Die Gruppe
-  ignoriert weitere Tastendrücke, bis der Vorgang abgeschlossen ist. Gespeichert
-  wird erst, wenn alle Wasserausgänge geschlossen sind.
+  Dafür sind keine Flowmeter-Impulse nötig. Die Ziele werden in Millisekunden eingestellt.
+* **Brew by weight (1):** Tasse aufstellen, auf aktuelle Messwerte warten und
+  die Dosistaste drücken. Ohne bereite Waage startet keine Gewichtsdosis.
+* **Program by weight:** In **Volumetric** oder, mit unterstützter Firmware, **Timed**
+  die App per Bluetooth verbinden. Unter **Scale assignment → Program by weight** das Zielgewicht
+  eingeben und **Arm** drücken. Alternativ in Home Assistant das Zielgewicht unter
+  **Arm Program by Weight** einstellen. Die Tasse auf die Waage der gewünschten
+  Gruppe stellen und dort die Dosistaste drücken. Sind zwei Waagen zugewiesen,
+  kann nur eine Gruppe mit eigener bereiter Waage den Lernbezug starten.
+  Zeigt die App **Ready**, ist mindestens eine Waage bereit. Ist nur die
+  primäre Waage bereit, Gruppe 1 verwenden; ist nur die zweite bereit, Gruppe 2.
+  Solange keine Freigabe aktiv ist, gilt die normale Tastenfunktion. Nach zwei
+  Minuten ohne Start verfällt die Freigabe. Continuous übernimmt das Ziel nicht.
+  Vor Beginn lässt sich die Freigabe in der App oder in Home Assistant aufheben.
+  Während des Lernbezugs stoppt **Cancel** in der Bluetooth-App oder
+  **Continuous (STOP)** an der laufenden Gruppe den Wasserlauf, ohne die Dosis
+  zu ändern. Andere Bezüge laufen weiter. Home Assistant kann den laufenden
+  Lernbezug nicht stoppen. Sobald das Ziel erreicht ist, lässt sich der Vorgang
+  nicht mehr abbrechen. Die Tasse bis zur Speicherbestätigung stehen lassen
+  und die Waage nicht berühren. Die Gruppe ignoriert weitere Tastendrücke,
+  bis der Vorgang abgeschlossen ist. Gespeichert wird erst, wenn alle
+  Wasserausgänge geschlossen sind.
   * **Volumetric** speichert Impulse. Der ESP32 zieht das Mehrgewicht vom Gewicht beim
     Stopp ab und schätzt die Impulszahl zwischen den benachbarten Messpunkten.
     Erreicht der Spitzenwert einer Messserie das Ziel, gilt die Impulszahl dieses
@@ -177,12 +237,6 @@ Bewegung, aber weiterhin plausibel und frisch, verwendet die Firmware den
 letzten Messwert. In Timed dient er nur zur Prüfung; die Ventilzeit steht
 seit dem Schließen fest.
 
-Die Maschine startet auch ohne Waage. Sie wechselt nie automatisch den Modus.
-Fehlt der Eintrag `SCALE` beim ersten Start, gilt Volumetric. Ist der Eintrag
-ungültig oder nicht lesbar, bleiben die Dosistasten gesperrt. Den Modus dann
-in der App erneut speichern oder in Home Assistant ausdrücklich wählen.
-Eine Änderung des Zielgewichts allein hebt die Sperre nicht auf.
-
 Der ESP32 sendet den Tara-Befehl auch bei bereits genullter Waage oder negativem
 Gewicht. Vor dem Bezug gilt ein negatives Gewicht nicht als Verbindungsverlust. Das Ventil
 öffnet erst, wenn neue Messwerte nach dem Befehl für mindestens 100 ms
@@ -194,26 +248,31 @@ STOP funktioniert schon während der Tara.
 
 Für die Nachlaufkorrektur die Tasse nach dem automatischen Stopp noch etwa
 zwei Sekunden stehen lassen. Der ESP32 wartet mindestens 1,5 Sekunden auf ein
-für 0,5 Sekunden auf ±0,2 g konstantes Endgewicht, höchstens fünf Sekunden lang. Nur bei **Brew by weight** mittelt er den Nachlauf mit
-der bisherigen Korrektur je Gruppe und Taste. Bei 36 g Ziel und 38 g Endgewicht
-schließt er beim zweiten Bezug bei 35 g. Die Korrektur beträgt höchstens 5 g
-und höchstens ein Viertel des Ziels. Neustart und Zieländerung setzen sie zurück.
+für 0,5 Sekunden auf ±0,2 g konstantes Endgewicht, höchstens fünf Sekunden lang.
+Nur **Brew by weight** lernt eine Korrektur je Gruppe und Taste aus bis zu fünf
+gültigen Messungen. Die Korrektur beträgt höchstens 5 g und höchstens ein Viertel
+des Ziels. Gespeicherte Korrekturen überstehen einen Neustart. Eine Zieländerung
+setzt die Korrektur der Taste für beide Gruppen zurück.
 
-Beide Gruppen teilen sich eine Waage. Nur ein Gewichtsbezug kann gleichzeitig
-laufen. Wasser fließt erst nach einem stabilen Nullwert. Fällt die Waage davor
-aus, bleibt das Ventil zu. Bei einem laufenden normalen Gewichtsbezug fließt
+An der M29 teilen sich beide Gruppen die primäre Waage, solange keine zweite
+zugewiesen ist. Damit kann immer nur eine Gruppe nach Gewicht beziehen. Mit
+zweiter Waage nutzt Gruppe 2 diese und beide Gruppen können gleichzeitig nach
+Gewicht beziehen. Wasser fließt erst nach einem stabilen Nullwert. Fällt die
+Waage davor aus, bleibt das Ventil zu. Bei einem laufenden normalen Gewichtsbezug fließt
 das Wasser bei Verbindungsverlust oder veralteten Messwerten ohne Zeitlimit weiter.
-**Die Maschine muss beaufsichtigt werden. Mit STOP den Bezug beenden, wenn die
-Waage ausfällt oder das angezeigte Gewicht nicht plausibel ist.**
+**Bezug beaufsichtigen. Fällt die Waage aus oder stimmt das Gewicht nicht,
+Continuous (STOP) an der laufenden Gruppe neu drücken. Nicht auf die
+Wiederverbindung warten.**
 
 Nach fünf Sekunden ohne Messwert sucht der ESP32 erneut nach der zugewiesenen
 Waage. Er tariert den laufenden Bezug nicht erneut. Der erste aktuelle Messwert
-zählt auch nach einem Neustart der Waage. Ein veränderter Nullpunkt kann den
-Bezug zu früh oder zu spät stoppen. Ein Messwert unter −2 g stoppt den Bezug
+zählt auch nach einem Neustart der Waage. Erreicht er das korrigierte Ziel,
+stoppt der Bezug sofort. Ein veränderter Nullpunkt kann den Bezug zu früh oder
+zu spät stoppen. Ein Messwert unter −2 g stoppt den Bezug
 mit Warnung. Nach einem Stopp öffnet das Ventil bei späteren Messwerten nicht
 wieder. Der ESP32 lernt nach einem Messausfall keine Nachlaufkorrektur.
-Gewichtsprogrammierung und Kalibrierung brechen bei Messausfall ab und behalten
-die bisherigen Einstellungen.
+Gewichtsprogrammierung und Kalibrierung brechen dagegen bei Messausfall oder
+nach 90 Sekunden Wasserlauf ab und behalten die bisherigen Einstellungen.
 
 `6E400007-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ und NOTIFY (4 Hz)
 18 Bytes, mehrbyteige Werte in Little-Endian:
@@ -246,12 +305,12 @@ Benachrichtigung, bestätigt die App alle drei per READ, bevor sie den neuen
 Stand übernimmt. So überschreiben verspätete Pakete keine Einstellungen.
 
 Verschlüsseltes WRITE mit Antwort: `[1, neue ID (1–255), Modus, vier Ziele wie oben]`
-(11 Bytes, je Ziel 10–1000). Im Leerlauf außerhalb der Programmierung speichert
-die Firmware alles zusammen in `brewpilot/SCALE`. Vor der nächsten Änderung
-auf die passende ID im Status warten und das Ergebnis prüfen. Die IDs müssen
-nicht fortlaufend sein. Die Firmware ignoriert Pakete mit falscher Länge oder
-ID 0. Sie überschreiben weder offene Anfragen noch die letzte Bestätigung.
-Ein gespeicherter Modus 2 aus Firmware 0.1.0 lädt als volumetrisch.
+(11 Bytes, je Ziel 10–1000). Im Leerlauf außerhalb der Programmierung kann
+der Befehl Ziele im aktiven Gewichtsmodus ändern. Er wechselt den Modus nicht.
+Vor der nächsten Änderung auf die passende ID im Status warten und das Ergebnis
+prüfen. Die IDs müssen nicht fortlaufend sein. Die Firmware ignoriert Pakete mit
+falscher Länge oder ID 0. Sie überschreiben weder offene Anfragen noch die
+letzte Bestätigung.
 
 Den Programmiervorgang steuert dasselbe WRITE mit Version 2:
 `[2, neue ID, Befehl, Ziel low, Ziel high, 6 × 0]`. Befehl 0 bricht ab, 1
@@ -287,14 +346,12 @@ WRITE mit Antwort, nur mit ID von 1 bis 255 (ID 0 und Pakete falscher Länge ign
   Dosen als positive Impulszahlen. Eine 0 lässt eine unbelegte Taste frei.
   Sie darf keine gespeicherte oder unlesbare Dosis ersetzen. Mindestens eine
   Taste muss belegt sein.
-  Bei einer Änderung speichert die Firmware alle vier Werte zusammen in
-  `brewpilot/DOSES`. Beim ersten Start übernimmt sie die bisherigen Einzelwerte.
-  Nach einem Rollback auf ältere Firmware gelten wieder diese alten Werte.
-  Ein Wert außerhalb des
-  Bereichs ergibt Ergebnis 3, ohne etwas zu speichern.
-* `[2, ID, Befehl, Gruppe]` (4 Bytes): Befehl 0 bricht die Kalibrierung ab, Befehl 1
-  bereitet sie für Gruppe 1 oder 2 vor. Ergebnis 3 bei anderen Befehlen, bei einer
-  Gruppe ohne Flowmeter und auf Maschinen ohne Flowmeter.
+  Im aktiven Modus Volumetric speichert die Firmware alle vier Werte zusammen.
+  Ein Wert außerhalb des Bereichs ergibt Ergebnis 3, ohne etwas zu speichern.
+* `[2, ID, Befehl, Gruppe]` (4 Bytes): Befehl 0 bricht nur die Kalibrierung der
+  angegebenen Gruppe ab. Gruppe 0 kann nur eine Freigabe vor dem Start
+  aufheben. Befehl 1 bereitet die Kalibrierung für Gruppe 1 oder 2 vor. Andere
+  Befehle und das Vorbereiten einer Gruppe ohne Flowmeter ergeben Ergebnis 3.
 
 Änderungen und Kalibrierstart lehnt die Firmware mit Ergebnis 1 ab, solange der Kessel
 füllt, Tee oder ein Gruppenbezug läuft, gerade rückgespült, programmiert oder
@@ -304,11 +361,14 @@ Programmierung nach Gewicht die Waage belegt.
 Kalibrieren: Waage verbinden, Tasse aufstellen, Befehl 1 senden und an der
 bereiten Gruppe **Continuous** neu drücken (die Waage tariert wie bei jedem Gewichtsbezug).
 War die Taste schon gedrückt, zuerst vollständig loslassen.
+**Cancel** in der Bluetooth-App oder **Continuous (STOP)** an der Gruppe stoppt
+nur den Kalibrierlauf. Die bisherige Kalibrierung bleibt erhalten.
+Home Assistant kann die laufende Kalibrierung nicht stoppen.
 Bei 200 g schließt das Ventil. Danach zählt nur noch das Gewicht, keine weiteren
 Impulse. Nach stabilem Gewicht speichert die Firmware
 `Impulse × 10000 / Gewicht in 0,1 g` als Impulse pro Liter (1 g zählt als 1 ml); Zustand
-4 bestätigt das. Zustand 5 meldet den Fehler: kein Bezug innerhalb von 120 Sekunden,
-Verbindungsverlust der Waage, Befehl 0 während des Bezugs, weniger als zwei Impulse bis zum Stopp, ein Ergebnis über 65535
+4 bestätigt das. Zustand 5 meldet den Fehler: kein Start innerhalb von 120 Sekunden,
+90 Sekunden Wasserlauf ohne Abschluss, Verbindungsverlust der Waage, Befehl 0 während des Bezugs, weniger als zwei Impulse bis zum Stopp, ein Ergebnis über 65535
 Impulse pro Liter. Befehl 0 vor dem Bezug setzt auf Zustand 0 zurück, nach dem
 Schließen bei 200 g lehnt die Firmware ihn mit Ergebnis 1 ab. Dosen und
 Kalibrierung speichert die Firmware erst, wenn alle Wasserventile geschlossen sind. Bis
@@ -319,16 +379,19 @@ nach der Programmierung nach Gewicht.
 
 `6E40000D-B5A3-F393-E0A9-E50E24DCCA9E` liefert die letzten 20 Bezüge beider
 Gruppen. Die Firmware speichert sie im Flash, sie überstehen also einen Neustart.
-Die Characteristic ist READ, NOTIFY und WRITE ohne Verschlüsselung, jedes
-Gerät in Reichweite kann sie lesen. Aufgezeichnet wird, was eine Gruppe mindestens
-fünf Sekunden lang zog (kürzere Bezüge sind Spülungen); Rückspülen,
-Kalibrierbezüge und Tee fehlen. Lernbezüge sind mit Bit 1 der Flags markiert.
+READ, NOTIFY und WRITE erfordern ab Protokoll 3 eine verschlüsselte Verbindung.
+Die App synchronisiert über [Protokoll 3](machine-protocol.md) und behält Bezüge
+und erfasste Kurven auf dem Handy. Fehlende Messpunkte lassen sich aus einer
+Bezugszusammenfassung nicht nachträglich ergänzen. Der Verlauf enthält
+Gruppenbezüge ab fünf Sekunden. Rückspülen, Kalibrierung und Tee fehlen.
+Lernbezüge sind mit Bit 1 der Flags markiert.
 
-Zum Lesen zuerst WRITE `[1, Zähler u32]` (5 Bytes): der Zähler ist die Nummer des
-letzten Bezugs, den die App schon kennt; beim Verbinden gilt 0. Danach READ:
+Für die ältere BLE-Schnittstelle zuerst WRITE `[1, Zähler u32]` (5 Bytes):
+der Zähler ist die Nummer des letzten bekannten Bezugs; beim Verbinden gilt 0.
+Danach READ:
 höchstens acht Bezüge mit einer Nummer über dem Zähler, vom ältesten zum neuesten
-(was die 20 Plätze schon überschrieben haben, fehlt). Die App wiederholt WRITE
-und READ, bis `Anzahl` unter acht liegt. Das Paket besteht aus dem Kopf und `Anzahl` Datensätzen zu je 30 Bytes:
+(was die 20 Plätze schon überschrieben haben, fehlt). WRITE und READ wiederholen,
+bis `Anzahl` unter acht liegt. Das Paket besteht aus dem Kopf und `Anzahl` Datensätzen zu je 30 Bytes:
 
 | Kopf | Typ | Inhalt |
 | --- | --- | --- |
@@ -371,6 +434,14 @@ sie im Flash und verbindet sich nach dem Einschalten selbst. **Forget network**
 löscht die gespeicherte Konfiguration und schaltet WLAN aus. Die App liest SSID,
 Broker, Port und Benutzername zurück, Passwörter nie. Ein gespeichertes Passwort
 bleibt nur für dieselbe SSID bzw. denselben Broker-Host, Port und Benutzernamen erhalten.
+
+Für den App-Zugriff im lokalen WLAN die Maschine einmal per Bluetooth koppeln.
+Die App bevorzugt danach lokales WLAN und wechselt bei Bedarf zurück zu Bluetooth.
+Ist eine gespeicherte Maschine nicht auffindbar, lässt sich ihre IP-Adresse
+über **Connect by IP address** eingeben. Der App-Zugriff braucht keinen MQTT-Broker.
+Über WLAN immer nur ein Handy gleichzeitig zum Bedienen verwenden. Die Maschine
+hat eine gemeinsame LAN-Befehlssitzung; ein zweites Handy kann die erste ablösen.
+Bei HTTP `503` oder `Duplicate` den betroffenen Wert neu lesen, bevor man erneut schreibt.
 
 Auf neuer Firmware schaltet **Use MQTT** den Broker ein oder aus. **Require TLS**
 prüft die Broker-Adresse gegen das Zertifikat, die Zertifikatskette gegen das
@@ -485,7 +556,30 @@ Gleiche Priorität garantiert keine Reaktionszeit. Der Netzwerk-Timeout beträgt
 TLS benötigt bereits für die Ein- und Ausgabepuffer rund 33 KB.
 Bedientasten und STOP dabei auch ohne erreichbaren Broker prüfen.
 
-## Firmware über Bluetooth aktualisieren
+## Firmware aktualisieren
+
+In der App unter **Settings → Firmware** im Abschnitt **Install over Wi-Fi**
+mit **Check for updates over Wi-Fi** eine Online-Suche an der Maschine anfragen.
+Die Suche startet keine Installation. Eine angebotene Version mit
+**Install … over Wi-Fi** wählen und bestätigen. Die Maschine lädt selbst übers
+Internet; das Handy braucht eine lokale WLAN-Verbindung zur Maschine, aber kein MQTT.
+
+Mit **Check for updates over Bluetooth** (nach einem Fehler **Retry over Bluetooth**)
+sucht das Handy selbst online. Erst **Install … over Bluetooth** überträgt das
+Image an die Maschine. Dafür braucht die Maschine kein Internet. Während der
+Übertragung in Reichweite bleiben und die App geöffnet lassen.
+
+In Home Assistant beim BrewPilot-Gerät **Firmware** öffnen und **Installieren**
+wählen. **Check for firmware update** stößt die Suche an. Die Maschine lädt wie
+bei der App-WLAN-Installation selbst; ein Handy ist nicht nötig. WLAN und MQTT
+bleiben bei der direkten Übertragung für Status und Fortschritt verfügbar, soweit
+die Verbindungen bestehen. Beide direkten Wege bieten nur neuere passende stabile
+Releases an und installieren nicht automatisch. Ist die Maschine beschäftigt oder
+bricht der Download ab, den aktuellen Stand prüfen und einen neuen Versuch
+ausdrücklich starten. Die Annahme der Anfrage bestätigt die Installation noch nicht.
+Details für Clients stehen im [LAN-Protokoll](machine-protocol.md#install-a-compatible-firmware-release-over-lan).
+
+### Firmware über Bluetooth aktualisieren
 
 Einmal per USB geflasht, nimmt die Firmware signierte Updates über Bluetooth an.
 Vom Mac aus (vorher `ble-monitor.py` beenden; `ota-upload.py` startet über `uv`
@@ -514,7 +608,9 @@ another machine or PCB revision“, zeigt es den Klartext und endet mit Fehler.
 Eine Maschine mit Protokoll 1 kennt nur die alte, unsignierte Anfrage und antwortet
 „bad request“. Das erste Update auf Protokoll 2 erledigt die App oder USB.
 
-Den Update-Modus gibt es nur auf Anfrage über Bluetooth und nur bei ruhender
+### Während des Updates und beim Neustart
+
+Beide Übertragungswege starten nur auf Anfrage und bei ruhender
 Maschine: Kessel zuletzt als voll gemessen, keine Füllung, Pumpe aus, kein
 Bezug, kein Tee, kein Rückspülen, kein Programmieren, und die laufende Firmware
 ist mindestens 30 Sekunden alt. Sonst antwortet die Firmware mit „nicht
@@ -522,9 +618,9 @@ bereit“. **Während des Updates den Dampfhahn nicht öffnen.**
 
 Schon eine in der App geöffnete Programmierung oder eine bereitstehende
 Kalibrierung blockiert das Update. Im Update-Modus bleiben die Gruppen- und
-Teeventile geschlossen und die Tasten ohne Wirkung. WLAN,
-MQTT und die Suche nach der Waage pausieren, damit das Update den Funk für sich hat;
-nach einem abgebrochenen Update verbinden sie sich wieder. Nur wenn
+Teeventile geschlossen und die Tasten ohne Wirkung. Die Waagensuche pausiert.
+Bei Bluetooth-Übertragung pausieren auch WLAN und MQTT; nach einem Abbruch
+verbinden sie sich wieder. Nur wenn
 die Sonde „trocken“ meldet, füllt der Kessel wie gewohnt nach, damit das
 Heizelement nicht trocken läuft. Nach dem Start und nach dem Update zählen
 Tasten erst, wenn alle einmal losgelassen wurden; eine beim Einschalten
@@ -550,15 +646,17 @@ pcb=<Revision>`, mit Nullen aufgefüllt). Ein falsches Zielfeld bricht ab, sobal
 vollständig empfangen ist. Die Signatur prüft die Firmware nach dem letzten Byte. Erst nach allen Prüfungen wählt die Firmware das Image für den
 nächsten Start aus. Der Neustart wartet auf einen bestätigt vollen Kessel. Eine
 laufende Messung, eine trockene Sonde oder ein Lesefehler blockiert ihn auch
-bei geschlossenem Füllventil. Beim Neustart sind die Ausgänge etwa 1–2 Sekunden aus. Ein Abbruch
-durch die App, ein Verbindungsabbruch oder 30 Sekunden ohne Daten beenden den
-Update-Modus mit der alten Firmware. Die neue Firmware gilt als gut, sobald sie
+bei geschlossenem Füllventil. Beim Neustart sind die Ausgänge etwa 1–2 Sekunden aus.
+Nur bei Bluetooth kann die App die Übertragung abbrechen. Bei einem Verbindungsabbruch
+oder Übertragungs-Timeout läuft die alte Firmware weiter. Die neue Firmware gilt als gut, sobald sie
 mindestens 30 Sekunden läuft, per Bluetooth sichtbar ist und die Maschine mit
 bestätigt vollem Kessel im Leerlauf ist. Jeder Neustart davor startet
 wieder die alte: Absturz, Loop-Watchdog, aber auch Ausschalten der Maschine.
 **Nach einem Update mindestens 30 Sekunden warten und die Maschine bis zum Ende
 der Kesselfüllung eingeschaltet lassen.** Eine Firmware, die nie per Bluetooth sichtbar wird, bleibt auf Probe
-und wird beim nächsten Neustart verworfen.
+und wird beim nächsten Neustart verworfen. Bezüge während der Probe stehen
+bis zur Bestätigung nur im RAM. Jeder Neustart davor verliert diese Einträge,
+auch wenn die Maschine aus- und wieder eingeschaltet wird.
 
 ### Signierte Images
 
@@ -677,26 +775,15 @@ Konfiguration mit eigenem Maschinen-Makro und PlatformIO-Environment anlegen.
     .hasFlowMeters = false,
 ```
 
-`false` deaktiviert die Flowmeter-Interrupts und die Impulsüberwachung (siehe unten).
-Sie ersetzt keine Volumetrik durch eine Zeitdosierung: Ohne Sensoren Continuous
-mit manuellem Stop verwenden. Gespeicherte Impulsdosen können ohne Impulse nicht
-automatisch erreicht und neue Impulsdosen nicht gelernt werden. Ein Bezug über
-eine bereits gespeicherte Dosistaste muss ohne Impulse manuell gestoppt werden.
+`false` deaktiviert die Flowmeter-Interrupts und die Impulsüberwachung. Es
+schaltet nicht auf Timed um. Ohne Impulse kann ein Impulsbezug sein Ziel nicht
+erreichen. Mit Continuous stoppen und keine Impulsdosen einlernen.
 
-
-**Dosis und Lernbezug, 15 s ohne Impuls:** Die App und Home Assistant warnen pro
-Gruppe, wenn bei einem Impulsbezug, einem Lernbezug oder einer Kalibrierung
-15 Sekunden lang kein Flowmeter-Impuls kommt. Die Warnung beendet den Bezug nicht
-und verschwindet beim nächsten Impuls oder beim Ende des Bezugs. Normale
-Gewichtsbezüge, Continuous ohne Kalibrierung, Rückspülen und Tee benötigen keine
-Impulse. Bei `hasFlowMeters = false` gibt es diese Warnung nicht. Die Grenze steht
-als `noPulseLimitMs` in der Maschinenkonfiguration, bei S27 und M29 gleich.
-
-Sonst haben Gruppenbezüge keine maximale Laufzeit: Dosierungen enden beim Erreichen
-der gespeicherten Impulszahl oder durch Continuous; Continuous- und Lernbezüge
-enden manuell, auch über zwei Minuten hinaus. Beim Rückspülen läuft die Pumpe je
-Zyklus 10 s. Zwischen zwei Zyklen liegen 5 s Pause. Voreingestellt sind fünf Zyklen, einstellbar sind 1 bis 10.
-Normaler Tee behält seine gespeicherte Zeitdosierung.
+**15 s ohne Impuls:** Bei einem impulsabhängigen Bezug, Lernbezug oder einer
+Kalibrierung warnen App und Home Assistant. Die Warnung stoppt das Wasser nicht.
+Sie verschwindet beim nächsten Impuls oder am Ende des Bezugs. Zeitdosen und
+normale Gewichtsbezüge lösen diese Warnung nicht aus. Die Grenze steht als
+`noPulseLimitMs` in der Maschinenkonfiguration, bei S27 und M29 gleich.
 
 Nach 120 Sekunden ununterbrochener Boilerfüllung warnen die App und Home
 Assistant. Die Warnung endet mit der Füllung. Sie schaltet weder Pumpe noch Ventil
@@ -705,19 +792,21 @@ ab und muss nicht quittiert werden. Die Füllung endet wie bisher nach einem
 
 ## Gruppendosis programmieren
 
+Am Tastenfeld lassen sich **Volumetric** und **Timed** einlernen. Im Modus
+**Brew by weight** werden die Zielgewichte in den Einstellungen geändert.
+
 1. An einer inaktiven Gruppe Continuous drücken und etwa zwei Sekunden halten.
    Der kurz gestartete Bezug stoppt; **nur diese Gruppe** ist zum Programmieren
    reserviert und wartet auf die Auswahl einer ihrer vier Dosistasten.
 2. Continuous loslassen und die gewünschte Dosistaste **derselben Gruppe** drücken.
-   Dieser Bezug lernt die Impulszahl und ignoriert die bisher gespeicherte Dosis.
-   Kommt 15 Sekunden lang kein Impuls, melden App und Home Assistant eine Warnung.
+   Der Lernbezug ignoriert die alte Dosis. Volumetric lernt die Impulszahl,
+   Timed die Ventilöffnungszeit. Der kurze Bezug aus Schritt 1 zählt nicht mit.
 3. Mit Continuous **derselben Gruppe** stoppen und speichern. Die Programmierung
    endet damit. Vor der Dosisauswahl bricht diese Taste den Modus ohne Wasser ab.
 
-Die andere Gruppe arbeitet normal weiter. Ihre Dosistasten wählen keinen
-Lernbezug aus, und ihre Continuous-Taste kann die reservierte Gruppe weder
-übernehmen noch deren Dosis speichern. Die vier Impuls-Dosiseinstellungen
-bleiben gemeinsam: Eine gespeicherte Dosis gilt anschließend für beide Gruppen.
+Die andere Gruppe arbeitet normal weiter. Nur die reservierte Gruppe kann
+den Lernbezug starten oder speichern. Die gespeicherte Dosis gilt für beide
+Gruppen und ändert keinen bereits laufenden Bezug.
 
 ## Tee programmieren
 
@@ -736,9 +825,12 @@ Bei gleichzeitiger Auswahl prüft die Firmware zuerst Gruppe 1, dann Gruppe 2,
 dann Tee. Andere normale Bezüge können weiterhin gestartet und unabhängig
 gestoppt werden.
 
-Nullwerte und fehlgeschlagene NVS-Schreibvorgänge ersetzen keine aktive
-Einstellung; der Lernbezug endet trotzdem, die Fehlermeldung erscheint auf Serial.
-Nach einem Speicherfehler erneut programmieren.
+Ungültige Ergebnisse ersetzen die bisherige Einstellung nicht. Bei einem
+Speicherfehler endet der Lernbezug trotzdem. War unklar, ob die Gruppendosis
+gespeichert wurde, bleiben die Dosistasten bis zum erneuten Einlesen im
+Leerlauf gesperrt. Danach gilt der tatsächlich gespeicherte Wert.
+
+## Rückspülen
 
 Zum Rückspülen an der S27 im Leerlauf **Dosis 1 und Continuous** drücken.
 Die erste Taste gedrückt halten und die zweite innerhalb von 150 ms drücken.
@@ -746,5 +838,19 @@ Beide Reihenfolgen funktionieren. Einzeln starten diese Tasten beim Loslassen
 oder nach 150 ms. Beim Programmieren und Stoppen gibt es keine Wartezeit.
 
 An der M29 bleibt es bei **Dosis 1 und Dosis 4** derselben Gruppe.
-Zum Abbrechen auf beiden Maschinen die Tasten loslassen und Continuous erneut
+Zum Abbrechen auf beiden Maschinen die Tasten loslassen und **Continuous** erneut
 drücken. Das funktioniert auch in den Rückspülpausen.
+
+Standard sind fünf Zyklen mit je 10 Sekunden Pumpzeit und 5 Sekunden Pause
+zwischen den Zyklen. Die App unter **Cleaning settings** und Home Assistant
+stellen Dauer, Pause und Zykluszahl für beide Gruppen ein. An der M29 können beide
+Gruppen gleichzeitig rückspülen. Bezieht die andere Gruppe währenddessen Wasser,
+zeigen **Maintenance** in der App und Home Assistant eine Warnung auch in den
+Rückspülpausen.
+
+Die Firmware zählt Bezüge ab fünf Sekunden je Gruppe. Ab 100 solchen Bezügen
+ist standardmäßig eine Reinigung fällig. Ein vollständiger Rückspülgang setzt
+den Zähler dieser Gruppe zurück, ein Abbruch lässt ihn unverändert. Das Intervall
+0 schaltet nur die Erinnerung aus. Die App zeigt den Stand unter **Maintenance**.
+Dort und in Home Assistant lässt sich der Reinigungszähler getrennt von den
+Nutzungszählern zurücksetzen.

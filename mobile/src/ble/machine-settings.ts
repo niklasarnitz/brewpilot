@@ -13,7 +13,7 @@ export const diagnosticCodes = [
   'Unreadable diagnostic journal', 'Diagnostic journal save failed', 'Unexpected reset',
   'Watchdog unavailable', 'Flow sensors unavailable', 'Boiler probe read failed',
   'Prolonged boiler fill', 'No flow detected', 'Scale unavailable', 'Weight operation stopped',
-  'Scale session failed', 'Scale handoff timed out',
+  'Scale session failed', 'Scale handoff timed out', 'Scale readings lost', 'Cup removed from scale',
 ] as const;
 export const diagnosticSources = ['Storage', 'Boot', 'Boiler', 'Flow', 'Scale'] as const;
 export const scaleDrivers = ['Acaia', 'Bookoo', 'Felicita'] as const;

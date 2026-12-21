@@ -244,11 +244,13 @@ export default function ProgramByWeight() {
     latest.current = { session, blocked };
   });
 
-  async function send(command: 'open' | 'arm', targetTenths?: number) {
+  async function send(command: 'open' | 'arm' | 'cancel', targetTenths?: number) {
     const current = latest.current;
     const { balance, request, dosing } = current.session;
     const arming = command === 'arm';
-    if ((owner.current ?? request) !== request || current.blocked || inFlight.current || !balance?.program) return;
+    const canceling = command === 'cancel';
+    if ((owner.current ?? request) !== request || inFlight.current || !balance?.program) return;
+    if (!canceling && current.blocked) return;
     if (arming && !canArmWeight(balance, false)) return;
     const sameConnection = () => mounted.current && latest.current.session.request === request &&
       latest.current.session.balance?.program === balance.program;
@@ -266,7 +268,7 @@ export default function ProgramByWeight() {
       }
       owner.current = request;
       await balance.program(command, targetTenths);
-      if (!sameConnection()) return;
+      if (!sameConnection() || canceling) return;
       if (arming) {
         setArmed(targetTenths);
         setLast(null);
@@ -276,7 +278,9 @@ export default function ProgramByWeight() {
       setBefore(arming && !targets ? dosing?.pulses : undefined);
       setTimedBefore(targets && { targets, request });
     } catch (e) {
-      setError(errorText(e, 'Not confirmed. Check Bluetooth pairing.'));
+      setError(canceling
+        ? 'Cancel not confirmed. If water is still running, press STOP on the machine.'
+        : errorText(e, 'Not confirmed. Check Bluetooth pairing.'));
     } finally {
       inFlight.current = false;
       setSending(false);
@@ -304,7 +308,7 @@ export default function ProgramByWeight() {
     if (progress.step === 1) return 'Taring the scale…';
     if (progress.step === 2) {
       const pouring = armed === undefined ? 'Pouring.' : `Stops at ${tenths(armed)} g.`;
-      return `${pouring} Press STOP to cancel.`;
+      return `${pouring} Tap Cancel or press STOP on the machine.`;
     }
     if (progress.step === 3) return 'Measuring drip. Keep the cup on the scale.';
     return 'Writing the dose to the machine…';
@@ -342,6 +346,7 @@ export default function ProgramByWeight() {
           connected={connected} sending={sending} blocked={!canArmWeight(balance, blocked)}
           arm={(target) => void send('arm', target)} />
       )}
+      {state === 'armed' && <Action label="Cancel" off={sending} run={() => void send('cancel')} />}
 
       {shot && (
         <Card className="gap-3">
@@ -355,6 +360,7 @@ export default function ProgramByWeight() {
           <Text variant="detail" tone="muted">
             {stepHint()}
           </Text>
+          {state === 'running' && <Action label="Cancel" off={sending} run={() => void send('cancel')} />}
         </Card>
       )}
 

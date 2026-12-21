@@ -69,16 +69,16 @@ void cleaningSettings()
     require(reboot.saveBackflushCycles(4, false) == Result::StorageError && testBlobs.at("CLEANING") == original,
             "legacy writes must not replace settings whose siblings are still unknown");
     testMillis += 4999;
-    reboot.recoverCleaningSettings();
+    reboot.recoverSettings();
     expect(reboot, {});
     ++testMillis;
-    reboot.recoverCleaningSettings(); // Still unavailable; wait another five seconds.
+    reboot.recoverSettings(); // Still unavailable; wait another five seconds.
     testFailOpen = false;
     testMillis += 4999;
-    reboot.recoverCleaningSettings();
+    reboot.recoverSettings();
     expect(reboot, {});
     ++testMillis;
-    reboot.recoverCleaningSettings();
+    reboot.recoverSettings();
     expect(reboot, custom);
     backflush::Mailbox legacy;
     reboot.processBackflushSetting(legacy, false);
@@ -172,6 +172,8 @@ void cleaningTiming()
         require(m.state.groupOne.open() && frame.one.cycle == cycle, "internal cycle telemetry never wraps early");
         require(telemetry::encode(frame, 0)[5] == (cycle <= 10 ? cycle : 10),
                 "legacy BLE status stays decodable even during long programs");
+        require(telemetry::encode(frame, 0, telemetry::StatusVersion::FullCycles)[5] == cycle,
+                "modern status reports every wash cycle");
         m.tick(Event::NONE, Event::NONE, false, 1);
         require(!m.state.groupOne.open(), "minimum pump time still applies an off frame between cycles");
         if (cycle < UINT8_MAX)

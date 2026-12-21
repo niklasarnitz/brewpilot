@@ -290,7 +290,7 @@ int main(int argc, char **argv)
 {
     const std::string_view scenario = argc > 1 ? argv[1] : "";
     const bool pagination = scenario == "pagination";
-    if (argc > 1 && !pagination)
+    if (argc > 1 && !pagination && scenario != "lan-check")
     {
         bool recorded = false;
         if (argc == 4)
@@ -377,6 +377,43 @@ int main(int argc, char **argv)
     };
     const auto compatible = R"([{"tag_name":"fw-v1.1.0","draft":false,"prerelease":false,"body":"Release notes","assets":[{"name":")" + image +
                             R"(","size":1024,"state":"uploaded"},{"name":")" + image + R"(.sig","size":64,"state":"uploaded"}]}])";
+
+    if (scenario == "lan-check")
+    {
+        releaseService::setMachineReady(true, true);
+        poll();
+        page(1, compatible);
+        runWorker();
+        releaseService::mqttCommand("firmware_install", "stale-ticket");
+        const auto haUnchanged = [] { assert(haContains(R"("command_status":"stale")")); };
+
+        poll(true, 90);
+        releaseService::lanCheck(); // Rejected while still on cooldown; never queued.
+        haUnchanged();
+        poll(true, 91);
+        assert(!task);
+
+        releaseService::mqttCommand("firmware_check", "check");
+        releaseService::resetMqtt();
+        poll(true, 92);
+        assert(!task); // The same broker reset still cancels an MQTT-only request.
+
+        releaseService::mqttCommand("firmware_check", "check");
+        releaseService::lanCheck();
+        releaseService::resetMqtt();
+        haUnchanged(); // A status read can observe the reset before the network poll.
+        poll(true, 93);
+        assert(task && statusContains(R"("phase":"checking")"));
+        haUnchanged();
+        releaseService::lanCheck(); // A rejected LAN request must not report HA busy.
+        haUnchanged();
+        page(1, "[]");
+        runWorker(true, 93);
+        assert(statusContains(R"("latest_version":"v1.0.0")") && !statusContains("command_status"));
+        poll(true, 183);
+        assert(!task);
+        return 0;
+    }
 
     if (pagination)
     {

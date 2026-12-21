@@ -57,8 +57,8 @@ export function endWeightLearning(
 export function programFailure(step: number, timed: boolean) {
   const keep = 'The key keeps its previous amount.';
   if (step < 1) return `Two minutes passed without a dose key, or the session was canceled. ${keep}`;
-  if (step === 1) return `The scale did not read zero within three seconds after the tare, or STOP was pressed. ${keep}`;
-  if (step === 2) return `STOP was pressed, the pour timed out, the scale stopped reporting, the cup was lifted or the weight jumped. ${keep}`;
+  if (step === 1) return `The scale did not read zero within three seconds after the tare, or the session was canceled. ${keep}`;
+  if (step === 2) return `The session was canceled, the pour timed out, the scale stopped reporting, the cup was lifted or the weight jumped. ${keep}`;
   if (step === 3) {
     const cause = timed
       ? 'The cup was lifted, more than 5 g dripped in after the stop, or the scale lost its reading.'
@@ -70,10 +70,10 @@ export function programFailure(step: number, timed: boolean) {
 }
 
 export function canArmWeight(
-  balance: { link: number; programState: ProgramState } | undefined,
+  balance: { link: number; programState: ProgramState; monitorLost?: boolean } | undefined,
   busy: boolean,
 ) {
-  return !busy && balance?.link === 3 &&
+  return !busy && balance?.link === 3 && !balance.monitorLost &&
     (balance.programState === 'open' || balance.programState === 'armed');
 }
 

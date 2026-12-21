@@ -80,6 +80,7 @@ test('Timed learning can arm without meters, but needs live writable Bluetooth a
   assert.equal(canArmWeight({ ...opened, programState: 'armed' }, isBusy(session)), true);
   assert.equal(canArmWeight({ ...opened, programState: 'running' }, isBusy(session)), false);
   assert.equal(canArmWeight({ ...opened, link: 4 }, isBusy(session)), false);
+  assert.equal(canArmWeight({ ...opened, monitorLost: true }, isBusy(session)), false);
   for (const busy of [
     {}, { ...session, reconnecting: true }, { ...session, updating: {} },
     { snapshot: decode(frame.with(1, 2)) }, // pump

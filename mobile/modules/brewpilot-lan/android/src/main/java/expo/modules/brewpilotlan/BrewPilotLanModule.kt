@@ -171,12 +171,13 @@ class BrewPilotLanModule : Module() {
 
     AsyncFunction("exchange") { host: String, route: String, pin: String, bearer: String, payload: String ->
       val install = route == "firmwareInstall"
+      val check = route == "firmware/check"
       val read = route == "status" || route == "firmware"
       val digest = Base64.decode(pin, Base64.NO_WRAP)
       val body = Base64.decode(payload, Base64.NO_WRAP)
       require(digest.size == 32 && bearer.matches(Regex("[0-9a-f]{64}")) && body.size <= 172)
-      require(host.matches(Regex("[a-zA-Z0-9.-]+")) && (read || install || route == "session" || route == "command"))
-      require(!read || body.isEmpty())
+      require(host.matches(Regex("[a-zA-Z0-9.-]+")) && (read || install || check || route == "session" || route == "command"))
+      require(!(read || check) || body.isEmpty())
       require(!install || (body.size == 32 && body.all { it in 48..57 || it in 97..102 }))
       val pinned = PinnedServer(digest)
       val tls = if (Build.VERSION.SDK_INT >= 29) SSLContext.getInstance("TLSv1.3") else SSLContext.getInstance("TLSv1.2")
@@ -196,6 +197,7 @@ class BrewPilotLanModule : Module() {
       connection.setRequestProperty("Connection", "close")
       connection.setRequestProperty("Authorization", "Bearer $bearer")
       connection.setRequestProperty("Content-Type", if (install) "text/plain" else "application/octet-stream")
+      if (route == "status") connection.setRequestProperty("X-BrewPilot-Status-Version", "2")
       try {
         if (!read) {
           connection.doOutput = true
@@ -203,9 +205,9 @@ class BrewPilotLanModule : Module() {
           connection.outputStream.use { it.write(body) }
         }
         val status = connection.responseCode
-        val expectedStatus = if (install) 202 else 200
+        val expectedStatus = if (install || check) 202 else 200
         val limit = when (route) {
-          "firmwareInstall" -> 0
+          "firmwareInstall", "firmware/check" -> 0
           "firmware" -> 4096
           else -> 244
         }

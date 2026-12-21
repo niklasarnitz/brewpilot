@@ -7,6 +7,7 @@ import {
   decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
   machineCommands, parseScaleAddress, formatScaleAddress, parseTarget, readEvents, readDiagnosticTotals,
 } from './machine-settings.ts';
+import { eventTitle, settingsFaults } from '../lib/diagnostic-events.ts';
 import { reconcileDoseFields } from '../lib/doses.ts';
 
 const hex = (value) => Buffer.from(value.replaceAll(' ', ''), 'hex');
@@ -226,11 +227,21 @@ test('diagnostic totals keep later codes after a failed read and a latch with no
     return bytes;
   });
   const totals = await readDiagnosticTotals(commands);
-  assert.deepEqual(seen, Array.from({ length: 16 }, (_, code) => [4, 1, code]));
+  assert.deepEqual(seen, Array.from({ length: 18 }, (_, code) => [4, 1, code]));
   assert.equal(totals[0].count, 0);
   assert.equal(totals[0].active, 64);
   assert.equal(totals[2], undefined);
-  assert.equal(totals[15].count, 3);
+  assert.equal(totals[16].count, 3);
+  assert.equal(totals[17].count, 3);
+});
+
+test('new settings faults and scale events retain their firmware IDs in diagnostic labels', () => {
+  assert.deepEqual(settingsFaults(0x0c00).current, ['Shot history namespace', 'LAN identity']);
+  assert.equal(eventTitle({ code: 0, context: 10, source: 0 }), 'Unreadable settings: Shot history namespace');
+  assert.equal(eventTitle({ code: 1, context: 11, source: 0 }), 'Settings save failed: LAN identity');
+  assert.equal(eventTitle({ code: 16, context: 2, source: 4 }), 'Group 2: Scale readings lost');
+  assert.equal(eventTitle({ code: 17, context: 1, source: 4 }), 'Group 1: Cup removed from scale');
+  assert.equal(eventTitle({ code: 18, context: 0, source: 0 }), 'Machine event 18');
 });
 
 test('dose read-back updates only changed fields and preserves unrelated drafts', () => {

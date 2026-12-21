@@ -80,8 +80,15 @@ void doseSettings()
     require(status()[2] == (machineConfig.groupTwoActive ? 0 : 3) &&
                 status()[4] == (machineConfig.groupTwoActive ? 2 : 0),
             "only an installed group can be calibrated");
+    if constexpr (!machineConfig.groupTwoActive)
+    {
+        v.configureDoses({2, 14, 1, 1}, false);
+        require(status()[2] == 0 && status()[4] == 1, "arm the sole installed group before testing legacy cancel");
+    }
+    require(status()[3] == uint8_t(doses::Calibration::Armed) && v.scaleEnabled(), "calibration is armed before cancel");
     v.configureDoses({2, 15, 0, 0}, true);
-    require(status()[2] == 0 && status()[3] == 0, "cancel works even while busy");
+    require(status()[2] == 0 && status()[3] == uint8_t(doses::Calibration::Idle) && status()[4] == 0 && !v.scaleEnabled(),
+            "legacy group-zero cancel disarms calibration and releases the scale even while busy");
     v.configureDoses({2, 16, 1, 1}, true);
     require(status()[2] == 1 && status()[3] == 0, "arming waits for an idle machine");
 

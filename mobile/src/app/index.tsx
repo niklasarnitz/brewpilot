@@ -16,10 +16,7 @@ import { pulseCount } from '@/lib/shot-format';
 type Group = Snapshot['groups'][number];
 
 function groupStatus(group: Group, cycles?: number) {
-  if (group.cycle) {
-    const total = cycles === undefined ? '' : `/${cycles}`;
-    return `Wash ${group.cycle}${total}`;
-  }
+  if (group.cycle) return cycles === undefined ? `Wash ${group.cycle}` : `Wash ${group.cycle}/${cycles}`;
   if (group.extracting) return 'Extracting';
   if (group.settling) return 'Settling';
   return group.taring ? 'Taring' : 'Idle';

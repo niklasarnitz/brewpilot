@@ -76,7 +76,7 @@ export async function lanCommands(open: () => Promise<MachineRequest>): Promise<
   };
 }
 
-type LanRoute = 'status' | 'session' | 'command' | 'firmware' | 'firmwareInstall';
+type LanRoute = 'status' | 'session' | 'command' | 'firmware' | 'firmwareInstall' | 'firmware/check';
 type LanExchange = (route: LanRoute, body: Uint8Array) => Promise<Uint8Array>;
 
 export function machineLanRequests() {
@@ -106,6 +106,7 @@ export function machineLanRequests() {
       commands: () => lanCommands(open),
       firmware: () => exchange('firmware'),
       installFirmware: (ticket: Uint8Array) => exchange('firmwareInstall', ticket.slice()),
+      checkFirmware: () => exchange('firmware/check'),
     };
   };
 }

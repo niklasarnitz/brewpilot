@@ -594,6 +594,55 @@ void doseRecoveryAndRepair()
             "recovery reconciles the new weight snapshot without rewriting the BLE reply");
 }
 
+void teaAndCalibrationRecovery()
+{
+    for (const bool learnTea : {false, true})
+    {
+        StateMachineFixture m;
+        testStorage["T_M"] = 3100;
+        testStorage["FM_PPL_1"] = 4321;
+        testStorage["FM_PPL_2"] = 1234;
+        const auto calibration = [&](unsigned group) {
+            const auto status = m.volumes.doseStatus();
+            return status[11 + 2 * group] | (status[12 + 2 * group] << 8);
+        };
+        testFailOpen = true;
+        m.volumes.setup();
+        m.tick(Event::NONE, Event::NONE, false, 5000); // The first retry also fails.
+        testFailOpen = false;
+        if (learnTea)
+        {
+            m.volumes.queueLearnedTea(1700);
+            m.save();
+            require(testStorage.at("T_M") == 1700, "a new tea duration can be learned before recovery");
+            testFailReadKey = "T_M"; // Recovery has no reason to read an already confirmed edit.
+            diagnostics::journal.clear();
+        }
+        else
+            require(m.volumes.saveCleaningSettings({8000, 123, 17, 12}, false) == backflush::Result::Saved,
+                    "saving cleaning settings must not cancel outstanding tea and calibration recovery");
+        m.tick(Event::NONE, Event::NONE, false, 4999);
+        require(calibration(1) == 0 && calibration(2) == 0, "failed recovery waits another five seconds");
+        m.tick(Event::CONTINUOUS, Event::NONE, false, 1);
+        require(calibration(1) == 0 && calibration(2) == 0, "active water postpones recovery");
+        m.tick(Event::CONTINUOUS);
+        require(calibration(1) == 4321 && calibration(2) == 1234, "idle recovery restores both calibration slots");
+        require(m.volumes.getTeaWaterSetting() == (learnTea ? 1700u : 3100u),
+                "idle recovery restores saved tea or retains the new learned duration");
+        if (learnTea)
+        {
+            const auto &entries = diagnostics::journal.entries();
+            for (size_t i = 0; i < entries.size; ++i)
+                require(entries.events[i].code != diagnostics::Code::SettingsUnreadable ||
+                            entries.events[i].context != uint8_t(diagnostics::Setting::Tea),
+                        "recovery skips the already confirmed tea duration");
+            testFailReadKey.clear();
+        }
+        m.tick(Event::NONE, Event::NONE, true);
+        require(m.state.outputs().tea, "normal tea works after idle recovery without rebooting");
+    }
+}
+
 void corruptStorageIsIsolated()
 {
     using diagnostics::Code;

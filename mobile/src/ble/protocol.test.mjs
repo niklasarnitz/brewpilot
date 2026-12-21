@@ -19,6 +19,7 @@ import {
   matchingNetworkPasswords,
   networkSettings,
   networkStatus,
+  telemetry,
   scaleMonitor,
   scaleActivity,
   withScalePhase,
@@ -398,7 +399,8 @@ test('a reserved dose or continuous button before water starts means taring', ()
 });
 
 test('scale: optional activity identifies the owner and distinguishes settling from tare', () => {
-  const state = decode(Uint8Array.of(1, 96, 7, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+  const frame = Uint8Array.of(1, 96, 7, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  const state = decode(frame);
   const legacy = Uint8Array.of(1, 0, 0, 0, 3, 0, 180, 0, 104, 1, 240, 0, 224, 1, 0, 0, 0, 0);
   const activity = (owner, phase) => decodeScale(Uint8Array.of(...legacy, owner, phase));
   assert.equal(activity(0, 0).phase, 'idle');
@@ -406,6 +408,10 @@ test('scale: optional activity identifies the owner and distinguishes settling f
   assert.equal(withScalePhase(state, activity(2, 1)).groups[1].taring, true);
   const result = withScalePhase(state, activity(2, 3));
   assert.deepEqual(result.groups.map((g) => [g.taring, g.settling]), [[false, false], [false, true]]);
+  const bothReserved = decode(frame.with(2, 0));
+  assert.deepEqual(withScalePhase(bothReserved, activity(1, 1)).groups.map((g) => g.taring), [true, true]);
+  assert.deepEqual(withScalePhase(bothReserved, activity(2, 3)).groups.map((g) => [g.taring, g.settling]),
+    [[true, false], [false, true]]);
   assert.equal(withScalePhase(state, decodeScale(legacy.with(5, 4))).groups[1].settling, true);
   assert.equal(withScalePhase(state, decodeScale(legacy), { calibration: 'settling', group: 2 }).groups[1].settling, true);
   for (const [owner, phase] of [[0, 2], [1, 0], [3, 1], [1, 4]]) assert.throws(() => activity(owner, phase));
@@ -448,12 +454,26 @@ test('v1: simultaneous extraction and paused cleaning, little-endian counts', ()
     ],
   });
   assert.throws(() => decode(frame.slice(0, 19)));
-  assert.throws(() => decode(frame.with(0, 2)));
+  assert.throws(() => decode(frame.with(0, 3)));
   assert.throws(() => decode(frame.with(3, 8)));
   assert.equal(decode(frame.with(6, 10)).groups[1].cycle, 10);
   assert.throws(() => decode(frame.with(5, 11)));
   assert.ok(machineName.test('BrewPilot-S27-000102ABCDEF'));
   assert.ok(!machineName.test('BrewPilot-S27-000102ABCDE'));
+});
+
+test('full-cycle status carries both groups past the legacy ten-cycle limit', () => {
+  const v1 = Uint8Array.of(1, 0x60, 6, 6, 0, 10, 10, 2, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 1, 0);
+  const v2 = v1.with(0, 2);
+  assert.deepEqual(decode(v2), decode(v1));
+  assert.deepEqual(decode(v2.with(5, 11).with(6, 255)).groups.map(({ cycle }) => cycle), [11, 255]);
+  assert.throws(() => decode(v1.with(6, 255)));
+
+  const full = { uuid: '6E400012-B5A3-F393-E0A9-E50E24DCCA9E', isReadable: true, isNotifiable: true };
+  const legacy = { ...full, uuid: telemetry };
+  assert.equal(capabilities([legacy, full], 3).statusFeed, full.uuid.toLowerCase());
+  assert.equal(capabilities([legacy, { ...full, isNotifiable: false }], 3).statusFeed, telemetry);
+  assert.equal(capabilities([legacy], 3).statusFeed, telemetry);
 });
 
 test('status warning bits are independent of the programming target', () => {

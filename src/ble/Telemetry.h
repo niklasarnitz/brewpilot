@@ -91,14 +91,17 @@ inline std::array<uint8_t, 20> encodeScale(const Snapshot &s, const scale::Statu
     return bytes;
 }
 
-inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime)
+enum class StatusVersion : uint8_t { Legacy = 1, FullCycles = 2 };
+
+inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime,
+                                      StatusVersion version = StatusVersion::Legacy)
 {
     const auto targetAndWarnings = uint8_t(s.programming | (unsigned(s.one.noFlow) << 5) |
                                           (unsigned(s.two.noFlow) << 6) | (unsigned(s.boilerFillWarning) << 7));
     // V1 app decoders reject the whole frame if either cycle exceeds their setting range.
-    std::array<uint8_t, 20> bytes{1, s.flags, s.one.button, s.two.button, targetAndWarnings,
-                                  std::min(s.one.cycle, backflush::maxCount),
-                                  std::min(s.two.cycle, backflush::maxCount), model};
+    const auto cycleLimit = version == StatusVersion::Legacy ? backflush::maxCount : uint8_t{UINT8_MAX};
+    std::array<uint8_t, 20> bytes{uint8_t(version), s.flags, s.one.button, s.two.button, targetAndWarnings,
+                                  std::min(s.one.cycle, cycleLimit), std::min(s.two.cycle, cycleLimit), model};
     unsigned offset = 8;
     for (uint32_t pulses : {s.one.current, s.one.target, s.two.current, s.two.target})
     {

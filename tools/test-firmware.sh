@@ -89,7 +89,7 @@ sources=$(find "$project_dir/src" -name '*.cpp' \
     ! -path '*/ble/ScaleClient.cpp' \
     ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' ! -path '*/network/Lan.cpp' \
     ! -path '*/network/ReleaseService.cpp' ! -path '*/network/GitHubFirmware.cpp' | LC_ALL=C sort)
-firmware_tests=$(find "$project_dir/tests/firmware" -name '*.cpp' | LC_ALL=C sort)
+firmware_tests=$(find "$project_dir/tests/firmware" -name '*.cpp' ! -name 'AcceptanceNetwork.cpp' | LC_ALL=C sort)
 "${CC:-cc}" -std=c99 -DUNITY_EXCLUDE_SETJMP_H -c "$unity/unity.c" -o "$build_dir/unity.o"
 
 adapter() {
@@ -130,6 +130,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         "$project_dir/src/network/ReleaseService.cpp" "$project_dir/src/network/GitHubFirmware.cpp" \
         "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/network/FirmwareReleases.cpp" \
         "-L$cjson_prefix/lib" -lcjson
+    "$out/release_update_loop" lan-check
     "$out/release_update_loop" reboot
     "$out/release_update_loop" 2 v1.1.0 failed
     "$out/release_update_loop" 2 v1.0.0 confirmed
@@ -163,11 +164,16 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         "$project_dir/tests/weight_recovery_loop.cpp" -o "$out/weight_recovery_loop"
     IFS=$old_ifs
     "$out/weight_recovery_loop"
+    # Measure network headers in the adapter binaries. LLVM can select the machine
+    # binary's empty inline mappings over the covered network adapter mappings.
+    "$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+        -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="9.8"' '-DBREWPILOT_FIRMWARE_VERSION="v7.6.5-test"' \
+        -I "$project_dir/src" -c "$project_dir/tests/firmware/AcceptanceNetwork.cpp" -o "$out/acceptance_network.o"
     binary="$build_dir/$variant/tests"
     set -- -std=c++17 -O2 -g -Wall -Wextra -Werror -Wundef -fsanitize=address,undefined -fno-sanitize-recover=all \
         -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="9.8"' '-DBREWPILOT_FIRMWARE_VERSION="v7.6.5-test"' \
         -DUNITY_EXCLUDE_SETJMP_H -I "$unity" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
-        "$build_dir/unity.o" -o "$binary"
+        "$build_dir/unity.o" "$out/acceptance_network.o" -o "$binary"
     if [ "$coverage" = 1 ]; then
         set -- "$@" -O0 -fprofile-instr-generate -fcoverage-mapping
     fi
@@ -178,6 +184,9 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     "$compiler" "$@" $sources $firmware_tests
     IFS=$old_ifs
     LLVM_PROFILE_FILE="$build_dir/$variant/tests.profraw" "$binary"
+    # Start each legacy mode with fresh firmware globals.
+    LLVM_PROFILE_FILE="$out/acceptance.profraw" "$binary" --acceptance
+    LLVM_PROFILE_FILE="$out/acceptance-weight.profraw" "$binary" --acceptance-weight
 
     # Run the real OTA adapter through the machine loop and both protocol 3 command queues.
     # shellcheck disable=SC2086 # Compiler flags are lists.

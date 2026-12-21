@@ -113,9 +113,20 @@ const ScaleControl::Channel &ScaleControl::reportedChannel() const
 {
     if constexpr (groupCount == 2)
     {
+        // The single activity slot must describe the session that can settle after valve closure.
+        if (channels.back().sessionShot) return channels.back();
         if (channels.front().activeGroup()) return channels.front();
         if (channels.back().activeGroup()) return channels.back();
-        if (calibration && session == scale::Program::Armed) return forGroup(sessionTarget);
+        if (calibration && session == scale::Program::Armed)
+            return forGroup(sessionTarget);
+        // Programming has no group selector. Report the ready peer until a key claims the session.
+        if (secondarySelection.has_value() && !selectionSince.has_value() &&
+            (session == scale::Program::Open || session == scale::Program::Armed))
+        {
+            const auto now = millis();
+            if (channels.front().link(now) != scale::Link::Ready && channels.back().link(now) == scale::Link::Ready)
+                return channels.back();
+        }
     }
     return channels.front();
 }
@@ -178,7 +189,9 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
     if (state == Program::Idle)
     {
         // A running shot aborts in progress(); a reached target is always saved.
-        if (calibration != calibrating)
+        // Legacy group 0 can disarm calibration, but stopping water needs an exact group.
+        const bool disarmAny = weightOrGroup == 0 && session == Program::Armed;
+        if (calibration != calibrating || (calibrating && weightOrGroup != sessionTarget && !disarmAny))
             return 0;
         if (session == Program::Saving)
             return 1;

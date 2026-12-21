@@ -123,3 +123,15 @@ test('a lost firmware POST holds the HTTPS queue through reconnect, then only GE
   await Promise.all([lost, abandoned]);
   assert.deepEqual(calls, ['old firmwareInstall', 'new firmware', 'new status', 'new session', 'new command']);
 });
+
+test('manual Wi-Fi discovery sends one empty check request without a command session or install', async () => {
+  const calls = [];
+  const link = machineLanRequests()('machine', new AbortController().signal, async (route, body) => {
+    calls.push([route, body]);
+    if (route === 'firmware/check') throw new Error('Check reply lost');
+    return bytes(31);
+  });
+  await assert.rejects(link.checkFirmware(), /Check reply lost/);
+  assert.deepEqual(await link.firmware(), bytes(31));
+  assert.deepEqual(calls, [['firmware/check', bytes()], ['firmware', bytes()]]);
+});

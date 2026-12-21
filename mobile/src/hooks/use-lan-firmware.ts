@@ -65,6 +65,12 @@ export function useLanFirmware(id: string | undefined, link: Link | undefined, b
     if (next !== previous) remember(next);
   }, [board, lanCanReport, previous, remember]);
 
+  async function check() {
+    if (!link?.active() || blockedNow.current || latest.current?.link !== link || latest.current.state?.phase !== 'idle') return false;
+    await link.checkFirmware();
+    return true;
+  }
+
   async function install(confirmed: LanFirmwareOffer) {
     if (!link?.active() || blockedNow.current) return false;
     const fetched = latest.current;
@@ -89,7 +95,7 @@ export function useLanFirmware(id: string | undefined, link: Link | undefined, b
     return true;
   }
 
-  return { connected: !!link, unsupported: current?.unsupported, state, error: current?.error, offer, attempt: previous, install };
+  return { connected: !!link, unsupported: current?.unsupported, state, error: current?.error, offer, attempt: previous, check, install };
 }
 
 function statePollDelay(stage: LanFirmwareAttempt['stage'] | undefined) {

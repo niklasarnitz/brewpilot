@@ -90,7 +90,7 @@ bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
     const bool settingsIdle = !state.backflushSettingBusy() && !state.programming.busy();
     if (settingsIdle)
     {
-        volumes.recoverCleaningSettings();
+        volumes.recoverSettings();
         volumes.scale.recoverSelection(preferences);
         volumes.dose.recover();
         volumes.dose.persistCorrection();

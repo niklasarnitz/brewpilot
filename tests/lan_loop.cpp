@@ -48,7 +48,9 @@ const char *name = "BrewPilot-S27-0001ABCDEF23";
 void appLog(const char *, const char *, ...) {}
 static constexpr std::string_view installTicket = "0123456789abcdef0123456789abcdef";
 static unsigned releaseInstalls;
+static unsigned releaseChecks;
 std::string releaseService::lanStatus() { return R"({"installed_version":"v1.0.0","ready":false})"; }
+void releaseService::lanCheck() { ++releaseChecks; }
 bool releaseService::lanInstall(std::string_view ticket)
 {
     if (ticket != installTicket || releaseInstalls)
@@ -210,7 +212,7 @@ esp_err_t httpd_register_uri_handler(httpd_handle_t handle, const httpd_uri_t *r
 esp_err_t mdns_init()
 {
     assert(serving && !mdnsRunning && handlers[HTTPD_404_NOT_FOUND] && handlers[HTTPD_405_METHOD_NOT_ALLOWED] &&
-           routes.size() == 5 && commandEnabled);
+           routes.size() == 6 && commandEnabled);
     mdnsRunning = fail != Failure::MdnsInit;
     return mdnsRunning ? ESP_OK : ESP_FAIL;
 }
@@ -248,10 +250,11 @@ size_t httpd_req_get_hdr_value_len(httpd_req_t *request, const char *field)
 
 esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *request, const char *field, char *out, size_t size)
 {
-    assert(field == "Authorization"sv && size > request->auth.size());
-    if (fail == Failure::HeaderRead)
+    assert(field == "Authorization"sv || field == "X-BrewPilot-Status-Version"sv);
+    const auto &value = field == "Authorization"sv ? request->auth : request->statusVersion;
+    if (fail == Failure::HeaderRead || value.empty() || size <= value.size())
         return ESP_FAIL;
-    std::memcpy(out, request->auth.c_str(), request->auth.size() + 1);
+    std::memcpy(out, value.c_str(), value.size() + 1);
     return ESP_OK;
 }
 
@@ -330,6 +333,7 @@ void testRoutes(const std::string &auth, const std::string &wrong)
     assert(routes[2].uri == "/v3/status"sv && routes[2].method == HTTP_GET);
     assert(routes[3].uri == "/v3/firmware"sv && routes[3].method == HTTP_GET);
     assert(routes[4].uri == "/v3/firmware"sv && routes[4].method == HTTP_POST);
+    assert(routes[5].uri == "/v3/firmware/check"sv && routes[5].method == HTTP_POST);
     for (const auto &route : routes)
     {
         httpd_req_t denied{wrong, {42}};
@@ -337,7 +341,7 @@ void testRoutes(const std::string &auth, const std::string &wrong)
         assert(!denied.offset && denied.reply.empty());
     }
     assert(!snapshotReads && !submitted);
-    for (int i : {0, 2, 3})
+    for (int i : {0, 2, 3, 5})
     {
         httpd_req_t withBody{auth, {42}};
         assert(routes[i].handler(&withBody) == ESP_FAIL && withBody.result == HTTPD_400_BAD_REQUEST);
@@ -346,6 +350,12 @@ void testRoutes(const std::string &auth, const std::string &wrong)
     httpd_req_t firmware{auth};
     assert(routes[3].handler(&firmware) == ESP_OK && firmware.noStore &&
            std::string(firmware.reply.begin(), firmware.reply.end()) == releaseService::lanStatus());
+    httpd_req_t unauthorizedCheck{wrong};
+    assert(routes[5].handler(&unauthorizedCheck) == ESP_FAIL && unauthorizedCheck.result == HTTPD_401_UNAUTHORIZED);
+    assert(!releaseChecks && !releaseInstalls);
+    httpd_req_t check{auth};
+    assert(routes[5].handler(&check) == ESP_OK && check.statusCode == 202 && check.noStore && check.reply.empty());
+    assert(releaseChecks == 1 && !releaseInstalls);
     httpd_req_t shortTicket{auth, {'a'}};
     assert(routes[4].handler(&shortTicket) == ESP_FAIL && shortTicket.result == HTTPD_400_BAD_REQUEST);
     httpd_req_t malformedTicket{auth, std::vector<uint8_t>(32, 'G')};
@@ -367,12 +377,26 @@ void testRoutes(const std::string &auth, const std::string &wrong)
     assert(routes[2].handler(&status) == ESP_FAIL && status.statusCode == 503);
     testMillis = 0x12435U;
     snapshotReady = true;
-    snapshot.machine = {0b00011101, 4, {3, 2, 300, 455, true}, {1, 0, 65537, 1599}, false, 0, scale::Phase::Idle, true};
+    snapshot.machine = {0b00011101, 4, {6, 11, 300, 455, true}, {6, 255, 65537, 1599}, false, 0, scale::Phase::Idle, true};
     const auto bleBytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
     httpd_req_t dashboard{auth};
     assert(routes[2].handler(&dashboard) == ESP_OK && dashboard.reply.size() == 20);
     assert(std::equal(bleBytes.begin(), bleBytes.end(), dashboard.reply.begin()));
-    assert(dashboard.reply[1] == 0x1d && dashboard.reply[4] == 0xa4);
+    assert(dashboard.reply[0] == 1 && dashboard.reply[1] == 0x1d && dashboard.reply[4] == 0xa4 &&
+           dashboard.reply[5] == 10 && dashboard.reply[6] == 10);
+    for (const auto *unsupported : {"3", "20"})
+    {
+        httpd_req_t fallback{auth};
+        fallback.statusVersion = unsupported;
+        assert(routes[2].handler(&fallback) == ESP_OK && fallback.reply == dashboard.reply);
+    }
+    httpd_req_t fullDashboard{auth};
+    fullDashboard.statusVersion = "2";
+    assert(routes[2].handler(&fullDashboard) == ESP_OK);
+    dashboard.reply[0] = 2;
+    dashboard.reply[5] = 11;
+    dashboard.reply[6] = 255;
+    assert(fullDashboard.reply == dashboard.reply);
 
     httpd_req_t empty{auth};
     httpd_req_t big{auth, std::vector<uint8_t>(173)};
@@ -499,7 +523,7 @@ int main()
     assert(starts == 1 && !serving && !published);
     poll(now + 1);
     assert(starts == 1);
-    for (failRoute = 0; failRoute != 5; ++failRoute)
+    for (failRoute = 0; failRoute != 6; ++failRoute)
     {
         fail = Failure::None;
         poll(now += 5000);
@@ -511,7 +535,7 @@ int main()
         fail = fault;
         now += 5000;
         poll(now);
-        assert(serving && starts == 7 && published == (fault == Failure::None));
+        assert(serving && starts == 8 && published == (fault == Failure::None));
     }
     poll(now + 5000);
     assert(discoveries == 1);

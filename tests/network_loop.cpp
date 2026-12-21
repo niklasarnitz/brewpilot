@@ -779,17 +779,28 @@ int main()
     network::Command command;
     network::processSettings(false);
     assert(!network::takeCommand(command));
+    const auto assertUnavailableNetwork = [] {
+        NimBLEService failed;
+        network::start(&failed, "test", factoryId);
+        assert(!networkTask);
+        const std::array expected{"6E40000A", "6E40000B", "6E400011", "6E400010"};
+        assert(failed.characteristics.size() == expected.size());
+        for (size_t i = 0; i < expected.size(); ++i)
+        {
+            const auto &slot = *failed.characteristics[i];
+            assert(slot.uuid == std::string(expected[i]) + "-B5A3-F393-E0A9-E50E24DCCA9E");
+            assert(slot.properties == 0);
+        }
+    };
     for (auto allocation : {QueueAllocation::Transfer, QueueAllocation::Settings, QueueAllocation::Commands, QueueAllocation::Maintenance})
     {
         failQueue = allocation;
-        network::start(&service, "test", factoryId);
-        assert(!networkTask && service.characteristics.empty());
+        assertUnavailableNetwork();
     }
     failQueue = QueueAllocation::None;
     failNetworkTask = true;
     savedName.clear();
-    network::start(&service, "test", factoryId);
-    assert(!networkTask && service.characteristics.empty());
+    assertUnavailableNetwork();
     savedName = "Saved Café";
     failNetworkTask = false;
 

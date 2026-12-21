@@ -28,6 +28,11 @@ namespace network
 {
 namespace
 {
+constexpr auto networkSettingId = "6E40000A-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto networkConfigId = "6E40000B-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto networkTlsIssueId = "6E400011-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto lanEnrollmentId = "6E400010-B5A3-F393-E0A9-E50E24DCCA9E";
+
 enum class Link : uint8_t { Off, Wifi, Broker, Online };
 enum class TlsIssue : uint8_t { None = 0, Clock = 1, Dates = 2, Certificate = 3, TrustBundle = 4 };
 std::atomic<Link> link{Link::Off};
@@ -95,7 +100,7 @@ class NetworkSetting : public NimBLECharacteristic
     }
 
 public:
-    NetworkSetting() : NimBLECharacteristic("6E40000A-B5A3-F393-E0A9-E50E24DCCA9E",
+    NetworkSetting() : NimBLECharacteristic(networkSettingId,
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC) {}
 };
 
@@ -119,7 +124,7 @@ class NetworkConfig : public NimBLECharacteristic
     }
 
 public:
-    NetworkConfig() : NimBLECharacteristic("6E40000B-B5A3-F393-E0A9-E50E24DCCA9E",
+    NetworkConfig() : NimBLECharacteristic(networkConfigId,
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
 };
 
@@ -135,7 +140,7 @@ class NetworkTlsIssue : public NimBLECharacteristic
     }
 
 public:
-    NetworkTlsIssue() : NimBLECharacteristic("6E400011-B5A3-F393-E0A9-E50E24DCCA9E",
+    NetworkTlsIssue() : NimBLECharacteristic(networkTlsIssueId,
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
 };
 
@@ -169,7 +174,7 @@ class LanEnrollment : public NimBLECharacteristic
     }
 
 public:
-    LanEnrollment() : NimBLECharacteristic("6E400010-B5A3-F393-E0A9-E50E24DCCA9E",
+    LanEnrollment() : NimBLECharacteristic(lanEnrollmentId,
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
 };
 
@@ -623,7 +628,12 @@ void start(NimBLEService *service, const char *name, const char *factoryId)
     auto queue = xQueueCreate(1, sizeof(Transfer));
     if (!queue || !configurations || !commands || !maintenance ||
         xTaskCreatePinnedToCore(run, "network", 8192, nullptr, 1, nullptr, 0) != pdPASS)
+    {
+        // Keep later GATT handles stable without advertising network operations or installing handlers.
+        for (const auto *id : {networkSettingId, networkConfigId, networkTlsIssueId, lanEnrollmentId})
+            service->addCharacteristic(new NimBLECharacteristic(id, 0));
         return;
+    }
     Settings settings;
     if (loadSettings(settings) && settings.ssid[0])
         xQueueOverwrite(configurations, &settings);

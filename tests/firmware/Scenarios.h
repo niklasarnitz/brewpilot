@@ -7,6 +7,13 @@ void boundedTransitionMatrix();
 
 // boot.cpp
 void testFirmwareBoot();
+void testIntegratedAcceptance();
+void testWeightUpgradeAcceptance();
+
+// AcceptanceNetwork.cpp
+namespace network { struct Command; struct Packet; }
+network::Command acceptanceBackflushCommand();
+bool acceptanceLegacyNetwork(const network::Packet &packet);
 
 // diagnostics.cpp
 void diagnosticJournal();
@@ -35,6 +42,7 @@ void doseMarkerFaults();
 void legacyDoseMigration();
 void unconfirmedModeCommit();
 void doseRecoveryAndRepair();
+void teaAndCalibrationRecovery();
 void corruptStorageIsIsolated();
 void backflushSetting();
 void standaloneDeviceDrivers();

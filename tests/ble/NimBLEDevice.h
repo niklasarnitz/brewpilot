@@ -101,10 +101,19 @@ public:
     NimBLEServerCallbacks *callbacks = nullptr;
     bool readvertise = false;
     bool firstPeerEncrypted = true;
+    bool failStart = false;
+    bool gattStarted = false;
+    size_t serviceChangedSize = 0;
 
     void setCallbacks(NimBLEServerCallbacks *cb) { callbacks = cb; }
     void advertiseOnDisconnect(bool enabled) { readvertise = enabled; }
     NimBLEService *createService(const char *uuid) { service.uuid = uuid; return &service; }
+    bool start() { return gattStarted = !failStart; }
+    void sendServiceChangedIndication()
+    {
+        assert(gattStarted);
+        serviceChangedSize = service.characteristics.size();
+    }
     NimBLEConnInfo getPeerInfoByHandle(uint16_t peer) const { return {peer, peer == 0x234 && firstPeerEncrypted}; }
     void disconnect(NimBLEConnInfo &info) { callbacks->onDisconnect(this, info, 0); }
 };
@@ -126,7 +135,7 @@ struct NimBLEAdvertising
     void addServiceUUID(const char *value) { uuid = value; }
     void enableScanResponse(bool enabled) { scanResponse = enabled; }
     void setScanResponseData(const NimBLEAdvertisementData &data) { name = data.name; }
-    bool start() { started = !fail; return started; }
+    bool start();
 };
 
 struct NimBLEDevice
@@ -148,3 +157,10 @@ struct NimBLEDevice
     static NimBLEServer *createServer() { return &server; }
     static NimBLEAdvertising *getAdvertising() { return &advertising; }
 };
+
+inline bool NimBLEAdvertising::start()
+{
+    const auto &server = NimBLEDevice::server;
+    assert(server.gattStarted && server.serviceChangedSize == server.service.characteristics.size());
+    return started = !fail;
+}

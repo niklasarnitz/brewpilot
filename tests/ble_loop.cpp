@@ -38,6 +38,7 @@ NimBLECharacteristic &characteristic(const char *uuid)
 
 NimBLECharacteristic &tx() { return characteristic("6E400003"); }
 NimBLECharacteristic &status() { return characteristic("6E400004"); }
+NimBLECharacteristic &statusV2() { return characteristic("6E400012"); }
 NimBLECharacteristic &backflushSetting() { return characteristic("6E400006"); }
 NimBLECharacteristic &scaleSetting() { return characteristic("6E400007"); }
 NimBLECharacteristic &doseSetting() { return characteristic("6E40000C"); }
@@ -102,16 +103,21 @@ void bootFailures()
     assert(fake::taskDeleted && NimBLEDevice::name.empty() && started.empty());
     assert(logs == std::vector<std::string>{"Factory MAC unavailable; continuing with USB only"});
 
-    resetBoot();
-    NimBLEDevice::advertising.fail = true;
-    startBle();
-    publishHistory({});
-    publishSnapshot({});
-    stop(1);
-    runTask();
-    assert(!NimBLEDevice::advertising.started);
-    assert((started == std::vector<std::string>{"ota", "network", "scale"}));
-    assert(logs == std::vector<std::string>{"Advertising failed"});
+    for (const bool failGatt : {false, true})
+    {
+        resetBoot();
+        NimBLEDevice::server.failStart = failGatt;
+        NimBLEDevice::advertising.fail = !failGatt;
+        startBle();
+        publishHistory({});
+        publishSnapshot({});
+        stop(1);
+        runTask();
+        assert(!NimBLEDevice::advertising.started);
+        assert((NimBLEDevice::server.serviceChangedSize == 0) == failGatt);
+        assert((started == std::vector<std::string>{"ota", "network", "scale"}));
+        assert(logs == std::vector<std::string>{"Advertising failed"});
+    }
 }
 
 void settings(NimBLEConnInfo &peer)
@@ -205,6 +211,16 @@ void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
     assert(NimBLEDevice::bonding && !NimBLEDevice::mitm && NimBLEDevice::secureConnections);
     assert((started == std::vector<std::string>{"ota", "network", "advertising", "scale"}));
     assert(logs == std::vector<std::string>{std::string("Advertising as ") + name});
+    const auto &registered = NimBLEDevice::server.service.characteristics;
+    const std::array expected{
+        // Original prefix from a032469: telemetry/settings, then OTA, then network.
+        "6E400003", "6E400004", "6E400005", "6E400006", "6E400007", "6E40000C", "6E40000D", "6E40000E",
+        "6E400008", "6E400009", "6E40000A", "6E40000B",
+        "6E400011", "6E400010", "6E40000F", "6E400012"};
+    assert(registered.size() == expected.size());
+    assert(NimBLEDevice::server.serviceChangedSize == registered.size());
+    for (size_t i = 0; i < expected.size(); ++i)
+        assert(registered[i].get() == &characteristic(expected[i]));
     NimBLEConnInfo guest{0x235, false};
     auto &publicInfo = characteristic("6E400005");
     const auto info = publicInfo.read(guest);
@@ -213,10 +229,14 @@ void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
            R"(","id":"12A004BC00FE","networkModes":true})");
     NimBLEDevice::advertising.name = "Front counter";
     assert(publicInfo.read(guest) == info && status().read(guest).empty());
+    assert(statusV2().read(guest).empty());
     NimBLEDevice::advertising.name = name;
 
     assert((status().read(peer) == Bytes{1, 0x5A, 2, 4, 0xA1, 3, 5, model,
                                          0x34, 0x12, 0xFF, 0xFF, 0x11, 0x47, 0x21, 0x82, 4, 3, 2, 1}));
+    auto initialV2 = status().value;
+    initialV2[0] = 2;
+    assert(statusV2().read(peer) == initialV2);
     Bytes scaleStatus(first.scale.begin(), first.scale.end());
     assert(scaleSetting().read(peer) == scaleStatus);
     scaleStatus.insert(scaleStatus.end(), {2, 3});
@@ -273,6 +293,31 @@ void checkLogFragments()
     assert(updatePolls == std::vector<uint64_t>{260});
 }
 
+void checkSnapshotNotifications(NimBLEConnInfo &peer, const Published &second)
+{
+    auto statusBytes = status().value;
+    statusBytes[1] = 0x69;
+    statusBytes[5] = statusBytes[6] = 10;
+    auto fullStatus = statusBytes;
+    fullStatus[0] = 2;
+    fullStatus[5] = 11;
+    fullStatus[6] = 255;
+    auto scaleBytes = Bytes(second.scale.begin(), second.scale.end());
+    auto activityBytes = scaleBytes;
+    activityBytes.insert(activityBytes.end(), {2, 3});
+    const auto doseBytes = Bytes(second.doses.begin(), second.doses.end());
+    for (const auto &[c, bytes] : {std::pair{&status(), statusBytes}, std::pair{&statusV2(), fullStatus}, std::pair{&scaleSetting(), scaleBytes},
+                                  std::pair{&activity(), activityBytes}, std::pair{&doseSetting(), doseBytes},
+                                  std::pair{&history(), Bytes{1, 0x21, 0x43, 6, 3, 2, 0x81, 0}}})
+    {
+        assert(c->notifications.size() == 1 && c->notifications[0].at == 260);
+        assert(c->notifications[0].peer == peer.handle && c->notifications[0].bytes == bytes && c->value != bytes);
+    }
+    readFaults(peer, statusBytes);
+    assert(statusV2().read(peer) == fullStatus);
+    assert(doseSetting().read(peer) == doseBytes);
+}
+
 void liveConnection()
 {
     resetBoot();
@@ -284,6 +329,8 @@ void liveConnection()
                     {1, 7, 0, 42}, {1, 9, 0, 44}};
     Published second = first;
     second.machine.flags = 0x69;
+    second.machine.one.cycle = 11;
+    second.machine.two.cycle = 255;
     second.scale[3] = 0xA5;
     second.doses[0] = 2;
     second.doses[24] = 0x7A;
@@ -303,6 +350,7 @@ void liveConnection()
         machineCommands(peer);
         for (auto *c : {&tx(), &status(), &scaleSetting(), &activity(), &doseSetting(), &history()})
             c->subscribe(peer, 1);
+        statusV2().subscribe(peer, 1);
         auto page = history().read(peer);
         assert(page.size() == 68 && page[7] == 2);
         history().write(peer, {1, 4, 3, 2, 0x81});
@@ -324,21 +372,7 @@ void liveConnection()
     });
     fake::at(280, [&peer, &second] {
         checkLogFragments();
-        auto statusBytes = status().value;
-        statusBytes[1] = 0x69;
-        auto scaleBytes = Bytes(second.scale.begin(), second.scale.end());
-        auto activityBytes = scaleBytes;
-        activityBytes.insert(activityBytes.end(), {2, 3});
-        const auto doseBytes = Bytes(second.doses.begin(), second.doses.end());
-        for (const auto &[c, bytes] : {std::pair{&status(), statusBytes}, std::pair{&scaleSetting(), scaleBytes},
-                                      std::pair{&activity(), activityBytes}, std::pair{&doseSetting(), doseBytes},
-                                      std::pair{&history(), Bytes{1, 0x21, 0x43, 6, 3, 2, 0x81, 0}}})
-        {
-            assert(c->notifications.size() == 1 && c->notifications[0].at == 260);
-            assert(c->notifications[0].peer == peer.handle && c->notifications[0].bytes == bytes && c->value != bytes);
-        }
-        readFaults(peer, statusBytes);
-        assert(doseSetting().read(peer) == doseBytes);
+        checkSnapshotNotifications(peer, second);
         logLine("drop remainder after disconnect");
     });
     fake::at(295, [&peer] {
@@ -425,6 +459,8 @@ void appLog(const char *subsystem, const char *format, ...)
 void firmwareUpdate::start(NimBLEService *service)
 {
     assert(service->uuid == serviceId && !NimBLEDevice::advertising.started);
+    service->createCharacteristic("6E400008-B5A3-F393-E0A9-E50E24DCCA9E", NIMBLE_PROPERTY::READ);
+    service->createCharacteristic("6E400009-B5A3-F393-E0A9-E50E24DCCA9E", NIMBLE_PROPERTY::WRITE);
     started.emplace_back("ota");
 }
 
@@ -432,6 +468,9 @@ void network::start(NimBLEService *service, const char *deviceName, const char *
 {
     assert(service->uuid == serviceId && !NimBLEDevice::advertising.started && std::string(deviceName) == name);
     assert(std::string(factoryId) == "12A004BC00FE");
+    for (const auto *uuid : {"6E40000A-B5A3-F393-E0A9-E50E24DCCA9E", "6E40000B-B5A3-F393-E0A9-E50E24DCCA9E",
+                             "6E400011-B5A3-F393-E0A9-E50E24DCCA9E", "6E400010-B5A3-F393-E0A9-E50E24DCCA9E"})
+        service->createCharacteristic(uuid, NIMBLE_PROPERTY::READ);
     started.emplace_back("network");
 }
 

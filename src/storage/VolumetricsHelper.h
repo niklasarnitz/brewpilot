@@ -2,6 +2,7 @@
 
 #include "ble/Backflush.h"
 #include "ble/Doses.h"
+#include <array>
 #include <stdint.h>
 
 #include "input/ButtonEvents.h"
@@ -13,22 +14,30 @@
 class VolumetricsHelper
 {
 private:
+    static constexpr std::array perLitreKeys{PreferenceKey::PulsesPerLitreGroupOne, PreferenceKey::PulsesPerLitreGroupTwo};
+    static constexpr auto calibrationSlots = perLitreKeys.size();
+
     uint32_t teaWaterMilliseconds = 0;
 
     cleaning::Settings cleaningSettings{};
     PreferenceHelper::Read cleaningRead = PreferenceHelper::Read::Missing;
-    uint32_t cleaningLoadAttempt = 0;
+    uint32_t settingsLoadAttempt = 0;
+    bool teaLoadPending = false;
+    std::array<bool, calibrationSlots> calibrationLoadPending{};
     PreferenceHelper &preferenceHelper;
     // The keypad or scale reservation protects this dose through its flash write.
     struct LearnedDose
     {
         GroupHeadButtonEvent button = GroupHeadButtonEvent::NONE;
         uint64_t value = 0;
-    } pendingDose;
+    };
+    LearnedDose pendingDose;
     uint32_t pendingTeaMs = 0;
-    uint16_t pulsesPerLitre[2]{};
-    uint8_t doseRequestId = 0, doseResult = 0;
-    uint8_t scaleRequestId = 0, scaleResult = 0;
+    uint16_t pulsesPerLitre[calibrationSlots]{};
+    uint8_t doseRequestId = 0;
+    uint8_t doseResult = 0;
+    uint8_t scaleRequestId = 0;
+    uint8_t scaleResult = 0;
 
     uint8_t commitPulseDoses(const DoseValues &values);
     uint8_t saveDoses(const doses::Request &request, bool busy);
@@ -36,6 +45,7 @@ private:
     uint8_t programByWeight(const scale::Request &request, bool blockSession);
     bool saveLearnedDose();
     void readCleaningSettings();
+    void readPendingTeaAndCalibration();
 
     void logDoseSettings() const;
 
@@ -46,11 +56,11 @@ public:
     explicit VolumetricsHelper(PreferenceHelper &preferenceHelper);
 
     void setup();
+    void recoverSettings(); // Call only when idle.
 
     const cleaning::Settings &cleaning() const;
     backflush::Result saveCleaningSettings(const cleaning::Settings &settings, bool busy);
     backflush::Result setCleaningField(uint32_t cleaning::Settings::*field, uint32_t value);
-    void recoverCleaningSettings(); // Call only when idle.
     uint8_t backflushCycles() const; // Legacy readback, capped to the old client's range.
     backflush::Reply backflushReadback() const;
     backflush::Result saveBackflushCycles(uint8_t count, bool busy);
