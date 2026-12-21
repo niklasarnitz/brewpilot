@@ -133,6 +133,7 @@ private:
     TareResult handleTare(RemoteScales &driver, uint32_t request, uint32_t age);
     void service(RemoteScales &driver, bool connected);
     std::unique_ptr<RemoteScales> connectMatched(bool &connected);
+    static void runTask(void *arg);
     void run();
 };
 
@@ -308,19 +309,21 @@ void Client::run()
     }
 }
 
+void Client::runTask(void *arg)
+{
+    auto &client = *static_cast<Client *>(arg);
+    // The task can start before creation returns on the other core.
+    while (!client.samples.load())
+        vTaskDelay(1);
+    client.run();
+}
+
 void Client::start()
 {
     const auto queue = xQueueCreate(capacity, sizeof(Sample));
     if (!queue)
         return;
-    const auto run = [](void *arg) {
-        auto &client = *static_cast<Client *>(arg);
-        // The task can start before creation returns on the other core.
-        while (!client.samples.load())
-            vTaskDelay(1);
-        client.run();
-    };
-    if (xTaskCreatePinnedToCore(run, "scale", 6144, this, 1, nullptr, 0) == pdPASS)
+    if (xTaskCreatePinnedToCore(runTask, "scale", 6144, this, 1, nullptr, 0) == pdPASS)
         samples = queue;
     else
         vQueueDelete(queue);

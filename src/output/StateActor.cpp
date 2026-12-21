@@ -36,11 +36,18 @@ std::optional<FlowMeter::Sample> StateActor::setGroupValve(size_t i, bool open, 
                                                           const DigitalOutput::Permit *permit)
 {
     // Lock order is waterLock, GPIO guard (if any), then the meter's ISR lock.
-    struct Edge { const FlowMeter &meter; std::optional<FlowMeter::Sample> sample; } edge{meter, {}};
-    const DigitalOutput::EdgeCapture capture{&edge, [](void *context) {
-        auto &edge = *static_cast<Edge *>(context);
-        edge.sample = edge.meter.sample();
-    }};
+    struct Edge
+    {
+        const FlowMeter &meter;
+        std::optional<FlowMeter::Sample> sample;
+
+        static void read(void *context)
+        {
+            auto &edge = *static_cast<Edge *>(context);
+            edge.sample = edge.meter.sample();
+        }
+    } edge{meter, {}};
+    const DigitalOutput::EdgeCapture capture{&edge, Edge::read};
     groupValves[i].setOpen(open, permit, &capture);
     return edge.sample;
 }
