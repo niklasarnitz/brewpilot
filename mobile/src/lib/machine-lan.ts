@@ -2,7 +2,7 @@ import { fromByteArray, toByteArray } from 'base64-js';
 import { PermissionsAndroid } from 'react-native';
 import * as storage from 'expo-secure-store';
 import native from '../../modules/brewpilot-lan/src/BrewPilotLanModule';
-import { commandSession, MachineCommandRejected, type MachineRequest } from '@/lib/machine-commands';
+import { commandSession, lanCommands } from '@/lib/machine-commands';
 import { hardwareId, lanIPv4 } from '@/lib/machine-identity';
 
 export type LanCredential = { pin: string; bearer: string };
@@ -56,19 +56,6 @@ export function lanConnection(address: string, credential: LanCredential, signal
   const open = async () => commandSession(await exchange('session'), (frame) => exchange('command', frame));
   return {
     status: () => exchange('status'),
-    async commands(): Promise<MachineRequest> {
-      let send: MachineRequest | undefined = await open();
-      return async (operation, payload) => {
-        send ??= await open();
-        try {
-          return await send(operation, payload);
-        } catch (error) {
-          // Another client or a Wi-Fi restart can replace the LAN token. Preserve the stale
-          // result for the caller (it can also mean an obsolete revision or live shot ID).
-          if (error instanceof MachineCommandRejected && error.result === 4) send = undefined;
-          throw error;
-        }
-      };
-    },
+    commands: () => lanCommands(open),
   };
 }

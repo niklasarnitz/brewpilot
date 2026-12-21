@@ -56,6 +56,23 @@ export function commandSession(hello: Uint8Array, exchange: (frame: Uint8Array) 
   };
 }
 
+export async function lanCommands(open: () => Promise<MachineRequest>): Promise<MachineRequest> {
+  let send: MachineRequest | undefined = await open();
+  return async (operation, payload) => {
+    for (let attempt = 0; ; attempt++) {
+      send ??= await open();
+      try {
+        return await send(operation, payload);
+      } catch (error) {
+        if (!(error instanceof MachineCommandRejected) || error.result !== 4) throw error;
+        send = undefined;
+        // Ops 1–5 are reads with no application-level stale result. Op 6 can have a stale shot ID.
+        if (attempt || operation < 1 || operation > 5) throw error;
+      }
+    }
+  };
+}
+
 export function pendingBleReply(bytes: Uint8Array, frame: Uint8Array) {
   const reply = readReply(bytes);
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);

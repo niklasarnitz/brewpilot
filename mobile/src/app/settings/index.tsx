@@ -4,13 +4,14 @@ import { Host, Icon } from '@expo/ui';
 import { router, type Href } from 'expo-router';
 import { doseModeLabels, networkStatus } from '@/ble/protocol';
 import { TabHeader } from '@/components/machine/tab-header';
+import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useColors } from '@/theme/colors';
 
 export default function Settings() {
-  const { board, updating, firmware, snapshot, machineId, balance, wash, mqtt, dosing, setRequest } =
+  const { board, updating, firmware, snapshot, machineId, balance, wash, mqtt, dosing, connection, renewLan, setRequest } =
     use(MachineContext)!;
   const c = useColors();
   const locked = !!wash?.saving || !!updating;
@@ -89,6 +90,9 @@ export default function Settings() {
             </Pressable>
           ))}
         </Card>
+      )}
+      {connection && 'id' in connection && (
+        <Action label="Set up Wi-Fi access again" off={locked} run={() => renewLan(connection)} />
       )}
       <Pressable
         accessibilityRole="button"

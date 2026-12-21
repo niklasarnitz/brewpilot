@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bleAdvertisedId, decodeEnrollment, hardwareId, lanIPv4 } from './machine-identity.ts';
+import { bleAdvertisedId, decodeEnrollment, hardwareId, lanIPv4, updateLanEnrollment } from './machine-identity.ts';
 
 test('factory ID preserves leading zeros and keeps the BLE scan locator out of Info and mDNS IDs', () => {
   const locator = 'BrewPilot-M29-00a12Fcd3456';
@@ -27,4 +27,35 @@ test('BLE enrollment yields the DER digest and bearer only from the complete rea
   assert.throws(() => decodeEnrollment(ready.slice(0, -1)));
   ready[97] = 65;
   assert.throws(() => decodeEnrollment(ready));
+});
+
+test('only a missing entry or explicit confirmation can enroll Wi-Fi credentials over BLE', async () => {
+  const { signal } = new AbortController();
+  const replacement = { pin: 'new' };
+  const saved = [];
+  let reads = 0;
+  const read = async () => { reads++; return replacement; };
+  const save = async (value) => { saved.push(value); };
+  for (const old of [undefined, { value: { pin: 'old' } }]) {
+    assert.equal(await updateLanEnrollment(old, false, signal, read, save), undefined);
+    assert.equal(reads, saved.length);
+    assert.equal(await updateLanEnrollment(old, true, signal, read, save), replacement);
+  }
+  assert.equal(await updateLanEnrollment({ value: undefined }, false, signal, read, save), replacement);
+  assert.equal(reads, 3);
+  assert.deepEqual(saved, Array(3).fill(replacement));
+});
+
+test('failed or canceled BLE enrollment leaves saved credentials alone', async () => {
+  const control = new AbortController();
+  const writes = [];
+  const save = async (value) => { writes.push(value); };
+  await assert.rejects(updateLanEnrollment(undefined, true, control.signal, async () => {
+    throw new Error('BLE failed');
+  }, save), /BLE failed/);
+  await updateLanEnrollment(undefined, true, control.signal, async () => {
+    control.abort();
+    return { pin: 'new' };
+  }, save);
+  assert.deepEqual(writes, []);
 });

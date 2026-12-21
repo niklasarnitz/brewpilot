@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  commandSession, MachineCommandRejected, machineCommands, pendingBleReply, UncertainMachineWrite,
+  commandSession, lanCommands, MachineCommandRejected, machineCommands, pendingBleReply, UncertainMachineWrite,
 } from './machine-commands.ts';
 
 const bytes = (...values) => Uint8Array.of(...values);
@@ -46,6 +46,38 @@ test('BLE polls past an earlier reply and stops only on the matching definitive 
     return reply(frame, 0);
   });
   await send(2, bytes());
+});
+
+test('LAN renews a stale read session once and restarts request IDs on the new token', async () => {
+  let opens = 0;
+  const frames = [];
+  const send = await lanCommands(async () => {
+    const sequence = ++opens;
+    const token = [sequence, 0x21, 0x34, 0x51];
+    return commandSession(bytes(1, 0, ...token, 0, 0, 0, 0, 0), async (frame) => {
+      frames.push(frame);
+      return sequence === 2 ? reply(frame, 0, 51) : reply(frame, 4);
+    });
+  });
+  assert.deepEqual(await send(5, bytes(13)), bytes(51));
+  assert.deepEqual(frames, [
+    bytes(1, 5, 1, 0x21, 0x34, 0x51, 1, 0, 0, 0, 13),
+    bytes(1, 5, 2, 0x21, 0x34, 0x51, 1, 0, 0, 0, 13),
+  ]);
+});
+
+test('LAN passes through repeated stale reads, stale shot IDs and stale writes without replaying them', async () => {
+  for (const [op, result, attempts] of [[1, 4, 2], [6, 4, 1], [7, 4, 1], [4, 1, 1]]) {
+    let opens = 0;
+    const operations = [];
+    const send = await lanCommands(async () => {
+      opens++;
+      return async (operation) => { operations.push(operation); throw new MachineCommandRejected(result); };
+    });
+    await assert.rejects(send(op, bytes(1)), { result });
+    assert.equal(opens, attempts);
+    assert.deepEqual(operations, Array(attempts).fill(op));
+  }
 });
 
 test('an interrupted write is never replayed and a caller can reconcile on BLE', async () => {

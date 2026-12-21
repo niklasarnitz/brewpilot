@@ -127,6 +127,10 @@ The twenty slots still use the legacy close-order sequence for v1 BLE paging. Ex
 
 Each installed group keeps its active or most recent extraction's last 128 samples in RAM: a valve-opening baseline, a periodic sample up to once every 250 ms, and a valve-closure sample. Chronological sample indices expose an overwritten prefix and reset on a new ID. Groups never share a ring. The machine task samples the group's assigned scale and omits stale or ambiguous readings. Transport clients key samples by machine, history namespace, shot ID and index, keeping all 64-bit fields lossless. Reboot discards curves and any summaries that have not reached flash. See the [protocol contract](machine-protocol.md) for wire layout, dose faults and scale assignments.
 
+## Slice 15 needs a TLS polling check on hardware
+
+The app waits 600 ms after each successful Wi-Fi status request before polling again, up to about 100 polls a minute before request latency. Each exchange creates a fresh native client or TLS context; Android explicitly closes the connection and iOS invalidates its URL session. There is no deliberate connection reuse. The handshake cost on the ESP32 and phone is unmeasured and can delay commands queued behind a poll. During integration, measure status and command latency, ESP32 free heap and control-loop timing while the app polls, including during an extraction and with MQTT active. Use those results to decide whether to reuse pinned connections per machine or reduce polling frequency.
+
 ## Recovery matrix for branch 08 (Q17–27)
 
 Check valve, pump, history and learning outcomes, not just reported status. Include a second group or boiler legitimately holding the shared pump on.

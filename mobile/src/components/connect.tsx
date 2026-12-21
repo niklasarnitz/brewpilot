@@ -13,7 +13,7 @@ import { useColors } from '@/theme/colors';
 
 const label = ({ name }: { name?: string }) => name ? machineName.exec(name)?.[1] ?? name : 'BrewPilot';
 
-export function Connect({ connection, setRequest, saved, remembered, restored, nearby, notice, connectByIp }: Readonly<Session>) {
+export function Connect({ connection, setRequest, saved, remembered, restored, nearby, notice, connectByIp, renewLan }: Readonly<Session>) {
   const reduced = useReducedMotion();
   const colors = useColors();
   const [manual, setManual] = useState<Session['saved']>();
@@ -123,6 +123,7 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
         <View className="gap-2">
           <Action label="Find another machine" run={() => { setManual(undefined); setRequest({ scan: true }); }} />
           <Action label={manual?.id === last.id ? 'Hide IP entry' : 'Connect by IP address'} run={() => chooseIp(manual?.id === last.id ? undefined : last)} />
+          <Action label="Set up Wi-Fi access again" run={() => renewLan(last)} />
           {remembered.filter(({ id }) => id !== last.id).map((machine) => (
             <Card key={machine.id} className="gap-1">
               <Text>{label(machine)}</Text>
@@ -130,6 +131,7 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
               <View className="flex-row flex-wrap gap-2">
                 <Action label="Connect" run={() => setRequest(machine)} />
                 <Action label="Use IP address" run={() => chooseIp(machine)} />
+                <Action label="Set up Wi-Fi access again" run={() => renewLan(machine)} />
               </View>
             </Card>
           ))}

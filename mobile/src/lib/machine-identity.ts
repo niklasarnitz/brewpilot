@@ -21,3 +21,18 @@ export function decodeEnrollment(bytes: Uint8Array) {
   if (!/^[0-9a-f]{64}$/.test(bearer)) throw new Error('Invalid LAN enrollment');
   return { digest: bytes.slice(2, 34), bearer };
 }
+
+export async function updateLanEnrollment<T>(
+  saved: { value: T | undefined } | undefined,
+  confirmed: boolean,
+  signal: AbortSignal,
+  readBle: () => Promise<T>,
+  save: (value: T) => Promise<void>,
+): Promise<T | undefined> {
+  // A missing entry may enroll once. A corrupt entry or failed read is not a missing entry.
+  if (signal.aborted || (!confirmed && (!saved || saved.value !== undefined))) return undefined;
+  const value = await readBle();
+  if (signal.aborted) return undefined;
+  await save(value);
+  return value;
+}
