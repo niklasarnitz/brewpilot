@@ -614,6 +614,8 @@ struct TransferTests
             check(lastResult() == busy && fake::updateBegun == 0 && !fake::restarted,
                   "failed probation reports busy and keeps the current boot selection");
             check(fake::imageState == ESP_OTA_IMG_PENDING_VERIFY, "failed probation leaves rollback armed");
+            check(download() == ota::Result::Busy && fake::httpClients == 0,
+                  "failed boot confirmation also blocks direct OTA before opening HTTPS");
         }
         else
             check(firmwareUpdate::loop(true, false) && fake::updateBegun == 1,
