@@ -32,84 +32,110 @@ void StateActor::setup()
 #endif
 }
 
-void StateActor::updatePump(const DigitalOutput::Permit *permit)
+void StateActor::updatePump()
 {
     // Both the control loop and an asynchronous scale cutoff use this path under waterLock.
     const uint32_t now = millis();
     pendingPumpMs += pumpRelay.isEnabled() ? now - pumpSampledAt : 0;
     pumpSampledAt = now;
     bool independent = boilerFillSolenoid.isOpen();
-    for (const auto &valve : groupValves)
-        independent |= valve.isOpen() && weighedValve != &valve;
-    if (weighedValve && !independent)
-        pumpRelay.setEnabled(permit != nullptr, permit);
-    else
-        pumpRelay.setEnabled(independent);
+    std::optional<DigitalOutput::Permit> first;
+    std::optional<DigitalOutput::Permit> second;
+    for (size_t i = 0; i < groupCount; ++i)
+    {
+        if (!groupValves[i].isOpen()) continue;
+        const auto &guard = guards[i];
+        if (!guard)
+        {
+            independent = true;
+            continue;
+        }
+        auto &inhibitors = scale::readingValidity(guard->slot).pendingLosses;
+        const DigitalOutput::Permit permit{inhibitors, guard->sampleAt, scale::staleAfterMs};
+        if constexpr (groupCount == 2)
+            if (first.has_value())
+            {
+                second.emplace(permit);
+                first->alternate = &*second;
+                continue;
+            }
+        first.emplace(permit);
+    }
+    pumpRelay.setEnabled(independent || first.has_value(), independent || !first ? nullptr : &*first);
 }
 
-void StateActor::closeWeighedValve()
-{
-    weighedValve->setOpen(false);
-    weighedValve = nullptr;
-    updatePump(nullptr);
-}
-
-void StateActor::scaleLost()
+void StateActor::scaleLost(scale::ClientSlot slot)
 {
     // Signal an in-flight commit, but serialize the generation change with
     // GPIO writes. No old-generation write can follow a completed cutoff.
-    DigitalOutput::inhibit(scale::Sample::pendingLosses);
-    std::lock_guard<std::mutex> lock(waterLock);
-    if (weighedValve)
-        closeWeighedValve();
-    ++scale::Sample::generation;
-    --scale::Sample::pendingLosses;
+    auto &validity = scale::readingValidity(slot);
+    DigitalOutput::inhibit(validity.pendingLosses);
+    const std::scoped_lock lock(waterLock);
+    const auto closeGuarded = [&](size_t i) {
+        if (!guards[i] || guards[i]->slot != slot) return false;
+        groupValves[i].setOpen(false);
+        guards[i].reset();
+        return true;
+    };
+    bool cut = closeGuarded(0);
+    if constexpr (groupCount == 2) cut = closeGuarded(1) || cut;
+    if (cut) updatePump();
+    ++validity.generation;
+    --validity.pendingLosses;
 }
 
-int StateActor::applyWater(const State &state, const ScaleControl &scale, uint32_t &pumpMs)
+unsigned StateActor::applyWater(const State &state, const ScaleControl &control, uint32_t &pumpMs)
 {
     const auto frame = state.outputs();
     teaWaterSolenoid.setOpen(frame.tea);
-    std::lock_guard<std::mutex> lock(waterLock);
+    const std::scoped_lock lock(waterLock);
     boilerFillSolenoid.setOpen(frame.fill);
-    const DigitalOutput::Permit permit{scale::Sample::pendingLosses, scale.sampleTime(), scale::staleAfterMs};
-    weighedValve = nullptr;
-    int denied = 0;
-    const auto apply = [&](Solenoid &valve, int group, bool open) {
+    unsigned denied = 0;
+    const bool demand[]{frame.one, frame.two};
+    for (size_t i = 0; i < groupCount; ++i)
+    {
+        const int group = firstGroup + int(i);
+        auto &valve = groupValves[i];
+        const auto &scale = control.forGroup(group);
+        bool open = demand[group - 1];
+        guards[i].reset();
         const bool guarded = open && scale.owns(group) && (!valve.isOpen() || scale.requiresLiveScale());
         if (guarded && !scale.permitsWater())
         {
-            denied = group;
+            denied |= 1u << i;
             open = false;
         }
         if (open && guarded)
-            weighedValve = &valve;
-        valve.setOpen(open, weighedValve == &valve ? &permit : nullptr);
-    };
-    if constexpr (GROUP_ONE_ACTIVE)
-        apply(groupValves[0], 1, frame.one);
-    if constexpr (GROUP_TWO_ACTIVE)
-        apply(groupValves[groupCount - 1], 2, frame.two);
+        {
+            const auto slot = scale.clientSlot();
+            guards[i] = Guard{slot, scale.sampleTime()};
+            const DigitalOutput::Permit permit{scale::readingValidity(slot).pendingLosses, scale.sampleTime(), scale::staleAfterMs};
+            valve.setOpen(true, &permit);
+        }
+        else
+            valve.setOpen(open);
+    }
 
     // A loss during the valve write must not start the pump. Check again
     // after the last GPIO write so the loop records a late abort this pass.
     const auto veto = [&] {
-        if (weighedValve && !scale.permitsWater())
-        {
-            denied = scale.activeGroup();
-            closeWeighedValve();
-            return true;
-        }
-        return false;
+        bool cut = false;
+        for (size_t i = 0; i < groupCount; ++i)
+            if (guards[i] && !control.forGroup(firstGroup + int(i)).permitsWater())
+            {
+                denied |= 1u << i;
+                groupValves[i].setOpen(false);
+                guards[i].reset();
+                cut = true;
+            }
+        return cut;
     };
-    if (!veto())
-    {
-        updatePump(&permit);
-        veto();
-    }
+    veto();
+    updatePump();
+    if (veto()) updatePump();
     // An ordinary shot only needs the interlock until its opening frame commits.
-    if (!scale.requiresLiveScale())
-        weighedValve = nullptr;
+    for (size_t i = 0; i < groupCount; ++i)
+        if (!control.forGroup(firstGroup + int(i)).requiresLiveScale()) guards[i].reset();
     pumpMs = pendingPumpMs;
     pendingPumpMs = 0;
     return denied;

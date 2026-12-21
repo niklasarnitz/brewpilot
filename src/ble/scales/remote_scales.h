@@ -4,6 +4,7 @@
 #endif
 #include "../NimBLE.h"
 #include <atomic>
+#include <functional>
 #include <vector>
 #include <memory>
 #include <string>
@@ -21,8 +22,8 @@ private:
 class RemoteScales : private NimBLEClientCallbacks {
 
 public:
-  void setWeightUpdatedCallback(void (*callback)(float), bool onlyChanges = false);
-  void setDisconnectCallback(void (*callback)()) { disconnected = callback; }
+  void setWeightUpdatedCallback(std::function<void(float)> callback, bool onlyChanges = false);
+  void setDisconnectCallback(std::function<void()> callback) { disconnected = std::move(callback); }
   bool cleanupPending() const { return client != nullptr; }
 
   virtual bool tare() = 0;
@@ -44,17 +45,15 @@ protected:
 
   uint32_t millis();
 private:
-  using WeightCallback = void (*)(float);
-
   float weight = 0.f;
 
   NimBLEClient* client = nullptr;
   std::atomic<bool> closing{false};
-  void (*disconnected)() = nullptr;
+  std::function<void()> disconnected;
   void onDisconnect(NimBLEClient*, int) override {
     if (!closing.exchange(true) && disconnected) disconnected();
   }
   DiscoveredDevice device;
-  WeightCallback weightCallback = nullptr;
+  std::function<void(float)> weightCallback;
   bool weightCallbackOnlyChanges = false;
 };

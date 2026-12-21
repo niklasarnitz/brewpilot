@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cassert>
 #include <cstdarg>
 #include <cstdint>
@@ -21,32 +22,43 @@ namespace fake
 inline auto &now = testMillis;
 #else
 inline uint32_t now = 1;
-inline bool stallClock = false;
 #endif
-inline std::thread worker;
-inline std::binary_semaphore paused{0}, resume{0};
-inline bool stopping = false;
+struct Task
+{
+    std::thread thread;
+    std::binary_semaphore paused{0}, resume{0};
+    bool stopping = false;
+};
+inline std::array<Task, 2> workers;
+inline unsigned taskCount = 0;
+inline thread_local Task *worker = nullptr;
+inline bool stallClock = false;
 struct TaskExit {};
 
 inline void block()
 {
-    paused.release();
-    resume.acquire();
-    if (stopping)
+    worker->paused.release();
+    worker->resume.acquire();
+    if (worker->stopping)
         throw TaskExit{};
 }
 
-inline void step()
+inline void step(unsigned index = 0)
 {
-    resume.release();
-    paused.acquire();
+    auto &task = workers.at(index);
+    task.resume.release();
+    task.paused.acquire();
 }
 
 inline void stop()
 {
-    stopping = true;
-    resume.release();
-    worker.join();
+    for (unsigned i = 0; i < taskCount; ++i)
+    {
+        auto &task = workers[i];
+        task.stopping = true;
+        task.resume.release();
+        task.thread.join();
+    }
 }
 } // namespace fake
 
@@ -72,12 +84,14 @@ inline void delay(uint32_t ms) { vTaskDelay(ms); }
 #endif
 inline int xTaskCreatePinnedToCore(void (*task)(void *), const char *, int, void *arg, int, void *, int)
 {
-    fake::worker = std::thread([=] {
+    auto &state = fake::workers.at(fake::taskCount++);
+    state.thread = std::thread([=, &state] {
+        fake::worker = &state;
         try { task(arg); }
         catch (fake::TaskExit &) {}
-        assert(fake::stopping);
+        assert(state.stopping);
     });
-    fake::paused.acquire();
+    state.paused.acquire();
     return 1;
 }
 
@@ -89,8 +103,8 @@ inline QueueHandle_t xQueueCreate(size_t count, size_t size)
     assert(count > 1 && size == sizeof(scale::Sample));
     if (failQueueCreate) return nullptr;
     capacity = count;
-    static std::deque<scale::Sample> slot;
-    return &slot;
+    static std::array<std::deque<scale::Sample>, 2> queues;
+    return &queues.at(fake::taskCount);
 }
 inline void xQueueReset(QueueHandle_t queue) { queue->clear(); }
 inline bool xQueueSend(QueueHandle_t queue, const scale::Sample *sample, int timeout)

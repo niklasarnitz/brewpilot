@@ -68,18 +68,19 @@ uint32_t reachCutoff(VolumetricsHelper &volumes, int group, Event button, int cu
 {
     using Progress = ScaleControl::Progress;
     auto &scale = volumes.scale;
+    auto &channel = scale.forGroup(group);
     scale.update({scale::Link::Ready, 50, millis()});
     require(scale.begin(group, button, millis(), true), "ready scale accepts the dose");
-    const auto tare = scale.tareRequest();
+    const auto tare = channel.tareRequest();
     scale.update({scale::Link::Ready, 0, millis(), tare});
-    require(scale.progress(button, 0, millis(), volumes.dose) == Progress::Taring, "require a second fresh tare reading");
+    require(channel.progress(button, 0, millis(), volumes.dose) == Progress::Taring, "require a second fresh tare reading");
     testMillis += 100;
     scale.update({scale::Link::Ready, 0, millis(), tare});
-    require(scale.progress(button, 0, millis(), volumes.dose) == Progress::Running, "fresh zero allows the pour");
+    require(channel.progress(button, 0, millis(), volumes.dose) == Progress::Running, "fresh zero allows the pour");
     scale.update({scale::Link::Ready, cutoff - 1, millis(), tare});
-    require(scale.progress(button, 10, millis(), volumes.dose) == Progress::Running, "stay open below the expected cutoff");
+    require(channel.progress(button, 10, millis(), volumes.dose) == Progress::Running, "stay open below the expected cutoff");
     scale.update({scale::Link::Ready, cutoff, millis(), tare});
-    require(scale.progress(button, 10, millis(), volumes.dose) == Progress::Reached, "close at the expected cutoff");
+    require(channel.progress(button, 10, millis(), volumes.dose) == Progress::Reached, "close at the expected cutoff");
     scale.release(group);
     return tare;
 }
@@ -96,7 +97,7 @@ void reportPlateau(ScaleControl &scale, uint32_t tare, int settled)
 void learn(VolumetricsHelper &volumes, int group, Event button, int cutoff, int settled)
 {
     reportPlateau(volumes.scale, reachCutoff(volumes, group, button, cutoff), settled);
-    require(volumes.scale.settled() && volumes.scale.lastShotWeight() == settled, "a fresh plateau records the final weight");
+    require(volumes.scale.settled() && volumes.scale.forGroup(group).lastShotWeight() == settled, "a fresh plateau records the final weight");
 }
 }
 
@@ -308,7 +309,7 @@ void checkInvalidation(bool modeChange, bool published)
     else
         reading.receivedGeneration = ++scale::Sample::generation;
     volumes.scale.update(reading);
-    require(volumes.scale.settled() && volumes.scale.lastShotWeight() == 227, "settlement cannot carry across a connection interruption");
+    require(volumes.scale.settled() && volumes.scale.forGroup(1).lastShotWeight() == 227, "settlement cannot carry across a connection interruption");
     learn(volumes, 1, first, 227, 252); // Buffered offset of 21 differs from the saved 13.
     if (published)
     {

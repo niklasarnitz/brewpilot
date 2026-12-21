@@ -1,6 +1,7 @@
 #include "storage/PreferenceHelper.h"
 
 #include "Log.h"
+#include "config/SelectedMachine.h"
 #include "storage/CleaningSettings.h"
 #include "storage/Diagnostics.h"
 #include "storage/UsageCounters.h"
@@ -345,31 +346,50 @@ struct ScaleIdentityRecord
 {
     uint8_t version;
     scale::Identity identity;
+    scale::Identity secondary;
 };
-static_assert(sizeof(ScaleIdentityRecord) == 9 && std::has_unique_object_representations_v<ScaleIdentityRecord>);
+constexpr size_t sharedScaleSize = 9;
+static_assert(sizeof(ScaleIdentityRecord) == 17 && std::has_unique_object_representations_v<ScaleIdentityRecord>);
 } // namespace
 
-PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &identity)
+PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &identity, std::optional<scale::Identity> &secondary)
 {
     if (!open())
         return Read::Unavailable;
     ScaleIdentityRecord record{};
-    const auto result = preferences.readBytes(scaleIdentityKey, reinterpret_cast<uint8_t *>(&record), sizeof(record));
+    size_t size = 0;
+    const auto result = preferences.readBytes(scaleIdentityKey, reinterpret_cast<uint8_t *>(&record), sizeof(record), &size);
     close();
     if (result != Read::Loaded)
         return result;
-    if (record.version != 1 || !scale::validIdentity(record.identity))
+    if (!scale::validIdentity(record.identity))
         return Read::Unreadable;
-    identity = record.identity;
-    return Read::Loaded;
+    if (record.version == 1 && size == sharedScaleSize)
+    {
+        identity = record.identity;
+        secondary.reset();
+        return Read::Loaded;
+    }
+    if constexpr (groupCount == 2)
+    {
+        if (record.version != 2 || size != sizeof(record) || !scale::validIdentity(record.secondary) ||
+            scale::samePeer(record.identity, record.secondary))
+            return Read::Unreadable;
+        identity = record.identity;
+        secondary = record.secondary;
+        return Read::Loaded;
+    }
+    else
+        return Read::Unreadable;
 }
 
-bool PreferenceHelper::writeScaleIdentity(const scale::Identity &identity)
+bool PreferenceHelper::writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary)
 {
     if (!open())
         return false;
-    const ScaleIdentityRecord record{1, identity};
-    const bool saved = preferences.putBytes(scaleIdentityKey, &record, sizeof(record)) == sizeof(record);
+    const ScaleIdentityRecord record{uint8_t(secondary ? 2 : 1), identity, secondary.value_or(scale::Identity{})};
+    const size_t size = secondary ? sizeof(record) : sharedScaleSize;
+    const bool saved = preferences.putBytes(scaleIdentityKey, &record, size) == size;
     close();
     return saved;
 }

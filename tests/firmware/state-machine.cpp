@@ -135,6 +135,24 @@ void simultaneousProgrammingHasOneOwner()
                 machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 15 &&
                 machine.volumes.getTeaWaterSetting() == 3000,
             "simultaneous drinks must not overwrite each other's settings");
+
+    StateMachineFixture pending;
+    pending.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 9);
+    pending.selectProgramming();
+    pending.tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
+    pending.pulses(1, 17);
+    pending.tick(Event::CONTINUOUS);
+    require(pending.state.programming.busy() && pending.state.programming.keypad() == ProgrammingTarget::NONE &&
+                pending.state.groupTwo.open() && pending.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 9,
+            "group one's learned dose waits for group two's manual water before saving");
+    const auto &counts = pending.handler.usageCounters().values().groups;
+    const auto extractions = size_t(usage::Group::Extractions);
+    pending.tick(Event::NONE, Event::CONTINUOUS_HELD, false, 2000);
+    require(!pending.state.groupTwo.open() && !pending.state.programming.busy() && counts[1][extractions] == 1 &&
+                pending.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 17,
+            "a failed programming claim stops and counts the manual pour, then allows the pending save");
+    pending.selectProgramming(2);
+    require(counts[1][extractions] == 1, "a successful programming entry excludes its flush from the beverage count");
 }
 
 void programmingIsGroupScoped()

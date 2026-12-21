@@ -1,5 +1,6 @@
 #include "Ble.h"
 #include "Log.h"
+#include "config/SelectedMachine.h"
 #include "network/Network.h"
 
 #include <Arduino.h>
@@ -8,11 +9,18 @@
 #include <atomic>
 #include <esp_mac.h>
 #include <esp_timer.h>
+#include <string_view>
 
 backflush::Mailbox backflushMailbox;
 
 namespace
 {
+#ifdef ARDUINO_ARCH_ESP32
+static_assert(CONFIG_BT_NIMBLE_MAX_CONNECTIONS >= 1 + groupCount, "NimBLE needs room for a phone and every scale");
+static_assert(CONFIG_BTDM_CTRL_BLE_MAX_CONN_EFF >= CONFIG_BT_NIMBLE_MAX_CONNECTIONS,
+              "The ESP32 controller must support the NimBLE connection budget");
+#endif
+
 // Nordic UART Service with status and settings extensions.
 constexpr auto serviceId = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto txId = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";
@@ -108,12 +116,12 @@ public:
 };
 
 QueueHandle_t lines;
-std::atomic<unsigned> subscription{0}; // Odd while subscribed, changes on disconnect.
-std::atomic<bool> statusSubscribed{false};
-std::atomic<bool> scaleSubscribed{false};
-std::atomic<bool> scaleActivitySubscribed{false};
-std::atomic<bool> dosesSubscribed{false};
-std::atomic<bool> historySubscribed{false};
+std::atomic subscription{0u}; // Odd while subscribed, changes on disconnect.
+std::atomic statusSubscribed{false};
+std::atomic scaleSubscribed{false};
+std::atomic scaleActivitySubscribed{false};
+std::atomic dosesSubscribed{false};
+std::atomic historySubscribed{false};
 
 class Subscription : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks
 {
@@ -205,7 +213,7 @@ void runBle(void *)
     auto *status = service->createCharacteristic(statusId, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
     callbacks.status = status;
     status->setCallbacks(&callbacks);
-    service->createCharacteristic(infoId, NIMBLE_PROPERTY::READ)->setValue(std::string(telemetry::info().data()));
+    service->createCharacteristic(infoId, NIMBLE_PROPERTY::READ)->setValue(std::string_view(telemetry::info().data()));
     service->addCharacteristic(new BackflushSetting());
     auto *scaleSetting = new ScaleSetting();
     callbacks.scaleSetting = scaleSetting;
@@ -269,7 +277,7 @@ void runBle(void *)
     }
     else
         appLog("BLE", "Advertising failed");
-    scale::startClient();
+    scale::startClient(groupCount == 2);
 
     constexpr TickType_t interval = pdMS_TO_TICKS(250);
     TickType_t last = xTaskGetTickCount();

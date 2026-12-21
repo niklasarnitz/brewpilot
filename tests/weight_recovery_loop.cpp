@@ -290,6 +290,6 @@ int main() try
 catch (const std::exception &error)
 {
     std::fprintf(stderr, "Weight recovery: %s\n", error.what());
-    if (fake::worker.joinable()) fake::stop();
+    if (fake::taskCount) fake::stop();
     return 1;
 }

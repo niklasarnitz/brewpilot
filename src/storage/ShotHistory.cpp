@@ -76,21 +76,34 @@ void ShotHistory::submit(shots::Record record, time_t now)
         if (ready)
             --ready;
     }
-    pending[count++] = record;
+    pending[count++] = {record, false};
 }
 
 void ShotHistory::abortSettlement(unsigned group)
 {
     for (unsigned i = ready; i < count; ++i)
-        if (pending[i].group == group)
-            pending[i].outcome = uint8_t(shots::Outcome::Aborted);
+        if (pending[i].record.group == group && !pending[i].settled)
+            pending[i].record.outcome = uint8_t(shots::Outcome::Aborted);
 }
 
-bool ShotHistory::commit(int16_t weight)
+bool ShotHistory::commit(const std::array<std::optional<int16_t>, 2> &weights)
 {
-    // Freeze each batch's scale reading even when sequence allocation is blocked.
-    for (; ready < count; ++ready)
-        pending[ready].weight = pending[ready].flags & shots::ByWeight ? weight : shots::unknownWeight;
+    // Freeze a group's reading while an earlier closure or startup delays assigning its sequence.
+    for (unsigned i = ready; i < count; ++i)
+    {
+        auto &[record, settled] = pending[i];
+        if (settled) continue;
+        if (record.flags & shots::ByWeight)
+        {
+            const auto &weight = weights[record.group - 1];
+            if (!weight.has_value()) continue;
+            record.weight = *weight;
+        }
+        else
+            record.weight = shots::unknownWeight;
+        settled = true;
+    }
+    while (ready < count && pending[ready].settled) ++ready;
     if (!ready || retryLoadAt)
         return false;
     appendReady();
@@ -101,7 +114,7 @@ void ShotHistory::appendReady()
 {
     for (unsigned i = 0; i < ready; ++i)
     {
-        auto &record = pending[i];
+        auto &record = pending[i].record;
         record.boot = log.boot;
         record.seq = shots::newest(log) + 1;
         log.records[record.seq % shots::capacity] = record;

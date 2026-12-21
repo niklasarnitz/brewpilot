@@ -26,12 +26,25 @@ constexpr bool validIdentity(const Identity &identity)
     return identity.addressType <= 3 && identity.driver <= Driver::Felicita && identity.address != decltype(Identity::address){};
 }
 
+constexpr bool samePeer(const Identity &left, const Identity &right)
+{
+    return left.address == right.address && left.addressType == right.addressType;
+}
+
 constexpr uint32_t staleAfterMs = 1000;
 constexpr int32_t minimumTenths = -20;
 // A tare counts as done within this many tenths of zero, and a settling weight may jitter this much.
 constexpr int32_t zeroTenths = 3;
 constexpr int32_t settleTenths = 2;
 enum class Link : uint8_t { Off, Scanning, Connecting, Ready, Stale };
+enum class ClientSlot : uint8_t { Primary, Secondary };
+
+struct ReadingValidity
+{
+    std::atomic<unsigned> pendingLosses{0};
+    std::atomic<uint32_t> generation{0};
+};
+
 struct Sample
 {
     Link link;
@@ -42,16 +55,25 @@ struct Sample
     int32_t low = tenths;
     int32_t high = tenths;
     // The host and scale worker can both request a cutoff during a relay commit.
-    inline static std::atomic<unsigned> pendingLosses{0};
-    inline static std::atomic<uint32_t> generation{0};
-    uint32_t receivedGeneration = generation.load();
+    inline static ReadingValidity primaryValidity;
+    inline static ReadingValidity secondaryValidity;
+    inline static auto &pendingLosses = primaryValidity.pendingLosses;
+    inline static auto &generation = primaryValidity.generation;
+    const ReadingValidity *validity = &primaryValidity;
+    uint32_t receivedGeneration = validity->generation.load();
     // There was a gap or a lost load even if the newest reading is fresh.
     bool interrupted = false;
-    bool current() const { return !pendingLosses.load() && receivedGeneration == generation.load(); }
+    bool current() const { return !validity->pendingLosses.load() && receivedGeneration == validity->generation.load(); }
 };
 
+inline ReadingValidity &readingValidity(ClientSlot slot)
+{
+    return slot == ClientSlot::Primary ? Sample::primaryValidity : Sample::secondaryValidity;
+}
+
 // Weight targets in tenths of a gram.
-constexpr uint16_t minTarget = 10, maxTarget = 1000;
+constexpr uint16_t minTarget = 10;
+constexpr uint16_t maxTarget = 1000;
 // A one-time program-by-weight session started from the app. It is never saved.
 enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed };
 // An open or armed session of program by weight or calibration (ble/Doses.h) ends unused after two minutes.

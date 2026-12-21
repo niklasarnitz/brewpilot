@@ -188,13 +188,14 @@ void weightDoses()
     weight(1250);
     require(!control.begin(0, doseKeys[0], millis(), true) && !control.begin(3, doseKeys[0], millis(), true),
             "only the two physical groups can own the scale");
-    require(control.progress(doseKeys[0], 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
+    auto &channel = control.forGroup(1);
+    require(channel.progress(doseKeys[0], 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
             "a ready scale with no owner cannot advance a dose");
     f.step(doseKeys[1]);
     id = control.tareRequest();
-    require(control.progress(Event::NONE, 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
+    require(channel.progress(Event::NONE, 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
             "an invalid button cannot advance a dose");
-    require(control.progress(Event::CONTINUOUS, 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
+    require(channel.progress(Event::CONTINUOUS, 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
             "an unarmed Continuous event cannot advance a weighed shot");
     control.update({scale::Link::Ready, 0, millis(), id, -1000, 0});
     f.step();
@@ -1918,7 +1919,7 @@ void confirmedDoseChanges()
                 "cancel and same-mode selection write nothing");
         tare = start();
         weigh(228, tare, 50);
-        require(!f.observed.open() && control.lastShotCorrection() == 12, "cancel and same-mode selection preserve learned correction");
+        require(!f.observed.open() && control.forGroup(number).lastShotCorrection() == 12, "cancel and same-mode selection preserve learned correction");
         const auto counters = f.handler.usageCounters().values().groups;
         require(counters[number - 1][size_t(usage::Group::Extractions)] == 3, "count the three completed extractions");
         require(select(DoseMode::Volumetric) == 0 && doses().targets == DoseValues{} && select(DoseMode::BrewByWeight) == 0 && doses().targets == DoseValues{},
@@ -1930,7 +1931,7 @@ void confirmedDoseChanges()
         weigh(235, tare, 50);
         require(f.observed.open(), "the old correction cannot cut off the reprogrammed dose early");
         weigh(240, tare, 50);
-        require(!f.observed.open() && control.lastShotCorrection() == 0, "the corrected cutoff starts over");
+        require(!f.observed.open() && control.forGroup(number).lastShotCorrection() == 0, "the corrected cutoff starts over");
 
         VolumetricsHelper reboot{f.preferences};
         reboot.setup();

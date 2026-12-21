@@ -34,7 +34,10 @@ void DigitalOutput::setActive(bool newState, const Permit *permit)
     if (permit)
     {
         portENTER_CRITICAL(&edgeLock);
-        newState = newState && !permit->inhibitors.load() && uint32_t(millis() - permit->issuedAt) < permit->lifetimeMs;
+        const auto now = millis();
+        if (permit->alternate && (permit->inhibitors.load() || uint32_t(now - permit->issuedAt) >= permit->lifetimeMs))
+            permit = permit->alternate;
+        newState = newState && !permit->inhibitors.load() && uint32_t(now - permit->issuedAt) < permit->lifetimeMs;
     }
     digitalWrite(pin, newState != isInverted ? HIGH : LOW);
     if (permit)

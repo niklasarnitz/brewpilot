@@ -7,6 +7,7 @@
 #include "ble/Shots.h"
 #include "network/Packet.h"
 #include "storage/DoseSettings.h"
+#include <optional>
 
 namespace diagnostics { struct Log; }
 namespace usage { struct Record; }
@@ -60,8 +61,8 @@ public:
                                 bool repair = false);
     bool writeDoseCorrection(const DoseSettings &settings);
     Read readScale(scale::Request &settings);
-    Read readScaleIdentity(scale::Identity &identity);
-    bool writeScaleIdentity(const scale::Identity &identity);
+    Read readScaleIdentity(scale::Identity &identity, std::optional<scale::Identity> &secondary);
+    bool writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary = std::nullopt);
 
     // Reads need an open handle; the write opens its own.
     Read readShot(unsigned slot, shots::Bytes &bytes);

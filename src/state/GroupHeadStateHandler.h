@@ -61,6 +61,7 @@ public:
     void abort();
 
 private:
+    void finishAppliedPour(ScaleControl::Channel &scale);
     void closeShot(uint32_t pulses, uint32_t elapsed);
 
     void startExtraction(Input input, uint32_t now);
