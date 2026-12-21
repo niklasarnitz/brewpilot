@@ -363,16 +363,23 @@ Eintrag noch zu den letzten 20 Bezügen gehört. Eine Nummer ohne Datensatz
 
 ## WLAN und Home Assistant
 
-WLAN ist ab Werk aus. In der App bei stehender Maschine unter **Wi-Fi & MQTT → Set up**
-das 2,4-GHz-WLAN und den MQTT-Broker eintragen (Hostname oder IPv4-Adresse, Port
-standardmäßig 1883). Benutzername und Passwort für MQTT sind optional. Die App
+WLAN ist ab Werk aus. In der App bei stehender Maschine unter **Wi-Fi & MQTT**
+das 2,4-GHz-WLAN und bei Bedarf den MQTT-Broker eintragen (Hostname oder IPv4-Adresse,
+Standardport 1883 ohne TLS bzw. 8883 mit TLS). Benutzername und Passwort für MQTT sind optional. Die App
 überträgt die Daten über eine verschlüsselte BLE-Verbindung. Die Maschine speichert
 sie im Flash und verbindet sich nach dem Einschalten selbst. **Forget network**
 löscht die gespeicherte Konfiguration und schaltet WLAN aus. Die App liest SSID,
-Broker, Port und Benutzername zurück, Passwörter nie. Leer gelassene Passwortfelder
-behalten das gespeicherte Passwort.
+Broker, Port und Benutzername zurück, Passwörter nie. Ein gespeichertes Passwort
+bleibt nur für dieselbe SSID bzw. denselben Broker-Host, Port und Benutzernamen erhalten.
 
-MQTT läuft **ohne TLS**. Nur in einem vertrauenswürdigen lokalen Netz verwenden.
+Auf neuer Firmware schaltet **Use MQTT** den Broker ein oder aus. **Require TLS**
+prüft die Broker-Adresse gegen das Zertifikat, die Zertifikatskette gegen das
+integrierte CA-Bundle und die Gültigkeitsdaten gegen die per SNTP gesetzte Uhr.
+Private CAs werden nicht unterstützt. Schlägt die Prüfung fehl, zeigt die App
+den Grund an und MQTT bleibt offline. MQTT ohne TLS nur in einem
+vertrauenswürdigen lokalen Netz verwenden. Beim Wechsel von TLS zu unverschlüsseltem
+MQTT muss ein benötigtes MQTT-Passwort neu eingegeben werden. Die Bedientasten
+funktionieren auch ohne WLAN und Broker.
 In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
 mit dem Standardpräfix `homeassistant` aktivieren. Unter dem Bluetooth-Gerätenamen
 erscheinen die Maschinen- und Gruppenzustände, Waage, Zielgewichte, Dosen,
@@ -401,20 +408,36 @@ Discovery-Konfigurationen erneut mit Retain.
 
 BLE `6E40000A-B5A3-F393-E0A9-E50E24DCCA9E`: READ liefert `[1, ID, Ergebnis, Verbindung]`.
 Ergebnis: 0 gespeichert, 1 beschäftigt, 2 Speicherfehler, 3 ungültig. Verbindung:
-0 aus, 1 WLAN-Aufbau, 2 MQTT-Aufbau, 3 online. WRITE mit Antwort sendet pro Paket
+0 aus oder pausiert, 1 WLAN-Aufbau, 2 MQTT-Aufbau, 3 online für den gewählten Modus. WRITE mit Antwort sendet pro Paket
 `[1, neue ID (1–255), Paketnummer ab 0, bis zu 17 Nutzbytes]`. Dieselbe ID für alle
 Pakete verwenden und im letzten Paket Bit 7 der Paketnummer setzen. Nutzdaten:
-`[0]` zum Löschen oder `[1, Port low, Port high]` gefolgt von fünf nullterminierten
+`[0]` zum Löschen oder `[Typ, Port low, Port high]` gefolgt von fünf nullterminierten
 UTF-8-Feldern: SSID, WLAN-Passwort, Broker, Benutzername und MQTT-Passwort
-(maximal 32/63/128/64/128 Bytes ohne Abschlussnull). Auf die ID im READ warten.
+(maximal 32/63/128/64/128 Bytes ohne Abschlussnull). Typ 1 steht für die bisherige
+Konfiguration, Typ 2 wählt ausdrücklich MQTT ohne TLS und Typ `0x82` wählt TLS.
+Port null mit SSID und leeren Brokerfeldern schaltet nur WLAN ein. Auf die ID im READ warten.
 
 Ein Passwortfeld, das nur aus dem Byte 0xFF besteht, behält das gespeicherte
-Passwort; die Firmware prüft und speichert die zusammengeführte Konfiguration.
-Kann sie die bisherige Konfiguration dafür nicht lesen, meldet sie Speicherfehler
+Passwort nur für dieselben Verbindungsdaten. Beim Wechsel von TLS zu Klartext
+ist das für das MQTT-Passwort nicht zulässig. Kann die Firmware die bisherige Konfiguration
+dafür nicht lesen, meldet sie einen Speicherfehler
 und schreibt nichts. Eine vollständige Eingabe ohne 0xFF bleibt möglich.
 BLE `6E40000B-B5A3-F393-E0A9-E50E24DCCA9E` (READ, verschlüsselt) liefert
-`[1, Flags, Port low, Port high]` gefolgt von SSID, Broker und Benutzername,
+`[Typ, Flags, Port low, Port high]` gefolgt von SSID, Broker und Benutzername,
 jeweils nullterminiert. Flags: Bit 0 WLAN-Passwort gesetzt, Bit 1 MQTT-Passwort gesetzt.
+Die Rückgabe verwendet Typ 1 oder `0x82`. Details zu Pakettypen und Rückkehr auf eine
+ältere Firmware stehen im [BLE-Protokoll](machine-protocol.md#network-provisioning-stays-on-encrypted-ble).
+
+Vor Freigabe auf beiden Maschinenmodellen prüfen: Kaltstart mit blockiertem SNTP,
+anschließende Zeitsynchronisation, falscher Brokername, nicht vertrauenswürdige und
+abgelaufene Zertifikate sowie ein erfolgreiches TLS-Login. Bei verbundenem WLAN
+und bis zu drei BLE-Verbindungen wiederholt erfolgreiche und fehlerhafte TLS-Versuche
+auslösen. Dabei maximale Laufzeit der Steuerungsschleife, Dauer des TLS-Handshakes,
+freien und minimal freien Heap sowie den größten zusammenhängenden freien Block messen.
+Der MQTT-Task hat wie die Steuerungsschleife Priorität 1 und keine feste Kernzuordnung.
+Gleiche Priorität garantiert keine Reaktionszeit. Der Netzwerk-Timeout beträgt 3 Sekunden.
+TLS benötigt bereits für die Ein- und Ausgabepuffer rund 33 KB.
+Bedientasten und STOP dabei auch ohne erreichbaren Broker prüfen.
 
 ## Firmware über Bluetooth aktualisieren
 

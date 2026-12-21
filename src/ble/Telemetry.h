@@ -46,7 +46,8 @@ inline auto factoryId(const uint8_t mac[6])
 inline auto info(const uint8_t mac[6])
 {
     std::array<char, 192> text{};
-    snprintf(text.data(), text.size(), R"({"protocol":%u,"machine":"%s","pcb":"%s","firmware":"%s","id":"%s"})",
+    snprintf(text.data(), text.size(),
+             R"({"protocol":%u,"machine":"%s","pcb":"%s","firmware":"%s","id":"%s","networkModes":true})",
              protocol, machine, BREWPILOT_PCB_REV, BREWPILOT_FIRMWARE_VERSION, factoryId(mac).data());
     return text;
 }

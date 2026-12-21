@@ -11,6 +11,7 @@ import {
   logs,
   network,
   networkConfig,
+  networkTlsIssue,
   scale,
 } from './protocol.ts';
 
@@ -55,6 +56,7 @@ test('show only controls available on the connected board and protocol', () => {
     program: false,
     network: false,
     networkConfig: false,
+    networkTlsIssue: false,
     logs: true,
     doses: false,
     history: false,
@@ -69,6 +71,8 @@ test('show only controls available on the connected board and protocol', () => {
   const configurable = [characteristic(network), { uuid: networkConfig, isReadable: true }];
   assert.equal(capabilities(configurable).networkConfig, true);
   assert.equal(capabilities(configurable.slice(0, 1)).networkConfig, false);
+  assert.equal(capabilities(configurable).networkTlsIssue, false);
+  assert.equal(capabilities([...configurable, { uuid: networkTlsIssue, isReadable: true }]).networkTlsIssue, true);
   assert.equal(capabilities(services.slice(0, -1), 1).ota, false);
   assert.equal(capabilities(services, 2).ota, true);
   assert.equal(capabilities(services, 4).backflush, false);

@@ -42,10 +42,27 @@ struct NimBLECharacteristicCallbacks
 class NimBLECharacteristic
 {
 public:
-    NimBLECharacteristic(const char *, uint32_t) {}
+    const uint32_t properties;
+    NimBLECharacteristic(const char *, uint32_t flags) : properties(flags) {}
     virtual ~NimBLECharacteristic() = default;
     virtual void readEvent(NimBLEConnInfo &) {}
     virtual void writeEvent(const uint8_t *, uint16_t, NimBLEConnInfo &) {}
+
+    std::vector<uint8_t> read(NimBLEConnInfo &peer)
+    {
+        assert(properties & NIMBLE_PROPERTY::READ);
+        if ((properties & NIMBLE_PROPERTY::READ_ENC) && !peer.isEncrypted())
+            return {};
+        readEvent(peer);
+        return value;
+    }
+
+    void write(NimBLEConnInfo &peer, const uint8_t *data, uint16_t size)
+    {
+        assert(properties & NIMBLE_PROPERTY::WRITE);
+        if (!(properties & NIMBLE_PROPERTY::WRITE_ENC) || peer.isEncrypted())
+            writeEvent(data, size, peer);
+    }
 
     const std::vector<uint8_t> &getValue() const { return value; }
     void setValue(const uint8_t *data, size_t size) { value.assign(data, data + size); }

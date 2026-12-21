@@ -2,7 +2,7 @@ import { use } from 'react';
 import { Alert, Platform, Pressable, ScrollView } from 'react-native';
 import { Host, Icon } from '@expo/ui';
 import { router, type Href } from 'expo-router';
-import { doseModeLabels, networkLinks } from '@/ble/protocol';
+import { doseModeLabels, networkStatus } from '@/ble/protocol';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
@@ -32,7 +32,7 @@ export default function Settings() {
   if (mqtt)
     rows.push({
       title: 'Wi-Fi & MQTT',
-      value: mqtt.link === null ? 'Status unavailable' : networkLinks[mqtt.link],
+      value: networkStatus(mqtt.link, mqtt.config),
       href: '/settings/network',
     });
   if (board)

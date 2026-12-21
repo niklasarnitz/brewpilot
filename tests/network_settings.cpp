@@ -57,9 +57,12 @@ int main()
                  std::string(64, 'd'), std::string(128, 'e')));
     assert(config.port == 65535 && strlen(config.password) == 128);
     const auto full = encode(config);
-    assert(full.length == sizeof(full.bytes) && full.bytes[full.length - 1] == 0);
+    assert(full.length == 423 && full.bytes[0] == 1 && full.bytes[full.length - 1] == 0);
+    config.tls = true;
+    const auto fullTls = encode(config);
+    assert(fullTls.length == sizeof(fullTls.bytes) && fullTls.bytes[0] == 0x82 && fullTls.decode(config, {}) && config.tls);
     const auto description = describe(config);
-    assert(description.length == 4 + 33 + 129 + 65 && description.bytes[1] == 3);
+    assert(description.length == 4 + 33 + 129 + 65 && description.bytes[0] == 0x82 && description.bytes[1] == 3);
     assert(!valid(std::string(33, 'a'), "", "ha", "", ""));
     assert(!valid("A", std::string(64, 'b'), "ha", "", ""));
     assert(!valid("A", "", std::string(129, 'c'), "", ""));
@@ -81,7 +84,7 @@ int main()
     malformed.length++;
     assert(!malformed.decode(config, {}));
     malformed = full;
-    malformed.bytes[0] = 2;
+    malformed.bytes[0] = 3;
     assert(!malformed.decode(config, {}));
     malformed = full;
     malformed.bytes[1] = malformed.bytes[2] = 0;
@@ -94,7 +97,7 @@ int main()
     Settings saved{1883, "Old", "oldsecret", "ha", "u", "mqttsecret"};
     auto merge = [&](std::string_view wifi, std::string_view user, std::string_view password, bool *missing = nullptr) {
         std::string bytes("\1\x5b\7", 3);
-        bytes.append("New", 4).append(wifi).push_back('\0');
+        bytes.append("Old", 4).append(wifi).push_back('\0');
         bytes.append("ha", 3).append(user).push_back('\0');
         bytes.append(password).push_back('\0');
         Packet packet;
@@ -103,13 +106,14 @@ int main()
         return packet.decode(config, saved, missing);
     };
     assert(merge("\xff", "u", "\xff"));
-    assert(!strcmp(config.ssid, "New") && !strcmp(config.wifiPassword, "oldsecret") && !strcmp(config.password, "mqttsecret"));
-    saved.port = 0;
+    assert(!strcmp(config.ssid, "Old") && !strcmp(config.wifiPassword, "oldsecret") && !strcmp(config.password, "mqttsecret"));
+    const auto original = saved;
+    saved = {};
     assert(!merge("\xff", "u", ""));
     bool missing = false;
     assert(!merge("", "u", "\xff", &missing) && missing);
     assert(!merge("", "u", "\xff"));
-    saved.port = 1883;
+    saved = original;
     assert(merge("", "u", "") && !config.wifiPassword[0] && !config.password[0]);
     assert(merge(std::string(8, '\xff'), "u", "") && config.wifiPassword == std::string(8, '\xff'));
     assert(!merge("\xff", "", "\xff"));
@@ -141,8 +145,47 @@ int main()
 
     // The readable description omits passwords and reports whether they are set.
     const auto public_ = describe(config);
-    const uint8_t expected[]{1, 2, 0x5b, 7, 'N', 'e', 'w', 0, 'h', 'a', 0, 'u', 0};
+    const uint8_t expected[]{1, 2, 0x5b, 7, 'O', 'l', 'd', 0, 'h', 'a', 0, 'u', 0};
     assert(public_.length == sizeof(expected) && !memcmp(public_.bytes, expected, sizeof(expected)));
     const auto empty = describe(Settings{});
     assert(empty.length == 7 && empty.bytes[0] == 1 && !empty.bytes[1]);
+
+    // Wi-Fi without a broker keeps its own credentials and leaves all MQTT fields empty.
+    saved = original;
+    const auto wifiOnly = encode({0, "Old", "\xff"});
+    assert(wifiOnly.decode(config, saved) && !config.port && !config.tls && !config.host[0]);
+    const uint8_t wifiReadback[]{1, 1, 0, 0, 'O', 'l', 'd', 0, 0, 0};
+    const auto wifiDescription = describe(config);
+    assert(wifiDescription.length == sizeof(wifiReadback) && !memcmp(wifiDescription.bytes, wifiReadback, sizeof(wifiReadback)));
+    assert(encode(config).decode(restored, {}) && !strcmp(restored.wifiPassword, saved.wifiPassword));
+    assert(wifiOnly.decode(config, restored));
+    assert(!encode({0, "A", "", "", "u"}).decode(config, {}));
+    assert(!encode({0, "A", "", "", "", "p"}).decode(config, {}));
+    assert(!encode({0, "A", "", "", "", "", 0, true}).decode(config, {}));
+
+    // Each endpoint field independently binds a retained secret.
+    assert(!encode({1883, "New", "\xff", "ha", "u", "p"}).decode(config, saved));
+    for (const auto &changed : {Settings{8883, "Old", "", "ha", "u", "\xff"},
+                               Settings{1883, "Old", "", "other", "u", "\xff"},
+                               Settings{1883, "Old", "", "ha", "other", "\xff"}})
+        assert(!encode(changed).decode(config, saved, &missing) && !missing);
+    const auto retained = encode({1883, "Old", "", "ha", "u", "\xff", 0, true});
+    assert(retained.decode(config, saved) && config.tls && !strcmp(config.password, "mqttsecret"));
+    const auto configuredTls = config;
+    assert(retained.decode(config, configuredTls) && config.tls && !strcmp(config.password, "mqttsecret"));
+    auto downgrade = retained;
+    downgrade.bytes[0] = 2;
+    assert(!downgrade.decode(saved, config, &missing) && !missing);
+    assert(!retained.decode(config, restored, &missing) && !missing); // Saved Wi-Fi-only record.
+    assert(!encode({0, "Old", "", "", "", "\xff"}).decode(config, {}, &missing) && !missing);
+    const Settings anonymous{1883, "Old", "", "ha"};
+    assert(encode({1883, "Old", "", "ha", "", "\xff"}).decode(config, anonymous) && !config.password[0]);
+
+    // Only a client that can explicitly choose the transport can downgrade a configured TLS broker.
+    assert(fullTls.decode(saved, {}));
+    assert(!full.decode(config, saved));
+    auto explicitPlain = fullTls;
+    explicitPlain.bytes[0] = 2;
+    assert(explicitPlain.decode(config, saved) && !config.tls && config.port == 65535);
+    assert(encode(config).bytes[0] == 1);
 }

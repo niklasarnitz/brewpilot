@@ -3,13 +3,25 @@
 #include <mqtt_client.h>
 #include "ble/Ble.h"
 #include "network/Network.h"
+#include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
+#include <ctime>
 #include <initializer_list>
+#include <limits>
 #include <string_view>
 #include <vector>
 
+static constexpr std::time_t syncedTime = 1767225600; // 2026-01-01 00:00:00 UTC
+static std::time_t wallClock = syncedTime;
+std::time_t diagnostics::synchronizedTime() { return wallClock; }
+
 backflush::Mailbox backflushMailbox;
-void appLog(const char *, const char *, ...) {}
+static std::string_view tlsLog;
+void appLog(const char *, const char *format, ...)
+{
+    if (std::string_view(format).substr(0, 4) == "TLS ")
+        tlsLog = format;
+}
 static Published snapshot{};
 static bool snapshotReady;
 static bool historyReady;
@@ -44,10 +56,10 @@ struct Finished {};
 network::Settings saved;
 NimBLEService service;
 
-void sendCommandTopic(std::string_view topic, const char *value, bool retained = false, bool fragmented = false)
+void sendCommandTopic(std::string_view topic, std::string_view value, bool retained = false, bool fragmented = false)
 {
-    const int length = int(strlen(value));
-    FakeEvent event{retained, length, length + (fragmented ? 1 : 0), int(topic.size()), topic.data(), value};
+    const auto length = int(value.size());
+    FakeEvent event{retained, length, length + (fragmented ? 1 : 0), int(topic.size()), topic.data(), value.data()};
     broker.event(nullptr, nullptr, MQTT_EVENT_DATA, &event);
 }
 
@@ -56,44 +68,60 @@ void sendSetting(const char *key, const char *value)
     sendCommandTopic(std::string("brewpilot/test/") + key + "/set", value);
 }
 
-void submit(bool wifi, bool mqtt, uint8_t expected)
+void submitPacket(const uint8_t *bytes, size_t length, uint8_t expected)
 {
     auto &setting = *service.characteristics.front();
     NimBLEConnInfo connection(1);
     static uint8_t id = 0;
-    network::Settings next{1883, "new", "", "ha", "u", ""};
+    ++id;
+    for (size_t offset = 0; offset < length; offset += 17)
+    {
+        const auto count = std::min<size_t>(17, length - offset);
+        const bool last = offset + count == length;
+        uint8_t chunk[20]{1, id, uint8_t((offset / 17) | (last ? 0x80 : 0))};
+        memcpy(chunk + 3, bytes + offset, count);
+        setting.write(connection, chunk, 3 + count);
+    }
+    network::processSettings(false);
+    const auto status = setting.read(connection);
+    assert(status.size() == 4 && status[0] == 1 && status[1] == id && status[2] == expected);
+}
+
+void submit(bool wifi, bool mqtt, uint8_t expected, bool sameEndpoint = false)
+{
+    network::Settings next = sameEndpoint ? network::Settings{1883, "first", "", "old", "u"}
+                                          : network::Settings{1883, "new", "", "ha", "u"};
     if (wifi)
         next.wifiPassword[0] = '\xff';
     if (mqtt)
         next.password[0] = '\xff';
     const auto packet = network::encode(next);
-    uint8_t chunk[20]{1, ++id, 0x80};
-    assert(packet.length <= sizeof(chunk) - 3);
-    memcpy(chunk + 3, packet.bytes, packet.length);
-    setting.writeEvent(chunk, 3 + packet.length, connection);
-    network::processSettings(false);
-    setting.readEvent(connection);
-    const auto &status = setting.getValue();
-    assert(status.size() == 4 && status[0] == 1 && status[1] == id && status[2] == expected);
+    submitPacket(packet.bytes, packet.length, expected);
 }
 
 void testReconfiguration()
 {
     using namespace network;
     Command command;
-    constexpr uint8_t success = 0, storageError = 2;
+    constexpr uint8_t success = 0;
+    constexpr uint8_t storageError = 2;
     sendSetting("backflush", "8");
     failRead = true;
     submit(true, true, storageError);
     submit(true, false, storageError);
     submit(false, true, storageError);
     assert(!writes && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
+    NimBLEConnInfo peer(1);
+    assert(service.characteristics[1]->read(peer) == std::vector<uint8_t>{0});
     assert(takeCommand(command) && command.value == 8);
     failRead = false;
+    submit(true, false, 3);
+    submit(false, true, 3);
+    assert(!writes && !strcmp(saved.ssid, "first") && !strcmp(saved.host, "old"));
     sendSetting("scale_mode", "Volumetric");
     sendSetting("backflush", "7");
     // Save while another command is halfway through enqueueing on the old client.
-    beforeSend = [] { submit(true, true, success); };
+    beforeSend = [] { submit(true, true, success, true); };
     sendSetting("backflush", "9");
     beforeSend = nullptr;
     assert(writes == 1 && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
@@ -158,17 +186,22 @@ void testBleSettings()
     auto &config = *service.characteristics[1];
     NimBLEConnInfo connection(1);
     auto status = [&](uint8_t id, Result result) {
-        setting.readEvent(connection);
-        assert((setting.getValue() == std::vector<uint8_t>{1, id, uint8_t(result), 3}));
+        assert((setting.read(connection) == std::vector<uint8_t>{1, id, uint8_t(result), 3}));
     };
     auto write = [&](std::initializer_list<uint8_t> bytes) {
-        setting.writeEvent(bytes.begin(), bytes.size(), connection);
+        setting.write(connection, bytes.begin(), bytes.size());
     };
     const auto before = writes;
     network::processSettings(false);
-    config.readEvent(connection);
+    connection.encrypted = false;
+    assert(setting.read(connection).empty() && config.read(connection).empty());
+    assert(service.characteristics[2]->read(connection).empty());
+    write({1, 70, 0x80, 0});
+    network::processSettings(false);
+    assert(writes == before);
+    connection.encrypted = true;
     const std::vector<uint8_t> expected{1, 3, 0x5b, 7, 'f', 'i', 'r', 's', 't', 0, 'o', 'l', 'd', 0, 'u', 0};
-    assert(config.getValue() == expected);
+    assert(config.read(connection) == expected);
 
     write({1});
     status(0, Result::Invalid);
@@ -191,8 +224,7 @@ void testBleSettings()
     failWrite = false;
     status(75, Result::StorageError);
     assert(writes == before);
-    config.readEvent(connection);
-    assert(config.getValue() == expected);
+    assert(config.read(connection) == expected);
 }
 
 void testSettingsReplacement(network::Settings &settings)
@@ -216,11 +248,33 @@ void xQueueOverwrite(QueueHandle_t queue, const network::Settings *settings)
     saved = *settings;
 }
 
+uint8_t linkStatus()
+{
+    auto &setting = *service.characteristics.front();
+    NimBLEConnInfo connection(1);
+    return setting.read(connection).at(3);
+}
+
+std::vector<uint8_t> configReadback()
+{
+    NimBLEConnInfo connection(1);
+    return service.characteristics[1]->read(connection);
+}
+
+uint8_t tlsIssueReadback()
+{
+    NimBLEConnInfo connection(1);
+    const auto status = service.characteristics[2]->read(connection);
+    assert(status.size() == 1);
+    return status.front();
+}
+
 // Each queue wait gives the test control between iterations of the real FreeRTOS task.
 bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t wait)
 {
     assert(*queue == sizeof(saved));
     static unsigned step = 0;
+    static unsigned plainClients = 0;
     network::Command command;
     switch (step++)
     {
@@ -231,7 +285,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         testSettingsReplacement(*settings);
         return true;
     case 2:
-        assert(broker.host == "ha");
+        assert(broker.host == "old" && linkStatus() == 1); // A superseded connection is never reported online.
         sendSetting("backflush", "9");
         assert(!network::takeCommand(command));
         *settings = saved;
@@ -345,8 +399,94 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(wait == 1000 && broker.states == 3);
         network::pause(true);
         break;
-    default:
+    case 27:
+    {
         assert(wait == 250 && broker.host.empty() && WiFi.ssid.empty() && broker.states == 3);
+        plainClients = broker.plainClients;
+        network::pause(false);
+        const uint8_t wifiOnly[]{1, 0, 0, 'C', 'a', 'f', 'e', 0, 'w', 'i', 'f', 'i', 'p', 'a', 's', 's', 0, 0, 0, 0};
+        submitPacket(wifiOnly, sizeof(wifiOnly), 0);
+        *settings = saved;
+        return true;
+    }
+    case 28:
+        assert(wait == 1000 && WiFi.isConnected() && WiFi.ssid == "Cafe" && linkStatus() == 3);
+        assert(broker.host.empty() && broker.plainClients == plainClients && !broker.tlsClients);
+        assert((configReadback() == std::vector<uint8_t>{1, 1, 0, 0, 'C', 'a', 'f', 'e', 0, 0, 0}));
+        WiFi.available = false;
+        break;
+    case 29:
+        assert(wait == 1000 && linkStatus() == 1 && !network::takeCommand(command));
+        WiFi.available = true;
+        break;
+    case 30:
+    {
+        assert(wait == 1000 && WiFi.isConnected() && linkStatus() == 3 && broker.host.empty());
+        bundleAvailable = false;
+        auto keepFromWifiOnly = network::encode({8883, "Cafe", "\xff", "broker.net", "u", "\xff", 0, true});
+        submitPacket(keepFromWifiOnly.bytes, keepFromWifiOnly.length, 3);
+        const uint8_t tls[]{0x82, 0xb3, 0x22, 'C', 'a', 'f', 'e', 0, 0xff, 0,
+                            'b', 'r', 'o', 'k', 'e', 'r', '.', 'n', 'e', 't', 0, 'u', 0, 's', 0};
+        submitPacket(tls, sizeof(tls), 0);
+        assert(saved.tls && saved.port == 8883 && !strcmp(saved.wifiPassword, "wifipass"));
+        assert((configReadback() == std::vector<uint8_t>{0x82, 3, 0xb3, 0x22, 'C', 'a', 'f', 'e', 0,
+                                                        'b', 'r', 'o', 'k', 'e', 'r', '.', 'n', 'e', 't', 0, 'u', 0}));
+        const auto before = writes;
+        submit(true, true, 3); // A legacy client cannot replace TLS with plain MQTT.
+        assert(writes == before && saved.tls);
+        *settings = saved;
+        return true;
+    }
+    case 31:
+        assert(tlsLog == "TLS trust bundle unavailable");
+        assert(tlsIssueReadback() == 4);
+        [[fallthrough]];
+    case 32:
+    case 33:
+    case 34:
+    case 35:
+    case 36:
+    case 37:
+        // The broker client's own retries stay on TLS, with no subscription or telemetry until verified.
+        assert(wait == 1000 && WiFi.isConnected() && linkStatus() == 2 && broker.states == 3);
+        assert(broker.tlsClients == 1 && broker.plainClients == plainClients && broker.subscriptions == 5);
+        assert(!network::takeCommand(command));
+        bundleAvailable = true;
+        issuerTrusted = step != 32;
+        broker.hostnameMatches = step != 33;
+        broker.certificate.valid_to.year = step == 34 ? 2001 : 2099;
+        broker.certificate.valid_from.year = step == 35 ? 2098 : 2000;
+        wallClock = step == 36 ? std::numeric_limits<std::time_t>::max() : step == 37 ? 0 : syncedTime;
+        tlsLog = {};
+        broker.connect();
+        if (step == 32 || step == 33)
+            assert(tlsLog == "TLS certificate verification failed" && tlsIssueReadback() == 3);
+        else if (step == 34 || step == 35)
+            assert(tlsLog == "TLS certificate outside its validity dates" && tlsIssueReadback() == 2);
+        else if (step == 36 || step == 37)
+            assert(tlsLog == "TLS needs a synchronized clock" && tlsIssueReadback() == 1);
+        break;
+    case 38:
+    {
+        assert(wait == 100 && linkStatus() == 3 && broker.states == 4 && broker.subscriptions == 6);
+        assert(broker.plainClients == plainClients && broker.availability == "online" && tlsIssueReadback() == 0);
+        broker.hostnameMatches = false;
+        broker.connect();
+        assert(tlsIssueReadback() == 3);
+        auto keepOnDowngrade = network::encode({8883, "Cafe", "\xff", "broker.net", "u", "\xff"});
+        keepOnDowngrade.bytes[0] = 2;
+        submitPacket(keepOnDowngrade.bytes, keepOnDowngrade.length, 3);
+        auto plain = stored;
+        plain.bytes[0] = 2;
+        submitPacket(plain.bytes, plain.length, 0);
+        assert(tlsIssueReadback() == 0); // The old client's failure no longer describes the saved endpoint.
+        *settings = saved;
+        return true;
+    }
+    default:
+        assert(wait == 100 && linkStatus() == 3 && broker.states == 5 && broker.subscriptions == 7);
+        assert(broker.plainClients == plainClients + 1 && broker.host == "broker.net" && broker.availability == "online");
+        assert(!saved.tls && configReadback().front() == 1);
         throw Finished{};
     }
     return false;
@@ -372,13 +512,15 @@ int main()
     NimBLEService inactive;
     failRead = true;
     network::start(&inactive, "test");
-    assert(networkTask && inactive.characteristics.size() == 2 && !saved.port && network::settingsUnreadable());
+    assert(networkTask && inactive.characteristics.size() == 3 && !saved.port && network::settingsUnreadable());
     failRead = false;
     const auto enabled = stored;
     stored = {};
     NimBLEService unconfigured;
     network::start(&unconfigured, "test");
     assert(!network::settingsUnreadable() && !saved.port);
+    NimBLEConnInfo peer(1);
+    assert((unconfigured.characteristics[1]->read(peer) == std::vector<uint8_t>{1, 0, 0, 0, 0, 0, 0}));
     stored = {{99}, 1};
     NimBLEService corrupt;
     network::start(&corrupt, "test");
@@ -386,10 +528,14 @@ int main()
     stored = network::encode({});
     NimBLEService disabled;
     network::start(&disabled, "test");
-    assert(networkTask && disabled.characteristics.size() == 2 && !saved.port && !network::settingsUnreadable());
+    assert(networkTask && disabled.characteristics.size() == 3 && !saved.port && !network::settingsUnreadable());
+    stored = network::encode({0, "wifi-only", "password"});
+    NimBLEService wifiOnly;
+    network::start(&wifiOnly, "test");
+    assert(networkTask && !saved.port && !strcmp(saved.ssid, "wifi-only") && !network::settingsUnreadable());
     stored = enabled;
     network::start(&service, "test");
-    assert(networkTask && service.characteristics.size() == 2 && saved.port == 1883);
+    assert(networkTask && service.characteristics.size() == 3 && saved.port == 1883);
     try { networkTask(nullptr); }
     catch (const Finished &)
     {
