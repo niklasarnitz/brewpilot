@@ -221,6 +221,13 @@ void settingsInvalidAndLoadFailure()
     require(preferences.readScale(scaleBytes) == Read::Unreadable, "even a malformed key is present");
     testStorage.erase("SCALE");
     preferences.close();
+    {
+        PreferenceHelper other;
+        uint32_t untouched = 42;
+        require(other.open() && preferences.readULong(PreferenceKey::TeaWaterMilliseconds, untouched) == Read::Unreadable &&
+                    untouched == 42 && preferences.readScale(scaleBytes) == Read::Unreadable,
+                "opening another handle cannot revive a closed one");
+    }
     VolumetricsHelper volumes{preferences};
     volumes.setup();
     ShotHistory history;
@@ -285,13 +292,14 @@ void persistencePowerCuts()
             require(false, "the save never reached its NVS write");
         };
         interrupt([](PreferenceHelper &store) { VolumetricsHelper{store}.setup(); });
-        require(bool(testBlobs.count("DOSES")) == committed, "migration publishes the entire record in one write");
+        require(bool(testBlobs.count("DOSES")) == committed && !testStorage.count("DOSES_SEEN"),
+                "the marker is never written before the first record is acknowledged");
         PreferenceHelper store;
         VolumetricsHelper migrated{store};
         migrated.setup();
         require(testStoredDose(0) == 0x10023 && testStoredDose(1) == 0 && testStoredDose(2) == 0 &&
                     testStoredDose(3) == 17 && testStorage.at("FM_P_L_S") == 0x10023 &&
-                    testStorage.at("FM_P_R_D") == 17 && migrated.getTeaWaterSetting() == 2300,
+                    testStorage.at("FM_P_R_D") == 17 && migrated.getTeaWaterSetting() == 2300 && testStorage.count("DOSES_SEEN"),
                 "a reboot retries an interrupted migration and retains unprogrammed buttons and rollback keys");
 
         const DoseValues next{0x20345, 0x5678, 901, 72};
@@ -343,7 +351,57 @@ void persistencePowerCuts()
         require(testStorage.at("FM_P_L_S") == 0x10023 && testStorage.at("FM_P_R_D") == 17 &&
                     !testStorage.count("FM_P_L_D") && !testStorage.count("FM_P_R_S"),
                 "firmware predating DOSES still sees its own pulse keys after edits to the new record");
+
+        testStorage.erase("DOSES_SEEN"); // Simulate a pre-marker firmware image.
+        testPowerCutKey = "DOSES_SEEN";
+        interrupt([&](PreferenceHelper &p) { VolumetricsHelper{p}.setup(); });
+        testPowerCutKey.clear();
+        require(bool(testStorage.count("DOSES_SEEN")) == committed, "power cuts can interrupt backfill itself");
+        VolumetricsHelper afterMarkerCut{reboot};
+        afterMarkerCut.setup();
+        require(!afterMarkerCut.doseStorageFault() && testStorage.count("DOSES_SEEN") &&
+                    afterMarkerCut.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == doses[0],
+                "marker recovery never substitutes stale legacy doses");
     }
+}
+
+void doseMarkerFaults()
+{
+    StateMachineFixture machine;
+    auto &store = machine.preferences;
+    testStorage["FM_P_L_S"] = 41;
+    testFailWriteKey = "DOSES_SEEN";
+    machine.volumes.setup();
+    require(machine.volumes.doseStorageFault() && testStoredDose(0) == 41 && !testStorage.count("DOSES_SEEN"),
+            "interrupted migration keeps the durable record but reports the unconfirmed marker");
+    machine.volumes.configureDoses({1, 9, 62, 0, 88, 0, 11, 0, 43, 0}, false);
+    require(machine.volumes.doseStatus()[2] == 2 && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 0 &&
+                testStoredDose(0) == 62 && !testStorage.count("DOSES_SEEN"), "do not acknowledge a save without a marker");
+    testFailWriteKey.clear();
+    testFailReadKey = "DOSES_SEEN";
+    machine.volumes.setup();
+    require(machine.volumes.doseStorageFault() && !testStorage.count("DOSES_SEEN"), "do not overwrite an unreadable marker");
+    testFailReadKey.clear();
+    testFailAckKey = "DOSES_SEEN";
+    machine.volumes.setup();
+    testFailAckKey.clear();
+    require(machine.volumes.doseStorageFault() && testStorage.count("DOSES_SEEN"),
+            "a marker with failed acknowledgement can be durable even though this load fails closed");
+    machine.volumes.setup();
+    require(!machine.volumes.doseStorageFault() && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 62,
+            "the next load sees the durable marker and new record");
+
+    // The NVS API may report a CRC-dropped blob as missing, not unreadable.
+    testBlobs.erase("DOSES");
+    testStorage.erase("DOSES");
+    VolumetricsHelper cold{store};
+    cold.setup();
+    require(cold.doseStorageFault() && !cold.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) &&
+                testStorage.at("FM_P_L_S") == 41 && !testStorage.count("DOSES"), "the surviving marker blocks stale fallback");
+    testFailReadKey = "DOSES_SEEN";
+    cold.setup();
+    testFailReadKey.clear();
+    require(cold.doseStorageFault() && !testStorage.count("DOSES"), "an unreadable marker is not permission to migrate");
 }
 
 void corruptStorageIsIsolated()

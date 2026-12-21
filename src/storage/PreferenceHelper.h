@@ -28,6 +28,7 @@ private:
     {
         Read readBytes(const char *key, void *bytes, size_t capacity, size_t *length = nullptr);
         Read readULong(const char *key, uint32_t &value);
+        bool markDoses();
     } preferences;
 
     const char *toString(PreferenceKey key) const;

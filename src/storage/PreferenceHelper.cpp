@@ -61,6 +61,7 @@ bool PreferenceHelper::writeNetwork(const network::Packet &packet)
 
 namespace
 {
+constexpr char doseMarker[] = "DOSES_SEEN";
 // Version 1: four little-endian u32 targets in button order, including unset (zero) doses.
 using DoseRecord = std::array<uint8_t, 1 + 4 * sizeof(uint32_t)>;
 
@@ -72,12 +73,30 @@ bool storeDoses(Preferences &store, const DoseValues &values)
 }
 } // namespace
 
+bool PreferenceHelper::CheckedPreferences::markDoses()
+{
+    uint32_t marker = 0;
+    const auto status = readULong(doseMarker, marker);
+    if (status == Read::Loaded)
+        return true;
+    if (status == Read::Missing && putULong(doseMarker, 1) == sizeof(marker))
+        return true;
+    appLog("NVS", "Dose migration marker not confirmed");
+    return false;
+}
+
 bool PreferenceHelper::readDoses(DoseValues &values)
 {
     DoseRecord bytes{};
     const auto result = preferences.readBytes("DOSES", bytes.data(), bytes.size());
     if (result == Read::Missing)
     {
+        uint32_t marker = 0;
+        if (preferences.readULong(doseMarker, marker) != Read::Missing)
+        {
+            appLog("NVS", "Dose record missing after migration or marker unreadable");
+            return false;
+        }
         constexpr const char *keys[] = {"FM_P_L_S", "FM_P_L_D", "FM_P_R_S", "FM_P_R_D"};
         DoseValues legacy{};
         for (unsigned i = 0; i < legacy.size(); ++i)
@@ -85,10 +104,15 @@ bool PreferenceHelper::readDoses(DoseValues &values)
             if (preferences.readULong(keys[i], legacy[i]) == Read::Unreadable)
                 return false;
         }
-        values = legacy;
         // Never remove the OTA source. A failed migration can be retried at next boot.
-        if (legacy != DoseValues{} && !storeDoses(preferences, legacy))
-            appLog("NVS", "Dose migration deferred");
+        if (legacy != DoseValues{})
+        {
+            if (!storeDoses(preferences, legacy))
+                appLog("NVS", "Dose migration deferred");
+            else if (!preferences.markDoses())
+                return false;
+        }
+        values = legacy;
         return true;
     }
     if (result == Read::Unreadable)
@@ -98,6 +122,9 @@ bool PreferenceHelper::readDoses(DoseValues &values)
         appLog("NVS", "Unsupported dose record version");
         return false;
     }
+    // Backfill records saved by older firmware or just before a power cut.
+    if (!preferences.markDoses())
+        return false;
     std::memcpy(values.data(), bytes.data() + 1, bytes.size() - 1);
     return true;
 }
@@ -106,7 +133,8 @@ bool PreferenceHelper::writeDoses(const DoseValues &values)
 {
     if (!open())
         return false;
-    const bool saved = storeDoses(preferences, values);
+    // Never publish the marker before a complete record has reached NVS.
+    const bool saved = storeDoses(preferences, values) && preferences.markDoses();
     close();
     return saved;
 }

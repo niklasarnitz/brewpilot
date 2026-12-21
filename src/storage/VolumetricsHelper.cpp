@@ -158,6 +158,7 @@ bool VolumetricsHelper::writeFlowMeterSetting(GroupHeadButtonEvent event, uint32
 }
 
 uint32_t VolumetricsHelper::pulseDoseRevision() const { return doseRevision; }
+bool VolumetricsHelper::doseStorageFault() const { return !volumetricSettings.dosesReadable; }
 
 bool VolumetricsHelper::commitDoses(const DoseValues &values)
 {

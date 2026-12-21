@@ -55,6 +55,7 @@ public:
     uint8_t setDose(unsigned index, uint32_t pulses, bool busy);
     doses::Status doseStatus() const;
     uint32_t pulseDoseRevision() const;
+    bool doseStorageFault() const;
 
     bool writeTeaWaterSetting(uint32_t value);
 

@@ -282,6 +282,7 @@ int main()
     SCENARIO(settingsKeyMapping);
     SCENARIO(settingsInvalidAndLoadFailure);
     SCENARIO(persistencePowerCuts);
+    SCENARIO(doseMarkerFaults);
     SCENARIO(corruptStorageIsIsolated);
     SCENARIO(backflushSetting);
     SCENARIO(standaloneDeviceDrivers);
