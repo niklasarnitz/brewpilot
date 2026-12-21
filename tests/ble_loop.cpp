@@ -205,9 +205,14 @@ void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
     assert(NimBLEDevice::bonding && !NimBLEDevice::mitm && NimBLEDevice::secureConnections);
     assert((started == std::vector<std::string>{"ota", "network", "advertising", "scale"}));
     assert(logs == std::vector<std::string>{std::string("Advertising as ") + name});
-    const auto info = characteristic("6E400005").read(peer);
+    NimBLEConnInfo guest{0x235, false};
+    auto &publicInfo = characteristic("6E400005");
+    const auto info = publicInfo.read(guest);
     assert(std::string(info.begin(), info.end()) == std::string(R"({"protocol":3,"machine":")") + machineId +
-           R"(","pcb":")" BREWPILOT_PCB_REV R"(","firmware":")" BREWPILOT_FIRMWARE_VERSION R"("})");
+           R"(","pcb":")" BREWPILOT_PCB_REV R"(","firmware":")" BREWPILOT_FIRMWARE_VERSION R"(","id":"12A004BC00FE"})");
+    NimBLEDevice::advertising.name = "Front counter";
+    assert(publicInfo.read(guest) == info && status().read(guest).empty());
+    NimBLEDevice::advertising.name = name;
 
     assert((status().read(peer) == Bytes{1, 0x5A, 2, 4, 0xA1, 3, 5, model,
                                          0x34, 0x12, 0xFF, 0xFF, 0x11, 0x47, 0x21, 0x82, 4, 3, 2, 1}));

@@ -1,6 +1,8 @@
 # Machine protocol 3
 
-The public BLE info characteristic advertises protocol 3. All other machine reads and writes require an encrypted BLE connection. Open pairing remains available without physical confirmation; it is not an ownership or proximity check. Notifications go only to an encrypted subscriber. The app reads protected telemetry before subscribing to trigger pairing if needed.
+The public BLE Info characteristic (`6E400005-B5A3-F393-E0A9-E50E24DCCA9E`) advertises protocol 3. Its JSON `id` is the ESP32 factory eFuse MAC in byte order, encoded as exactly 12 uppercase hexadecimal characters, without separators and with leading zeros preserved (for example, `0001ABCDEF23`). It is independent of the advertised or display name and of the phone's BLE peripheral identifier. Older firmware may omit `id`. Slice 15 should match the canonical ID across transports and tolerate older Info replies without it. The LAN prep currently advertises the full default device name in mDNS TXT `id`; LAN integration should emit this same 12-character factory ID instead.
+
+All other machine reads and writes require an encrypted BLE connection. Open pairing remains available without physical confirmation; it is not an ownership or proximity check. Notifications go only to an encrypted subscriber. The app reads protected telemetry before subscribing to trigger pairing if needed.
 
 Read `6E40000F-B5A3-F393-E0A9-E50E24DCCA9E` to open a command session. The first reply is `Hello`, with a nonzero token and request ID 0. One connection owns the command channel until disconnect, and a second paired client gets a one-byte zero on read. Use a GATT write with response for each complete request and poll by reading until the matching reply is no longer pending. Requests larger than MTU minus three need a GATT long write. BLE only holds one pending request. A write response does not mean the machine applied it.
 

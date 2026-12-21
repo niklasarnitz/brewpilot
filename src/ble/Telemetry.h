@@ -34,20 +34,27 @@ constexpr auto machine = BREWPILOT_MACHINE_ID;
 // Protocol 3 adds the authenticated machine command channel and scale status v2.
 constexpr unsigned protocol = 3;
 
-// What this image was built for, so the app can pick a matching update.
-inline auto info()
+inline auto factoryId(const uint8_t mac[6])
 {
-    std::array<char, 160> text{};
-    snprintf(text.data(), text.size(), R"({"protocol":%u,"machine":"%s","pcb":"%s","firmware":"%s"})",
-             protocol, machine, BREWPILOT_PCB_REV, BREWPILOT_FIRMWARE_VERSION);
+    std::array<char, sizeof("XXXXXXXXXXXX")> id{};
+    snprintf(id.data(), id.size(), "%02X%02X%02X%02X%02X%02X",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    return id;
+}
+
+// What this image was built for, so the app can pick a matching update.
+inline auto info(const uint8_t mac[6])
+{
+    std::array<char, 192> text{};
+    snprintf(text.data(), text.size(), R"({"protocol":%u,"machine":"%s","pcb":"%s","firmware":"%s","id":"%s"})",
+             protocol, machine, BREWPILOT_PCB_REV, BREWPILOT_FIRMWARE_VERSION, factoryId(mac).data());
     return text;
 }
 
 inline auto deviceName(const uint8_t mac[6])
 {
     std::array<char, sizeof("BrewPilot-S27-XXXXXXXXXXXX")> name{};
-    snprintf(name.data(), name.size(), "BrewPilot-%s-%02X%02X%02X%02X%02X%02X",
-             modelName, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    snprintf(name.data(), name.size(), "BrewPilot-%s-%s", modelName, factoryId(mac).data());
     return name;
 }
 

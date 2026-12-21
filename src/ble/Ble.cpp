@@ -312,7 +312,7 @@ void runBle(void *)
     auto *status = service->createCharacteristic(statusId, secureRead | NIMBLE_PROPERTY::NOTIFY);
     callbacks.status = status;
     status->setCallbacks(&callbacks);
-    service->createCharacteristic(infoId, NIMBLE_PROPERTY::READ)->setValue(std::string_view(telemetry::info().data()));
+    service->createCharacteristic(infoId, NIMBLE_PROPERTY::READ)->setValue(std::string_view(telemetry::info(mac).data()));
     service->addCharacteristic(new BackflushSetting());
     auto *scaleSetting = new ScaleSetting();
     callbacks.scaleSetting = scaleSetting;

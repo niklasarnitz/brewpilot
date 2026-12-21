@@ -9,11 +9,11 @@ void bleTelemetry()
     const std::string name = telemetry::deviceName(mac).data();
     require(name == (machineConfig.groupTwoActive ? "BrewPilot-M29-0001ABCDEF23" : "BrewPilot-S27-0001ABCDEF23"),
             "advertised name must preserve factory MAC order and leading zeros");
-    const std::string info = telemetry::info().data();
+    const std::string info = telemetry::info(mac).data();
     require(info == (machineConfig.groupTwoActive
-                         ? R"({"protocol":3,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test"})"
-                         : R"({"protocol":3,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test"})"),
-            "info names the machine, PCB revision and firmware the update check matches against");
+                         ? R"({"protocol":3,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"
+                         : R"({"protocol":3,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"),
+            "info exposes the exact factory ID without changing the model and update fields");
 
     StateMachineFixture machine;
     auto frame = [&] { return telemetry::encode(machine.handler.snapshot(), 0x12345678); };

@@ -91,11 +91,15 @@ beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
 
 `6E400005-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ als JSON, wofür die
 Firmware gebaut wurde, etwa
-`{"protocol":3,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0"}`.
+`{"protocol":3,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0","id":"0001ABCDEF23"}`.
 `protocol` ist die Version der BLE-Schnittstelle, `pcb` die Platinenrevision
 aus `platformio.ini` und `firmware` die Version aus dem letzten Firmware-Tag
 `fw-vX.Y.Z` (ohne `fw-`), sonst der Commit. Tags wie `v0.3` bezeichnen
 Platinenrevisionen und zählen nicht.
+
+`id` ist die unveränderliche Werks-ID: die sechs Bytes der eFuse-MAC in
+Werksreihenfolge, als zwölf große Hexzeichen ohne Trennzeichen und mit führenden
+Nullen. Sie bleibt bei einer Namensänderung gleich. Ältere Firmware kann das Feld auslassen.
 
 Protokoll 1 ist die erste Schnittstelle. Protokoll 2 umfasst den
 Programmiervorgang per App (Statusbyte 5 und Befehle mit Version 2 unter
