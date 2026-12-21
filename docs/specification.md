@@ -1,0 +1,77 @@
+# BrewPilot product specification
+
+This describes the agreed target for the S27 and M29 Select. See the [operating guide](firmware.md) for existing behavior, the [decisions](decisions.md) for tradeoffs and the [implementation plan](implementation-plan.md) for delivery. Q numbers refer to the [design interview](https://ampcode.com/threads/T-01a297c9-0155-712f-9d59-800054cd67f1).
+
+## The operator controls water locally (Q1–8, Q13–14, Q44–53, Q55–60, Q90–91)
+
+BrewPilot assumes an attended machine with independent hardware safety devices. Café staff can operate and program volumetric or timed doses without a phone. The app and Home Assistant (HA) handle advanced settings, diagnostics and scale workflows. Neither can start or stop water. Losing the phone, Wi-Fi or MQTT must not interrupt local operation.
+
+- Only a fresh Continuous press manually stops a group shot. Consume that press until release. Ignore other dose presses during extraction. Groups, tea and boiler filling may operate concurrently. Never resume an interrupted operation on boot or treat a held key as a fresh press.
+- Continuous starts manual water without a runtime limit, scale, tare or weight tracking. The sole scale exception is an explicitly armed calibration on that group. A long press in volumetric or timed mode flushes the line before entering programming, as below.
+- A boiler fill lasting 120 seconds or a pulse-dependent operation missing pulses for 15 seconds warns without stopping. Clear on fill completion or the next pulse/end of operation respectively. A no-flow warning alone does not invalidate a learned dose. No keypad warning patterns.
+- Tea stays time-based. An unprogrammed Tea key dispenses nothing in ordinary use. Retain physical hold-to-program, press to learn, press again to save, and early stop with Tea.
+
+## All groups use the same four doses (Q34–51, Q109–113)
+
+One machine-wide mode selects volumetric (raw pulses), timed (milliseconds), or Brew by Weight (grams). Each physical dose position has one optional name and one active target shared across groups. Show names in the app, HA, history and statistics, falling back to the physical button label. Calibration must not rescale stored pulses.
+
+Changing mode requires explicit confirmation in the app or a deliberate confirmed HA action. Clear all four targets and learned corrections atomically, retaining names and counters. Re-selecting the current mode clears nothing. An unset dose starts no water and reports a Notice. Do not silently convert or restore old targets.
+
+| Mode | Hold Continuous from idle for about two seconds | How to program |
+| --- | --- | --- |
+| Volumetric | Stop the flush and wait for selection | Select a dose on that group, then Continuous saves the pulse count. |
+| Timed | Same | Save elapsed dispensing time instead. |
+| Brew by Weight | Keep dispensing manually | Set weight targets through the app or HA only. |
+
+Wait indefinitely for selection. Continuous before selection cancels. Stop learning after one dose and leave programming. Reject zero or unrepresentable results without replacing a valid target. Reserve one programming session at a time. Other groups continue normal service. A saved change must not alter an extraction already underway.
+
+Program by Weight is a one-shot learning session for volumetric or timed mode. Arm it in the app or HA, then start with a physical dose key. Learn pulses or elapsed time for the requested weight. Preserve the previous value on failure. Calibration similarly requires a fresh physical Continuous press after arming. A scale disconnect during either workflow stops the operation immediately, discards the result and reports an Error with an app popup.
+
+## Scale recovery never re-tares a running shot (Q11–13, Q17–21, Q26–32, Q40–41, Q112)
+
+Select a scale explicitly on first use, remember it and allow reassignment in settings. The M29 supports one shared scale or one per group. With one shared scale, reject a competing weight start with a Notice. With two, support independent concurrent shots. Never substitute a different nearby scale.
+
+1. Require a ready scale before starting a weight dose. Confirm tare with fresh stable zero readings before opening water. Continuous cancels during tare. Keep existing pre-tared cup support.
+2. Stop on reaching the corrected cutoff. A valid reading below −2 g stops the shot, warns and disqualifies it from learning.
+3. **On lost or stale readings during ordinary weight dispensing, water continues with no timeout.** Keep retrying the assigned scale until stopped. Continuous must work throughout. An operator must manually stop if the scale never returns. Never act on cached readings or re-tare on recovery.
+4. On the first fresh valid reading at or above cutoff, stop immediately. Below cutoff, continue monitoring. Never let a late reconnect reopen water after a stop. Exclude any interrupted shot from correction learning.
+5. Persist correction separately per group and dose. Use the last five eligible stable measurements as the initial rolling-window design. Limit outlier influence and favor recent samples. Retain the existing correction cap of 5 g or one quarter of target, whichever is smaller. Reset both groups’ learning for a changed target. Do not learn from canceled shots, unstable results, calibration or programming.
+
+## Cleaning and usage survive reboot (Q59–81)
+
+Groups can backflush simultaneously or alongside extraction on another group. Warn in app/HA during concurrent cleaning and brewing. Retain physical start combinations and Continuous cancellation, including pauses. Share configurable pump time, pause and cycle count across groups (defaults 10 s, 5 s, 5 cycles). Apply only validity and representation limits.
+
+| Scope | Independent counters on the ESP32 |
+| --- | --- |
+| Each group | Each of four dose buttons, Continuous, total extractions, interrupted extractions, completed backflush programs, extractions since cleaning, extraction time, flowmeter pulses |
+| Machine | Tea dispensations, boiler fill count and time, pump runtime, cumulative uptime |
+
+Count actual dispensing, including short doses, manual stops and dose-learning pours. Exclude calibration, backflush and programming-entry flushes from beverage counts. Count physical use in wear metrics, counting shared pump time only once. Renaming or reprogramming never resets usage.
+
+Enable a per-group cleaning warning at 100 qualifying extractions by default. Count pours lasting at least five seconds. Allow changing or disabling the interval. Show the warning, count and interval in app/HA. Only a completed cleaning program or explicit cleaning reset clears that group’s count. No cleaning timestamp or diagnostic slot.
+
+Allow independent, group and machine resets in app and HA. A single reset never adjusts a parent total. Disable HA reset buttons by default and reject retained reset commands. Batch usage writes after ten extractions or five minutes with changes, whichever comes first, at the next idle opportunity. Abrupt power loss can lose pending increments.
+
+## Diagnostics explain failures without wearing out flash (Q9–10, Q15–16, Q22–25, Q33, Q115–123)
+
+- Notices explain routine conditions and stay transient. Warnings indicate abnormal operation that continues. Errors mean a requested operation failed. Suspicious sensor readings are diagnostic only.
+- Keep the last 20 individual Warning/Error occurrences in a persistent ring. Count transitions into a condition, not repeated polls. Track per-code counts, first/last occurrence, source, severity, context, measurement, firmware version, boot number and uptime. Include NTP time when synchronized. Buffer writes until idle. Clear history and counts explicitly via app or HA without suppressing an active condition.
+- Record watchdog resets, brownouts and crashes, including previous firmware version when known. Exclude normal power cycles. Surface corrupt configuration as an app error. Disable only affected features, preserve manual operation and never silently overwrite unreadable data.
+- Expose build/hardware, heap, uptime, reset reason, radio quality, control-loop timing, storage, probe and flow diagnostics. Disable optional HA diagnostic entities by default. Support app log filtering by subsystem/severity, search, pause, clear and export. Keep live logs in RAM. Export a diagnostic report with settings, health, counters, events and available logs, excluding secrets.
+- Give each extraction a stable unique ID. Keep bounded live samples per group in RAM across transport handovers. Retain 20 summaries on the ESP32 with the existing five-second history threshold. Sync and deduplicate available records per machine on connection. Keep history and captured curves locally on the phone until deleted. A summary cannot reconstruct missed samples.
+
+## One machine identity spans BLE and local Wi-Fi (Q82–97, Q105–107)
+
+Remember multiple machines by immutable hardware ID. Merge BLE and mDNS discoveries, support manual IP entry and reconnect to the last selection. Renaming changes display names, never identity or HA entity IDs. Prefer local Wi-Fi, fall back to BLE transparently and indicate transport availability and active transport. Preserve navigation and shot continuity. Reconcile uncertain writes before retrying them.
+
+BLE pairing remains open without physical confirmation. Expose only identification and version before authorization. Any nearby phone can pair and gain full access. Provision machine-specific local API credentials over BLE and store securely on the phone. Require authorization and encrypted communication on the LAN. Never return stored passwords.
+
+Wi-Fi works without MQTT. Support optional MQTT TLS alongside trusted-network plain MQTT. HA supports status, named doses, settings, scale assignment, programming, calibration, cleaning, statistics, diagnostic history and resets. Keep Wi-Fi credentials and phone authorization in the app. No dedicated cloud service.
+
+## Firmware upgrades require an explicit request (Q89, Q98–104, Q108, Q113)
+
+Check compatible stable releases on internet availability, every 24 operating hours and on manual request. Publish a [native HA MQTT firmware update entity](https://www.home-assistant.io/integrations/update.mqtt/) with versions, release information, progress and install command. Only offer newer versions. Never queue busy requests or install automatically.
+
+The ESP32 downloads directly for HA and Wi-Fi app requests. Retain phone-assisted BLE transfer without machine internet access. Share readiness checks, image writing, machine/PCB validation, signature verification, boot selection and rollback. Keep MQTT available for HA progress where possible. Reject stale retained commands. Abort stalled downloads, restore service with the old firmware and require a new explicit install request.
+
+Keep existing boot confirmation: at least 30 seconds running, BLE visible, idle and boiler confirmed full. Never require network access for confirmation. Migrate existing settings, doses, calibration, pairing, Wi-Fi and history without treating upgrade as a mode change. Initialize new counters at zero. Preserve rollback readability wherever possible.
