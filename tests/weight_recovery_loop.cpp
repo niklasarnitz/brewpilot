@@ -20,6 +20,9 @@ bool network::settingsUnreadable() { return false; }
 void network::setCommandBusy(bool, bool) {}
 void network::pause(bool) {}
 bool network::takeCommand(network::Command &) { return false; }
+bool network::maintenanceRequested() { return false; }
+void network::publishMaintenance(const homeAssistant::Maintenance &) {}
+void network::setDisplayName(std::string_view) {}
 bool takeScaleRequest(scale::Request &) { return false; }
 bool takeDoseRequest(doses::Request &) { return false; }
 uint32_t takeProtocolRequest(protocol::Request &) { return 0; }

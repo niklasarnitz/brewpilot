@@ -2,6 +2,7 @@
 #include <WiFi.h>
 #include <mqtt_client.h>
 #include "ble/Ble.h"
+#include "config/SelectedMachine.h"
 #include "network/Lan.h"
 #include "network/Network.h"
 #include "storage/Diagnostics.h"
@@ -207,6 +208,13 @@ void testCommandBurst()
     assert(!takeCommand(command));
     sendSetting("name_left_single", "");
     assert(takeCommand(command) && command.kind == Command::Kind::DoseName && command.text.front() == '\0');
+    sendSetting("secondary_scale_assignment", "");
+    if constexpr (groupCount == 2)
+        assert(takeCommand(command) && command.kind == Command::Kind::AssignScale && command.index == 1 && command.value == 0);
+    else
+        assert(!takeCommand(command));
+    sendSetting("timed_right_double", "27435");
+    assert(takeCommand(command) && command.kind == Command::Kind::TimedDose && command.index == 3 && command.value == 27435);
     sendSetting("backflush", "8");
     assert(takeCommand(command) && command.value == 8);
     for (int i = 0; i < 4; ++i)
@@ -495,7 +503,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
             const auto payload = actionPayload("confirm_mode_timed");
             sendSetting("confirm_mode_timed", payload.c_str());
             assert(network::takeCommand(command) && command.kind == network::Command::Kind::ConfirmMode &&
-                   command.index == uint8_t(scale::Mode::Timed) && command.value == 1234);
+                   command.index == uint8_t(DoseMode::Timed) && command.value == 1234);
             sendSetting("confirm_mode_timed", payload.c_str());
             assert(!network::takeCommand(command));
         }

@@ -170,11 +170,6 @@ bool PreferenceHelper::writeCleaning(const cleaning::Settings &settings)
     return saved;
 }
 
-bool DoseSettings::operator==(const DoseSettings &other) const
-{
-    return mode == other.mode && targets == other.targets && names == other.names;
-}
-
 namespace
 {
 constexpr char doseKey[] = "DOSE_CFG";

@@ -147,13 +147,12 @@ Das Handy darf danach offline gehen.
   Zahl von Flowmeter-Impulsen. Die Waage bleibt außer beim Programmieren nach
   Gewicht oder bei der Kalibrierung getrennt.
 * **Timed:** Die Dosistaste stoppt nach der gespeicherten Ventilöffnungszeit.
-  Dafür sind keine Flowmeter-Impulse nötig. Die bisherige App und Home Assistant
-  können Timed noch nicht auswählen und zeigen den Modus als Volumetric ohne
-  Impulsziele an.
+  Dafür sind keine Flowmeter-Impulse nötig. In Home Assistant Timed über
+  **Confirm Timed** auswählen und die Ziele in Millisekunden einstellen.
 * **Brew by weight (1):** Tasse aufstellen,
   Verbindung abwarten und Dosistaste drücken. Ohne Waage sind alle Bezüge
   gesperrt, auch Dauerbezug. Bei Dauerbezug selbst mit STOP beenden.
-* **Program by weight:** In Volumetric oder Timed das Ziel in der App einstellen,
+* **Program by weight:** In Volumetric oder Timed das Ziel in der App oder Home Assistant einstellen,
   Tasse aufstellen und eine Dosistaste drücken. Continuous übernimmt das Ziel
   nicht. STOP oder Abbrechen in der App vor Erreichen des Ziels beendet den
   Lernbezug, ohne die Dosis zu ändern. Nach dem Schließen die Tasse bis zur
@@ -396,8 +395,11 @@ passenden Taste ausdrücklich bestätigen: Er löscht die vier Ziele und laufend
 Korrekturen, aber keine Namen oder Zähler. Hat sich die Dosis-Konfiguration
 seit der angezeigten Bestätigung geändert, wird der Tastendruck verworfen.
 
-Home Assistant kann die Waage zuweisen und eine Kalibrierung oder Program by Weight
-für Impulsdosen vorbereiten. Erst ein Tastendruck an der Maschine startet den Vorgang.
+Home Assistant zeigt Verbindung und Gewicht je vorhandener Gruppe an. Ohne zweite
+Zuweisung teilen sich beide Gruppen die primäre Waage. Bei zwei Waagen verwendet
+Gruppe 2 die sekundäre Waage; Änderungen an einer Zuweisung lassen die andere stehen.
+Home Assistant kann eine Kalibrierung oder Program by Weight für Impuls- und Zeitdosen
+vorbereiten. Erst ein Tastendruck an der Maschine startet den Vorgang.
 **Program by Weight status** und **Calibration status** zeigen, ob die Maschine bereit
 ist. Änderungen brauchen eine inaktive Maschine und, außer beim alten Rückspülbefehl,
 keine laufende Programmierung. Weder Bezug noch Rückspülen lassen sich aus der Ferne starten oder stoppen.
@@ -426,6 +428,7 @@ der erste Retain-gesendete Befehl verhindert werden muss, muss der Broker ihn ab
 | `name_<Taste>` | Bis zu 32 UTF-8-Bytes ohne ASCII-Steuerzeichen, leer für die Tastenbeschriftung |
 | `timed_<Taste>` | Positive ganze Millisekunden, nur im bereits aktiven Timed-Modus |
 | `scale_assignment` | BLE-Adresse im Format `06:05:04:03:02:01/1/1` (Adresse/Adresstyp/Treiber). Treiber: 0 Acaia, 1 Bookoo, 2 Felicita |
+| `secondary_scale_assignment` | Auf Zweigruppenmaschinen dasselbe Format für die zweite Waage; leer für gemeinsame Nutzung der primären Waage |
 | `program_weight`, `calibrate_group1`, `calibrate_group2` | Zielgewicht in g bzw. `PRESS` zur Vorbereitung an einer vorhandenen Gruppe |
 | `cleaning_pump_ms`, `cleaning_pause_ms`, `cleaning_cycles`, `cleaning_reminder_every` | Reinigungsparameter; Intervall `0` schaltet die Erinnerung ab |
 | `reset_*`, `clear_diagnostics` | Das veröffentlichte `payload_press` mit Einmal-Ticket |

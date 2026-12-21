@@ -252,9 +252,18 @@ void loop()
             break;
         case Kind::AssignScale:
         {
-            scale::Identity next{{}, command.index, scale::Driver(command.value)};
+            scale::Identity next{{}, uint8_t(command.text[6]), scale::Driver(command.text[7])};
             std::copy_n(command.text.begin(), next.address.size(), next.address.begin());
-            control.setScaleIdentity(next, false, preferenceHelper);
+            if constexpr (groupCount == 2)
+            {
+                if (command.index == 1)
+                {
+                    if (const auto &primary = control.scaleIdentity())
+                        control.setScaleAssignments(*primary, command.value ? std::optional(next) : std::nullopt, false, preferenceHelper);
+                    break;
+                }
+            }
+            control.setScaleAssignments(next, control.secondaryIdentity(), false, preferenceHelper);
         }
             break;
         default: // The network task queues only valid settings, never Kind::None.
@@ -284,9 +293,19 @@ void loop()
     publishSnapshot({snapshot, scaleStatus, volumetricsHelper.doseStatus(), dose.settings().names,
                      protocol::doseRevision(dose)});
     if (network::maintenanceRequested())
-        network::publishMaintenance({volumetricsHelper.cleaning(), stateHandler.cleaningStatus(), stateHandler.usageCounters().values(),
-                                     diagnostics::health(), journal.entries(), dose.settings(), control.scaleIdentity(),
-                                     scale::Program(scaleStatus[5]), control.calibrationState()});
+    {
+        homeAssistant::Maintenance maintenance{volumetricsHelper.cleaning(), stateHandler.cleaningStatus(), stateHandler.usageCounters().values(),
+                                               diagnostics::health(), journal.entries(), dose.settings(), control.scaleIdentity(),
+                                               scale::Program(scaleStatus[5]), control.calibrationState()};
+        maintenance.secondaryScale = control.secondaryIdentity();
+        maintenance.calibrationGroup = uint8_t(control.calibrationTarget());
+        for (int group = firstGroup; group < int(firstGroup + groupCount); ++group)
+        {
+            const auto reading = control.reading(volumetricsHelper.scaleEnabled() && !state.updatingFirmware, group);
+            maintenance.groupScales[group - 1] = {reading.link, reading.tenths};
+        }
+        network::publishMaintenance(maintenance);
+    }
     journal.persist(preferenceHelper, !busy && !programming());
     loopWorkUs = uint32_t(esp_timer_get_time() - startedAt);
     maxLoopWorkUs = std::max(maxLoopWorkUs, loopWorkUs);

@@ -217,16 +217,50 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     command("scale_assignment", "F6:05:04:03:02:01/1/2");
     constexpr scale::Identity expected{{1, 2, 3, 4, 5, 0xf6}, 1, scale::Driver::Felicita};
     require(matches(maintenance.scale, expected), "HA assigns the exact address, type, and driver");
+    if constexpr (groupCount == 2)
+    {
+        command("secondary_scale_assignment", "15:14:13:12:11:10/0/1");
+        constexpr scale::Identity second{{0x10, 0x11, 0x12, 0x13, 0x14, 0x15}, 0, scale::Driver::Bookoo};
+        require(matches(maintenance.scale, expected) && matches(maintenance.secondaryScale, second),
+                "assigning group two preserves group one's peer");
+        command("scale_assignment", "16:05:04:03:02:01/1/2");
+        auto replacement = expected;
+        replacement.address.back() = 0x16;
+        command("secondary_scale_assignment", "16:05:04:03:02:01/1/1");
+        scale::Identity saved{};
+        std::optional<scale::Identity> savedSecond;
+        require(store.readScaleIdentity(saved, savedSecond) == PreferenceHelper::Read::Loaded && saved == replacement &&
+                matches(savedSecond, second), "primary edits preserve the secondary and the same peer cannot occupy both slots");
+    }
     command("program_weight", "26.4");
     require(maintenance.program == scale::Program::Armed, "HA arms pulse learning without starting water");
+    scaleSample = {scale::Link::Ready, -13, millis()};
+    secondScaleSample = {scale::Link::Ready, 387, millis(), 0, 387, 387, &scale::Sample::secondaryValidity};
+    sampleMaintenance = true;
+    loop();
+    require(maintenance.groupScales[0].link == scale::Link::Ready && maintenance.groupScales[0].tenths == -13,
+            "group one reads its scale");
+    if constexpr (groupCount == 2)
+        require(maintenance.groupScales[1].link == scale::Link::Ready && maintenance.groupScales[1].tenths == 387,
+                "group two reads its distinct scale");
     scaleRequest = {2, 71, 0};
     loop();
-    command("calibrate_group1");
-    require(maintenance.calibration == doses::Calibration::Armed, "calibration still waits for a physical press");
+    if constexpr (groupCount == 2)
+        command("calibrate_group2");
+    else
+        command("calibrate_group1");
+    require(maintenance.calibration == doses::Calibration::Armed && maintenance.calibrationGroup == activeGroups.back(),
+            "calibration reports its physical group and still waits for a physical press");
     command("program_weight", "26.4");
     require(control.calibrationState() == doses::Calibration::Armed, "arming cannot take over calibration");
-    doseRequest = {2, 72, 0, 1};
+    doseRequest = {2, 72, 0, uint8_t(activeGroups.back())};
     loop();
+    if constexpr (groupCount == 2)
+    {
+        command("secondary_scale_assignment", "");
+        require(maintenance.scale && maintenance.scale->address.back() == 0x16 && !maintenance.secondaryScale,
+                "clearing the second assignment keeps the current primary");
+    }
     const auto stale = std::to_string(protocol::doseRevision(dose));
     require(volumetricsHelper.setDose(0, 849, false) == 0, "a keypad edit changes the dose revision");
     command("confirm_mode_timed", stale.c_str());
@@ -242,6 +276,13 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     require(maintenance.program == scale::Program::Armed, "HA arms Timed learning without starting water");
     scaleRequest = {2, 73, 0};
     loop();
+    const auto timedRevision = std::to_string(protocol::doseRevision(dose));
+    command("confirm_mode_weight", timedRevision.c_str());
+    command("program_weight", "26.4");
+    require(maintenance.doses.mode == DoseMode::BrewByWeight && maintenance.program == scale::Program::Idle,
+            "HA cannot arm weight learning in Brew by Weight mode");
+    const auto weightRevision = std::to_string(protocol::doseRevision(dose));
+    command("confirm_mode_timed", weightRevision.c_str());
     dose.storageUnavailable();
     command("program_weight", "26.4");
     require(maintenance.program == scale::Program::Idle, "unavailable settings block arming");

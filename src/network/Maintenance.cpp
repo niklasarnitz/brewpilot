@@ -40,7 +40,7 @@ constexpr Label healthFields[] = {
 constexpr const char *diagnosticCodes[] = {
     "SettingsUnreadable", "SettingsWrite", "HistoryUnreadable", "HistoryWrite", "JournalUnreadable", "JournalWrite",
     "AbnormalReset", "WatchdogUnavailable", "FlowSetup", "ProbeRead", "BoilerFill", "NoFlow", "ScaleUnavailable",
-    "ScaleAborted", "ScaleSessionFailed", "ScaleHandoffTimeout",
+    "ScaleAborted", "ScaleSessionFailed", "ScaleHandoffTimeout", "ScaleReadingLost", "ScaleCupRemoved",
 };
 static_assert(std::size(diagnosticCodes) == unsigned(diagnostics::Code::Count));
 
@@ -106,7 +106,7 @@ std::string_view doseLabel(const DoseNames &names, unsigned button)
 
 namespace
 {
-network::Command assignScale(std::string_view value)
+network::Command assignScale(std::string_view value, uint8_t slot)
 {
     // Example: 06:05:04:03:02:01/1/1 (address/type/driver).
     if (value.size() != 21 || value[17] != '/' || value[19] != '/')
@@ -122,8 +122,10 @@ network::Command assignScale(std::string_view value)
     }
     if (!scale::validIdentity(identity))
         return {};
-    network::Command result{Kind::AssignScale, identity.addressType, uint32_t(identity.driver)};
+    network::Command result{Kind::AssignScale, slot, 1};
     std::copy(identity.address.begin(), identity.address.end(), result.text.begin());
+    result.text[6] = char(identity.addressType);
+    result.text[7] = char(identity.driver);
     return result;
 }
 
@@ -302,8 +304,11 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
             !action(join({"reset_usage_", prefix}), join({"Reset ", title, " usage"})) ||
             !config("sensor", join({prefix, "_flow_total"}), join({title, " flowmeter pulses since boot"}), diagnostic) ||
             !config("sensor", join({prefix, "_flow_edge_ms"}), join({title, " last flowmeter edge (ms since boot)"}), diagnostic) ||
-            !config("button", join({"calibrate_", prefix}), join({"Arm ", title, " calibration"}),
-                    R"(,"payload_press":"PRESS","entity_category":"config")", true, false))
+            !config("sensor", join({prefix, "_scale_link"}), join({title, " scale connection"}), "") ||
+            !config("sensor", join({prefix, "_scale_weight"}), join({title, " scale weight"}),
+                    R"(,"device_class":"weight","unit_of_measurement":"g")") ||
+            (FLOWMETERS_ACTIVE && !config("button", join({"calibrate_", prefix}), join({"Arm ", title, " calibration"}),
+                    R"(,"payload_press":"PRESS","entity_category":"config")", true, false)))
             return false;
     }
     for (size_t i = 0; i < 4; ++i)
@@ -325,6 +330,10 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
     for (const auto &mode : modeActions)
         if (!action(mode.key, mode.name, revisionText))
             return false;
+    if constexpr (groupCount == 2)
+        if (!config("text", "secondary_scale_assignment", "Group 2 scale (empty shares primary)",
+                    R"(,"entity_category":"config","min":0,"max":21)", true))
+            return false;
     return config("binary_sensor", "cleaning_unreliable", "Usage and cleaning counts unreliable", problem) &&
            config("binary_sensor", "cleaning_concurrent", "Brewing during backflush", problem) &&
            config("sensor", "dose_mode", "Active dose mode", "") &&
@@ -333,6 +342,7 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
            config("text", "scale_assignment", "Assigned scale (address/type/driver)",
                   R"(,"entity_category":"config","max":21)", true) &&
            config("sensor", "calibration_status", "Calibration status", "") &&
+           config("sensor", "calibration_group", "Calibration group", "") &&
            config("sensor", "program_status", "Program by Weight status", "") &&
            config("number", "program_weight", "Arm Program by Weight",
                   R"(,"min":1,"max":100,"step":0.1,"mode":"box","unit_of_measurement":"g")", true, false) &&
@@ -359,7 +369,10 @@ network::Command maintenanceCommand(std::string_view key, std::string_view value
         return result;
     }
     if (key == "scale_assignment")
-        return assignScale(value);
+        return assignScale(value, 0);
+    if constexpr (groupCount == 2)
+        if (key == "secondary_scale_assignment")
+            return value.empty() ? network::Command{Kind::AssignScale, 1} : assignScale(value, 1);
     for (uint8_t i = 0; i < std::size(cleaningControls); ++i)
     {
         const auto &r = cleaningControls[i];
@@ -404,7 +417,7 @@ network::Command maintenanceCommand(std::string_view key, std::string_view value
     for (uint8_t group = firstGroup; group < firstGroup + groupCount; ++group)
     {
         const auto prefix = groupKey(group);
-        if (key == join({"calibrate_", prefix}))
+        if (FLOWMETERS_ACTIVE && key == join({"calibrate_", prefix}))
             return {Kind::Calibrate, group};
         if (key == join({"reset_", prefix, "_cleaning"}))
             return {Kind::ResetCleaning, group};
@@ -416,6 +429,15 @@ network::Command maintenanceCommand(std::string_view key, std::string_view value
                 return {Kind::ResetGroupCounter, group, i};
     }
     return {};
+}
+
+void appendGrams(std::string &json, int32_t tenths)
+{
+    const auto magnitude = tenths < 0 ? 0u - uint32_t(tenths) : uint32_t(tenths);
+    if (tenths < 0)
+        json += '-';
+    appendNumber(json, magnitude / 10) += '.';
+    json += char('0' + magnitude % 10);
 }
 
 void maintenanceState(const Maintenance &snapshot, std::string &json, std::string_view displayName)
@@ -437,6 +459,13 @@ void maintenanceState(const Maintenance &snapshot, std::string &json, std::strin
         fields.binary(join({prefix, "_cleaning_due"}), snapshot.cleaning.reminder[group - 1]);
         fields.number(join({prefix, "_flow_total"}), flow.count);
         fields.number(join({prefix, "_flow_edge_ms"}), flow.lastAt);
+        const auto &reading = snapshot.groupScales[group - 1];
+        fields.text(join({prefix, "_scale_link"}), scaleLinks[unsigned(reading.link)]);
+        auto &weight = fields.key(join({prefix, "_scale_weight"}));
+        if (reading.link == scale::Link::Ready)
+            appendGrams(weight, reading.tenths);
+        else
+            weight += "null";
     }
     fields.binary("cleaning_unreliable", !snapshot.cleaning.countsReliable);
     fields.binary("cleaning_concurrent", snapshot.cleaning.concurrentBrewing);
@@ -446,16 +475,22 @@ void maintenanceState(const Maintenance &snapshot, std::string &json, std::strin
     fields.text("dose_mode", modes[unsigned(snapshot.doses.mode)]);
     fields.text("program_status", program[unsigned(snapshot.program)]);
     fields.text("calibration_status", calibration[unsigned(snapshot.calibration)]);
-    if (snapshot.scale)
-    {
-        const auto &a = snapshot.scale->address;
+    fields.available("calibration_group", snapshot.calibrationGroup != 0, snapshot.calibrationGroup);
+    const auto assignment = [&](std::string_view key, const std::optional<scale::Identity> &scale, std::string_view unassigned) {
+        if (!scale)
+        {
+            fields.text(key, unassigned);
+            return;
+        }
+        const auto &a = scale->address;
         char identity[26];
         snprintf(identity, sizeof(identity), "%02X:%02X:%02X:%02X:%02X:%02X/%u/%u",
-                 a[5], a[4], a[3], a[2], a[1], a[0], snapshot.scale->addressType, unsigned(snapshot.scale->driver));
-        fields.text("scale_assignment", identity);
-    }
-    else
-        fields.text("scale_assignment", "Unassigned");
+                 a[5], a[4], a[3], a[2], a[1], a[0], scale->addressType, unsigned(scale->driver));
+        fields.text(key, identity);
+    };
+    assignment("scale_assignment", snapshot.scale, "Unassigned");
+    if constexpr (groupCount == 2)
+        assignment("secondary_scale_assignment", snapshot.secondaryScale, "");
     for (size_t i = 0; i < snapshot.doses.names.size(); ++i)
     {
         const auto &dose = groupCounters[i];

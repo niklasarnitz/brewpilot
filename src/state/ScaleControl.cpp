@@ -403,10 +403,10 @@ int16_t ScaleControl::Channel::liveWeight(uint32_t now) const
     return int16_t(sample.tenths);
 }
 
-ScaleControl::Reading ScaleControl::reading(bool enabled) const
+ScaleControl::Reading ScaleControl::reading(bool enabled, int group) const
 {
-    const auto &channel = reportedChannel();
-    const auto state = enabled ? channel.link(millis()) : scale::Link::Off;
+    const auto &channel = group ? forGroup(group) : reportedChannel();
+    const auto state = enabled && (!group || !selectionSince) ? channel.link(millis()) : scale::Link::Off;
     return {state, calibration ? scale::Program::Idle : session, channel.sample.tenths};
 }
 

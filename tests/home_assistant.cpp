@@ -184,6 +184,9 @@ static void testMaintenance(const char *device)
     snapshot.health.storageStatsAvailable = true;
     snapshot.health.nvsFree = 24;
     snapshot.scale = scale::Identity{{1, 2, 3, 4, 5, 6}, 1, scale::Driver::Bookoo};
+    snapshot.secondaryScale = scale::Identity{{9, 8, 7, 6, 5, 4}, 0, scale::Driver::Felicita};
+    snapshot.groupScales = {{{scale::Link::Ready, -9}, {scale::Link::Stale, 713}}};
+    snapshot.calibrationGroup = firstGroup;
     snapshot.doses.mode = DoseMode::Timed;
     snapshot.doses.targets[1] = 23456;
     constexpr char blend[] = "Café \"Nord\"\\\n";
@@ -204,6 +207,17 @@ static void testMaintenance(const char *device)
                           R"("measurement":-31)", R"("unix_s":null)", R"("unix_s":1800012345)",
                           R"("totals":{"ScaleAborted":{"count":25,"first":{"boot":3)"})
         assert(state.find(expected) != std::string::npos);
+    assert(state.find(R"("group1_scale_weight":-0.9)") != std::string::npos);
+    assert(state.find(R"("group1_scale_link":"Connected")") != std::string::npos);
+    assert(state.find(R"("calibration_group":1)") != std::string::npos);
+    if constexpr (groupCount == 2)
+    {
+        assert(state.find(R"("secondary_scale_assignment":"04:05:06:07:08:09/0/2")") != std::string::npos);
+        assert(state.find(R"("group2_scale_link":"Signal lost")") != std::string::npos);
+        assert(state.find(R"("group2_scale_weight":null)") != std::string::npos);
+    }
+    else
+        assert(state.find("group2_scale_") == std::string::npos && state.find("secondary_scale_assignment") == std::string::npos);
     puts(state.c_str());
     snapshot.diagnostics.events[0].code = Code(255);
     std::string empty;
@@ -227,12 +241,17 @@ static void testMaintenance(const char *device)
     const auto original = discover("Before");
     const auto renamed = discover("Café \"Nord\"\\");
     const auto base = std::string("homeassistant/button/") + device;
+    assert(renamed.count(std::string("homeassistant/text/") + device + "/secondary_scale_assignment/config") == (groupCount == 2));
+    assert(renamed.count(std::string("homeassistant/sensor/") + device + "/group2_scale_weight/config") == (groupCount == 2));
     assert(renamed.at(base + "/confirm_mode_timed/config").find(R"("payload_press":"example-ticket:4294967295")") != std::string::npos);
     assert(renamed.at(base + "/reset_usage/config").find(R"("payload_press":"example-ticket:PRESS")") != std::string::npos);
     assert(original.size() == renamed.size());
     size_t resets = 0;
     for (const auto &[topic, config] : renamed)
     {
+        // Every retained discovery publish must propagate a failure, including tombstones.
+        const auto &failedTopic = topic;
+        assert(!homeAssistant::discovery(device, "Before", [&](const char *name, const char *) { return failedTopic != name; }));
         const auto &old = original.at(topic);
         if (config.empty())
         {
@@ -258,9 +277,6 @@ static void testMaintenance(const char *device)
             const auto key = topic.substr(topic.rfind('/', end - 1) + 1, end - topic.rfind('/', end - 1) - 1);
             assert(state.find("\"" + key + "\":") != std::string::npos);
         }
-        // Every retained discovery publish must propagate a failure, so reconnect can retry it.
-        const auto &failedTopic = topic;
-        assert(!homeAssistant::discovery(device, "Before", [&](const char *name, const char *) { return failedTopic != name; }));
     }
     assert(resets == 7 + 12 * groupCount);
 }
@@ -305,8 +321,18 @@ int main()
     assert(is(parse("clear_diagnostics", "PRESS"), Kind::ClearDiagnostics, 0, 0));
     assert(is(parse("calibrate_group1", "PRESS"), Kind::Calibrate, 1, 0));
     assert(parse("calibrate_group2", "PRESS").kind == (GROUP_TWO_ACTIVE ? Kind::Calibrate : Kind::None));
+    assert(parse("machine_name", "bad\nname").kind == Kind::None);
     const auto assignment = parse("scale_assignment", "F6:05:04:03:02:01/3/2");
-    assert(is(assignment, Kind::AssignScale, 3, 2) && uint8_t(assignment.text[5]) == 0xf6 && assignment.text[0] == 1);
+    assert(is(assignment, Kind::AssignScale, 0, 1) && uint8_t(assignment.text[5]) == 0xf6 && assignment.text[0] == 1 &&
+           assignment.text[6] == 3 && assignment.text[7] == 2);
+    const auto secondary = parse("secondary_scale_assignment", "F6:05:04:03:02:01/3/2");
+    if constexpr (groupCount == 2)
+    {
+        assert(is(secondary, Kind::AssignScale, 1, 1) && secondary.text == assignment.text);
+        assert(is(parse("secondary_scale_assignment", ""), Kind::AssignScale, 1, 0));
+    }
+    else
+        assert(secondary.kind == Kind::None && parse("secondary_scale_assignment", "").kind == Kind::None);
     for (const auto *bad : {"01/0/0", "06:05:04:03:02:01-1/0", "06:05:04:03:02:01/1-0", "06:05:04:03:02:01/4/0",
                             "06:05:04:03:02:01/1/3", "00:00:00:00:00:00/1/0", "06:05:04:03:02-01/1/0", "06:0Z:04:03:02:01/1/0"})
         assert(parse("scale_assignment", bad).kind == Kind::None);
