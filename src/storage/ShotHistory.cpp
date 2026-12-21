@@ -47,8 +47,9 @@ void ShotHistory::load(PreferenceHelper &preferences)
         loadNamespace(preferences);
     uint32_t boot = 0;
     const auto status = preferences.readULong(PreferenceKey::BootCount, boot);
-    journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::ShotBoot), status == Read::Unreadable);
-    if (status == Read::Unreadable)
+    const bool bootUnreadable = status == Read::Unreadable || status == Read::Unavailable;
+    journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::ShotBoot), bootUnreadable);
+    if (bootUnreadable)
         boot = log.records[shots::newest(log) % shots::capacity].boot;
     log.boot = uint16_t(boot + 1);
     preferences.close();

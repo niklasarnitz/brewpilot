@@ -102,7 +102,7 @@ void settingsInvalidAndLoadFailure()
     {
         PreferenceHelper other;
         uint32_t untouched = 42;
-        require(other.open() && preferences.readULong(PreferenceKey::TeaWaterMilliseconds, untouched) == Read::Unreadable &&
+        require(other.open() && preferences.readULong(PreferenceKey::TeaWaterMilliseconds, untouched) == Read::Unavailable &&
                     untouched == 42 && preferences.readDoseSettings(snapshot) == Read::Unavailable,
                 "opening another handle cannot revive a closed one");
     }
@@ -491,6 +491,23 @@ void teaAndCalibrationRecovery()
         }
         m.tick(Event::NONE, Event::NONE, true);
         require(m.state.outputs().tea, "normal tea works after idle recovery without rebooting");
+    }
+
+    for (const bool tea : {false, true})
+    {
+        StateMachineFixture m;
+        testStorage = {{"T_M", 3100}, {"FM_PPL_1", 4321}, {"CLEANING", 1}}; // Cleaning has the wrong NVS type.
+        testFailReadKey = tea ? "T_M" : "FM_PPL_1";
+        m.volumes.setup();
+        require(m.volumes.repairCleaning({8000, 123, 17, 12}, false) == cleaning::Result::Saved,
+                "repair the corrupt cleaning record while another setting is inaccessible");
+        m.tick(Event::NONE, Event::NONE, false, 5000); // Only the scalar retry fails.
+        testFailReadKey.clear();
+        m.tick(Event::NONE, Event::NONE, false, 5000);
+        const auto status = m.volumes.doseStatus();
+        require(m.volumes.getTeaWaterSetting() == 3100 && (status[13] | (status[14] << 8)) == 4321 &&
+                    m.volumes.cleaning().cycles == 17,
+                "a cleaning repair cannot mask an outstanding Tea or calibration read");
     }
 }
 

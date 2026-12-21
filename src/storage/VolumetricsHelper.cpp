@@ -85,23 +85,26 @@ void VolumetricsHelper::setup()
 
 void VolumetricsHelper::readPendingTeaAndCalibration()
 {
-    if (std::exchange(teaLoadPending, false))
+    if (teaLoadPending)
     {
         uint32_t stored = 0;
-        if (preferenceHelper.readULong(PreferenceKey::TeaWaterMilliseconds, stored) != Read::Unreadable)
+        const auto status = preferenceHelper.readULong(PreferenceKey::TeaWaterMilliseconds, stored);
+        teaLoadPending = status == Read::Unavailable;
+        if (status == Read::Loaded || status == Read::Missing)
             teaWaterMilliseconds = stored;
         else
             journal.record(Code::SettingsUnreadable, uint8_t(Setting::Tea));
     }
     for (unsigned i = 0; i < calibrationSlots; ++i)
     {
-        if (!std::exchange(calibrationLoadPending[i], false))
+        if (!calibrationLoadPending[i])
             continue;
         uint32_t perLitre = 0;
         const auto status = preferenceHelper.readULong(perLitreKeys[i], perLitre);
-        if (status != Read::Unreadable)
+        calibrationLoadPending[i] = status == Read::Unavailable;
+        if (status == Read::Loaded || status == Read::Missing)
             pulsesPerLitre[i] = perLitre <= UINT16_MAX ? uint16_t(perLitre) : 0;
-        if (status == Read::Unreadable || perLitre > UINT16_MAX)
+        if (status == Read::Unreadable || status == Read::Unavailable || perLitre > UINT16_MAX)
             journal.record(Code::SettingsUnreadable, uint8_t(Setting::CalibrationOne) + i);
     }
 }
@@ -121,13 +124,16 @@ void VolumetricsHelper::recoverSettings()
 {
     constexpr uint32_t retryMs = 5000;
     const uint32_t now = millis();
-    // If opening the namespace failed, cleaning is unavailable and the other reads are still pending.
-    if (cleaningRead != Read::Unavailable || now - settingsLoadAttempt < retryMs)
+    const bool retryCleaning = cleaningRead == Read::Unavailable;
+    const bool retryCalibration = std::any_of(calibrationLoadPending.begin(), calibrationLoadPending.end(),
+                                               [](bool pending) { return pending; });
+    if ((!retryCleaning && !teaLoadPending && !retryCalibration) || now - settingsLoadAttempt < retryMs)
         return;
     settingsLoadAttempt = now;
     if (preferenceHelper.open())
     {
-        readCleaningSettings();
+        if (retryCleaning)
+            readCleaningSettings();
         readPendingTeaAndCalibration();
         preferenceHelper.close();
     }

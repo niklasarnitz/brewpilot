@@ -63,12 +63,7 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readFailure(const c
 PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readULong(const char *key, uint32_t &value)
 {
     const auto error = nvs_get_u32(_handle, key, &value);
-    if (error == ESP_OK)
-        return Read::Loaded;
-    if (error == ESP_ERR_NVS_NOT_FOUND)
-        return Read::Missing;
-    appLog("NVS", "Unreadable setting: %s", key);
-    return Read::Unreadable;
+    return error == ESP_OK ? Read::Loaded : readFailure(key, error);
 }
 
 // Keep the existing NVS record across OTA. BLE startup and the loop use independent handles.
@@ -185,19 +180,9 @@ PreferenceHelper::Read PreferenceHelper::readCleaning(cleaning::Settings &settin
 PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readCleaningRecord(cleaning::Settings &settings)
 {
     CleaningRecord record{};
-    size_t size = sizeof(record);
-    const auto error = nvs_get_blob(_handle, cleaningKey, &record, &size);
-    if (error == ESP_ERR_NVS_NOT_FOUND)
-    {
-        // A typed lookup can miss a key that exists with a different type.
-        const auto key = nvs_find_key(_handle, cleaningKey, nullptr);
-        return key == ESP_ERR_NVS_NOT_FOUND ? Read::Missing : key == ESP_OK ? Read::Unreadable : Read::Unavailable;
-    }
-    if (error == ESP_ERR_NVS_TYPE_MISMATCH || error == ESP_ERR_NVS_INVALID_LENGTH)
-        return Read::Unreadable;
-    if (error != ESP_OK)
-        return Read::Unavailable;
-    if (size != sizeof(record) || record.version != 1)
+    if (const auto status = readSnapshot(cleaningKey, &record, sizeof(record)); status != Read::Loaded)
+        return status;
+    if (record.version != 1)
         return Read::Unreadable;
     settings = record.settings;
     return Read::Loaded;
@@ -250,9 +235,8 @@ bool PreferenceHelper::CheckedPreferences::markDoseSettings(bool replaceUnreadab
 PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseMarker()
 {
     uint32_t marker = 0;
-    const auto error = nvs_get_u32(_handle, doseMarker, &marker);
-    if (error != ESP_OK)
-        return readFailure(doseMarker, error);
+    if (const auto status = readULong(doseMarker, marker); status != Read::Loaded)
+        return status;
     return marker == 1 ? Read::Loaded : Read::Unreadable;
 }
 
@@ -433,7 +417,8 @@ PreferenceHelper::Read PreferenceHelper::reserveShotEpoch(uint32_t &epoch, uint3
     const auto status = preferences.readULong(key, saved);
     const auto seen = preferences.readULong(markerKey, marker);
     // If the counter disappears after use, do not start again at epoch one.
-    if (status == Read::Unreadable || seen == Read::Unreadable || (seen == Read::Loaded && marker != 1) ||
+    if (status == Read::Unreadable || status == Read::Unavailable || seen == Read::Unreadable ||
+        seen == Read::Unavailable || (seen == Read::Loaded && marker != 1) ||
         saved < highestStoredEpoch || saved == UINT32_MAX)
         return Read::Unreadable;
     if (!saved)
@@ -460,7 +445,8 @@ PreferenceHelper::Read PreferenceHelper::loadHistoryNamespace(uint64_t &value, b
     const auto status = preferences.readBytes(shotNamespaceKey, bytes.data(), bytes.size());
     uint32_t marker = 0;
     const auto seen = preferences.readULong(shotNamespaceMarker, marker);
-    if (status == Read::Unreadable || seen == Read::Unreadable || (seen == Read::Loaded && marker != 1))
+    if (status == Read::Unreadable || seen == Read::Unreadable || seen == Read::Unavailable ||
+        (seen == Read::Loaded && marker != 1))
         return Read::Unreadable;
     uint64_t candidate;
     if (status == Read::Missing)
