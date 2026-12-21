@@ -203,8 +203,6 @@ bool VolumetricsHelper::writeTeaWaterSetting(uint32_t value)
 
     teaWaterMilliseconds = value;
     teaLoadPending = false;
-
-    logDoseSettings();
     return true;
 }
 

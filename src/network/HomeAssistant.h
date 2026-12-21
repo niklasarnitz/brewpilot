@@ -274,17 +274,15 @@ struct StateWriter
             field(keys[i]) += std::to_string(mode == DoseMode::Volumetric ? values[i] : 0);
     }
 
-    void writeShots(const shots::Log &history)
+    void writeShots(const shots::Record &shot)
     {
-        const auto newest = shots::newest(history);
-        field("shots") += std::to_string(newest);
-        if (!newest)
+        field("shots") += std::to_string(shot.seq);
+        if (!shot.seq)
         {
             for (auto key : {"last_shot_group", "last_shot_button", "last_shot_duration", "last_shot_pulses", "last_shot_weight"})
                 field(key) += "null";
             return;
         }
-        const auto &shot = history.records[newest % shots::capacity];
         field("last_shot_group") += std::to_string(shot.group);
         quote(field("last_shot_button"), doseLabel(names, shot.button));
         field("last_shot_duration");
@@ -303,7 +301,7 @@ inline time_t bootTime(int64_t nowUs, int64_t uptimeUs)
 }
 
 inline std::string state(const telemetry::Snapshot &machine, DoseMode mode, const DoseValues &values,
-                         const scale::Activity &activity, const shots::Log &history, uint32_t uptime, uint8_t cycles,
+                         const scale::Activity &activity, const shots::Record &shot, uint32_t uptime, uint8_t cycles,
                          const DoseNames &names = {}, time_t boot = 0)
 {
     static constexpr const char *programming[] = {"Off", "Group 1", "Group 2", "Hot water"};
@@ -326,7 +324,7 @@ inline std::string state(const telemetry::Snapshot &machine, DoseMode mode, cons
         writer.writeGroup(machine.two, machine.flags, 1, activity.pulsesPerLitre[1], activity.groups[1].phase);
     writer.writeScale(mode, values, activity);
     writer.writeDoses(mode, values);
-    writer.writeShots(history);
+    writer.writeShots(shot);
     writer.field("uptime") += std::to_string(uptime / 60 * 60);
     writer.timestamp("last_boot", boot);
     writer.field("backflush_cycles") += cycles ? std::to_string(cycles) : "null";

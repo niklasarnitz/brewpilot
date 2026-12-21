@@ -512,8 +512,8 @@ struct Connection
     void publishState(const char *topic)
     {
         Published latest;
-        static shots::Log history; // Too large for this task's stack.
-        if (!latestSnapshot(latest) || !latestHistory(history))
+        shots::Record shot;
+        if (!latestSnapshot(latest) || !latestShot(shot))
             return;
         const auto &machine = latest.machine;
         const auto &activity = latest.activity;
@@ -523,7 +523,7 @@ struct Connection
             machine.two.button, machine.updatingFirmware, uint8_t(latest.mode), count,
             uint8_t(activity.groups[0].link), uint8_t(activity.groups[1].link),
             uint8_t(activity.groups[0].phase), uint8_t(activity.groups[1].phase),
-            uint8_t(latest.doseFreshness), uint8_t(shots::newest(history))};
+            uint8_t(latest.doseFreshness), uint8_t(shot.seq)};
         if (current == previous && millis() - lastPublish < 1000)
             return;
         previous = current;
@@ -535,7 +535,7 @@ struct Connection
             gettimeofday(&now, nullptr);
             boot = homeAssistant::bootTime(int64_t(now.tv_sec) * 1000000 + now.tv_usec, uptimeUs);
         }
-        const auto payload = homeAssistant::state(machine, latest.mode, latest.targets, activity, history,
+        const auto payload = homeAssistant::state(machine, latest.mode, latest.targets, activity, shot,
                                                   uptimeUs / 1000000, count, latest.names, boot);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
     }

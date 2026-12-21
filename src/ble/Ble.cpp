@@ -31,7 +31,7 @@ constexpr uint16_t noPeer = UINT16_MAX;
 constexpr auto secureRead = NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC;
 constexpr auto secureWrite = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC;
 QueueHandle_t snapshots;
-QueueHandle_t histories;
+QueueHandle_t lastShots;
 QueueHandle_t protocolRequests;
 QueueHandle_t protocolReplies;
 std::atomic<uint32_t> protocolToken{0};
@@ -325,31 +325,35 @@ void publishSnapshot(const Published &published)
         xQueueOverwrite(snapshots, &published);
 }
 
-bool latestHistory(shots::Log &log)
+bool latestShot(shots::Record &shot)
 {
-    return histories && xQueuePeek(histories, &log, 0) == pdTRUE;
+    return lastShots && xQueuePeek(lastShots, &shot, 0) == pdTRUE;
 }
 
 void publishHistory(const shots::Log &log)
 {
-    if (histories)
-        xQueueOverwrite(histories, &log);
+    if (lastShots)
+    {
+        const auto seq = shots::newest(log);
+        const auto shot = seq ? log.records[seq % shots::capacity] : shots::Record{};
+        xQueueOverwrite(lastShots, &shot);
+    }
 }
 
 void startBle()
 {
     lines = xQueueCreate(16, sizeof(LogLine));
     snapshots = xQueueCreate(1, sizeof(Published));
-    histories = xQueueCreate(1, sizeof(shots::Log));
+    lastShots = xQueueCreate(1, sizeof(shots::Record));
     protocolRequests = xQueueCreate(1, sizeof(protocol::Request));
     protocolReplies = xQueueCreate(1, sizeof(protocol::Reply));
-    if (!lines || !snapshots || !histories || !protocolRequests || !protocolReplies ||
+    if (!lines || !snapshots || !lastShots || !protocolRequests || !protocolReplies ||
         xTaskCreatePinnedToCore(runBle, "ble", 8192, nullptr, 1, nullptr, 0) != pdPASS)
     {
-        for (auto allocated : {lines, snapshots, histories, protocolRequests, protocolReplies})
+        for (auto allocated : {lines, snapshots, lastShots, protocolRequests, protocolReplies})
             if (allocated)
                 vQueueDelete(allocated);
-        lines = snapshots = histories = protocolRequests = protocolReplies = nullptr;
+        lines = snapshots = lastShots = protocolRequests = protocolReplies = nullptr;
         appLog("BLE", "BLE unavailable; continuing with USB only");
     }
 }

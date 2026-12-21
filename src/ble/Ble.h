@@ -21,9 +21,9 @@ struct Published
     DoseValues targets{};
 };
 bool latestSnapshot(Published &published);
-// The machine loop publishes the shot log for MQTT at boot and after each new shot.
+// Publish only the newest shot for MQTT at boot and after the log changes.
 void publishHistory(const shots::Log &log);
-bool latestHistory(shots::Log &log);
+bool latestShot(shots::Record &shot);
 uint32_t takeProtocolRequest(protocol::Request &request);
 void publishProtocolReply(const protocol::Reply &reply);
 void publishSnapshot(const Published &published);

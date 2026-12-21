@@ -71,7 +71,7 @@ void resetBoot()
 void bootFailures()
 {
     Published snapshot;
-    shots::Log log;
+    shots::Record shot;
     for (unsigned allocation = 1; allocation <= 6; ++allocation)
     {
         resetBoot();
@@ -89,7 +89,7 @@ void bootFailures()
         publishProtocolReply({});
         LogLine line{};
         queueBleLog(line);
-        assert(!latestSnapshot(snapshot) && !latestHistory(log));
+        assert(!latestSnapshot(snapshot) && !latestShot(shot));
     }
 
     resetBoot();
@@ -290,15 +290,16 @@ void liveConnection()
                        {{{scale::Link::Ready, scale::Phase::Taring, -23},
                          {scale::Link::Ready, scale::Phase::Settling, 0x01020304}}}};
     shots::Log log;
-    log.boot = 0x4321;
-    for (uint32_t seq : {0x81020304U, 0x81020305U})
+    for (uint32_t seq : {258, 259})
         log.records[seq % log.records.size()].seq = seq;
 
     fake::at(5, [&log] {
-        shots::Log readBack;
-        assert(!latestHistory(readBack));
+        shots::Record readBack;
+        assert(!latestShot(readBack));
+        publishHistory({});
+        assert(latestShot(readBack) && readBack.seq == 0);
         publishHistory(log);
-        assert(latestHistory(readBack) && readBack.boot == log.boot);
+        assert(latestShot(readBack) && readBack.seq == 259);
     });
     fake::at(10, [&first] {
         assert(!NimBLEDevice::advertising.started && started.empty());
@@ -317,9 +318,10 @@ void liveConnection()
     fake::at(250, [&peer] { tx().subscribe(peer, 1); });
     fake::at(255, [&second, &log] {
         publishSnapshot(second);
-        constexpr uint32_t seq = 0x81020306U;
-        log.records[seq % log.records.size()].seq = seq;
+        log.records[0] = {.seq = 260, .pulses = 731}; // Wrap to the first slot, past older records at the end.
         publishHistory(log);
+        shots::Record readBack;
+        assert(latestShot(readBack) && readBack.seq == 260 && readBack.pulses == 731);
     });
     fake::at(280, [&peer] {
         checkLogFragments();

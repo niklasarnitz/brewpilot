@@ -72,9 +72,10 @@ void lan::stop()
 }
 static Published snapshot{};
 static bool snapshotReady;
-static bool historyReady;
+static shots::Record shot{};
+static bool shotReady;
 bool latestSnapshot(Published &out) { out = snapshot; return snapshotReady; }
-bool latestHistory(shots::Log &out) { out = {}; return historyReady; }
+bool latestShot(shots::Record &out) { out = shot; return shotReady; }
 static auto stored = network::encode({1883, "first", "password", "old", "u", "secret"});
 static bool failRead;
 static bool unavailableRead;
@@ -552,10 +553,11 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
             maintenance.usage.machine[size_t(usage::Machine::PumpMs)] = 9876543210;
             network::publishMaintenance(maintenance);
         }
-        historyReady = true;
+        shotReady = true;
         break;
     case 21:
         assert(wait == 100 && broker.states == 1 && broker.lastState.find(R"("pump":"OFF")") != std::string::npos);
+        assert(broker.lastState.find(R"("shots":0,"last_shot_group":null)") != std::string::npos);
         assert(broker.lastState.find(R"("backflush_cycles":255)") != std::string::npos);
         assert(broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
         assert(broker.lastMaintenance.find(R"("usage_pump_ms":9876543210)") != std::string::npos);
@@ -595,12 +597,14 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
         network::publishMaintenance(changed);
         broker.failedTopic = "brewpilot/test/maintenance";
-        ++fake::now;
+        shot = {.seq = 260, .group = 1, .pulses = 731}; // A new shot publishes before the 1 Hz refresh.
         break;
     }
     case 23:
     {
         assert(wait == 100 && broker.states == 2 && broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
+        assert(broker.lastState.find(R"("shots":260,"last_shot_group":1)") != std::string::npos);
+        assert(broker.lastState.find(R"("last_shot_pulses":731)") != std::string::npos);
         assert(broker.maintenance == 1 && broker.diagnostics == 1);
         broker.failedTopic.clear();
         configsBefore = broker.configs;
