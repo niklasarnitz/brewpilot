@@ -862,6 +862,7 @@ void programResultBlocksItsGroup()
 {
     using scale::Program;
     StateMachineFixture m;
+    m.history.load(m.preferences);
     auto &control = m.volumes.scale;
     const auto session = [&] { return Program(m.volumes.scaleStatus()[5]); };
     m.volumes.writeFlowMeterSetting(doseKeys[0], 4);
@@ -1255,6 +1256,7 @@ void learningStopBoundary(int number, uint32_t start)
     for (uint32_t gap : {14999u, 15000u, 15001u})
     {
         GroupFixture f(number);
+        f.history.load(f.preferences);
         testMillis = start;
         require(f.volumes.writeFlowMeterSetting(doseKeys[0], 77), "seed previous dose");
         f.select();
@@ -1308,6 +1310,7 @@ void weightedLearningGap(int number)
     for (uint32_t cutoff : {18000u, 15000u, 14999u, 10000u})
     {
         GroupFixture f(number);
+        f.history.load(f.preferences);
         require(f.volumes.writeFlowMeterSetting(doseKeys[0], 80), "seed previous weighted dose");
         auto &control = f.volumes.scale;
         f.volumes.configureScale(openProgram, false);
@@ -1431,6 +1434,7 @@ void noPulseContracts(int number)
         for (bool first : {true, false})
         {
             GroupFixture burst(number);
+            burst.history.load(burst.preferences);
             testMillis = start;
             require(burst.volumes.writeFlowMeterSetting(doseKeys[0], 100), "seed burst dose");
             burst.step(doseKeys[0]);
@@ -1445,6 +1449,7 @@ void noPulseContracts(int number)
         }
 
         GroupFixture f(number);
+        f.history.load(f.preferences);
         testMillis = start;
 
         // A dose that never sees a pulse: dead flow meter.
@@ -1790,6 +1795,7 @@ void calibration()
 void weightShotRecords()
 {
     StateMachineFixture m;
+    m.history.load(m.preferences);
     auto &control = m.volumes.scale;
     m.enableWeight(brew);
     uint32_t tare = 0;
@@ -1955,6 +1961,7 @@ void weightSessionsAreGroupScoped()
                 "simultaneous armed doses must not turn the second key into a volumetric pour");
     }
     StateMachineFixture m;
+    m.history.load(m.preferences);
     auto &control = m.volumes.scale;
     auto &v = m.volumes;
     v.writeFlowMeterSetting(doseKeys[0], 7);

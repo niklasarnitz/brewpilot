@@ -22,15 +22,16 @@ void ShotHistory::load(PreferenceHelper &preferences)
         return;
     }
     using Read = PreferenceHelper::Read;
+    if (!epoch && !retryIdentityAt)
+        reserveIdentity(preferences);
     for (unsigned slot = 0; slot < shots::capacity; ++slot)
     {
-        shots::Bytes bytes{};
         shots::Record record;
-        const auto status = preferences.readShot(slot, bytes);
+        const auto status = preferences.readShot(slot, record);
         if (status == Read::Missing)
             continue;
         const uint32_t bit = uint32_t(1) << slot;
-        if (status == Read::Loaded && shots::decode(bytes, slot, record))
+        if (status == Read::Loaded)
         {
             log.records[slot] = record;
             unreadableSlots &= ~bit;
@@ -53,15 +54,29 @@ void ShotHistory::load(PreferenceHelper &preferences)
     if (unreadableSlots)
     {
         // The hidden record may own the newest synced sequence. Don't allocate
-        // IDs or overwrite slots until all records can be accounted for.
+        // legacy sequences or overwrite slots until all records can be accounted for.
         retryLoadAt = esp_timer_get_time() + retryMicros;
         return;
     }
     retryLoadAt = 0;
     if (status != Read::Unreadable)
         preferences.setULong(PreferenceKey::BootCount, log.boot);
-    if (ready)
-        appendReady();
+}
+
+void ShotHistory::reserveIdentity(PreferenceHelper &preferences)
+{
+    const bool saved = preferences.reserveShotEpoch(epoch);
+    if (saved)
+        serial = 0;
+    journal.condition(Code::SettingsWrite, uint8_t(diagnostics::Setting::ShotIdentity), !saved);
+    retryIdentityAt = saved ? 0 : esp_timer_get_time() + retryMicros;
+}
+
+shots::Id ShotHistory::startShot()
+{
+    if (!epoch || serial == shotsPerEpoch)
+        return 0;
+    return (shots::Id(epoch) << 32) | ++serial;
 }
 
 void ShotHistory::submit(shots::Record record, time_t now)
@@ -104,17 +119,19 @@ bool ShotHistory::commit(const std::array<std::optional<int16_t>, 2> &weights)
         settled = true;
     }
     while (ready < count && pending[ready].settled) ++ready;
-    if (!ready || retryLoadAt)
-        return false;
-    appendReady();
-    return true;
+    return !retryLoadAt && appendReady();
 }
 
-void ShotHistory::appendReady()
+bool ShotHistory::appendReady()
 {
-    for (unsigned i = 0; i < ready; ++i)
+    unsigned i = 0;
+    for (; i < ready; ++i)
     {
         auto &record = pending[i].record;
+        if (!record.id)
+            record.id = startShot();
+        if (!record.id)
+            break;
         record.boot = log.boot;
         record.seq = shots::newest(log) + 1;
         log.records[record.seq % shots::capacity] = record;
@@ -122,14 +139,27 @@ void ShotHistory::appendReady()
         appLog("SHOT", "Group %d: shot %" PRIu32 " recorded, %u.%u s, %u pulses", record.group, record.seq,
                record.durationTenths / 10, record.durationTenths % 10, record.pulses);
     }
-    std::move(pending.begin() + ready, pending.begin() + count, pending.begin());
-    count -= ready;
-    ready = 0;
+    if (!i)
+        return false;
+    std::move(pending.begin() + i, pending.begin() + count, pending.begin());
+    count -= i;
+    ready -= i;
+    return true;
 }
 
 bool ShotHistory::save(PreferenceHelper &preferences)
 {
     const auto now = esp_timer_get_time();
+    if ((retryIdentityAt || serial == shotsPerEpoch) && now >= retryIdentityAt)
+    {
+        if (preferences.open())
+        {
+            reserveIdentity(preferences);
+            preferences.close();
+        }
+        else
+            retryIdentityAt = now + retryMicros;
+    }
     const bool recovering = retryLoadAt != 0;
     if (recovering)
     {
@@ -139,6 +169,7 @@ bool ShotHistory::save(PreferenceHelper &preferences)
         if (retryLoadAt)
             return false;
     }
+    const bool committed = appendReady();
     // Start at the oldest slot, including across ring wrap. Even a failed attempt
     // consumes this pass's write budget, but its backoff won't block later shots.
     const auto newest = shots::newest(log);
@@ -148,15 +179,16 @@ bool ShotHistory::save(PreferenceHelper &preferences)
         if (!saveAt[slot] || now < saveAt[slot])
             continue;
         const auto &record = log.records[slot];
-        const bool saved = preferences.writeShot(slot, shots::encode(record));
+        const auto bytes = shots::encodeStored(record);
+        const bool saved = preferences.writeShot(slot, bytes.data(), bytes.size());
         journal.condition(Code::HistoryWrite, uint8_t(slot), !saved);
         saveAt[slot] = saved ? 0 : now + retryMicros;
         appLog("SHOT", "Shot %" PRIu32 " %s", record.seq, saved ? "saved" : "NOT saved");
         break;
     }
-    return recovering;
+    return recovering || committed;
 }
 
-bool ShotHistory::storageFault() const { return retryLoadAt != 0; }
+bool ShotHistory::storageFault() const { return retryLoadAt != 0 || retryIdentityAt != 0; }
 
 const shots::Log &ShotHistory::entries() const { return log; }

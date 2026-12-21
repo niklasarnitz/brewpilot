@@ -1143,6 +1143,7 @@ void physicalKeysWaitForReleaseAfterUpdate()
 void timedDoseFromPanel()
 {
     GpioMachine m;
+    m.history.load(m.preferences);
     require(m.volumes.dose.setName(1, "House", false) == 0, "name a shared dose");
     const auto pulseSettings = m.volumes.dose.settings();
     const auto writes = testBlobWrites;
@@ -1242,6 +1243,7 @@ void timedDoseFromPanel()
 void timedValveWindow()
 {
     StateMachineFixture m;
+    m.history.load(m.preferences);
     require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0, "select Timed");
     uint32_t expected = 0;
     constexpr uint64_t limit = UINT32_MAX;
@@ -1295,6 +1297,7 @@ void presetKeepsModeAtStart()
     for (const auto mode : {DoseMode::Volumetric, DoseMode::Timed})
     {
         StateMachineFixture m;
+        m.history.load(m.preferences);
         const bool timed = mode == DoseMode::Timed;
         if (timed)
         {

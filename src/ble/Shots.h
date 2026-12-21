@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <stdint.h>
+#include <type_traits>
 
 // The last shots, kept in flash and read over BLE (docs/firmware.md).
 namespace shots
@@ -14,9 +15,11 @@ constexpr unsigned headerSize = 8;
 // Shorter extractions are flushes, not shots.
 constexpr uint32_t minimumMs = 5000;
 constexpr int16_t unknownWeight = INT16_MIN;
+using Id = uint64_t; // Zero means no stable ID is available.
 
 enum class Outcome : uint8_t { Target, Stopped, Aborted };
-enum Flags : uint8_t { ByWeight = 1, Programming = 2 };
+constexpr uint8_t ByWeight = 1;
+constexpr uint8_t Programming = 2;
 
 struct Record
 {
@@ -24,13 +27,22 @@ struct Record
     uint32_t unixTime = 0;
     uint16_t boot = 0;
     uint32_t uptime = 0;
-    uint8_t group = 0, button = 0, outcome = 0, flags = 0;
+    uint8_t group = 0;
+    uint8_t button = 0;
+    uint8_t outcome = 0;
+    uint8_t flags = 0;
     // The duration in tenths of a second and the target weight in tenths of a gram.
-    uint16_t durationTenths = 0, pulses = 0, targetPulses = 0, targetTenths = 0;
-    int16_t weight = unknownWeight, correction = 0;
+    uint16_t durationTenths = 0;
+    uint16_t pulses = 0;
+    uint16_t targetPulses = 0;
+    uint16_t targetTenths = 0;
+    int16_t weight = unknownWeight;
+    int16_t correction = 0;
+    Id id = 0;
 };
 
 using Bytes = std::array<uint8_t, recordSize>;
+using StoredBytes = std::array<uint8_t, recordSize + sizeof(Id)>;
 using Page = std::array<uint8_t, headerSize + perRead * recordSize>;
 
 // Slot seq % capacity holds each shot.
@@ -42,15 +54,16 @@ struct Log
 
 template <typename T> void put(uint8_t *&out, T value)
 {
+    using Bits = std::make_unsigned_t<T>;
     for (unsigned i = 0; i < sizeof(T); ++i)
-        *out++ = uint8_t(uint32_t(value) >> (8 * i));
+        *out++ = uint8_t(Bits(value) >> (8 * i));
 }
 
 template <typename T> T get(const uint8_t *&in)
 {
-    uint32_t value = 0;
+    std::make_unsigned_t<T> value = 0;
     for (unsigned i = 0; i < sizeof(T); ++i)
-        value |= uint32_t(*in++) << (8 * i);
+        value |= std::make_unsigned_t<T>(*in++) << (8 * i);
     return T(value);
 }
 
@@ -89,7 +102,33 @@ inline bool decode(const Bytes &bytes, unsigned slot, Record &r)
     r.targetTenths = get<uint16_t>(in);
     r.weight = get<int16_t>(in);
     r.correction = get<int16_t>(in);
+    r.id = r.seq; // Imported IDs have a zero epoch and cannot collide with new shots.
     return r.seq && r.seq % capacity == slot;
+}
+
+// NVS replaces the legacy summary and its ID together. Keep the 30-byte wire format unchanged.
+inline StoredBytes encodeStored(const Record &record)
+{
+    StoredBytes bytes{};
+    const auto legacy = encode(record);
+    auto *out = std::copy(legacy.begin(), legacy.end(), bytes.begin());
+    put(out, record.id);
+    return bytes;
+}
+
+inline bool decodeStored(const StoredBytes &bytes, size_t length, unsigned slot, Record &record)
+{
+    Bytes legacy{};
+    std::copy_n(bytes.begin(), legacy.size(), legacy.begin());
+    if (!decode(legacy, slot, record))
+        return false;
+    if (length == recordSize)
+        return true;
+    if (length != bytes.size())
+        return false;
+    const auto *in = bytes.data() + recordSize;
+    record.id = get<Id>(in);
+    return (record.id >> 32) != 0 && uint32_t(record.id) != 0;
 }
 
 // The seq of the latest shot, 0 for an empty log.
@@ -113,8 +152,9 @@ inline Page page(const Log &log, uint32_t cursor, unsigned &length)
     uint8_t &count = *out++;
     // Every stored seq lies within the last `capacity` numbers.
     const uint32_t oldest = last > capacity ? last - capacity + 1 : 1;
-    // A cursor at or past the newest shot gets the header alone; cursor + 1 would wrap at 0xFFFFFFFF.
-    for (uint32_t seq = cursor >= oldest ? cursor + 1 : oldest; cursor < last && seq <= last && count < perRead; ++seq)
+    // Widen the cursor and iterator so a page ending at UINT32_MAX can terminate.
+    const auto first = std::max<uint64_t>(uint64_t(cursor) + 1, oldest);
+    for (auto seq = first; seq <= last && count < perRead; ++seq)
     {
         const auto &record = log.records[seq % capacity];
         if (record.seq != seq)

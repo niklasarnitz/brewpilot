@@ -117,6 +117,14 @@ Timed is selectable through the internal confirmed-mode operation only. Legacy B
 
 Manual Continuous never takes the scale. In Brew by Weight, holding it keeps water running without entering keypad programming. Only an explicitly armed calibration on that group can make a fresh Continuous press start a tare. Slice 08 owns the new disconnect behavior during a weight pour, and slice 11 adds independent assignments.
 
+## Slice 12 reserves shot IDs before dispensing
+
+The applied opening of each extraction gets a machine-scoped 64-bit ID. Its upper 32 bits hold an epoch reserved in `SHOT_EPOCH`; the lower bits count extractions in that epoch, including short pours. Firmware commits an epoch and its first-use `SHOT_EPOCH_SEEN` marker before issuing IDs. It skips unused IDs after restart and replenishes an exhausted range when idle. An unreadable counter, or a missing counter with a surviving marker, blocks new IDs without blocking water. Unidentified pours are not advertised under a temporary ID. Qualifying summaries wait in RAM for a confirmed range. A full NVS erase removes this identity history, so sync must treat it as a new history namespace.
+
+The twenty slots still use the legacy close-order sequence for v1 BLE paging. Existing 30-byte records derive their stable ID from their sequence in the reserved zero epoch, without a flash rewrite. New slots atomically store the same 30 bytes plus the little-endian ID. V1 BLE still sends only the 30 bytes, but older *firmware* cannot read the longer slots. The maximum addition is twenty payload entries plus the two epoch keys before page splits. Partial history keeps readable summaries available and still blocks legacy sequence allocation and slot writes; it does not block live IDs when the epoch can be reserved.
+
+Each installed group keeps its active or most recent extraction's last 128 samples in RAM: a valve-opening baseline, a periodic sample up to once every 250 ms, and a valve-closure sample. Chronological sample indices expose an overwritten prefix and reset on a new ID. Groups never share a ring. Transport integration must read or copy on the machine task, key samples by machine, shot ID and index, and encode the 64-bit ID losslessly. Sample weights remain unknown in the slice 07 prep; wire each group's fresh scale readings and publish the ring when integrating on slice 11. Reboot discards curves and any summaries that have not reached flash.
+
 ## Recovery matrix for branch 08 (Q17–27)
 
 Check valve, pump, history and learning outcomes, not just reported status. Include a second group or boiler legitimately holding the shared pump on.

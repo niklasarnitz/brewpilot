@@ -64,9 +64,10 @@ public:
     Read readScaleIdentity(scale::Identity &identity, std::optional<scale::Identity> &secondary);
     bool writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary = std::nullopt);
 
-    // Reads need an open handle; the write opens its own.
-    Read readShot(unsigned slot, shots::Bytes &bytes);
-    bool writeShot(unsigned slot, const shots::Bytes &bytes);
+    // Reads and epoch reservation need an open handle; a slot write opens its own.
+    Read readShot(unsigned slot, shots::Record &record);
+    bool writeShot(unsigned slot, const uint8_t *bytes, size_t length);
+    bool reserveShotEpoch(uint32_t &epoch);
 
     bool setULong(PreferenceKey key, uint32_t value);
 

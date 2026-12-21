@@ -127,6 +127,11 @@ FlowMeter &StateHandler::flowMeter(int group)
     return groups[group - firstGroup].meter;
 }
 
+const shots::LiveShot &StateHandler::liveShot(int group) const
+{
+    return groups[group - firstGroup].liveShot();
+}
+
 StateHandler::CleaningStatus StateHandler::cleaningStatus() const
 {
     CleaningStatus status{volumes.cleaning().reminderEvery, counters.values().sinceCleaning, {}, false, counters.countsReliable()};

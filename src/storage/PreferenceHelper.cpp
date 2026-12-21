@@ -403,18 +403,43 @@ std::array<char, 8> shotKey(unsigned slot)
 }
 } // namespace
 
-PreferenceHelper::Read PreferenceHelper::readShot(unsigned slot, shots::Bytes &bytes)
+PreferenceHelper::Read PreferenceHelper::readShot(unsigned slot, shots::Record &record)
 {
-    return preferences.readBytes(shotKey(slot).data(), bytes.data(), bytes.size());
+    shots::StoredBytes bytes{};
+    size_t length = 0;
+    const auto status = preferences.readBytes(shotKey(slot).data(), bytes.data(), bytes.size(), &length);
+    if (status != Read::Loaded)
+        return status;
+    return shots::decodeStored(bytes, length, slot, record) ? Read::Loaded : Read::Unreadable;
 }
 
-bool PreferenceHelper::writeShot(unsigned slot, const shots::Bytes &bytes)
+bool PreferenceHelper::writeShot(unsigned slot, const uint8_t *bytes, size_t length)
 {
     if (!open())
         return false;
-    const bool saved = preferences.putBytes(shotKey(slot).data(), bytes.data(), bytes.size()) == bytes.size();
+    const bool saved = preferences.putBytes(shotKey(slot).data(), bytes, length) == length;
     close();
     return saved;
+}
+
+bool PreferenceHelper::reserveShotEpoch(uint32_t &epoch)
+{
+    constexpr char key[] = "SHOT_EPOCH";
+    constexpr char markerKey[] = "SHOT_EPOCH_SEEN";
+    uint32_t saved = 0;
+    uint32_t marker = 0;
+    const auto status = preferences.readULong(key, saved);
+    const auto seen = preferences.readULong(markerKey, marker);
+    // If the counter disappears after use, do not start again at epoch one.
+    if (status == Read::Unreadable || seen == Read::Unreadable ||
+        (saved == 0 && (status == Read::Loaded || seen == Read::Loaded)) || saved == UINT32_MAX)
+        return false;
+    if (preferences.putULong(key, saved + 1) != sizeof(saved))
+        return false;
+    if (seen == Read::Missing && preferences.putULong(markerKey, 1) != sizeof(marker))
+        return false;
+    epoch = saved + 1;
+    return true;
 }
 
 // The on-flash name of a key, or nullptr for PreferenceKey::INVALID.

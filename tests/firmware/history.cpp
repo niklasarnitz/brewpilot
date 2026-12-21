@@ -2,6 +2,7 @@
 #include "Scenarios.h"
 #include "storage/Diagnostics.h"
 #include <esp_system.h>
+#include <string_view>
 
 namespace
 {
@@ -11,11 +12,11 @@ uint16_t le16(const std::array<uint8_t, N> &status, unsigned offset) { return st
 shots::Record stored(uint32_t seq)
 {
     const auto &blob = testBlobs.at(seq % 20 < 10 ? "SHOT0" + std::to_string(seq % 20) : "SHOT" + std::to_string(seq % 20));
-    shots::Bytes bytes{};
-    require(blob.size() == bytes.size(), "a shot record is 30 bytes in flash");
+    shots::StoredBytes bytes{};
+    require(blob.size() <= bytes.size(), "a shot record fits the stored format");
     std::copy(blob.begin(), blob.end(), bytes.begin());
     shots::Record record;
-    require(shots::decode(bytes, seq % 20, record), "the flash slot holds its own shot");
+    require(shots::decodeStored(bytes, blob.size(), seq % 20, record), "the flash slot holds its own shot");
     return record;
 }
 } // namespace
@@ -132,6 +133,7 @@ void closureOrder()
     for (auto ending : {Ending::Stable, Ending::LostDuringSettle, Ending::LostBeforeRelay})
     {
         StateMachineFixture m;
+        m.history.load(m.preferences);
         auto &s = m.volumes.scale;
         m.volumes.configureScale({2, 1, 1}, false);
         m.volumes.configureScale({2, 2, 2, 181}, false);
@@ -189,7 +191,8 @@ void startupHistoryRecovery()
     shot.group = 1;
     shot.flags = shots::ByWeight;
     shot.seq = 21;
-    require(m.preferences.writeShot(1, shots::encode(shot)), "seed a previous boot's newest slot");
+    const auto legacy = shots::encode(shot);
+    require(m.preferences.writeShot(1, legacy.data(), legacy.size()), "seed a previous boot's newest slot");
     testStorage["BOOTS"] = 3;
     testFailOpen = true;
     m.history.load(m.preferences);
@@ -198,7 +201,8 @@ void startupHistoryRecovery()
             "an unreadable history is an active storage error");
     testFailOpen = false;
     testMillis += 5000;
-    require(m.handler.persist(m.preferences) && !m.handler.persist(m.preferences) && shots::newest(m.history.entries()) == 21,
+    require(m.handler.persist(m.preferences) && !m.handler.persist(m.preferences) &&
+                shots::newest(m.history.entries()) == 21 && m.history.entries().records[1].id == 21,
             "recovery alone refreshes BLE history exactly once");
     require(journal.activeContexts(Code::HistoryUnreadable) == 0, "recovery clears the active error");
 
@@ -289,6 +293,9 @@ void startupHistoryRecovery()
     missingNewest.load(m.preferences);
     require(log.size == 5 && log.events[4].code == Code::HistoryUnreadable && log.events[4].measurement == (1 << 4),
             "an unreadable shot records the affected slot in the error mask");
+    shot.id = missingNewest.startShot();
+    require(shot.id > UINT32_MAX && missingNewest.entries().records[3].id != shot.id,
+            "a bad summary cannot block or recycle the independently reserved live ID");
     missingNewest.submit(shot);
     require(missingNewest.storageFault() && shots::newest(missingNewest.entries()) == 43 && !missingNewest.commit({310, std::nullopt}),
             "keep readable history but never reuse the hidden seq 44");
@@ -305,8 +312,181 @@ void startupHistoryRecovery()
     testBlobs["SHOT04"] = beforeUnreadable.at("SHOT04");
     testMillis += 5000;
     require(missingNewest.save(m.preferences) && !missingNewest.storageFault() && stored(44).weight == 221 &&
-                stored(45).weight == 310 && testStorage.at("BOOTS") == bootBefore + 1,
-            "only the complete scan releases history, and the queued shot gets seq 45");
+                stored(45).weight == 310 && stored(45).id == shot.id && testStorage.at("BOOTS") == bootBefore + 1,
+            "the complete scan releases the queued shot with its original ID and seq 45");
+
+    testFailReadKey = "SHOT04";
+    testFailWriteKey = "SHOT_EPOCH";
+    ShotHistory dualFault;
+    dualFault.load(m.preferences);
+    testMillis += 5000;
+    require(!dualFault.save(m.preferences) && !dualFault.startShot() && dualFault.entries().records[5].id == shot.id,
+            "simultaneous failed epoch and slot retries leave readable history available");
+    testFailReadKey.clear();
+    testFailWriteKey.clear();
+}
+
+void shotEpochPowerCuts()
+{
+    for (const char *key : {"SHOT_EPOCH", "SHOT_EPOCH_SEEN"})
+    for (auto cut : {PowerCut::BeforeCommit, PowerCut::AfterCommit})
+    {
+        StateMachineFixture m;
+        const bool cuttingMarker = std::string_view(key) == "SHOT_EPOCH_SEEN";
+        if (!cuttingMarker)
+        {
+            m.history.load(m.preferences);
+            m.tick(Event::CONTINUOUS);
+            require(m.handler.liveShot(1).id() == 0x100000001 && testBlobs.empty(),
+                    "the first live ID is reserved even when no history record exists");
+        }
+        testPowerCutKey = key;
+        testPowerCut = cut;
+        try
+        {
+            PreferenceHelper flash;
+            ShotHistory interrupted;
+            interrupted.load(flash);
+            require(false, "the cut must reach its NVS write");
+        }
+        catch (PowerCut observed)
+        {
+            require(observed == cut, "cut at the requested commit boundary");
+        }
+        testPowerCutKey.clear();
+        PreferenceHelper flash;
+        ShotHistory reboot;
+        reboot.load(flash);
+        const shots::Id expectedEpoch = cuttingMarker || cut == PowerCut::BeforeCommit ? 2 : 3;
+        require(reboot.startShot() == (expectedEpoch << 32 | 1) && !shots::newest(reboot.entries()),
+                "boot after the cut skips every committed range even with no summaries");
+    }
+}
+
+void shotEpochFailureAndRecovery()
+{
+    StateMachineFixture m;
+    testFailAckKey = "SHOT_EPOCH_SEEN";
+    m.history.load(m.preferences);
+    m.tick(Event::CONTINUOUS);
+    require(m.state.groupOne.open() && m.handler.liveShot(1).id() == 0 && m.history.storageFault(),
+            "an unconfirmed marker cannot release live IDs or block water");
+    testFailOpen = true;
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
+    require(!shots::newest(m.history.entries()), "no summary with an unconfirmed ID leaves RAM");
+    testFailAckKey.clear();
+    testFailOpen = false;
+    m.tick(Event::NONE, Event::NONE, false, 4999);
+    require(!shots::newest(m.history.entries()), "an idle retry respects backoff after an open failure");
+    m.tick(Event::NONE, Event::NONE, false, 1);
+    require(!m.history.storageFault() && stored(1).id == 0x200000001,
+            "the queued summary receives an ID from a new confirmed epoch");
+
+    testStorage.erase("SHOT_EPOCH");
+    ShotHistory missing;
+    missing.load(m.preferences);
+    require(missing.storageFault() && !missing.startShot() && !testStorage.count("SHOT_EPOCH") &&
+                missing.entries().records[1].id == 0x200000001,
+            "a surviving marker prevents reuse of a lost epoch, without hiding readable history");
+
+    testStorage["SHOT_EPOCH"] = 2;
+    for (const char *key : {"SHOT_EPOCH", "SHOT_EPOCH_SEEN"})
+    {
+        testFailReadKey = key;
+        ShotHistory corrupt;
+        corrupt.load(m.preferences);
+        require(corrupt.storageFault() && !corrupt.startShot() && testStorage.at("SHOT_EPOCH") == 2,
+                "an unreadable counter or marker is never overwritten");
+    }
+    testFailReadKey.clear();
+    for (uint32_t invalid : {0u, UINT32_MAX})
+    {
+        testStorage["SHOT_EPOCH"] = invalid;
+        ShotHistory exhausted;
+        exhausted.load(m.preferences);
+        require(exhausted.storageFault() && !exhausted.startShot() && testStorage.at("SHOT_EPOCH") == invalid,
+                "an invalid or exhausted counter never starts again at epoch one");
+    }
+
+    testStorage["SHOT_EPOCH"] = 2;
+    testFailWriteKey = "SHOT_EPOCH";
+    ShotHistory renewal;
+    renewal.load(m.preferences);
+    require(renewal.storageFault() && !renewal.startShot(), "an uncommitted reservation cannot release IDs");
+    testFailWriteKey.clear();
+    testMillis += 5000;
+    renewal.save(m.preferences);
+    for (uint32_t serial = 1; serial <= ShotHistory::shotsPerEpoch; ++serial)
+        require(renewal.startShot() == (0x300000000 | serial), "within a range IDs advance without writing flash");
+    require(!renewal.startShot() && testStorage.at("SHOT_EPOCH") == 3, "a busy loop cannot cross the reservation fence");
+    renewal.save(m.preferences);
+    require(renewal.startShot() == 0x400000001, "the next idle pass reserves another range");
+}
+
+void liveShotWindows()
+{
+    StateMachineFixture m;
+    m.history.load(m.preferences);
+    const auto &one = m.handler.liveShot(1);
+    require(!one.id() && !one.active() && !one.nextIndex(), "a boot starts with no live samples");
+    m.pulses(1, 13); // Before the valve opens.
+    m.tick(Event::CONTINUOUS);
+    const auto firstId = one.id();
+    require(firstId > UINT32_MAX && one.active() && one.nextIndex() == 1 && !one.at(0).pulses,
+            "the applied opening assigns a live ID and a zero baseline");
+    m.tick(Event::NONE, Event::CONTINUOUS, false, 249);
+    require(one.nextIndex() == 1, "a sample cannot be taken before the cadence");
+    m.pulses(1, 3);
+    m.tick(Event::NONE, Event::NONE, false, 1);
+    require(one.nextIndex() == 2 && one.at(1).elapsedMs == 250 && one.at(1).pulses == 3 &&
+                one.at(1).weight == shots::unknownWeight,
+            "a flow sample uses group-relative time and pulses, without borrowing a weight");
+    if constexpr (GROUP_TWO_ACTIVE)
+    {
+        const auto &two = m.handler.liveShot(2);
+        const auto secondId = two.id();
+        require(two.active() && secondId > UINT32_MAX && secondId != firstId && two.nextIndex() == 1,
+                "the second group has its own ID and time base");
+        m.pulses(2, 19);
+        m.tick(Event::NONE, Event::CONTINUOUS, false, 5000);
+        require(!two.active() && two.at(1).elapsedMs == 5001 && two.at(1).pulses == 19 && one.active() &&
+                    one.at(2).pulses == 3 && m.history.entries().records[1].id == secondId && testBlobs.empty(),
+                "closing one group freezes its curve and queues its summary without touching flash during the other pour");
+    }
+    const auto before = one.nextIndex();
+    for (unsigned i = 1; i <= shots::LiveShot::capacity + 3; ++i)
+    {
+        m.pulses(1, 2);
+        m.tick(Event::NONE, Event::NONE, false, 250);
+    }
+    require(one.id() == firstId && one.firstIndex() == before + 3 &&
+                one.nextIndex() - one.firstIndex() == shots::LiveShot::capacity && one.at(one.firstIndex()).pulses == 11,
+            "a long pour keeps the newest bounded samples and signals the lost prefix");
+    m.pulses(1, 5);
+    const auto last = one.at(one.nextIndex() - 1);
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 7);
+    const auto &closing = one.at(one.nextIndex() - 1);
+    require(!one.active() && one.id() == firstId && closing.elapsedMs == last.elapsedMs + 7 && closing.pulses == last.pulses + 5,
+            "closure captures the last pulses even inside a sample interval");
+    m.tick(); // Drain the second slot if both groups poured.
+    const auto seq = GROUP_TWO_ACTIVE ? 2u : 1u;
+    require(stored(seq).id == firstId && stored(seq).pulses == closing.pulses,
+            "the summary retains the live ID and the final pulse count");
+    unsigned length = 0;
+    const auto page = shots::page(m.history.entries(), seq - 1, length);
+    const auto legacy = shots::encode(stored(seq));
+    require(length == 38 && page[0] == 1 && page[7] == 1 && std::equal(legacy.begin(), legacy.end(), page.begin() + 8),
+            "legacy BLE still sends exactly the v1 header and 30-byte summary");
+
+    m.tick(Event::CONTINUOUS);
+    const auto shortId = one.id();
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 4999);
+    require(shortId != firstId && one.nextIndex() == 2 && shots::newest(m.history.entries()) == seq,
+            "the next shot resets the window, and closing below five seconds leaves no summary");
+    ShotHistory reboot;
+    reboot.load(m.preferences);
+    require(reboot.entries().records[seq].id == firstId && reboot.startShot() > shortId,
+            "restart reloads the committed ID and never reuses a live-only ID");
 }
 
 void repeatedClosuresDuringProgramming()
@@ -314,6 +494,7 @@ void repeatedClosuresDuringProgramming()
     if constexpr (!GROUP_TWO_ACTIVE)
         return;
     StateMachineFixture m;
+    m.history.load(m.preferences);
     auto &control = m.volumes.scale;
     m.volumes.configureScale({2, 50, 1}, false);
     m.volumes.configureScale({2, 52, 2, 181}, false);
@@ -351,6 +532,9 @@ void shotHistory()
 {
     closureOrder();
     startupHistoryRecovery();
+    shotEpochPowerCuts();
+    shotEpochFailureAndRecovery();
+    liveShotWindows();
     repeatedClosuresDuringProgramming();
     StateMachineFixture m;
     auto &history = m.history;
@@ -419,6 +603,9 @@ void shotHistory()
     single.records[1].seq = 1;
     page = shots::page(single, 0xFFFFFFFF, length);
     require(length == 8 && page[7] == 0, "the highest cursor does not wrap around to the empty slot 0");
+    single.records[UINT32_MAX % shots::capacity].seq = UINT32_MAX;
+    page = shots::page(single, UINT32_MAX - 1, length);
+    require(length == 38 && page[7] == 1 && page[8] == 0xff, "a page including the highest sequence terminates");
     page = shots::page(shots::Log{}, 0, length);
     require(length == 8 && page[3] == 0 && page[7] == 0, "an empty log reports no shots");
 
@@ -426,6 +613,10 @@ void shotHistory()
     testBlobs["SHOT07"] = testBlobs.at("SHOT08");
     testBlobs["SHOT09"].resize(12);
     testBlobs["SHOT10"] = std::string(shots::recordSize, '\0'); // An empty slot is not a shot.
+    // Keep the legacy summary bytes valid, but damage the extension without touching another slot.
+    testBlobs["SHOT17"].resize(shots::recordSize + 1);
+    std::fill_n(testBlobs["SHOT18"].begin() + shots::recordSize + 4, 4, '\0');
+    std::fill_n(testBlobs["SHOT19"].begin() + shots::recordSize, 4, '\0');
     const auto beforeReboot = testBlobs;
     PreferenceHelper rebootPreferences;
     ShotHistory reboot;
@@ -433,8 +624,9 @@ void shotHistory()
     const auto &log = reboot.entries();
     require(reboot.storageFault() && log.boot == 2 && testStorage.at("BOOTS") == 1 &&
                 shots::newest(log) == 25 && log.records[8].seq == 8 &&
-                !log.records[7].seq && !log.records[9].seq && !log.records[10].seq,
-            "the log survives a reboot without damaged slots");
+                !log.records[7].seq && !log.records[9].seq && !log.records[10].seq &&
+                !log.records[17].seq && !log.records[18].seq && !log.records[19].seq,
+            "the log survives reboot without damaged slots, including invalid ID extensions");
     require(testBlobs == beforeReboot, "startup never rewrites damaged or valid history slots");
     unsigned gapLength = 0;
     const auto gapPage = shots::page(log, 5, gapLength);
@@ -491,6 +683,8 @@ void shotHistory()
 void flashWritesWaitForClosedValves()
 {
     StateMachineFixture m;
+    m.history.load(m.preferences);
+    const auto before = testStorage;
     auto &v = m.volumes;
     // A learned dose reserves the write. No competing result may displace it.
     v.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 33);
@@ -504,7 +698,7 @@ void flashWritesWaitForClosedValves()
     for (int pass = 0; pass < 2; ++pass)
     {
         m.save();
-        require(testStorage.empty() && testBlobs.empty(), "nothing is written to flash while a group valve is open");
+        require(testStorage == before && testBlobs.empty(), "nothing is written to flash while a group valve is open");
     }
     require(shots::newest(m.history.entries()) == 1 && v.getTeaWaterSetting() == 0,
             "the shot is in the log and the competing tea result is rejected");

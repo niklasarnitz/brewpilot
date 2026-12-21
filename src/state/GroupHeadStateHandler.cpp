@@ -37,6 +37,8 @@ void GroupHeadStateHandler::outputsApplied()
         const auto flow = meter.sample();
         counters.groupWear(groupNumber, flow.at - wearSample.at, flow.count - wearSample.count);
         wearSample = flow;
+        if (recording)
+            live.sample({flow.at - baseline.at, flow.count - baseline.count}, !group.open());
     }
     if (group.open() && !shot.group)
     {
@@ -63,6 +65,11 @@ void GroupHeadStateHandler::outputsApplied()
             shot.correction = scale.lastShotCorrection();
         }
         shot.targetPulses = timed ? 0 : uint16_t(std::min<uint32_t>(target, UINT16_MAX));
+        if (recording)
+        {
+            shot.id = history.startShot();
+            live.begin(shot.id);
+        }
     }
     else if (!group.open() && shot.group)
         finishAppliedPour(scale);
@@ -275,6 +282,8 @@ void GroupHeadStateHandler::abort()
     outcome = shots::Outcome::Aborted;
     stop();
 }
+
+const shots::LiveShot &GroupHeadStateHandler::liveShot() const { return live; }
 
 void GroupHeadStateHandler::stop()
 {

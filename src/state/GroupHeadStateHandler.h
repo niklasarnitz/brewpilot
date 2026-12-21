@@ -6,6 +6,7 @@
 
 #include "input/ButtonEvents.h"
 #include "state/FlowMeter.h"
+#include "state/LiveShot.h"
 #include "state/State.h"
 #include "storage/ShotHistory.h"
 #include "storage/UsageCounters.h"
@@ -38,6 +39,7 @@ class GroupHeadStateHandler
 
     // The operation's shot record, from the first time water flows until the operation ends.
     shots::Record shot{};
+    shots::LiveShot live;
     shots::Outcome outcome = shots::Outcome::Stopped;
     bool recording = false;
     bool programmingEntry = false;
@@ -53,6 +55,7 @@ public:
     void outputsApplied();
     void saveCompleted();
     telemetry::Group snapshot() const;
+    const shots::LiveShot &liveShot() const;
 
     FlowMeter meter;
 
