@@ -39,7 +39,7 @@ public:
 protected:
   explicit RemoteScales(const DiscoveredDevice& discovered);
 
-  bool clientConnect();
+  bool clientConnect(bool exchangeMtu = true);
   void clientCleanup();
   bool clientIsConnected();
   NimBLERemoteService* clientGetService(const NimBLEUUID uuid);

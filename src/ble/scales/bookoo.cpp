@@ -23,7 +23,7 @@ bool BookooScales::connect() {
     return true;
   }
 
-  bool result = RemoteScales::clientConnect();
+  bool result = RemoteScales::clientConnect(false);
   if (!result) {
     RemoteScales::clientCleanup();
     return false;

@@ -8,6 +8,11 @@
 
 struct NimBLEAddress
 {
+    std::array<uint8_t, 6> bytes{};
+    uint8_t type = 0;
+    uint8_t getType() const { return type; }
+    const uint8_t *getVal() const { return bytes.data(); }
+    bool operator==(const NimBLEAddress &) const = default;
 };
 
 struct NimBLEUUID
@@ -21,9 +26,10 @@ struct NimBLEAdvertisedDevice
 {
     std::string name;
     bool connectable = true;
+    NimBLEAddress address{};
     bool isConnectable() const { return connectable; }
     std::string getName() const { return name; }
-    NimBLEAddress getAddress() const { return {}; }
+    NimBLEAddress getAddress() const { return address; }
     bool isAdvertisingService(NimBLEUUID uuid) const { return uuid.id == "ffe0" && name.empty(); }
 };
 
@@ -99,6 +105,7 @@ struct NimBLEClient
 {
     NimBLEClientCallbacks *callbacks = nullptr;
     NimBLERemoteService service;
+    NimBLEAddress address;
     bool connecting = false, connected = false;
     bool failConnect = false;
     // The host may consider the link down before releasing its handle.
@@ -136,11 +143,12 @@ inline NimBLEClient *client = nullptr;
 inline NimBLEClient nextClient;
 inline bool failCreateClient = false;
 inline NimBLEScan *getScan() { return &scan; }
-inline NimBLEClient *createClient(NimBLEAddress)
+inline NimBLEClient *createClient(NimBLEAddress address)
 {
     assert(!client);
     if (failCreateClient) return nullptr;
     client = new NimBLEClient(std::exchange(nextClient, {}));
+    client->address = address;
     return client;
 }
 inline void deleteClient(NimBLEClient *p)

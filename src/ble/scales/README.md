@@ -28,7 +28,10 @@ Keep these differences when updating upstream:
 - Validate the Arc header, digits and packet length. A unit other than grams
   invalidates the stream. Never send wake commands to unnamed devices.
 - The scanner, factory, plugin registry, LRU cache, logging, timer commands and
-  reconnect branches are removed. `ScaleClient.cpp` selects the driver by name.
+  reconnect branches are removed. `ScaleClient.cpp` scans only when an identity
+  is assigned. The address bytes and type must both match; the assignment
+  specifies the driver. Advertised names do not select a device or driver.
+  The scale must present a stable address to NimBLE across reconnects.
 
 Compare against the pinned source before updating. Run `tools/test-firmware.sh`
 and `tools/build-firmware.sh` from the project root, then check reconnects and
