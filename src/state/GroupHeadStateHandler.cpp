@@ -205,10 +205,10 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
     if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous &&
         volumetricsHelper.dose.settings().mode != DoseMode::BrewByWeight && programming.keypad() == ProgrammingTarget::NONE)
     {
-        programmingEntry = true;
         stop();
         if (!programming.claim(ownTarget))
             return;
+        programmingEntry = true;
         appLog("BREW", "Group %d: entered programming mode", groupNumber);
         group.phase = Phase::Selecting;
     }

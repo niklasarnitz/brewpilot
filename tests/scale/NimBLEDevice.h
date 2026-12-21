@@ -46,8 +46,11 @@ struct NimBLEScan
     NimBLEScanCallbacks *callbacks = nullptr;
     bool scanning = false;
     bool failStart = false;
-    void setScanCallbacks(NimBLEScanCallbacks *cb, bool = false) { callbacks = cb; }
+    bool duplicates = false;
+    void setScanCallbacks(NimBLEScanCallbacks *cb, bool repeat = false) { callbacks = cb; duplicates = repeat; }
     void setActiveScan(bool) {}
+    void setInterval(uint16_t) {}
+    void setWindow(uint16_t) {}
     void setMaxResults(int) {}
     bool start(int) { assert(!scanning && !initiatingConnection); return scanning = !failStart; }
     bool isScanning() const { return scanning; }

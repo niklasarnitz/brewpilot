@@ -304,27 +304,39 @@ static void dualRadioContracts()
     deliver(rightWeight, client);
     const auto reconnected = pollClient(second, true);
     assert(reconnected.link == Link::Ready && reconnected.tenths == 50 && reconnected.tareId == 0 && reconnected.current());
-    leftPeer->disconnect();
-    assert(!leftStillReady.current() && reconnected.current());
 
-    // With the secondary already scanning, a primary scan cannot replace its filter.
+    // The secondary goes to sleep and starts looking while the primary is still weighing a shot.
     pollClient(second, false);
     runUntil([&] { return peers.size() == 1; }, 1);
     pollClient(second, true);
     runUntil([] { return scan.isScanning(); }, 1);
-    fake::step();
-    fake::step();
     advertise("Arc", primary);
     fake::step(1);
-    assert(peers.empty() && scan.isScanning());
+    assert(peers.size() == 1 && leftPeer->isConnected() && scan.isScanning());
+    leftPeer->disconnect();
+    assert(!leftStillReady.current() && pollClient(true, 0, false).link == Link::Scanning);
+    const auto lostAt = millis();
+    // Give the new advertisement only to the secondary's existing scan, before primary cleanup runs.
+    advertise("Arc", primary);
+    runUntil([&] {
+        fake::step(1);
+        return client && client->connecting;
+    });
+    assert(millis() - lostAt < 5000 && client->address == primary && peers.size() == 1 && NimBLEDevice::phoneConnected);
+    assert(scan.duplicates); // Do not let the earlier advertisement suppress recovery on hardware.
+    client->service = {"FFE0", "FFE1", "", {}, {}};
+    runUntil([] { return client && client->service.weight.notify; });
+    deliver(leftWeight);
+    const auto recoveredPrimary = pollClient(true, 0, false);
+    assert(recoveredPrimary.link == Link::Ready && recoveredPrimary.tenths == 470 && recoveredPrimary.tareId == 0);
+    assert(pollClient(second, true).link == Link::Scanning);
     pollClient(false);
     pollClient(second, false);
-    fake::step(1);
-    assert(peers.empty() && !scan.isScanning() && NimBLEDevice::phoneConnected);
     runUntil([&] {
         fake::step(1);
         return selectClientScales(right, shared);
     });
+    assert(peers.empty() && !scan.isScanning() && NimBLEDevice::phoneConnected);
     assert(selectClientScales(std::nullopt, std::nullopt));
 }
 

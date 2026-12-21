@@ -25,24 +25,71 @@ bool lostLoad(int32_t previous, int32_t current)
 class Discovery : public NimBLEScanCallbacks
 {
 public:
+    struct Slot
+    {
+        std::atomic<bool> wanted{false};
+        std::optional<Identity> selection;
+        std::optional<DiscoveredDevice> peer;
+        bool disconnected = true; // Waiting for the first connection or for recovery.
+        bool ready = false; // No old handle to retire before connecting.
+
+        bool waiting() const { return wanted && selection && disconnected; }
+        bool matched() const { return waiting() && peer && ready; }
+        bool searching() const { return waiting() && !peer; }
+
+        void capture(const NimBLEAddress &address, const NimBLEAdvertisedDevice *device)
+        {
+            if (waiting() && !peer && address.getType() == selection->addressType &&
+                std::equal(selection->address.begin(), selection->address.end(), address.getVal()))
+                peer.emplace(device);
+        }
+    };
+
     // NimBLE exposes one scanner and one connection initiation procedure.
     // Release this lease before servicing a connected scale.
     std::mutex radio;
     std::mutex mutex;
-    std::optional<Identity> selection;
-    std::optional<DiscoveredDevice> peer;
+    static Slot primarySlot;
+    static Slot secondarySlot;
+    bool scanning = false;
+
+    bool needsScan() const
+    {
+        // Yield the radio to a matched worker once its old handle is gone.
+        return !primarySlot.matched() && !secondarySlot.matched() &&
+               (primarySlot.searching() || secondarySlot.searching());
+    }
+
+    void scanOnce(NimBLEScan &scan)
+    {
+        if (scan.start(5000))
+        {
+            while (scan.isScanning())
+            {
+                {
+                    const std::lock_guard lock(mutex);
+                    if (!needsScan()) break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(20));
+            }
+            scan.stop();
+        }
+        const std::lock_guard lock(mutex);
+        scanning = false;
+    }
 
     void onResult(const NimBLEAdvertisedDevice *device) override
     {
         const std::lock_guard lock(mutex);
-        if (!selection || peer || !device->isConnectable()) return;
+        if (!scanning || !device->isConnectable()) return;
         const auto address = device->getAddress();
-        if (address.getType() == selection->addressType &&
-            std::equal(selection->address.begin(), selection->address.end(), address.getVal()))
-            peer.emplace(device);
+        primarySlot.capture(address, device);
+        secondarySlot.capture(address, device);
     }
 };
 
+Discovery::Slot Discovery::primarySlot;
+Discovery::Slot Discovery::secondarySlot;
 Discovery discovery;
 
 enum class TareResult { Proceed, Retry, Disconnect };
@@ -50,7 +97,9 @@ enum class TareResult { Proceed, Retry, Disconnect };
 class Client
 {
 public:
-    explicit Client(ClientSlot slot) : slot(slot), latest(reading(Link::Scanning)) {}
+    explicit Client(ClientSlot slot)
+        : slot(slot), entry(slot == ClientSlot::Primary ? Discovery::primarySlot : Discovery::secondarySlot),
+          latest(reading(Link::Scanning)) {}
     void start();
     bool select(std::optional<Identity> identity, const Client &other);
     bool selectPair(std::optional<Identity> first, Client &other, std::optional<Identity> second);
@@ -59,7 +108,7 @@ public:
 
 private:
     const ClientSlot slot;
-    std::atomic<bool> wanted{false};
+    Discovery::Slot &entry;
     std::atomic<QueueHandle_t> samples{nullptr};
     std::atomic<bool> overflow{false};
     std::atomic<bool> guarded{true};
@@ -74,9 +123,8 @@ private:
 
     // Protected by discovery.mutex. A handoff must wait for this slot's
     // worker, never the other slot's connection or cleanup.
-    std::optional<Identity> selection;
     bool busy = false;
-    bool available() const { return !wanted && !busy; }
+    bool available() const { return !entry.wanted && !busy; }
     void replace(std::optional<Identity> identity);
 
     Sample reading(Link link, int32_t tenths = 0, uint32_t at = 0, uint32_t tareId = 0) const;
@@ -84,8 +132,7 @@ private:
     void reportWeight(float grams);
     TareResult handleTare(RemoteScales &driver, uint32_t request, uint32_t age);
     void stream(RemoteScales &driver, std::unique_lock<std::mutex> &radio);
-    void scanOnce(NimBLEScan &scan, Driver selectedDriver, std::unique_lock<std::mutex> &radio,
-                  std::unique_ptr<RemoteScales> &closing);
+    void connectMatched(std::unique_lock<std::mutex> &radio, std::unique_ptr<RemoteScales> &closing);
     void run();
 };
 
@@ -120,7 +167,7 @@ void Client::publish(Sample sample)
 void Client::reportWeight(float grams)
 {
     const uint32_t tareId = sentTare.load();
-    if (!wanted) return;
+    if (!entry.wanted) return;
     if (!std::isfinite(grams))
     {
         lastWeight = noReading;
@@ -157,7 +204,14 @@ void Client::stream(RemoteScales &driver, std::unique_lock<std::mutex> &radio)
     sentTare = 0;
     lastWeight = noReading;
     publish(reading(Link::Connecting));
-    driver.setDisconnectCallback([this] { publish(reading(Link::Scanning)); });
+    driver.setDisconnectCallback([this] {
+        {
+            const std::lock_guard lock(discovery.mutex);
+            // Listen on a scan already in progress, even before this worker retires its handle.
+            entry.disconnected = true;
+        }
+        publish(reading(Link::Scanning));
+    });
     // Unchanged readings are also proof that the scale is still reporting.
     driver.setWeightUpdatedCallback([this](float grams) { reportWeight(grams); });
     const bool connected = driver.connect();
@@ -165,7 +219,7 @@ void Client::stream(RemoteScales &driver, std::unique_lock<std::mutex> &radio)
     if (connected)
     {
         lastReport = millis();
-        while (wanted && driver.isConnected())
+        while (entry.wanted && driver.isConnected())
         {
             const auto last = lastReport.load();
             // Snapshot before reading the clock so handleTare can reject a request canceled during the freshness check.
@@ -181,33 +235,26 @@ void Client::stream(RemoteScales &driver, std::unique_lock<std::mutex> &radio)
         }
     }
     driver.disconnect();
+    {
+        const std::lock_guard lock(discovery.mutex);
+        entry.disconnected = true;
+    }
     publish(reading(Link::Scanning));
 }
 
-void Client::scanOnce(NimBLEScan &scan, Driver selectedDriver, std::unique_lock<std::mutex> &radio,
-                      std::unique_ptr<RemoteScales> &closing)
+// Build directly into the base owner. Xtensa GCC misanalyzes the conversion from a derived unique_ptr here.
+void Client::connectMatched(std::unique_lock<std::mutex> &radio, std::unique_ptr<RemoteScales> &closing)
 {
-    if (scan.start(5000))
-    {
-        while (wanted && scan.isScanning())
-        {
-            {
-                const std::lock_guard lock(discovery.mutex);
-                if (discovery.peer) break;
-            }
-            vTaskDelay(pdMS_TO_TICKS(20));
-        }
-        scan.stop();
-    }
     std::optional<DiscoveredDevice> peer;
+    Driver selectedDriver;
     {
         const std::lock_guard lock(discovery.mutex);
-        discovery.selection.reset();
-        peer.swap(discovery.peer);
+        peer.swap(entry.peer);
+        // The worker is busy, so this slot cannot be reassigned between scanning and connecting.
+        selectedDriver = entry.selection->driver;
     }
-    if (!peer || !wanted) return;
+    if (!entry.wanted || !peer) return;
 
-    // Build directly into the base owner. Xtensa GCC misanalyzes the conversion from a derived unique_ptr here.
     std::unique_ptr<RemoteScales> driver;
     switch (selectedDriver)
     {
@@ -216,6 +263,11 @@ void Client::scanOnce(NimBLEScan &scan, Driver selectedDriver, std::unique_lock<
     case Driver::Felicita: driver.reset(new FelicitaScale(*peer)); break;
     }
     if (!driver) return;
+    {
+        const std::lock_guard lock(discovery.mutex);
+        entry.disconnected = false;
+        entry.ready = false;
+    }
     stream(*driver, radio);
     // Don't compete with the phone or the other scale for a new controller
     // link until this slot's previous handle has actually been retired.
@@ -233,23 +285,23 @@ void Client::run()
             closing->disconnect();
             if (!closing->cleanupPending()) closing.reset();
         }
-        std::optional<Driver> selectedDriver;
+        bool attempt;
         {
             std::unique_lock radio(discovery.radio, std::try_to_lock);
+            bool scan;
             {
                 const std::lock_guard lock(discovery.mutex);
-                if (radio.owns_lock() && !closing && wanted && selection)
-                {
-                    discovery.selection = selection;
-                    selectedDriver = selection->driver;
-                }
-                busy = selectedDriver.has_value() || closing != nullptr;
+                entry.ready = !closing;
+                attempt = radio.owns_lock() && entry.ready && entry.waiting();
+                busy = attempt || closing != nullptr;
+                scan = attempt && discovery.needsScan();
+                if (scan) discovery.scanning = true;
             }
-            if (selectedDriver)
-                scanOnce(*NimBLEDevice::getScan(), *selectedDriver, radio, closing);
+            if (scan) discovery.scanOnce(*NimBLEDevice::getScan());
+            if (attempt) connectMatched(radio, closing);
         }
         // Back off after an attempt so the other worker can take the scanner.
-        vTaskDelay(pdMS_TO_TICKS(!selectedDriver && !closing ? 100 : 500));
+        vTaskDelay(pdMS_TO_TICKS(!attempt && !closing ? 100 : 500));
     }
 }
 
@@ -263,7 +315,7 @@ void Client::start()
 bool Client::select(std::optional<Identity> identity, const Client &other)
 {
     const std::lock_guard lock(discovery.mutex);
-    if (!available() || (identity && other.selection && samePeer(*identity, *other.selection))) return false;
+    if (!available() || (identity && other.entry.selection && samePeer(*identity, *other.entry.selection))) return false;
     replace(identity);
     return true;
 }
@@ -281,14 +333,20 @@ void Client::replace(std::optional<Identity> identity)
 {
     if (auto queue = samples.load()) xQueueReset(queue);
     overflow = false;
-    selection = identity;
+    entry.selection = identity;
+    entry.peer.reset();
 }
 
 Sample Client::poll(bool enabled, uint32_t tareId, bool guarding)
 {
     guarded = guarding;
     requestedTare = enabled ? tareId : 0;
-    wanted = enabled;
+    entry.wanted = enabled;
+    if (!enabled)
+    {
+        const std::lock_guard lock(discovery.mutex);
+        entry.peer.reset();
+    }
     auto queue = samples.load();
     bool interrupted = false;
     Sample next{};
@@ -331,8 +389,11 @@ Sample Client::poll(bool enabled, uint32_t tareId, bool guarding)
 void startClient(bool dual)
 {
     auto *scan = NimBLEDevice::getScan();
-    scan->setScanCallbacks(&discovery);
-    scan->setActiveScan(true);
+    // A scale seen before it disconnected must be eligible again in the same scan.
+    scan->setScanCallbacks(&discovery, true);
+    scan->setActiveScan(false); // Only the address and connectability matter.
+    scan->setInterval(100);
+    scan->setWindow(40);
     scan->setMaxResults(0);
     primary.start();
     if (dual) secondary.start();
