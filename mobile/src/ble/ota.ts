@@ -4,7 +4,8 @@ import type { Device } from 'react-native-ble-plx';
 const service = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 export const firmwareControl = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
 export const firmwareData = '6e400009-b5a3-f393-e0a9-e50e24dcca9e';
-const step = 4096;
+const maxWindowBytes = 8192;
+const maxWindowPackets = 48;
 const results = [
   'Update stopped',
   'Machine not ready. Wait for the boiler to fill and all operations to finish.',
@@ -96,6 +97,7 @@ export async function uploadFirmware(
 ): Promise<void> {
   const chunk = Math.min(508, device.mtu - 3 - 4);
   if (!Number.isInteger(chunk) || chunk < 16) throw new Error('Invalid Bluetooth MTU');
+  const window = Math.min(maxWindowPackets, Math.floor(maxWindowBytes / chunk)) * chunk;
   const enter = updateRequest(image.length, signature);
 
   function checkCancelled() {
@@ -106,7 +108,8 @@ export async function uploadFirmware(
   }
 
   async function sendWindow(offset: number) {
-    const end = Math.min(image.length, (Math.floor(offset / step) + 1) * step);
+    // Keep payloads full until EOF, including when resuming from a partial acknowledgement.
+    const end = Math.min(image.length, offset + window);
     while (offset < end) {
       checkCancelled();
       const next = Math.min(offset + chunk, end);

@@ -475,9 +475,8 @@ liest es das Image und die Datei `<Image>.sig` daneben (genau 64 Bytes). Beide
 müssen im Arbeitsverzeichnis oder einem Unterverzeichnis liegen. Das Skript sucht die
 Maschine mit dieser Adresse (bis 30 Sekunden) und prüft ihren Namen. Es sendet die
 signierte Anfrage `[3, Größe, Signatur]`, wartet, bis die Maschine den Update-Modus
-meldet, und schickt das Image in Fenstern zu 4096 Bytes. Nach jedem Fenster liest es den
-Stand der Maschine und macht ab dem gemeldeten Offset weiter, falls Pakete verloren
-gingen. Bleibt der Stand sechsmal hintereinander gleich, bricht es ab. Jeden
+meldet, und überträgt das Image wie die App in den unten beschriebenen Fenstern.
+Bleibt der bestätigte Stand sechsmal hintereinander gleich, bricht es ab. Jeden
 Bluetooth-Zugriff bricht es nach 10 Sekunden ab. Es spielt nur auf die
 angegebene Maschine auf und meldet „Installed“ erst, wenn die Maschine den Neustart
 bestätigt. Fehlt die Signaturdatei oder sind es nicht 64 Bytes, verbindet es gar
@@ -588,10 +587,16 @@ Anfrage, 3 Image zu groß, 4 Zeitüberschreitung, 5 Verbindung getrennt,
 6 abgebrochen, 7 Flash-Fehler, 8 Image für andere Maschine oder Platine,
 9 (nur Protokoll 1: MD5 falsch), 10 installiert, 11 falsche Signatur.
 
+App und Skript senden pro Fenster bis zu 8 KiB und höchstens 48 Pakete
+nacheinander. Jedes Paket nutzt die maximal mögliche Nutzlast der ausgehandelten
+MTU (höchstens 508 Bytes); nur am Image-Ende kann es kürzer sein. Beide lesen
+nach jedem Fenster, auch nach dem letzten, den bestätigten Stand der Maschine
+und senden ab diesem Offset weiter, falls Pakete verloren gingen.
+
 Die Firmware meldet den Status bei jedem Phasenwechsel, alle 4096 Bytes und bei
-jedem verworfenen Paket (falscher Offset oder über die Größe hinaus). Pakete mit falschem Offset verwirft sie; die App
-sendet dann ab dem gemeldeten Stand weiter. Nur die Verbindung, die das Update
-angefordert hat, kann Daten senden oder abbrechen.
+jedem verworfenen Paket (falscher Offset oder über die Größe hinaus), unabhängig
+von den Lesezugriffen. Nur die Verbindung, die das Update angefordert hat, kann
+Daten senden oder abbrechen.
 
 ## S27: Tasten und LEDs verdrahten
 
