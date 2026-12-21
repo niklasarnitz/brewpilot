@@ -11,6 +11,8 @@ void testFirmwareBoot();
 // settings.cpp
 void settingsKeyMapping();
 void settingsInvalidAndLoadFailure();
+void persistencePowerCuts();
+void corruptStorageIsIsolated();
 void backflushSetting();
 void standaloneDeviceDrivers();
 

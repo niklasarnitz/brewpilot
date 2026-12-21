@@ -366,6 +366,7 @@ void shotHistory()
     testBlobs["SHOT07"] = testBlobs.at("SHOT08");
     testBlobs["SHOT09"].resize(12);
     testBlobs["SHOT10"] = std::string(shots::recordSize, '\0'); // An empty slot is not a shot.
+    const auto beforeReboot = testBlobs;
     PreferenceHelper rebootPreferences;
     ShotHistory reboot;
     reboot.load(rebootPreferences);
@@ -373,6 +374,7 @@ void shotHistory()
     require(log.boot == 2 && testStorage.at("BOOTS") == 2 && shots::newest(log) == 25 && log.records[8].seq == 8 &&
                 !log.records[7].seq && !log.records[9].seq && !log.records[10].seq,
             "the log survives a reboot without damaged slots");
+    require(testBlobs == beforeReboot, "startup never rewrites damaged or valid history slots");
     unsigned gapLength = 0;
     const auto gapPage = shots::page(log, 5, gapLength);
     require(gapLength == 8 + 8 * 30 && gapPage[7] == 8 && gapPage[8] == 6 && gapPage[8 + 30] == 8 &&

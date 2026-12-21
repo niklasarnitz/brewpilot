@@ -18,16 +18,26 @@ void ShotHistory::load(PreferenceHelper &preferences)
         return;
     }
     retryLoadAt = 0;
+    using Read = PreferenceHelper::Read;
     for (unsigned slot = 0; slot < shots::capacity; ++slot)
     {
         shots::Bytes bytes{};
         shots::Record record;
-        if (preferences.readShot(slot, bytes) && shots::decode(bytes, slot, record))
+        if (preferences.readShot(slot, bytes) != Read::Loaded)
+            continue;
+        if (shots::decode(bytes, slot, record))
             log.records[slot] = record;
+        else
+            appLog("SHOT", "Invalid record in slot %u", slot);
     }
-    log.boot = uint16_t(preferences.getULong(PreferenceKey::BootCount) + 1);
+    uint32_t boot = 0;
+    const auto status = preferences.readULong(PreferenceKey::BootCount, boot);
+    if (status == Read::Unreadable)
+        boot = log.records[shots::newest(log) % shots::capacity].boot;
+    log.boot = uint16_t(boot + 1);
     preferences.close();
-    preferences.setULong(PreferenceKey::BootCount, log.boot);
+    if (status != Read::Unreadable)
+        preferences.setULong(PreferenceKey::BootCount, log.boot);
     if (ready)
         appendReady();
 }

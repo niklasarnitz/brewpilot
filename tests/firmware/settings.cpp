@@ -196,6 +196,10 @@ void settingsKeyMapping()
     testFailWrite = true;
     require(!PreferenceHelper::writeNetwork(off) && testNetworkBytes.size() == broker.length, "failed write retains broker");
     testFailWrite = false;
+    network::Packet oversized;
+    oversized.length = sizeof(oversized.bytes) + 1;
+    require(!PreferenceHelper::writeNetwork({}) && !PreferenceHelper::writeNetwork(oversized) &&
+                testNetworkBytes.size() == broker.length, "reject invalid packet sizes before touching storage");
     require(PreferenceHelper::writeNetwork(off) && testNetworkBytes == std::string(1, '\0') && testStorage == expectedTea,
             "disabling the network must replace only the network record");
 }
@@ -205,13 +209,16 @@ void settingsInvalidAndLoadFailure()
     testStorage.clear();
     testFailOpen = testFailWrite = false;
     PreferenceHelper preferences;
-    require(!preferences.scaleMissing(), "a closed handle cannot establish absence");
-    require(preferences.open() && preferences.scaleMissing(), "a missing scale key is confirmed by NVS");
+    using Read = PreferenceHelper::Read;
+    scale::Request scaleBytes{};
+    require(preferences.readScale(scaleBytes) == Read::Unreadable, "a closed handle cannot establish absence");
+    require(preferences.open() && preferences.readScale(scaleBytes) == Read::Missing, "a missing scale key is confirmed by NVS");
     testFailReadKey = "SCALE";
-    require(!preferences.scaleMissing(), "an NVS lookup error does not establish absence");
+    require(preferences.readScale(scaleBytes) == Read::Unreadable, "an NVS lookup error does not establish absence");
     testFailReadKey.clear();
     testStorage["SCALE"] = 0;
-    require(!preferences.scaleMissing(), "even a malformed key is present");
+    testScaleBytes.clear();
+    require(preferences.readScale(scaleBytes) == Read::Unreadable, "even a malformed key is present");
     testStorage.erase("SCALE");
     preferences.close();
     VolumetricsHelper volumes{preferences};
@@ -220,7 +227,9 @@ void settingsInvalidAndLoadFailure()
     history.load(preferences);
     require(volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 0 &&
                 volumes.getTeaWaterSetting() == 0, "missing keys must load default zero values");
-    require(preferences.getULong(PreferenceKey::INVALID, 77) == 77, "invalid key must return the supplied default");
+    uint32_t scalar = 77;
+    require(preferences.readULong(PreferenceKey::INVALID, scalar) == Read::Unreadable && scalar == 77,
+            "invalid key must leave the destination untouched");
     require(!preferences.setULong(PreferenceKey::INVALID, 123), "invalid preference key must not save");
     for (Event event : {Event::CONTINUOUS, Event::CONTINUOUS_HELD, Event::AUTO_BACKFLUSH, Event::NONE})
     {
@@ -250,6 +259,150 @@ void settingsInvalidAndLoadFailure()
     volumes.setup();
     require(volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 99 &&
                 volumes.getTeaWaterSetting() == 9000, "load must recover after NVS becomes available");
+}
+
+void persistencePowerCuts()
+{
+    using Read = PreferenceHelper::Read;
+    for (const auto cut : {PowerCut::BeforeCommit, PowerCut::AfterCommit})
+    {
+        testStorage = {{"FM_P_L_S", 0x10023}, {"FM_P_R_D", 17}, {"T_M", 2300}};
+        testBlobs.clear();
+        const bool committed = cut == PowerCut::AfterCommit;
+        auto interrupt = [&](auto write) {
+            testPowerCut = cut;
+            try
+            {
+                PreferenceHelper interrupted;
+                write(interrupted);
+            }
+            catch (PowerCut observed)
+            {
+                require(observed == cut, "interrupt at the selected boundary");
+                return;
+            }
+            testPowerCut = PowerCut::None;
+            require(false, "the save never reached its NVS write");
+        };
+        interrupt([](PreferenceHelper &store) { VolumetricsHelper{store}.setup(); });
+        require(bool(testBlobs.count("DOSES")) == committed, "migration publishes the entire record in one write");
+        PreferenceHelper store;
+        VolumetricsHelper migrated{store};
+        migrated.setup();
+        require(testStoredDose(0) == 0x10023 && testStoredDose(1) == 0 && testStoredDose(2) == 0 &&
+                    testStoredDose(3) == 17 && testStorage.at("FM_P_L_S") == 0x10023 &&
+                    testStorage.at("FM_P_R_D") == 17 && migrated.getTeaWaterSetting() == 2300,
+                "a reboot retries an interrupted migration and retains unprogrammed buttons and rollback keys");
+
+        const DoseValues next{0x20345, 0x5678, 901, 72};
+        const scale::Request oldScale{1, 0, 0, 110, 0, 210, 0, 130, 0, 240, 0};
+        const scale::Request newScale{1, 0, 1, 199, 0, 180, 0, 64, 1, 250, 0};
+        const network::Packet oldNetwork{{0}, 1};
+        const network::Packet newNetwork{{1, 0x5b, 7, 'A', 0, 0, 'h', 'a', 0, 0, 0}, 11};
+        shots::Record shot{};
+        shot.seq = 9;
+        shot.boot = 41;
+        shot.group = 1;
+        shot.durationTenths = 81;
+        const auto oldShot = shots::encode(shot);
+        shot.seq += shots::capacity;
+        shot.durationTenths = 72;
+        shot.pulses = 67;
+        const auto newShot = shots::encode(shot);
+        require(store.writeScale(oldScale) && PreferenceHelper::writeNetwork(oldNetwork) && store.writeShot(9, oldShot),
+                "seed complete legacy-compatible records");
+
+        interrupt([&](PreferenceHelper &p) { p.writeDoses(next); });
+        interrupt([&](PreferenceHelper &p) { p.writeScale(newScale); });
+        interrupt([&](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
+        interrupt([&](PreferenceHelper &p) { p.writeShot(9, newShot); });
+        for (const auto key : {PreferenceKey::TeaWaterMilliseconds, PreferenceKey::PulsesPerLitreGroupOne,
+                               PreferenceKey::PulsesPerLitreGroupTwo, PreferenceKey::BackflushCycles, PreferenceKey::BootCount})
+        {
+            require(store.setULong(key, 7), "seed scalar record");
+            interrupt([&](PreferenceHelper &p) { p.setULong(key, 3); });
+            uint32_t value = 0;
+            require(store.open() && store.readULong(key, value) == Read::Loaded && value == (committed ? 3u : 7u),
+                    "scalar read after restart returns the old or new complete value");
+            store.close();
+        }
+
+        PreferenceHelper reboot;
+        DoseValues doses{};
+        scale::Request scale{};
+        shots::Bytes bytes{};
+        require(reboot.open() && reboot.readDoses(doses) && doses == (committed ? next : DoseValues{0x10023, 0, 0, 17}) &&
+                    reboot.readScale(scale) == Read::Loaded && scale == (committed ? newScale : oldScale) &&
+                    reboot.readShot(9, bytes) == Read::Loaded && bytes == (committed ? newShot : oldShot),
+                "each blob reloads as the entire old or new record");
+        reboot.close();
+        const auto network = PreferenceHelper::readNetwork();
+        const auto &expected = committed ? newNetwork : oldNetwork;
+        require(network.length == expected.length && !memcmp(network.bytes, expected.bytes, expected.length),
+                "network reloads as an entire packet including zero bytes");
+        require(testStorage.at("FM_P_L_S") == 0x10023 && testStorage.at("FM_P_R_D") == 17 &&
+                    !testStorage.count("FM_P_L_D") && !testStorage.count("FM_P_R_S"),
+                "firmware predating DOSES still sees its own pulse keys after edits to the new record");
+    }
+}
+
+void corruptStorageIsIsolated()
+{
+    StateMachineFixture machine;
+    auto &store = machine.preferences;
+    require(machine.volumes.writeTeaWaterSetting(3000) && store.setULong(PreferenceKey::BackflushCycles, 6) &&
+                store.setULong(PreferenceKey::PulsesPerLitreGroupOne, 321) && store.setULong(PreferenceKey::BootCount, 67),
+            "seed independent settings");
+    machine.volumes.setup();
+    const scale::Request corruptScale{99};
+    require(store.writeScale(corruptScale) && store.setULong(PreferenceKey::TeaWaterMilliseconds, 9000),
+            "seed unreadable scale and temporarily unavailable tea records");
+    testStorage["DOSES"] = 17; // Wrong NVS type, with a valid rollback key present.
+    testStorage["FM_P_L_S"] = 181;
+    testFailReadKey = "T_M";
+    machine.volumes.setup();
+    require(machine.volumes.getTeaWaterSetting() == 3000 && machine.volumes.backflushCycles() == 6,
+            "unreadable tea retains its active duration without affecting backflush");
+    testFailReadKey = "BF_CYCLES";
+    machine.volumes.setup();
+    require(machine.volumes.getTeaWaterSetting() == 9000 && machine.volumes.backflushCycles() == 6,
+            "unreadable backflush count retains the active value while tea can recover");
+    testFailReadKey = "FM_PPL_1";
+    machine.volumes.setup();
+    testFailReadKey.clear();
+    require(machine.volumes.doseStatus()[13] == 65 && machine.volumes.doseStatus()[14] == 1,
+            "unreadable calibration retains its active value");
+    machine.tick(Event::LEFT_SINGLE_ESPRESSO);
+    require(!machine.state.groupOne.open() && !machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) &&
+                !testBlobs.count("DOSES") && testStorage.at("DOSES") == 17,
+            "a corrupt record stays on flash and never revives stale doses");
+    for (int group : activeGroups)
+    {
+        auto press = [&] { machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE,
+                                       group == 2 ? Event::CONTINUOUS : Event::NONE); };
+        const auto &state = group == 1 ? machine.state.groupOne : machine.state.groupTwo;
+        press();
+        require(state.open() && machine.state.outputs().pump(), "Continuous still dispenses with corrupt settings");
+        machine.tick();
+        press();
+        require(!state.open() && !machine.state.outputs().pump(), "Continuous still stops the manual pour");
+    }
+    shots::Record good{};
+    good.seq = 9;
+    good.boot = 67;
+    require(store.writeShot(9, shots::encode(good)), "seed a history record");
+    testFailReadKey = "BOOTS";
+    ShotHistory history;
+    history.load(store);
+    testFailReadKey.clear();
+    require(history.entries().records[9].seq == 9 && history.entries().boot == 68 && testStorage.at("BOOTS") == 67,
+            "unreadable boot counter survives startup and readable history remains usable");
+
+    testNetworkBytes.clear();
+    require(!PreferenceHelper::readNetwork().length, "missing network stays disabled");
+    testNetworkBytes.assign(424, 'x');
+    require(!PreferenceHelper::readNetwork().length && testNetworkBytes.size() == 424, "oversized network stays isolated");
+    testNetworkBytes.clear();
 }
 
 void standaloneDeviceDrivers()
