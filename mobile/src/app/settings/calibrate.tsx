@@ -59,9 +59,9 @@ export default function Calibrate() {
     try {
       await latest.current.calibrate(command, group);
     } catch (e) {
-      setError(errorText(e, command === 'cancel'
+      setError(command === 'cancel'
         ? 'Cancel not confirmed. If water is still running, press Continuous on the machine.'
-        : 'Not confirmed. Check Bluetooth pairing.'));
+        : errorText(e, 'Not confirmed. Check Bluetooth pairing.'));
     } finally {
       setSending(false);
     }
