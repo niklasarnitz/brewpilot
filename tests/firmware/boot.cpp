@@ -720,6 +720,88 @@ void learningRecovery()
     }
 }
 
+void cancelLearningPour()
+{
+    using scale::Program;
+    using doses::Calibration;
+    for (int group : activeGroups)
+    for (bool calibration : {false, true})
+    {
+        ScaleRig rig{group};
+        ScaleRig other{3 - group};
+        const auto original = testBlobs.at("DOSE_CFG");
+        const auto calibrationKey = group == 1 ? "FM_PPL_1" : "FM_PPL_2";
+        const auto meter = testStorage.at(calibrationKey);
+        if (calibration)
+            doseRequest = {2, 61, 1, uint8_t(group)};
+        else
+        {
+            scaleRequest = {2, 60, 1};
+            rig.report(1250);
+            scaleRequest = {2, 61, 2, 180};
+        }
+        rig.report(1250);
+        require(!testPins[rig.valve] && !testPins[5], "arming waits for a physical key without opening water");
+        const auto token = rig.pour(calibration ? stopKey : 0);
+        if constexpr (groupCount == 2)
+        {
+            other.key(stopKey, true, 20);
+            other.key(stopKey, false);
+            require(testPins[other.valve], "unrelated Continuous pours alongside learning");
+        }
+        networkCommand = homeAssistant::maintenanceCommand("cancel_arm", "PRESS");
+        require(networkCommand.kind == network::Command::Kind::CancelArm, "test sends the advertised HA command");
+        rig.report(80, token);
+        rig.report(80, token);
+        require(testPins[rig.valve], "HA can disarm but cannot stop an active learning pour");
+
+        // The other workflow (or a stale calibration screen for the other group) cannot stop this pour.
+        if (calibration)
+        {
+            scaleRequest = {2, 62, 0};
+            doseRequest = {2, 62, 0, uint8_t(other.group)};
+        }
+        else
+            doseRequest = {2, 62, 0, uint8_t(group)};
+        rig.report(80, token);
+        rig.report(80, token);
+        require(testPins[rig.valve], "Cancel must match the learning workflow and calibration group");
+        if (calibration)
+        {
+            doseRequest = {2, 64, 0, 0};
+            rig.report(80, token);
+            rig.report(80, token);
+            require(testPins[rig.valve], "legacy group-zero Cancel can only disarm");
+        }
+
+        // The app's two Cancel packets arrive after the current pass has committed its outputs.
+        if (calibration)
+            doseRequest = {2, 63, 0, uint8_t(group)};
+        else
+            scaleRequest = {2, 63, 0};
+        rig.report(80, token);
+        const auto &status = published.doses;
+        require(calibration ? status[1] == 63 && status[2] == 0 && status[3] == uint8_t(Calibration::Failed)
+                            : publishedScale[1] == 63 && publishedScale[2] == 0 && publishedScale[5] == uint8_t(Program::Failed),
+                "the machine acknowledges Cancel and fails only the matching learning session");
+        rig.report(80, token);
+        require(!testPins[rig.valve] && !rig.control.activeGroup() && !state.programming.busy(),
+                "app Cancel closes the learning valve on the next machine pass");
+        require(testPins[5] == (groupCount == 2), "the shared pump remains on only for the unrelated pour");
+        if constexpr (groupCount == 2)
+        {
+            require(testPins[other.valve], "app Cancel leaves the unrelated group valve open");
+            other.key(stopKey, true);
+            other.key(stopKey, false);
+        }
+        rig.report(calibration ? doses::calibrationTenths : 180, token);
+        testMillis += 1500;
+        rig.report(calibration ? doses::calibrationTenths : 180, token);
+        require(!testPins[rig.valve] && !testPins[5] && testBlobs.at("DOSE_CFG") == original && testStorage.at(calibrationKey) == meter,
+                "later weights cannot reopen water or replace the saved dose or calibration");
+    }
+}
+
 struct RestoreReadHook
 {
     int (*previous)(int) = testDigitalReadHook;
@@ -1756,6 +1838,7 @@ void testFirmwareBoot()
         require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm return to volumetric mode");
         require(volumetricsHelper.setDose(0, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
         learningRecovery();
+        cancelLearningPour();
         testRssi = 0; // The Wi-Fi adapter is offline and contributes no commands.
         networkFault = true;
         weigh(1250);

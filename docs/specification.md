@@ -4,9 +4,9 @@ This describes the agreed target for the S27 and M29 Select. See the [operating 
 
 ## The operator controls water locally (Q1–8, Q13–14, Q44–53, Q55–60, Q90–91)
 
-BrewPilot assumes an attended machine with independent hardware safety devices. Café staff can operate and program volumetric or timed doses without a phone. The app and Home Assistant (HA) handle advanced settings, diagnostics and scale workflows. Neither can start or stop water. Losing the phone, Wi-Fi or MQTT must not interrupt local operation.
+BrewPilot assumes an attended machine with independent hardware safety devices. Café staff can operate and program volumetric or timed doses without a phone. The app and Home Assistant (HA) handle advanced settings, diagnostics and scale workflows. Neither can start water or stop ordinary dispensing. The app can cancel an active calibration or Program by Weight pour; HA can only disarm before it starts. Losing the phone, Wi-Fi or MQTT must not interrupt local operation.
 
-- Only a fresh Continuous press manually stops a group shot. Consume that press until release. Ignore other dose presses during extraction. Groups, tea and boiler filling may operate concurrently. Never resume an interrupted operation on boot or treat a held key as a fresh press.
+- A fresh Continuous press manually stops a group shot. Consume that press until release. Ignore other dose presses during extraction. Groups, tea and boiler filling may operate concurrently. Never resume an interrupted operation on boot or treat a held key as a fresh press.
 - Continuous starts manual water without a runtime limit, scale, tare or weight tracking. The sole scale exception is an explicitly armed calibration on that group. A long press in volumetric or timed mode flushes the line before entering programming, as below.
 - A boiler fill lasting 120 seconds or a pulse-dependent operation missing pulses for 15 seconds warns without stopping. Clear on fill completion or the next pulse/end of operation respectively. A no-flow warning alone does not invalidate a learned dose. No keypad warning patterns.
 - Tea stays time-based. An unprogrammed Tea key dispenses nothing in ordinary use. Retain physical hold-to-program, press to learn, press again to save, and early stop with Tea.
@@ -26,6 +26,8 @@ Changing mode requires explicit confirmation in the app or a deliberate confirme
 Wait indefinitely for selection. Continuous before selection cancels. Stop learning after one dose and leave programming. Reject zero or unrepresentable results without replacing a valid target. Reserve one programming session at a time. Other groups continue normal service. A saved change must not alter an extraction already underway.
 
 Program by Weight is a one-shot learning session for volumetric or timed mode. Arm it in the app or HA, then start with a physical dose key. Learn pulses or elapsed time for the requested weight. Preserve the previous value on failure. Calibration similarly requires a fresh physical Continuous press after arming. Both workflows limit the pour to 90 seconds. A scale disconnect or pour timeout stops the operation, discards the result and reports an Error with an app popup.
+
+While taring or pouring, app Cancel aborts only the addressed learning session, closes its valve if open and discards the result. Other pours continue. Once the target is reached and the valve closes, Cancel cannot discard the result while the machine settles and saves it.
 
 ## Scale recovery never re-tares a running shot (Q11–13, Q17–21, Q26–32, Q40–41, Q112)
 

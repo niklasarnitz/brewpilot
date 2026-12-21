@@ -212,11 +212,14 @@ Einheit Gramm per BLE bestätigen.
   Solange keine Freigabe aktiv ist, gilt die normale Tastenfunktion. Nach zwei
   Minuten ohne Start verfällt die Freigabe. Continuous übernimmt das Ziel nicht.
   Vor Beginn lässt sich die Freigabe in der App oder in Home Assistant aufheben.
-  Während des Lernbezugs bricht **Continuous (STOP)** an der laufenden Gruppe ab,
-  ohne die Dosis zu ändern. Nach dem Schließen die Tasse bis zur
-  Speicherbestätigung stehen lassen und die Waage nicht berühren. Die Gruppe
-  ignoriert weitere Tastendrücke, bis der Vorgang abgeschlossen ist. Gespeichert
-  wird erst, wenn alle Wasserausgänge geschlossen sind.
+  Während des Lernbezugs stoppt **Cancel** in der Bluetooth-App oder
+  **Continuous (STOP)** an der laufenden Gruppe den Wasserlauf, ohne die Dosis
+  zu ändern. Andere Bezüge laufen weiter. Home Assistant kann den laufenden
+  Lernbezug nicht stoppen. Sobald das Ziel erreicht ist, lässt sich der Vorgang
+  nicht mehr abbrechen. Die Tasse bis zur Speicherbestätigung stehen lassen
+  und die Waage nicht berühren. Die Gruppe ignoriert weitere Tastendrücke,
+  bis der Vorgang abgeschlossen ist. Gespeichert wird erst, wenn alle
+  Wasserausgänge geschlossen sind.
   * **Volumetric** speichert Impulse. Der ESP32 zieht das Mehrgewicht vom Gewicht beim
     Stopp ab und schätzt die Impulszahl zwischen den benachbarten Messpunkten.
     Erreicht der Spitzenwert einer Messserie das Ziel, gilt die Impulszahl dieses
@@ -345,9 +348,10 @@ WRITE mit Antwort, nur mit ID von 1 bis 255 (ID 0 und Pakete falscher Länge ign
   Taste muss belegt sein.
   Im aktiven Modus Volumetric speichert die Firmware alle vier Werte zusammen.
   Ein Wert außerhalb des Bereichs ergibt Ergebnis 3, ohne etwas zu speichern.
-* `[2, ID, Befehl, Gruppe]` (4 Bytes): Befehl 0 bricht die Kalibrierung ab, Befehl 1
-  bereitet sie für Gruppe 1 oder 2 vor. Ergebnis 3 bei anderen Befehlen, bei einer
-  Gruppe ohne Flowmeter und auf Maschinen ohne Flowmeter.
+* `[2, ID, Befehl, Gruppe]` (4 Bytes): Befehl 0 bricht nur die Kalibrierung der
+  angegebenen Gruppe ab. Gruppe 0 kann nur eine Freigabe vor dem Start
+  aufheben. Befehl 1 bereitet die Kalibrierung für Gruppe 1 oder 2 vor. Andere
+  Befehle und das Vorbereiten einer Gruppe ohne Flowmeter ergeben Ergebnis 3.
 
 Änderungen und Kalibrierstart lehnt die Firmware mit Ergebnis 1 ab, solange der Kessel
 füllt, Tee oder ein Gruppenbezug läuft, gerade rückgespült, programmiert oder
@@ -357,8 +361,9 @@ Programmierung nach Gewicht die Waage belegt.
 Kalibrieren: Waage verbinden, Tasse aufstellen, Befehl 1 senden und an der
 bereiten Gruppe **Continuous** neu drücken (die Waage tariert wie bei jedem Gewichtsbezug).
 War die Taste schon gedrückt, zuerst vollständig loslassen.
-Zum Abbrechen beim Wasserlauf **Continuous (STOP)** an der Gruppe drücken.
-Die Bluetooth-App bietet in diesem Kalibrierablauf auch **Cancel** an.
+**Cancel** in der Bluetooth-App oder **Continuous (STOP)** an der Gruppe stoppt
+nur den Kalibrierlauf. Die bisherige Kalibrierung bleibt erhalten.
+Home Assistant kann die laufende Kalibrierung nicht stoppen.
 Bei 200 g schließt das Ventil. Danach zählt nur noch das Gewicht, keine weiteren
 Impulse. Nach stabilem Gewicht speichert die Firmware
 `Impulse × 10000 / Gewicht in 0,1 g` als Impulse pro Liter (1 g zählt als 1 ml); Zustand

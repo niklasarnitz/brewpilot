@@ -189,7 +189,9 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
     if (state == Program::Idle)
     {
         // A running shot aborts in progress(); a reached target is always saved.
-        if (calibration != calibrating)
+        // Legacy group 0 can disarm calibration, but stopping water needs an exact group.
+        const bool disarmAny = weightOrGroup == 0 && session == Program::Armed;
+        if (calibration != calibrating || (calibrating && weightOrGroup != sessionTarget && !disarmAny))
             return 0;
         if (session == Program::Saving)
             return 1;

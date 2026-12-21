@@ -57,9 +57,11 @@ export default function Calibrate() {
     setSending(true);
     setError('');
     try {
-      await latest.current.calibrate(command, command === 'arm' ? group : latest.current.group);
+      await latest.current.calibrate(command, group);
     } catch (e) {
-      setError(errorText(e, 'Not confirmed. Check Bluetooth pairing.'));
+      setError(errorText(e, command === 'cancel'
+        ? 'Cancel not confirmed. If water is still running, press Continuous on the machine.'
+        : 'Not confirmed. Check Bluetooth pairing.'));
     } finally {
       setSending(false);
     }
