@@ -153,6 +153,9 @@ void weightDoses()
     require(control.owns(1) && control.tareRequest() && !f.observed.open(), "a negative weight starts a tare, never water");
     f.step();
     require(control.owns(1) && !f.observed.open(), "readings before the tare cannot abort it");
+    control.update({scale::Link::Ready, -(scale::zeroTenths + 1), millis(), control.tareRequest()});
+    f.step();
+    require(control.owns(1) && !f.observed.open(), "a tared weight just outside the zero tolerance waits");
     f.step(Event::CONTINUOUS);
     require(!control.owns(1) && !f.observed.open(), "STOP ends the tare");
     weight(0);
@@ -504,6 +507,13 @@ void weightProgramming()
         report(id, 362, 3);
         require(session() == Program::Saving, "the program shot closes at its target");
         const int high = noisy ? 366 : 364;
+        if (noisy)
+        {
+            // A batch spread wider than the jitter allowance restarts the wait.
+            testMillis += 100;
+            control.update({scale::Link::Ready, 363, millis(), id, 360, 364});
+            f.step();
+        }
         for (int i = 0; i < 6 && control.owns(number); ++i)
         {
             report(id, i % 2 ? high : 363, 0, noisy ? 900 : 400);
