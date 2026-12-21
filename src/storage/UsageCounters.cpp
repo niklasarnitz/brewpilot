@@ -16,7 +16,7 @@ struct Record
     Totals totals;
 };
 constexpr uint64_t format = 1;
-static_assert(sizeof(Record) == 208);
+static_assert(sizeof(Record) == 224);
 static_assert(uint8_t(GroupHeadButtonEvent::LEFT_SINGLE_ESPRESSO) == uint8_t(Group::LeftSingle) &&
               uint8_t(GroupHeadButtonEvent::LEFT_DOUBLE_ESPRESSO) == uint8_t(Group::LeftDouble) &&
               uint8_t(GroupHeadButtonEvent::RIGHT_SINGLE_ESPRESSO) == uint8_t(Group::RightSingle) &&
@@ -35,18 +35,34 @@ bool installed(int group)
 void Counters::load(PreferenceHelper &store)
 {
     *this = {};
+    read(store);
+}
+
+void Counters::read(PreferenceHelper &store)
+{
     Record record{};
     using Read = PreferenceHelper::Read;
     const auto result = store.readUsage(&record, sizeof(record));
-    if (result == Read::Missing)
-        return;
     if (result == Read::Loaded && record.version == format)
-        totals = record.totals;
-    else
     {
-        writeBlocked = true;
-        diagnostics::journal.record(diagnostics::Code::SettingsUnreadable, context);
+        // While the namespace was unavailable, the loop still collected usage in RAM.
+        for (size_t group = 0; group < totals.groups.size(); ++group)
+            for (size_t n = 0; n < totals.groups[group].size(); ++n)
+                totals.groups[group][n] += record.totals.groups[group][n];
+        for (size_t n = 0; n < totals.machine.size(); ++n)
+            totals.machine[n] += record.totals.machine[n];
+        totals.sinceCleaning = record.totals.sinceCleaning;
     }
+    else if (result != Read::Missing)
+    {
+        loadState = result == Read::Unavailable ? LoadState::Retry : LoadState::Blocked;
+        if (loadState == LoadState::Retry)
+            retryAt = clock + retryMs;
+        diagnostics::journal.condition(diagnostics::Code::SettingsUnreadable, context, true);
+        return;
+    }
+    loadState = LoadState::Ready;
+    diagnostics::journal.condition(diagnostics::Code::SettingsUnreadable, context, false);
 }
 
 void Counters::sample(uint32_t now, bool filling, bool tea, uint32_t pumpMs)
@@ -88,9 +104,13 @@ void Counters::backflush(int group)
 
 void Counters::persist(PreferenceHelper &store, bool idle)
 {
-    // Uptime itself changes while powered, so no separate dirty flag is needed for time batches.
-    if (!idle || writeBlocked || clock < retryAt)
+    if (!idle || clock < retryAt)
         return;
+    if (loadState == LoadState::Retry)
+        read(store);
+    if (loadState != LoadState::Ready)
+        return;
+    // Uptime itself changes while powered, so no separate dirty flag is needed for time batches.
     if (!resetPending && extractions < batchSize && clock - savedAt < batchMs)
         return;
     const Record record{format, totals};
@@ -101,6 +121,7 @@ void Counters::persist(PreferenceHelper &store, bool idle)
         retryAt = clock + retryMs;
         return;
     }
+    diagnostics::journal.condition(diagnostics::Code::SettingsUnreadable, context, false);
     savedAt = clock;
     extractions = 0;
     resetPending = false;
@@ -110,7 +131,7 @@ const Totals &Counters::values() const { return totals; }
 
 bool Counters::reset(int group, Group counter)
 {
-    if (!installed(group) || counter >= Group::Count)
+    if (loadState != LoadState::Ready || !installed(group) || counter >= Group::Count)
         return false;
     totals.groups[group - 1][size_t(counter)] = 0;
     resetPending = true;
@@ -119,7 +140,7 @@ bool Counters::reset(int group, Group counter)
 
 bool Counters::reset(Machine counter)
 {
-    if (counter >= Machine::Count)
+    if (loadState != LoadState::Ready || counter >= Machine::Count)
         return false;
     totals.machine[size_t(counter)] = 0;
     resetPending = true;
@@ -128,7 +149,7 @@ bool Counters::reset(Machine counter)
 
 bool Counters::resetGroup(int group)
 {
-    if (!installed(group))
+    if (loadState != LoadState::Ready || !installed(group))
         return false;
     totals.groups[group - 1] = {};
     resetPending = true;
@@ -137,8 +158,9 @@ bool Counters::resetGroup(int group)
 
 void Counters::resetAll()
 {
-    totals = {};
-    writeBlocked = false;
+    totals.groups = {};
+    totals.machine = {};
+    loadState = LoadState::Ready;
     resetPending = true;
 }
 } // namespace usage

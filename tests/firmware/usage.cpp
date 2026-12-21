@@ -234,14 +234,59 @@ void usageRecovery()
         const auto corrupt = blob;
         c.load(m.preferences);
         shortPour(m);
-        require(c.reset(1, Group::Continuous), "a RAM counter can be reset despite damaged storage");
+        require(!c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) && !c.resetGroup(1),
+                "unreadable storage rejects all scoped resets");
+        m.tick(Event::NONE, Event::NONE, false, 300000);
         m.save();
-        require(testBlobs.at("USAGE") == corrupt && count(c, 1, Group::Extractions) == 1,
-                "corruption does not prevent manual water or allow a partial reset to overwrite the record");
+        require(testBlobs.at("USAGE") == corrupt && count(c, 1, Group::Continuous) == 1 &&
+                    count(c, 1, Group::Extractions) == 1 && count(c, Machine::UptimeMs) == testMillis,
+                "corruption neither prevents manual water nor allows reset or periodic save to overwrite the record");
         c.resetAll();
         m.save();
         reboot.load(m.preferences);
-        require(testBlobs.at("USAGE").size() == 208 && count(reboot, 1, Group::Extractions) == 0,
+        require(testBlobs.at("USAGE").size() == 224 && count(reboot, 1, Group::Extractions) == 0,
                 "only resetting all usage replaces an unreadable snapshot");
     }
+}
+
+void usageLoadRetry()
+{
+    StateMachineFixture m;
+    auto &c = m.handler.usageCounters();
+    for (unsigned i = 0; i < 10; ++i)
+        shortPour(m);
+    auto &blob = testBlobs.at("USAGE");
+    require(blob.size() == 224 && blob.substr(208) == std::string(16, '\0'),
+            "v1 reserves two 64-bit cleaning counters in physical order");
+    blob[208] = 7;
+    blob[216] = 19;
+    const auto old = blob;
+    const auto previousUptime = count(c, Machine::UptimeMs);
+
+    // Reboot the usage owner with the old snapshot intact but Preferences unavailable.
+    testFailOpen = true;
+    testMillis = 1;
+    c.load(m.preferences);
+    for (unsigned i = 0; i < 10; ++i)
+        shortPour(m);
+    m.tick(Event::NONE, Event::NONE, false, 5000 - testMillis); // Retry while still unavailable.
+    require(!c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) && !c.resetGroup(1),
+            "partial totals do not accept scoped resets before their baseline is loaded");
+    testFailOpen = false;
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 4999);
+    m.tick(Event::NONE, Event::NONE, false, 1);
+    require(blob == old && count(c, 1, Group::Extractions) == 10,
+            "the open pour defers the due reload and write");
+    m.tick(Event::CONTINUOUS, Event::NONE, false, 22);
+    usage::Counters reboot;
+    reboot.load(m.preferences);
+    require(count(c, 1, Group::Continuous) == 21 && count(reboot, 1, Group::Extractions) == 21 &&
+                count(reboot, Machine::PumpMs) == 643 && count(reboot, Machine::UptimeMs) == previousUptime + 10022,
+            "idle retry merges durable totals and new increments exactly once, then commits the due batch");
+    require(c.resetGroup(1), "scoped resets resume after the baseline loads");
+    c.resetAll();
+    m.save();
+    reboot.load(m.preferences);
+    require(reboot.values().sinceCleaning == std::array<uint64_t, 2>{7, 19} && blob.substr(208) == old.substr(208),
+            "usage writes and resets preserve both reserved cleaning counters");
 }

@@ -283,6 +283,7 @@ int main()
     SCENARIO(usageDispensing);
     SCENARIO(usageBatchAndResets);
     SCENARIO(usageRecovery);
+    SCENARIO(usageLoadRetry);
     SCENARIO(bleTelemetry);
     SCENARIO(settingsKeyMapping);
     SCENARIO(settingsInvalidAndLoadFailure);

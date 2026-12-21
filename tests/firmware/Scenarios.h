@@ -16,6 +16,7 @@ void diagnosticJournalRecovery();
 void usageDispensing();
 void usageBatchAndResets();
 void usageRecovery();
+void usageLoadRetry();
 
 // settings.cpp
 void settingsKeyMapping();

@@ -19,16 +19,21 @@ struct Totals
 {
     std::array<std::array<uint64_t, size_t(Group::Count)>, 2> groups;
     std::array<uint64_t, size_t(Machine::Count)> machine;
+    std::array<uint64_t, 2> sinceCleaning; // Reserved for the cleaning slice, by physical group.
 };
 
 // Owned by the machine loop. Reset methods schedule persistence at the next idle pass.
 class Counters
 {
+    enum class LoadState { Ready, Retry, Blocked };
     Totals totals{};
     uint64_t clock = 0, savedAt = 0, retryAt = 0;
     uint32_t sampledAt = 0;
     unsigned extractions = 0;
-    bool wasFilling = false, wasTea = false, resetPending = false, writeBlocked = false;
+    bool wasFilling = false, wasTea = false, resetPending = false;
+    LoadState loadState = LoadState::Ready;
+
+    void read(PreferenceHelper &store);
 
 public:
     void load(PreferenceHelper &store);

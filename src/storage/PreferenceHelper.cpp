@@ -90,7 +90,7 @@ bool PreferenceHelper::writeDiagnostics(const void *bytes, size_t size)
 PreferenceHelper::Read PreferenceHelper::readUsage(void *bytes, size_t size)
 {
     if (!open())
-        return Read::Unreadable;
+        return Read::Unavailable;
     const auto result = preferences.readBytes("USAGE", bytes, size);
     close();
     return result;

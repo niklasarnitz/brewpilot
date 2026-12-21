@@ -21,7 +21,7 @@ enum class PreferenceKey
 class PreferenceHelper
 {
 public:
-    enum class Read { Missing, Loaded, Unreadable };
+    enum class Read { Missing, Loaded, Unreadable, Unavailable };
 
 private:
     struct CheckedPreferences : Preferences
