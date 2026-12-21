@@ -8,6 +8,7 @@
 #include <WiFi.h>
 #include <esp_timer.h>
 #include <mqtt_client.h>
+#include <sys/time.h>
 
 namespace network
 {
@@ -157,6 +158,7 @@ struct Connection
     esp_mqtt_client_handle_t client = nullptr;
     Settings settings;
     uint32_t retry = 0, lastPublish = 0;
+    time_t boot = 0;
     std::array<uint8_t, 10> previous{};
 
     bool publishRetained(const char *topic, const char *payload) const
@@ -231,6 +233,18 @@ struct Connection
         return true;
     }
 
+    // The wall clock at boot, fixed once SNTP has set the clock so the published value stays put; 0 until then.
+    time_t bootTime()
+    {
+        if (!boot)
+        {
+            timeval now{};
+            gettimeofday(&now, nullptr);
+            boot = homeAssistant::bootTime(int64_t(now.tv_sec) * 1000000 + now.tv_usec, esp_timer_get_time());
+        }
+        return boot;
+    }
+
     void publishState(const char *topic)
     {
         Published latest;
@@ -249,7 +263,7 @@ struct Connection
         previous = current;
         lastPublish = millis();
         const auto payload = homeAssistant::state(machine, scaleStatus, latest.doses, history,
-                                                  esp_timer_get_time() / 1000000, count);
+                                                  uint32_t(esp_timer_get_time() / 1000000), bootTime(), count);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
     }
 };
