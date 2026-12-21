@@ -240,8 +240,7 @@ struct Connection
         {
             timeval now{};
             gettimeofday(&now, nullptr);
-            if (now.tv_sec > 1700000000)
-                boot = time_t((int64_t(now.tv_sec) * 1000000 + now.tv_usec - esp_timer_get_time() + 500000) / 1000000);
+            boot = homeAssistant::bootTime(int64_t(now.tv_sec) * 1000000 + now.tv_usec, esp_timer_get_time());
         }
         return boot;
     }

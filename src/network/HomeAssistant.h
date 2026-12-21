@@ -208,12 +208,17 @@ struct StateWriter
     // An ISO 8601 UTC time, or null for 0 while the clock is unset.
     void timestamp(const char *key, time_t when)
     {
+        if (!when)
+        {
+            field(key) += "null";
+            return;
+        }
+        // Every time after the SNTP threshold fits the text, so neither call can fail.
         std::tm utc{};
         char text[32];
-        if (!when || !gmtime_r(&when, &utc) || !std::strftime(text, sizeof(text), "\"%Y-%m-%dT%H:%M:%S+00:00\"", &utc))
-            field(key) += "null";
-        else
-            field(key) += text;
+        gmtime_r(&when, &utc);
+        std::strftime(text, sizeof(text), "\"%Y-%m-%dT%H:%M:%S+00:00\"", &utc);
+        field(key) += text;
     }
 
     void binary(const char *key, bool on) { field(key) += on ? "\"ON\"" : "\"OFF\""; }
@@ -300,6 +305,13 @@ struct StateWriter
             grams("last_shot_weight", shot.weight);
     }
 };
+
+// The wall clock at boot, rounded to the second, from the current time and uptime in microseconds; 0 while
+// the clock still reads its unset value from before SNTP.
+inline time_t bootTime(int64_t nowUs, int64_t uptimeUs)
+{
+    return nowUs > 1700000000LL * 1000000 ? time_t((nowUs - uptimeUs + 500000) / 1000000) : 0;
+}
 
 inline std::string state(const telemetry::Snapshot &machine, const scale::Status &scaleStatus,
                          const doses::Status &doseStatus, const shots::Log &history, time_t boot, uint8_t cycles)

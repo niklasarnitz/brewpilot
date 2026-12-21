@@ -178,6 +178,11 @@ int main()
                               {"group1_pulses", "3"}, {"dose_middle", "3"}})
         assert(parse(key, value).kind == Kind::None);
 
+    // Boot time rounds to the second and stays unset until SNTP has set the clock.
+    assert(homeAssistant::bootTime(1766322729'400000, 3'000000) == 1766322726);
+    assert(homeAssistant::bootTime(1766322729'600000, 3'000000) == 1766322727);
+    assert(homeAssistant::bootTime(12'000000, 3'000000) == 0);
+
     const std::string prefix = "brewpilot/BrewPilot-1234/";
     assert(homeAssistant::topicKey(prefix + "dose_left_single/set", prefix) == "dose_left_single");
     for (const auto &topic : {prefix + "dose_left_single", prefix + "dose_left_single/state", prefix + "/set",
