@@ -19,6 +19,7 @@ import {
   matchingNetworkPasswords,
   networkSettings,
   networkStatus,
+  telemetry,
   scaleMonitor,
   scaleActivity,
   withScalePhase,
@@ -448,12 +449,26 @@ test('v1: simultaneous extraction and paused cleaning, little-endian counts', ()
     ],
   });
   assert.throws(() => decode(frame.slice(0, 19)));
-  assert.throws(() => decode(frame.with(0, 2)));
+  assert.throws(() => decode(frame.with(0, 3)));
   assert.throws(() => decode(frame.with(3, 8)));
   assert.equal(decode(frame.with(6, 10)).groups[1].cycle, 10);
   assert.throws(() => decode(frame.with(5, 11)));
   assert.ok(machineName.test('BrewPilot-S27-000102ABCDEF'));
   assert.ok(!machineName.test('BrewPilot-S27-000102ABCDE'));
+});
+
+test('full-cycle status carries both groups past the legacy ten-cycle limit', () => {
+  const v1 = Uint8Array.of(1, 0x60, 6, 6, 0, 10, 10, 2, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 1, 0);
+  const v2 = v1.with(0, 2);
+  assert.deepEqual(decode(v2), decode(v1));
+  assert.deepEqual(decode(v2.with(5, 11).with(6, 255)).groups.map(({ cycle }) => cycle), [11, 255]);
+  assert.throws(() => decode(v1.with(6, 255)));
+
+  const full = { uuid: '6E400012-B5A3-F393-E0A9-E50E24DCCA9E', isReadable: true, isNotifiable: true };
+  const legacy = { ...full, uuid: telemetry };
+  assert.equal(capabilities([legacy, full], 3).statusFeed, full.uuid.toLowerCase());
+  assert.equal(capabilities([legacy, { ...full, isNotifiable: false }], 3).statusFeed, telemetry);
+  assert.equal(capabilities([legacy], 3).statusFeed, telemetry);
 });
 
 test('status warning bits are independent of the programming target', () => {

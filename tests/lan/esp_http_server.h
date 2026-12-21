@@ -17,6 +17,7 @@ struct httpd_req
         auth(std::move(authorization)), body(std::move(data)), content_len(body.size()) {}
 
     std::string auth;
+    std::string statusVersion;
     std::vector<uint8_t> body;
     size_t content_len;
     size_t offset = 0;

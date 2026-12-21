@@ -197,6 +197,7 @@ class BrewPilotLanModule : Module() {
       connection.setRequestProperty("Connection", "close")
       connection.setRequestProperty("Authorization", "Bearer $bearer")
       connection.setRequestProperty("Content-Type", if (install) "text/plain" else "application/octet-stream")
+      if (route == "status") connection.setRequestProperty("X-BrewPilot-Status-Version", "2")
       try {
         if (!read) {
           connection.doOutput = true

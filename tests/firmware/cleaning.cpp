@@ -172,6 +172,8 @@ void cleaningTiming()
         require(m.state.groupOne.open() && frame.one.cycle == cycle, "internal cycle telemetry never wraps early");
         require(telemetry::encode(frame, 0)[5] == (cycle <= 10 ? cycle : 10),
                 "legacy BLE status stays decodable even during long programs");
+        require(telemetry::encode(frame, 0, telemetry::StatusVersion::FullCycles)[5] == cycle,
+                "modern status reports every wash cycle");
         m.tick(Event::NONE, Event::NONE, false, 1);
         require(!m.state.groupOne.open(), "minimum pump time still applies an off frame between cycles");
         if (cycle < UINT8_MAX)

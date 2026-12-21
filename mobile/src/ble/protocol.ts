@@ -11,6 +11,7 @@ export const history = '6e40000d-b5a3-f393-e0a9-e50e24dcca9e';
 export const scaleActivity = '6e40000e-b5a3-f393-e0a9-e50e24dcca9e';
 export const machineCommands = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkTlsIssue = '6e400011-b5a3-f393-e0a9-e50e24dcca9e';
+const telemetryV2 = '6e400012-b5a3-f393-e0a9-e50e24dcca9e';
 export function networkStatus(link: number | 'applying' | null, config?: ReturnType<typeof decodeNetworkConfig>) {
   if (link === 'applying') return 'Applying settings…';
   if (link === 3) {
@@ -40,9 +41,11 @@ export function capabilities(characteristics: {
   const supported = protocol !== undefined && protocol >= oldestProtocol && protocol <= newestProtocol;
   const compatible = supported || !find(infoId);
   const writable = (id: string) => compatible && !!find(id)?.isReadable && !!find(id)?.isWritableWithResponse;
+  const status = find(telemetryV2);
   const control = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
   const data = '6e400009-b5a3-f393-e0a9-e50e24dcca9e';
   return {
+    statusFeed: status?.isReadable && status.isNotifiable ? telemetryV2 : telemetry,
     logs: !!find(logs)?.isNotifiable,
     scale: writable(scale) && !!find(scale)?.isNotifiable,
     scaleFeed: find(scaleActivity)?.isReadable && find(scaleActivity)?.isNotifiable ? scaleActivity : scale,
@@ -538,14 +541,15 @@ const targets = ['Off', 'Group 1', 'Group 2', 'Hot water'];
 export function decode(bytes: Uint8Array) {
   const [version, flags, first, second, targetAndWarnings, cycle1, cycle2, model] = bytes;
   const target = targetAndWarnings & 0x1f;
+  const cycleLimit = version === 1 ? maxCycles : 255;
   if (
     bytes.length !== 20 ||
-    version !== 1 ||
+    (version !== 1 && version !== 2) ||
     first >= buttons.length ||
     second >= buttons.length ||
     target >= targets.length ||
-    cycle1 > maxCycles ||
-    cycle2 > maxCycles ||
+    cycle1 > cycleLimit ||
+    cycle2 > cycleLimit ||
     (model !== 1 && model !== 2)
   ) {
     throw new Error('Unsupported BrewPilot state');

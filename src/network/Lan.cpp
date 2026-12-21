@@ -263,7 +263,11 @@ esp_err_t status(httpd_req_t *request)
     Published snapshot;
     if (!latestSnapshot(snapshot))
         return unavailable(request);
-    const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
+    char version[2]{};
+    const bool fullCycles = httpd_req_get_hdr_value_str(request, "X-BrewPilot-Status-Version", version, sizeof(version)) == ESP_OK &&
+                            version[0] == '2' && version[1] == '\0';
+    const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000,
+        fullCycles ? telemetry::StatusVersion::FullCycles : telemetry::StatusVersion::Legacy);
     return sendBinary(request, bytes.data(), bytes.size());
 }
 

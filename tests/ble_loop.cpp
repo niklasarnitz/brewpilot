@@ -38,6 +38,7 @@ NimBLECharacteristic &characteristic(const char *uuid)
 
 NimBLECharacteristic &tx() { return characteristic("6E400003"); }
 NimBLECharacteristic &status() { return characteristic("6E400004"); }
+NimBLECharacteristic &statusV2() { return characteristic("6E400012"); }
 NimBLECharacteristic &backflushSetting() { return characteristic("6E400006"); }
 NimBLECharacteristic &scaleSetting() { return characteristic("6E400007"); }
 NimBLECharacteristic &doseSetting() { return characteristic("6E40000C"); }
@@ -213,6 +214,7 @@ void checkInitialConnection(NimBLEConnInfo &peer, const Published &first)
            R"(","id":"12A004BC00FE","networkModes":true})");
     NimBLEDevice::advertising.name = "Front counter";
     assert(publicInfo.read(guest) == info && status().read(guest).empty());
+    assert(statusV2().read(guest).empty());
     NimBLEDevice::advertising.name = name;
 
     assert((status().read(peer) == Bytes{1, 0x5A, 2, 4, 0xA1, 3, 5, model,
@@ -284,6 +286,8 @@ void liveConnection()
                     {1, 7, 0, 42}, {1, 9, 0, 44}};
     Published second = first;
     second.machine.flags = 0x69;
+    second.machine.one.cycle = 11;
+    second.machine.two.cycle = 255;
     second.scale[3] = 0xA5;
     second.doses[0] = 2;
     second.doses[24] = 0x7A;
@@ -303,6 +307,7 @@ void liveConnection()
         machineCommands(peer);
         for (auto *c : {&tx(), &status(), &scaleSetting(), &activity(), &doseSetting(), &history()})
             c->subscribe(peer, 1);
+        statusV2().subscribe(peer, 1);
         auto page = history().read(peer);
         assert(page.size() == 68 && page[7] == 2);
         history().write(peer, {1, 4, 3, 2, 0x81});
@@ -326,11 +331,16 @@ void liveConnection()
         checkLogFragments();
         auto statusBytes = status().value;
         statusBytes[1] = 0x69;
+        statusBytes[5] = statusBytes[6] = 10;
+        auto fullStatus = statusBytes;
+        fullStatus[0] = 2;
+        fullStatus[5] = 11;
+        fullStatus[6] = 255;
         auto scaleBytes = Bytes(second.scale.begin(), second.scale.end());
         auto activityBytes = scaleBytes;
         activityBytes.insert(activityBytes.end(), {2, 3});
         const auto doseBytes = Bytes(second.doses.begin(), second.doses.end());
-        for (const auto &[c, bytes] : {std::pair{&status(), statusBytes}, std::pair{&scaleSetting(), scaleBytes},
+        for (const auto &[c, bytes] : {std::pair{&status(), statusBytes}, std::pair{&statusV2(), fullStatus}, std::pair{&scaleSetting(), scaleBytes},
                                       std::pair{&activity(), activityBytes}, std::pair{&doseSetting(), doseBytes},
                                       std::pair{&history(), Bytes{1, 0x21, 0x43, 6, 3, 2, 0x81, 0}}})
         {
@@ -338,6 +348,7 @@ void liveConnection()
             assert(c->notifications[0].peer == peer.handle && c->notifications[0].bytes == bytes && c->value != bytes);
         }
         readFaults(peer, statusBytes);
+        assert(statusV2().read(peer) == fullStatus);
         assert(doseSetting().read(peer) == doseBytes);
         logLine("drop remainder after disconnect");
     });

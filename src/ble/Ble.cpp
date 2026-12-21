@@ -33,6 +33,7 @@ constexpr auto dosesId = "6E40000C-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto historyId = "6E40000D-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto scaleActivityId = "6E40000E-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto commandsId = "6E40000F-B5A3-F393-E0A9-E50E24DCCA9E";
+constexpr auto statusV2Id = "6E400012-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr uint16_t noPeer = UINT16_MAX;
 constexpr auto secureRead = NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC;
 constexpr auto secureWrite = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC;
@@ -192,6 +193,7 @@ QueueHandle_t lines;
 std::atomic<unsigned> subscription{0}; // Odd while subscribed, changes on disconnect.
 std::atomic logPeer{noPeer};
 std::atomic statusPeer{noPeer};
+std::atomic statusV2Peer{noPeer};
 std::atomic scalePeer{noPeer};
 std::atomic activityPeer{noPeer};
 std::atomic dosesPeer{noPeer};
@@ -207,6 +209,7 @@ class Subscription : public NimBLEServerCallbacks, public NimBLECharacteristicCa
 {
 public:
     NimBLECharacteristic *status = nullptr;
+    NimBLECharacteristic *statusV2 = nullptr;
     NimBLECharacteristic *scaleSetting = nullptr;
     NimBLECharacteristic *scaleActivity = nullptr;
     NimBLECharacteristic *doseSetting = nullptr;
@@ -219,10 +222,11 @@ public:
         Published snapshot;
         if (!latestSnapshot(snapshot))
             return;
-        if (characteristic == status)
+        if (characteristic == status || characteristic == statusV2)
         {
-            const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
-            status->setValue(bytes.data(), bytes.size());
+            const auto version = characteristic == statusV2 ? telemetry::StatusVersion::FullCycles : telemetry::StatusVersion::Legacy;
+            const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000, version);
+            characteristic->setValue(bytes.data(), bytes.size());
         }
         else if (characteristic == scaleSetting)
             scaleSetting->setValue(snapshot.scale.data(), snapshot.scale.size());
@@ -240,6 +244,8 @@ public:
         auto *stream = &logPeer;
         if (characteristic == status)
             stream = &statusPeer;
+        else if (characteristic == statusV2)
+            stream = &statusV2Peer;
         else if (characteristic == scaleSetting)
             stream = &scalePeer;
         else if (characteristic == scaleActivity)
@@ -277,7 +283,7 @@ public:
         xQueueReset(scaleRequests);
         xQueueReset(doseRequests);
         historyCursor = 0;
-        for (auto *stream : {&scalePeer, &activityPeer, &dosesPeer, &historyPeer, &statusPeer})
+        for (auto *stream : {&scalePeer, &activityPeer, &dosesPeer, &historyPeer, &statusPeer, &statusV2Peer})
             if (stream->load() == peer)
                 *stream = noPeer;
         if (logPeer.load() == peer)
@@ -288,17 +294,21 @@ public:
     }
 };
 
-void publishTelemetry(NimBLEServer &server, const Subscription &streams)
+void publishTelemetry(const NimBLEServer &server, const Subscription &streams)
 {
     Published snapshot;
     static shots::Log log; // Too large for this task's stack.
     static uint32_t announced = UINT32_MAX;
     xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
-    if (const auto peer = statusPeer.load(); peer != noPeer)
-    {
-        const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
-        notify(server, *streams.status, peer, bytes.data(), bytes.size());
-    }
+    const auto uptime = esp_timer_get_time() / 1000000;
+    const auto publishStatus = [&](NimBLECharacteristic &stream, uint16_t peer, telemetry::StatusVersion version) {
+        if (peer == noPeer)
+            return;
+        const auto bytes = telemetry::encode(snapshot.machine, uptime, version);
+        notify(server, stream, peer, bytes.data(), bytes.size());
+    };
+    publishStatus(*streams.status, statusPeer.load(), telemetry::StatusVersion::Legacy);
+    publishStatus(*streams.statusV2, statusV2Peer.load(), telemetry::StatusVersion::FullCycles);
     notify(server, *streams.scaleSetting, scalePeer.load(), snapshot.scale.data(), snapshot.scale.size());
     if (const auto peer = activityPeer.load(); peer != noPeer)
     {
@@ -340,9 +350,10 @@ void runBle(void *)
     // NimBLE adds the 0x2902 descriptor to NOTIFY characteristics and reports writes through onSubscribe.
     auto *tx = service->createCharacteristic(txId, NIMBLE_PROPERTY::NOTIFY);
     tx->setCallbacks(&callbacks);
-    auto *status = service->createCharacteristic(statusId, secureRead | NIMBLE_PROPERTY::NOTIFY);
-    callbacks.status = status;
-    status->setCallbacks(&callbacks);
+    callbacks.status = service->createCharacteristic(statusId, secureRead | NIMBLE_PROPERTY::NOTIFY);
+    callbacks.statusV2 = service->createCharacteristic(statusV2Id, secureRead | NIMBLE_PROPERTY::NOTIFY);
+    callbacks.status->setCallbacks(&callbacks);
+    callbacks.statusV2->setCallbacks(&callbacks);
     service->createCharacteristic(infoId, NIMBLE_PROPERTY::READ)->setValue(std::string_view(telemetry::info(mac).data()));
     service->addCharacteristic(new BackflushSetting());
     auto *scaleSetting = new ScaleSetting();

@@ -38,7 +38,6 @@ import {
   waitForCommit,
   service,
   Snapshot,
-  telemetry,
   withScalePhase,
 } from '@/ble/protocol';
 import { bleRecovery } from '@/lib/ble-recovery';
@@ -979,9 +978,10 @@ export function useMachine() {
           // Older Info has no ID. Only those boards use the fixed BLE locator as the ID.
           const peerId = info?.id === undefined ? id : hardwareId(info.id);
           if (peerId !== id) return fail('Bluetooth identity changed. Scan for the machine again.');
-          if (characteristics.some((item) => item.uuid.toLowerCase() === telemetry && item.isReadable)) {
+          const features = capabilities(characteristics, info?.protocol);
+          if (characteristics.some((item) => item.uuid.toLowerCase() === features.statusFeed && item.isReadable)) {
             try {
-              await device.readCharacteristicForService(service, telemetry);
+              await device.readCharacteristicForService(service, features.statusFeed);
             } catch (error) {
               if (error instanceof BleError && (
                 error.attErrorCode === BleATTErrorCode.InsufficientAuthentication ||
@@ -1029,13 +1029,12 @@ export function useMachine() {
           }
           const observedAt = performance.now();
           registry.observe({ id, name, transport: 'ble', address: device.id, observedAt, expiresAt: observedAt + 30000 });
-          const features = capabilities(characteristics, info?.protocol);
           legacyShots = !info || info.protocol < 3;
           setHasLogs(features.logs);
           const read = logReader();
           let first = true;
           subscriptions.push(
-            device.monitorCharacteristicForService(service, telemetry, (error, data) => {
+            device.monitorCharacteristicForService(service, features.statusFeed, (error, data) => {
               if (!active) return;
               if (installed && error) return disconnected();
               if (error || !data?.value)

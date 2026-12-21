@@ -253,10 +253,11 @@ size_t httpd_req_get_hdr_value_len(httpd_req_t *request, const char *field)
 
 esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *request, const char *field, char *out, size_t size)
 {
-    assert(field == "Authorization"sv && size > request->auth.size());
-    if (fail == Failure::HeaderRead)
+    assert(field == "Authorization"sv || field == "X-BrewPilot-Status-Version"sv);
+    const auto &value = field == "Authorization"sv ? request->auth : request->statusVersion;
+    if (fail == Failure::HeaderRead || value.empty() || size <= value.size())
         return ESP_FAIL;
-    std::memcpy(out, request->auth.c_str(), request->auth.size() + 1);
+    std::memcpy(out, value.c_str(), value.size() + 1);
     return ESP_OK;
 }
 
@@ -379,12 +380,20 @@ void testRoutes(const std::string &auth, const std::string &wrong)
     assert(routes[2].handler(&status) == ESP_FAIL && status.statusCode == 503);
     testMillis = 0x12435U;
     snapshotReady = true;
-    snapshot.machine = {0b00011101, 4, {3, 2, 300, 455, true}, {1, 0, 65537, 1599}, false, 0, scale::Phase::Idle, true};
+    snapshot.machine = {0b00011101, 4, {6, 11, 300, 455, true}, {6, 255, 65537, 1599}, false, 0, scale::Phase::Idle, true};
     const auto bleBytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
     httpd_req_t dashboard{auth};
     assert(routes[2].handler(&dashboard) == ESP_OK && dashboard.reply.size() == 20);
     assert(std::equal(bleBytes.begin(), bleBytes.end(), dashboard.reply.begin()));
-    assert(dashboard.reply[1] == 0x1d && dashboard.reply[4] == 0xa4);
+    assert(dashboard.reply[0] == 1 && dashboard.reply[1] == 0x1d && dashboard.reply[4] == 0xa4 &&
+           dashboard.reply[5] == 10 && dashboard.reply[6] == 10);
+    httpd_req_t fullDashboard{auth};
+    fullDashboard.statusVersion = "2";
+    assert(routes[2].handler(&fullDashboard) == ESP_OK);
+    dashboard.reply[0] = 2;
+    dashboard.reply[5] = 11;
+    dashboard.reply[6] = 255;
+    assert(fullDashboard.reply == dashboard.reply);
 
     httpd_req_t empty{auth};
     httpd_req_t big{auth, std::vector<uint8_t>(173)};
