@@ -163,6 +163,15 @@ export function decodeScaleActivity(bytes: Uint8Array) {
   return r.end({ programState, calibration, group, perLitre, groups });
 }
 
+export function selectScaleObservation({ calibration, group, groups }: ReturnType<typeof decodeScaleActivity>) {
+  const calibrating = calibration === 'armed' || calibration === 'running' || calibration === 'settling';
+  let index = calibrating ? group - 1 : groups.findIndex(({ phase }) => phase === 'taring' || phase === 'running');
+  if (index < 0) index = groups.findIndex(({ phase }) => phase === 'settling');
+  if (index < 0) index = Math.max(0, groups.findIndex(({ link }) => link === 3));
+  const observation = groups[index];
+  return { ...observation, owner: observation.phase === 'idle' ? 0 : index + 1 };
+}
+
 export type MachineHealth = ReturnType<typeof decodeHealth>;
 export type MachineCounters = ReturnType<typeof decodeCounters>;
 export type DiagnosticEvent = NonNullable<ReturnType<typeof decodeEvent>['event']>;

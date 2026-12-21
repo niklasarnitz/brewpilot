@@ -7,6 +7,7 @@ import {
 import {
   decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
   machineCommands, parseScaleAddress, formatScaleAddress, parseTarget, readEvents, readDiagnosticTotals, decodeScaleActivity,
+  selectScaleObservation,
 } from './machine-settings.ts';
 import { eventTitle, settingsFaults } from '../lib/diagnostic-events.ts';
 import { reconcileDoseFields } from '../lib/doses.ts';
@@ -27,6 +28,22 @@ test('the firmware activity stream keeps each group’s phase and signed weight'
   new DataView(withheld.buffer).setInt32(10, -0x80000000, true);
   assert.equal(decodeScaleActivity(withheld).groups[0].grams, null);
   assert.throws(() => decodeScaleActivity(golden.subarray(0, -1)));
+});
+
+test('scale readout keeps the observation and group together when calibration ends', () => {
+  const taring = { link: 3, phase: 'taring', grams: -3.2 };
+  const settling = { link: 3, phase: 'settling', grams: 202.9 };
+  const idle = { link: 3, phase: 'idle', grams: 203.1 };
+  assert.deepEqual(selectScaleObservation({ calibration: 'settling', group: 2, groups: [taring, settling] }),
+    { ...settling, owner: 2 });
+  assert.deepEqual(selectScaleObservation({ calibration: 'armed', group: 2, groups: [taring, idle] }),
+    { ...idle, owner: 0 });
+  for (const calibration of ['saved', 'failed']) {
+    assert.deepEqual(selectScaleObservation({ calibration, group: 2, groups: [taring, idle] }),
+      { ...taring, owner: 1 });
+  }
+  assert.deepEqual(selectScaleObservation({ calibration: 'idle', group: 0, groups: [settling, taring] }),
+    { ...taring, owner: 2 });
 });
 
 test('workflow commands distinguish cancel from screen exit and encode the entire weight', async () => {

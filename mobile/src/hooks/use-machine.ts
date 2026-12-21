@@ -6,7 +6,7 @@ import * as storage from 'expo-secure-store';
 import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
 import { firmwareControl, firmwareData, UpdateProgress, uploadFirmware } from '@/ble/ota';
 import { commandCharacteristic, enrollLan, enrollmentCharacteristic, openBleCommands } from '@/ble/machine-commands';
-import { decodeScaleActivity, machineCommands as machineSettings, type MachineSettings } from '@/ble/machine-settings';
+import { decodeScaleActivity, machineCommands as machineSettings, selectScaleObservation, type MachineSettings } from '@/ble/machine-settings';
 import {
   telemetry,
   infoId,
@@ -847,14 +847,9 @@ export function useMachine() {
     };
   }, [request]);
 
-  const groupWithScale = activity?.groups.findIndex((group) => group.phase !== 'idle') ?? -1;
-  const groupToShow = activity?.group ? activity.group - 1 : groupWithScale >= 0 ? groupWithScale :
-    Math.max(0, activity?.groups.findIndex((group) => group.link === 3) ?? 0);
-  const observation = activity?.groups[groupToShow];
-  const currentBalance = settings && activity && observation && {
-    ...observation,
+  const currentBalance = settings && activity && {
+    ...selectScaleObservation(activity),
     mode: settings.mode,
-    owner: groupWithScale + 1,
     programState: activity.programState,
     monitorLost: !commandsOnline || !activityFresh,
     program: edits.program,

@@ -280,7 +280,7 @@ export default function ProgramByWeight() {
     } catch (e) {
       setError(canceling
         ? 'Cancel not confirmed. If water is still running, press STOP on the machine.'
-        : errorText(e, 'Not confirmed. Check Bluetooth pairing.'));
+        : errorText(e, 'Not confirmed. Check your connection to the machine.'));
     } finally {
       inFlight.current = false;
       setSending(false);
@@ -325,7 +325,7 @@ export default function ProgramByWeight() {
       <Stack.Screen options={{ headerBackVisible: !shot, gestureEnabled: !shot }} />
       <ScaleStatus balance={balance} starting={state === 'idle' && sending} last={finished ? last : null} />
       {!shot && !supported && (
-        <Text variant="detail" tone="muted">Program by weight requires a compatible dose mode and Bluetooth connection.</Text>
+        <Text variant="detail" tone="muted">Program by weight requires a compatible dose mode and a connection to the machine.</Text>
       )}
       {!shot && supported && blocked && (
         <Text variant="detail" tone="muted">Wait until the machine is connected and idle.</Text>
