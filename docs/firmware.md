@@ -15,8 +15,9 @@ Maschine keinen Bezug fort. Gehaltene Tasten erst loslassen und dann neu drücke
 **Continuous** startet an der freien Gruppe einen Dauerbezug ohne Zeitlimit.
 Zum Stoppen **Continuous (STOP) an derselben Gruppe neu drücken**, auch wenn
 eine Dosistaste den Bezug gestartet hat. Die anderen Dosistasten stoppen einen
-laufenden Bezug nicht. Dauerbezug braucht keine Waage; die Ausnahme ist eine
-ausdrücklich vorbereitete [Kalibrierung](#dosen-und-flowmeter-kalibrierung).
+laufenden Bezug nicht. Manueller Dauerbezug braucht keine Waage und erfasst
+auch bei verbundener Waage kein Bezugsgewicht. Eine ausdrücklich vorbereitete
+[Kalibrierung](#dosen-und-flowmeter-kalibrierung) ist ein eigener Ablauf.
 Im Gewichtsmodus bleibt auch beim Halten von Continuous der Dauerbezug aktiv.
 Bei [Waagenausfall](#bezug-mit-bluetooth-waage) kann auch eine Gewichtsdosis
 ohne Zeitlimit weiterlaufen. Dann sofort an derselben Gruppe stoppen.
@@ -133,6 +134,8 @@ alle Zahlen ohne Vorzeichen, mehrbyteige Werte in Little-Endian.
 | 16 | u32 | Sekunden seit dem Start |
 
 Status v1 zeigt bei längeren Rückspülprogrammen ab Zyklus 10 weiterhin 10.
+Status v2 (`6E400012-B5A3-F393-E0A9-E50E24DCCA9E`) meldet die tatsächliche
+Zyklusnummer je Gruppe, auch über 10; siehe [Maschinenprotokoll](machine-protocol.md).
 Impulswerte sind auf 65535 begrenzt. Im Leerlauf und beim Rückspülen sind
 beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
 
@@ -201,8 +204,11 @@ Einheit Gramm per BLE bestätigen.
 * **Program by weight:** In **Volumetric** oder, mit unterstützter Firmware, **Timed**
   die App per Bluetooth verbinden. Unter **Scale assignment → Program by weight** das Zielgewicht
   eingeben und **Arm** drücken. Alternativ in Home Assistant das Zielgewicht unter
-  **Arm Program by Weight** einstellen. Tasse aufstellen und die gewünschte
-  Dosistaste an der Maschine drücken.
+  **Arm Program by Weight** einstellen. Die Tasse auf die Waage der gewünschten
+  Gruppe stellen und dort die Dosistaste drücken. Sind zwei Waagen zugewiesen,
+  kann nur eine Gruppe mit eigener bereiter Waage den Lernbezug starten.
+  Zeigt die App **Ready**, ist mindestens eine Waage bereit. Ist nur die
+  primäre Waage bereit, Gruppe 1 verwenden; ist nur die zweite bereit, Gruppe 2.
   Solange keine Freigabe aktiv ist, gilt die normale Tastenfunktion. Nach zwei
   Minuten ohne Start verfällt die Freigabe. Continuous übernimmt das Ziel nicht.
   Vor Beginn lässt sich die Freigabe in der App oder in Home Assistant aufheben.
@@ -547,12 +553,16 @@ Bedientasten und STOP dabei auch ohne erreichbaren Broker prüfen.
 
 ## Firmware aktualisieren
 
-In der App unter **Settings → Firmware → Install over Wi-Fi** die angebotene
-Version wählen und bestätigen. Die Maschine lädt selbst übers Internet; das
-Handy braucht für die Anfrage eine lokale WLAN-Verbindung zur Maschine. MQTT ist
-dafür nicht nötig. Ohne Internet an der Maschine kann stattdessen das Handy das
-Image laden und mit **Install … over Bluetooth** übertragen. Dabei in Reichweite
-bleiben und die App geöffnet lassen.
+In der App unter **Settings → Firmware** im Abschnitt **Install over Wi-Fi**
+mit **Check for updates over Wi-Fi** eine Online-Suche an der Maschine anfragen.
+Die Suche startet keine Installation. Eine angebotene Version mit
+**Install … over Wi-Fi** wählen und bestätigen. Die Maschine lädt selbst übers
+Internet; das Handy braucht eine lokale WLAN-Verbindung zur Maschine, aber kein MQTT.
+
+Mit **Check for updates over Bluetooth** (nach einem Fehler **Retry over Bluetooth**)
+sucht das Handy selbst online. Erst **Install … over Bluetooth** überträgt das
+Image an die Maschine. Dafür braucht die Maschine kein Internet. Während der
+Übertragung in Reichweite bleiben und die App geöffnet lassen.
 
 In Home Assistant beim BrewPilot-Gerät **Firmware** öffnen und **Installieren**
 wählen. **Check for firmware update** stößt die Suche an. Die Maschine lädt wie
