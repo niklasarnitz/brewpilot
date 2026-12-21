@@ -109,7 +109,7 @@ test('scale assignment reads preserve group order and reject malformed identitie
   }
 });
 
-test('op 11 omits the secondary flag for primary-only edits and sets it only for explicit group 2 changes', async () => {
+test('scale assignment writes send only the groups being edited unless replacing the pair', async () => {
   const calls = [];
   const assignments = hex('01 563412efcdab0102 01 0708090a0b0c0300');
   const commands = machineCommands(async (op, payload) => {
@@ -121,10 +121,12 @@ test('op 11 omits the secondary flag for primary-only edits and sets it only for
   await commands.setScale(updated);
   await commands.setScale(updated, secondary);
   await commands.setScale(updated, null);
+  await commands.setSecondaryScale(secondary);
+  await commands.setSecondaryScale(null);
   assert.throws(() => commands.setScale(updated, { ...secondary, address: [0, 0, 0, 0, 0, 0] }), MachineInputError);
   assert.deepEqual(calls, [
     [16, hex('')], [11, hex('563412efcdab0101')], [11, hex('563412efcdab0101 01 0708090a0b0c0300')],
-    [11, hex('563412efcdab0101 00')],
+    [11, hex('563412efcdab0101 00')], [21, hex('01 0708090a0b0c0300')], [21, hex('00')],
   ]);
 });
 

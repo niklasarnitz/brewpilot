@@ -29,9 +29,9 @@ function Assignment({ data, blocked, run }: CommandForm<Awaited<ReturnType<typeo
     ? snapshot.groups.flatMap((group, i) => group.enabled ? [i + 1] : [])
     : [];
 
-  function removeSecondary(savedPrimary: ScaleIdentity) {
+  function removeSecondary() {
     confirmChange('Remove the group 2 scale?', 'Both groups will share the primary scale.', 'Remove scale',
-      () => run((commands) => commands.setScale(savedPrimary, null)));
+      () => run((commands) => commands.setSecondaryScale(null)));
   }
 
   return (
@@ -42,8 +42,8 @@ function Assignment({ data, blocked, run }: CommandForm<Awaited<ReturnType<typeo
         scale={primary} blocked={blocked} save={(value) => run((commands) => commands.setScale(value))} />
       {dual && (primary ? (
         <IdentityForm key={`secondary:${JSON.stringify(secondary)}`} title="Group 2 scale"
-          scale={secondary} blocked={blocked} save={(value) => run((commands) => commands.setScale(primary, value))}
-          remove={secondary ? () => removeSecondary(primary) : undefined} />
+          scale={secondary} blocked={blocked} save={(value) => run((commands) => commands.setSecondaryScale(value))}
+          remove={secondary ? removeSecondary : undefined} />
       ) : <Text variant="detail" tone="muted">Save a primary scale before assigning a scale to group 2.</Text>)}
       {supportsWeightLearning(data.mode, !!balance?.program, true) && (
         <Action label="Program by weight" off={blocked || data.doseState !== 'loaded' || !!balance?.monitorLost}

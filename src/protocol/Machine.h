@@ -21,7 +21,7 @@ enum class Operation : uint8_t
     Hello, Settings, Health, Counters, Diagnostics, History, Live,
     SetMode, SetTargets, SetName, SetCleaning, SetScale, ResetCounters, ClearDiagnostics, RepairDoses, SetTea,
     ScaleAssignments, RepairCleaning,
-    ScaleActivity, Teach, Calibrate,
+    ScaleActivity, Teach, Calibrate, SetSecondaryScale,
 };
 enum class Result : uint8_t { Ok, Busy, Storage, Invalid, Stale, Duplicate, Pending };
 

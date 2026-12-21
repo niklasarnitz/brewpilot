@@ -266,6 +266,25 @@ Result setScale(const Machine &machine, const uint8_t *data, size_t size)
     return Result(scale.setScaleAssignments(getIdentity(data), secondary, machine.busy, machine.store));
 }
 
+Result setSecondaryScale(const Machine &machine, const uint8_t *data, size_t size)
+{
+    if constexpr (groupCount == 1)
+        return Result::Invalid;
+    else
+    {
+        auto &scale = machine.settings.scale;
+        const auto &primary = scale.scaleIdentity();
+        if (!primary)
+            return Result::Invalid;
+        std::optional<scale::Identity> secondary;
+        if (size == identitySize + 1 && data[0] == 1)
+            secondary = getIdentity(data + 1);
+        else if (size != 1 || data[0] != 0)
+            return Result::Invalid;
+        return Result(scale.setScaleAssignments(*primary, secondary, machine.busy, machine.store));
+    }
+}
+
 Result setTea(const Machine &machine, const uint8_t *in, size_t size)
 {
     if (size != 4)
@@ -343,6 +362,8 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         return setTea(machine, data, size);
     case Operation::SetScale:
         return setScale(machine, data, size);
+    case Operation::SetSecondaryScale:
+        return setSecondaryScale(machine, data, size);
     case Operation::ResetCounters:
         if (size != 4 || data[3] != 1)
             return Result::Invalid;

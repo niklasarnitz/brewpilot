@@ -306,6 +306,8 @@ export function machineCommands(request: MachineRequest) {
       else if (secondary) bytes.push(1, ...identityBytes(secondary));
       return write(11, bytes);
     },
+    setSecondaryScale: (secondary: ScaleIdentity | null) =>
+      write(21, secondary ? [1, ...identityBytes(secondary)] : [0]),
     reset: (reset: CounterReset) => write(12, resetBytes(reset)),
     clearDiagnostics: () => write(13, [1]),
     repairDoses: (revision: number, mode: number, targets: readonly number[], names: readonly string[]) => {

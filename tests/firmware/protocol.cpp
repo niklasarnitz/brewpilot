@@ -295,6 +295,7 @@ void wireScaleAssignments(Client &client)
     dual.insert(dual.end(), secondary.begin(), secondary.end());
     auto single = primary;
     single.push_back(0);
+    Bytes secondaryEdit{1, 7, 8, 9, 11, 22, 33, 1, 1};
     auto readback = single;
     readback.insert(readback.begin(), 1);
     require(client.call(Op::ScaleAssignments) == readback, "read the primary and absent secondary");
@@ -307,8 +308,13 @@ void wireScaleAssignments(Client &client)
     auto duplicate = dual;
     std::copy(primary.begin(), primary.end(), duplicate.begin() + 9);
     client.call(Op::SetScale, duplicate, Result::Invalid);
+    client.call(Op::SetSecondaryScale, {1}, Result::Invalid);
+    client.call(Op::SetSecondaryScale, {1, 7}, Result::Invalid);
     if constexpr (groupCount == 2)
     {
+        secondaryEdit[0] = 0;
+        client.call(Op::SetSecondaryScale, secondaryEdit, Result::Invalid);
+        secondaryEdit[0] = 1;
         client.call(Op::SetScale, dual);
         auto changedPrimary = primary;
         changedPrimary[2] = 123;
@@ -320,9 +326,22 @@ void wireScaleAssignments(Client &client)
         reboot.loadSelection(client.f.preferences);
         require(reboot.secondaryIdentity() && reboot.secondaryIdentity()->address[0] == 7,
                 "dual assignment persists across restart");
+
+        secondaryEdit[1] = 6;
+        client.call(Op::SetSecondaryScale, secondaryEdit);
+        dual[10] = 6;
+        require(client.call(Op::ScaleAssignments) == dual, "group 2 edit preserves the newer primary");
+        client.call(Op::SetSecondaryScale, {0});
+        changedPrimary.insert(changedPrimary.begin(), 1);
+        changedPrimary.push_back(0);
+        require(client.call(Op::ScaleAssignments) == changedPrimary, "group 2 removal preserves the newer primary");
     }
     else
+    {
         client.call(Op::SetScale, dual, Result::Invalid);
+        client.call(Op::SetSecondaryScale, secondaryEdit, Result::Invalid);
+        client.call(Op::SetSecondaryScale, {0}, Result::Invalid);
+    }
     client.call(Op::SetScale, single);
     require(client.call(Op::ScaleAssignments) == readback, "explicit clear restores one shared scale");
 }
@@ -634,6 +653,7 @@ void machineProtocol()
                     Op::SetTargets, Op::SetCleaning, Op::SetScale, Op::SetTea, Op::ResetCounters, Op::RepairDoses,
                     Op::ClearDiagnostics, Op::ScaleAssignments, Op::RepairCleaning, Op(255)})
         client.call(op, {1, 2, 3}, Result::Invalid);
+    client.call(Op::SetSecondaryScale, {0}, Result::Invalid); // No primary yet.
     wireSettings(client);
     wireScaleAssignments(client);
     wireQueries(client);
