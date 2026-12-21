@@ -6,6 +6,7 @@
 #include "ble/Shots.h"
 #include "network/Command.h"
 #include <algorithm>
+#include <ctime>
 #include "ble/Telemetry.h"
 #include <iterator>
 #include <string>
@@ -17,12 +18,14 @@ namespace homeAssistant
 template <typename Publish>
 bool discovery(const char *device, Publish publish)
 {
-    enum class Kind { Sensor, Binary, Problem, Weight, Duration, Pulses, Cycles, Mode, Target, Dose };
+    enum class Kind { Sensor, Binary, Problem, Weight, Duration, Timestamp, Pulses, Cycles, Mode, Target, Dose };
     struct Entity
     {
         const char *key;
         const char *name;
         Kind kind;
+        // Firmware 0.1 announced this key as a sensor; an empty retained config removes it.
+        const char *retired = nullptr;
     };
     static constexpr Entity entities[] = {
         {"filling", "Boiler filling", Kind::Binary},
@@ -50,12 +53,12 @@ bool discovery(const char *device, Publish publish)
         {"group2_pulses", "Group 2 pulses", Kind::Sensor},
         {"group2_target", "Group 2 target pulses", Kind::Sensor},
         {"group2_calibration", "Group 2 pulses per litre", Kind::Sensor},
-        {"scale_mode", "Scale mode", Kind::Mode},
+        {"scale_mode", "Scale mode", Kind::Mode, "scale_mode"},
         {"scale_link", "Scale connection", Kind::Sensor},
-        {"scale_left_single", "Left single target", Kind::Target},
-        {"scale_left_double", "Left double target", Kind::Target},
-        {"scale_right_single", "Right single target", Kind::Target},
-        {"scale_right_double", "Right double target", Kind::Target},
+        {"scale_left_single", "Left single target", Kind::Target, "scale_left_single"},
+        {"scale_left_double", "Left double target", Kind::Target, "scale_left_double"},
+        {"scale_right_single", "Right single target", Kind::Target, "scale_right_single"},
+        {"scale_right_double", "Right double target", Kind::Target, "scale_right_double"},
         {"scale_weight", "Scale weight", Kind::Weight},
         {"dose_left_single", "Left single dose", Kind::Dose},
         {"dose_left_double", "Left double dose", Kind::Dose},
@@ -67,7 +70,7 @@ bool discovery(const char *device, Publish publish)
         {"last_shot_duration", "Last shot duration", Kind::Duration},
         {"last_shot_pulses", "Last shot pulses", Kind::Pulses},
         {"last_shot_weight", "Last shot weight", Kind::Weight},
-        {"uptime", "Uptime", Kind::Duration},
+        {"last_boot", "Last boot", Kind::Timestamp, "uptime"},
         {"backflush_cycles", "Backflush cycles", Kind::Cycles},
     };
 
@@ -89,10 +92,9 @@ bool discovery(const char *device, Publish publish)
         else
             topic = "homeassistant/sensor";
         topic.append("/").append(device).append("/").append(entity.key).append("/config");
-        // Firmware 0.1 announced the scale mode and targets as sensors; an empty retained config removes those.
-        if (entity.kind == Kind::Mode || entity.kind == Kind::Target)
+        if (entity.retired)
         {
-            const std::string retired = std::string("homeassistant/sensor/") + device + "/" + entity.key + "/config";
+            const std::string retired = std::string("homeassistant/sensor/") + device + "/" + entity.retired + "/config";
             if (!publish(retired.c_str(), ""))
                 return false;
         }
@@ -116,6 +118,8 @@ bool discovery(const char *device, Publish publish)
             json += R"(,"device_class":"weight","unit_of_measurement":"g")";
         if (entity.kind == Kind::Duration)
             json += R"(,"device_class":"duration","unit_of_measurement":"s")";
+        if (entity.kind == Kind::Timestamp)
+            json += R"(,"device_class":"timestamp")";
         if (entity.kind == Kind::Problem)
             json += R"(,"device_class":"problem")";
         if (entity.kind == Kind::Pulses || entity.kind == Kind::Dose)
@@ -199,6 +203,17 @@ struct StateWriter
         if (json.size() > 1)
             json += ',';
         return json.append("\"").append(key).append("\":");
+    }
+
+    // An ISO 8601 UTC time, or null for 0 while the clock is unset.
+    void timestamp(const char *key, time_t when)
+    {
+        std::tm utc{};
+        char text[32];
+        if (!when || !gmtime_r(&when, &utc) || !std::strftime(text, sizeof(text), "\"%Y-%m-%dT%H:%M:%S+00:00\"", &utc))
+            field(key) += "null";
+        else
+            field(key) += text;
     }
 
     void binary(const char *key, bool on) { field(key) += on ? "\"ON\"" : "\"OFF\""; }
@@ -287,7 +302,7 @@ struct StateWriter
 };
 
 inline std::string state(const telemetry::Snapshot &machine, const scale::Status &scaleStatus,
-                         const doses::Status &doseStatus, const shots::Log &history, uint32_t uptime, uint8_t cycles)
+                         const doses::Status &doseStatus, const shots::Log &history, time_t boot, uint8_t cycles)
 {
     static constexpr const char *programming[] = {"Off", "Group 1", "Group 2", "Hot water"};
     std::string json;
@@ -308,7 +323,7 @@ inline std::string state(const telemetry::Snapshot &machine, const scale::Status
     writer.writeScale(scaleStatus);
     writer.writeDoses(doseStatus);
     writer.writeShots(history);
-    writer.field("uptime") += std::to_string(uptime);
+    writer.timestamp("last_boot", boot);
     writer.field("backflush_cycles") += std::to_string(cycles);
     json += '}';
     return json;
