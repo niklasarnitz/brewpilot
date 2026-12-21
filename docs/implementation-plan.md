@@ -67,6 +67,16 @@ Both host variants simulate cuts before publication and after publication but be
 
 No irreversible storage choice is needed for slice 01. If later measurements show that additional space is needed, consider using the existing unused data partition before considering a repartition. Changing its type or moving existing storage requires a separate migration and rollback decision; an ordinary application OTA does not install a new partition table.
 
+## Slice 02 commits one diagnostic snapshot when idle
+
+`DIAG` v2 uses a fixed 1,756-byte blob: twenty 60-byte events, eighteen 28-byte slots for per-code totals and first/last timestamps, and a 52-byte header. Appending codes within the reserved slots leaves the format unchanged. V2 reads the 1,672-byte v1 journal and upgrades it at the next idle write; old scale aborts keep their timestamps and counts, with the cause marked unknown. Firmware that only reads v1 cannot read v2 and leaves it untouched. V2 uses 57 live NVS entries before page splits, within the 98-entry reserve. A replacement temporarily needs both copies; this is a sizing estimate, not measured field occupancy.
+
+The loop writes only when no pour, fill, wash, programming session or update is active. After a successful write it batches changes for at least 60 seconds, even when a sensor flaps. Failed writes retry after 5 seconds, doubling up to 5 minutes until a write succeeds. Power loss can discard buffered events or an unsaved clear. A stuck fill can keep the machine busy indefinitely, so its warning may be lost if the machine restarts before the fill ends.
+
+Diagnostic boot numbers count from the last committed `DIAG` snapshot, independently of the shot history `BOOTS` counter. Do not use them to match shots and events. A boot that resets before its first idle write can reuse a number. An abnormal reset event belongs to the observing boot and carries the previous saved firmware label when available; the label can be stale if the preceding boot never saved. A persistent fault rediscovered after reboot counts as a new occurrence. Events omit UTC until this boot receives an SNTP synchronization. Notices, including routine scale-session expiry, stay out of the journal.
+
+An unreadable or unsupported `DIAG` record blocks automatic replacement for that boot. RAM diagnostics still work, and an explicit clear can replace the record once idle. Clearing history does not disarm active conditions. Network settings distinguish missing keys from a wrong type or invalid payload when the namespace opens; a failed read-only namespace open remains indistinguishable from one that has never been created. No app, BLE or HA payloads change in this slice.
+
 ## Recovery matrix for branch 08 (Q17–27)
 
 Check valve, pump, history and learning outcomes, not just reported status. Include a second group or boiler legitimately holding the shared pump on.

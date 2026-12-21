@@ -2,6 +2,7 @@
 
 #include "Log.h"
 #include "output/StateActor.h"
+#include "storage/Diagnostics.h"
 
 StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper,
                            ShotHistory &history)
@@ -50,6 +51,8 @@ void StateHandler::applyOutputs(StateActor &actor)
     if (const int denied = actor.applyWater(state, volumes.scale))
     {
         groups[denied - firstGroup].abort();
+        diagnostics::journal.record(diagnostics::Code::ScaleAborted, uint8_t(denied),
+                                    int32_t(diagnostics::ScaleAbort::WaterInterlock));
         appLog("SCALE", "Group %d: weight dose stopped, scale lost", denied);
     }
     for (auto &group : groups)
@@ -102,3 +105,5 @@ FlowMeter &StateHandler::flowMeter(int group)
 {
     return groups[group - firstGroup].meter;
 }
+
+diagnostics::Probe StateHandler::probe() const { return boilerStateHandler.probe(); }

@@ -31,6 +31,7 @@ public:
     // After applying outputs. Returns true when the BLE history needs refreshing.
     bool persist(PreferenceHelper &preferences);
     telemetry::Snapshot snapshot() const;
+    diagnostics::Probe probe() const;
 
     // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.
     bool readyForFirmwareUpdate() const;

@@ -2,12 +2,16 @@
 
 #include "Log.h"
 #include "config/SelectedMachine.h"
+#include "storage/Diagnostics.h"
 #include <algorithm>
 #include <inttypes.h>
 #include <utility>
 
 namespace
 {
+using diagnostics::Code;
+using diagnostics::Setting;
+using diagnostics::journal;
 constexpr PreferenceKey perLitreKeys[2] = {PreferenceKey::PulsesPerLitreGroupOne, PreferenceKey::PulsesPerLitreGroupTwo};
 
 // Flow-meter calibration needs a flow meter on that group. Group 0 and groups above 2 do not exist.
@@ -42,26 +46,38 @@ void VolumetricsHelper::setup()
     {
         scale.storageError();
         volumetricSettings.dosesReadable = false;
+        journal.record(Code::SettingsUnreadable, uint8_t(Setting::Doses));
         return;
     }
 
     scale.load(preferenceHelper);
     volumetricSettings.dosesReadable = preferenceHelper.readDoses(volumetricSettings.pulses);
+    if (!volumetricSettings.dosesReadable)
+        journal.record(Code::SettingsUnreadable, uint8_t(Setting::Doses));
     using Read = PreferenceHelper::Read;
     uint32_t stored = 0;
     if (preferenceHelper.readULong(PreferenceKey::TeaWaterMilliseconds, stored) != Read::Unreadable)
         volumetricSettings.teaWaterMilliseconds = stored;
+    else
+        journal.record(Code::SettingsUnreadable, uint8_t(Setting::Tea));
     stored = 0;
-    if (preferenceHelper.readULong(PreferenceKey::BackflushCycles, stored) != Read::Unreadable)
+    const auto cyclesRead = preferenceHelper.readULong(PreferenceKey::BackflushCycles, stored);
+    if (cyclesRead != Read::Unreadable)
     {
         cyclesStored = backflush::valid(stored);
         cycles = cyclesStored ? uint8_t(stored) : backflush::defaultCount;
     }
+    if (cyclesRead == Read::Unreadable || (cyclesRead == Read::Loaded && !cyclesStored))
+        journal.record(Code::SettingsUnreadable, uint8_t(Setting::Backflush));
     for (unsigned i = 0; i < 2; ++i)
     {
         uint32_t perLitre = 0;
         if (preferenceHelper.readULong(perLitreKeys[i], perLitre) != Read::Unreadable)
             pulsesPerLitre[i] = perLitre <= UINT16_MAX ? uint16_t(perLitre) : 0;
+        else
+            journal.record(Code::SettingsUnreadable, uint8_t(Setting::CalibrationOne) + i);
+        if (perLitre > UINT16_MAX)
+            journal.record(Code::SettingsUnreadable, uint8_t(Setting::CalibrationOne) + i);
     }
 
     preferenceHelper.close();

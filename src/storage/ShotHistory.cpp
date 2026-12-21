@@ -1,12 +1,15 @@
 #include "storage/ShotHistory.h"
 
 #include "Log.h"
+#include "storage/Diagnostics.h"
 #include <algorithm>
 #include <esp_timer.h>
 #include <inttypes.h>
 
 namespace
 {
+using diagnostics::Code;
+using diagnostics::journal;
 constexpr int64_t retryMicros = 5000000;
 }
 
@@ -14,6 +17,7 @@ void ShotHistory::load(PreferenceHelper &preferences)
 {
     if (!preferences.open())
     {
+        journal.condition(Code::HistoryUnreadable, 0, true);
         retryLoadAt = esp_timer_get_time() + retryMicros;
         return;
     }
@@ -40,10 +44,12 @@ void ShotHistory::load(PreferenceHelper &preferences)
     }
     uint32_t boot = 0;
     const auto status = preferences.readULong(PreferenceKey::BootCount, boot);
+    journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::ShotBoot), status == Read::Unreadable);
     if (status == Read::Unreadable)
         boot = log.records[shots::newest(log) % shots::capacity].boot;
     log.boot = uint16_t(boot + 1);
     preferences.close();
+    journal.condition(Code::HistoryUnreadable, 0, unreadableSlots != 0, int32_t(unreadableSlots));
     if (unreadableSlots)
     {
         // The hidden record may own the newest synced sequence. Don't allocate
@@ -130,6 +136,7 @@ bool ShotHistory::save(PreferenceHelper &preferences)
             continue;
         const auto &record = log.records[slot];
         const bool saved = preferences.writeShot(slot, shots::encode(record));
+        journal.condition(Code::HistoryWrite, uint8_t(slot), !saved);
         saveAt[slot] = saved ? 0 : now + retryMicros;
         appLog("SHOT", "Shot %" PRIu32 " %s", record.seq, saved ? "saved" : "NOT saved");
         break;

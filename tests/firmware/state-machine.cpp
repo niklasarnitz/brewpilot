@@ -278,6 +278,8 @@ int main()
 {
     UNITY_BEGIN();
     SCENARIO(testFirmwareBoot);
+    SCENARIO(diagnosticJournal);
+    SCENARIO(diagnosticJournalRecovery);
     SCENARIO(bleTelemetry);
     SCENARIO(settingsKeyMapping);
     SCENARIO(settingsInvalidAndLoadFailure);

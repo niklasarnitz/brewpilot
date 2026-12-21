@@ -4,7 +4,10 @@
 #include "Log.h"
 #include "ble/Ble.h"
 #include "network/Network.h"
+#include "storage/Diagnostics.h"
 #include <algorithm>
+#include <esp_system.h>
+#include <esp_wifi.h>
 #include <initializer_list>
 #include <utility>
 
@@ -17,13 +20,17 @@ static scale::Request scaleRequest{};
 void startBle() { bleStarted = true; }
 static bool updating = false, networkPaused = false, scaleWanted = false;
 static bool updatePolled = false, updateReady = false;
+static uint32_t updateWorkMs = 0;
 bool firmwareUpdate::loop(bool settled, bool)
 {
     updatePolled = true;
     updateReady = settled;
+    testMillis += updateWorkMs;
     return updating;
 }
 void network::processSettings(bool) {}
+static bool networkFault;
+bool network::settingsUnreadable() { return networkFault; }
 static bool commandsBusy, dosesBusy, busyAtDequeue;
 void network::setCommandBusy(bool busy, bool programming)
 {
@@ -211,12 +218,15 @@ struct RestoreReadHook
 
 void testFirmwareBoot()
 {
+    using diagnostics::Code;
+    using diagnostics::journal;
     RestoreReadHook restore;
     for (int pin = 0; pin < 64; ++pin)
         require(!testPinIsGpio[pin], "constructors of the global objects must not touch any pin");
     releasePanel();
     testDigitalReadHook = readPanelPin;
     testStorage.clear();
+    testBlobs.clear();
     testFailOpen = testFailWrite = false;
     testProbe = 0;
     testMillis = 1;
@@ -228,11 +238,25 @@ void testFirmwareBoot()
     testStorage["FM_P_L_D"] = 4;
     testStorage["FM_P_R_S"] = 5;
     testStorage["FM_P_R_D"] = 6;
+    PreferenceHelper bootStore;
+    diagnostics::Journal previous;
+    previous.begin(bootStore, ESP_RST_POWERON, "previous-image");
+    previous.persist(bootStore, true);
+    testResetReason = ESP_RST_BROWNOUT;
     testLoopWdtEnabled = false;
     testFailLoopWdt = true;
     setup();
     loop();
     loop();
+    require(diagnostics::health().resetReason == ESP_RST_BROWNOUT, "boot health exposes the actual reset reason");
+    testResetReason = ESP_RST_POWERON;
+    previous.begin(bootStore, ESP_RST_POWERON, "readback");
+    const auto &afterReset = previous.entries();
+    require(afterReset.size == 2 && afterReset.events[0].code == Code::AbnormalReset &&
+                afterReset.events[0].measurement == ESP_RST_BROWNOUT && afterReset.events[0].at.boot == 2 &&
+                std::string(afterReset.events[0].firmware) == "previous-image" &&
+                afterReset.events[1].code == Code::WatchdogUnavailable,
+            "setup persists abnormal reset attribution and failed watchdog registration even when disabled");
     require(!bleStarted && !updatePolled && testPins[17] == LOW && Serial.lastLine.find("watchdog") != std::string::npos,
             "a failed loop watchdog registration must report the fault and disable operation and OTA");
     std::vector<int> relays{4, 5, 15, 18};
@@ -250,9 +274,20 @@ void testFirmwareBoot()
         loop();
         require(!bleStarted && !updatePolled && Serial.lastLine.find("Flow interrupts") != std::string::npos,
                 "an unavailable flow counter prevents machine operation");
+        const auto &log = journal.entries();
+        require(log.events[log.size - 1].code == Code::FlowSetup &&
+                    log.totals[unsigned(Code::FlowSetup)].count == unsigned(failure),
+                "each failed interrupt setup emits one FlowSetup occurrence");
     }
     interruptFailure = InterruptFailure::None;
     setup();
+    const auto &diagnosticsLog = journal.entries();
+    const auto offline = diagnostics::health();
+    require(offline.resetReason == ESP_RST_POWERON && offline.boot == 6 && offline.wifiRssi == 0 &&
+                offline.freeHeap == 43800 && offline.minimumHeap == 32100 && !offline.probe.sampled &&
+                offline.storageStatsAvailable && offline.nvsUsed == 91 && offline.nvsFree == 401 && offline.nvsTotal == 630 &&
+                std::string(offline.hardware) == "9.8" && std::string(offline.firmware) == "v7.6.5-test" &&
+                std::string(offline.machine) == telemetry::machine, "health distinguishes unsampled inputs and reports build and storage");
     require(bleStarted, "setup must start BLE on every machine");
     require(bleLine == Serial.lastLine && bleLine.find("[NVS] [loopTask] ") == 0, "USB and BLE must share tagged logs");
     testTaskName = "network";
@@ -330,6 +365,10 @@ void testFirmwareBoot()
         loop();
         require(updateReady == (failure == AdcFailure::None), "only a valid wet conversion permits OTA after boot");
     }
+    const auto probe = diagnostics::health().probe;
+    require(probe.sampled && probe.status == ESP_OK && probe.raw == 0 &&
+                diagnosticsLog.totals[unsigned(Code::ProbeRead)].count == 1 && !journal.activeContexts(Code::ProbeRead),
+            "ADC failure is recorded once until a valid sample clears it");
     releasePanel();
     loop();
 
@@ -597,4 +636,76 @@ void testFirmwareBoot()
         loop();
         require(state.groupOne.open(), "disabled flowmeters must not stop the physical dose automatically");
     }
+
+    journal.clear();
+    networkFault = true;
+    loop();
+    loop();
+    require(diagnosticsLog.size == 1 && diagnosticsLog.events[0].code == Code::SettingsUnreadable &&
+                diagnosticsLog.events[0].context == uint8_t(diagnostics::Setting::Network),
+            "the machine loop journals a sustained network settings fault once");
+    networkFault = false;
+    testRssi = -61;
+    const auto connected = diagnostics::health();
+    testRssi = 0;
+    require(connected.wifiRssi == -61 && connected.uptimeSeconds == testMillis / 1000 && connected.flow[0].count >= 3 &&
+                (connected.flow[1].count >= 3) == bool(GROUP_TWO_ACTIVE), "health reports radio strength and installed meters");
+
+    testFailOpen = true;
+    require(!diagnostics::health().storageStatsAvailable, "unavailable NVS statistics are distinct from an empty partition");
+    testFailOpen = false;
+    releasePanel();
+    scaleRequest = {1, 61, 0, 100, 0, 110, 0, 120, 0, 130, 0};
+    updateWorkMs = 7;
+    loop();
+    updateWorkMs = 0;
+    require(diagnostics::health().loopWorkUs == 7000, "health times work before the fixed 10 ms delay");
+    for (int i = 0; i < 5; ++i)
+        loop();
+    require(diagnostics::health().maxLoopWorkUs == 7000, "health retains the worst loop work time");
+
+    panelKeys[0][0] = true;
+    for (int i = 0; i < 20; ++i) // Includes the S27's 150 ms backflush chord window.
+        loop();
+    require(state.groupOne.open(), "diagnostic scenario starts a volumetric dose from the panel");
+    const auto durable = testBlobs.at("DIAG");
+    releasePanel();
+    testInterrupts[16].callback(testInterrupts[16].context);
+    testMillis += machineConfig.noPulseLimitMs;
+    loop();
+    loop();
+    const auto &stalled = diagnosticsLog.events[diagnosticsLog.size - 1];
+    require(state.groupOne.open() && published.machine.one.noFlow, "the no-flow warning leaves the valve open");
+    require(stalled.code == Code::NoFlow && stalled.context == 1 && stalled.measurement == 1 &&
+                diagnosticsLog.totals[unsigned(Code::NoFlow)].count == 1, "real no-flow warning records once with the pulse count");
+    require(testBlobs.at("DIAG") == durable, "the no-flow warning stays in RAM while dispensing");
+    panelKeys[0][stopKey] = true;
+    for (int i = 0; i < 5; ++i)
+        loop();
+    releasePanel();
+    testMillis += 60000;
+    loop();
+    require(!state.groupOne.open() && !journal.activeContexts(Code::NoFlow) && testBlobs.at("DIAG") != durable,
+            "STOP clears the condition and idle loops persist the event after the write interval");
+
+    testProbe = 3000;
+    testMillis += 2100;
+    loop();
+    testMillis += 50;
+    loop();
+    require(state.outputs().fill, "dry probe starts filling");
+    testMillis += 120000;
+    loop();
+    loop();
+    const auto &fill = diagnosticsLog.events[diagnosticsLog.size - 1];
+    require(state.outputs().fill && published.machine.boilerFillWarning && fill.code == Code::BoilerFill &&
+                fill.measurement == 3000 && diagnosticsLog.totals[unsigned(Code::BoilerFill)].count == 1,
+            "real prolonged fill records one warning without stopping water");
+    previous.begin(bootStore, ESP_RST_POWERON, "readback");
+    require(!previous.entries().totals[unsigned(Code::BoilerFill)].count,
+            "a restart during a stuck fill loses the uncommitted warning");
+    journal.clear();
+    loop();
+    require(published.machine.boilerFillWarning && journal.activeContexts(Code::BoilerFill) && !diagnosticsLog.size,
+            "clearing history while filling does not hide its active warning or add another occurrence");
 }

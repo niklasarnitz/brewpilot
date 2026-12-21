@@ -2,6 +2,7 @@
 #include "Log.h"
 #include "ble/ScaleClient.h"
 #include "ble/Shots.h"
+#include "storage/Diagnostics.h"
 
 #include <Arduino.h>
 #include <algorithm>
@@ -9,6 +10,9 @@
 
 namespace
 {
+using diagnostics::Code;
+using diagnostics::ScaleAbort;
+using diagnostics::journal;
 uint16_t target(const scale::Request &request, unsigned index)
 {
     return request[3 + index * 2] | (request[4 + index * 2] << 8);
@@ -45,6 +49,7 @@ void ScaleControl::storageError()
 {
     settingsFault = true;
     result = 2;
+    journal.record(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Scale));
     appLog("SCALE", "Settings unreadable; select a mode to enable automatic dosing");
 }
 
@@ -294,7 +299,10 @@ void ScaleControl::update(scale::Sample reading)
         // Allow initial discovery, but never carry an arm across a disconnect between polls.
         const bool ready = link(now) == scale::Link::Ready;
         if (sample.interrupted || (calibrationReady && (!ready || previousGeneration != sample.receivedGeneration)))
+        {
+            journal.record(Code::ScaleSessionFailed, uint8_t(sessionTarget), 2); // Disconnected while armed.
             finishSession(false);
+        }
         calibrationReady = ready;
     }
     if (!learning)
@@ -420,30 +428,37 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
 {
     if (!owner || unsigned(dose) > unsigned(GroupHeadButtonEvent::CONTINUOUS))
         return Progress::Abort;
+    const auto failed = [this](ScaleAbort cause) {
+        journal.record(Code::ScaleAborted, uint8_t(owner), int32_t(cause));
+        return Progress::Abort;
+    };
     if (session == scale::Program::Saving)
     {
         const auto state = plateau(now);
         if (state == Plateau::Waiting)
             return Progress::Settling;
-        if (state == Plateau::Stable)
-        {
-            shotWeight = sample.tenths;
-            const auto learned = calibration ? perLitre(closedPulses, sample.tenths) : estimatePulses();
-            if (learned >= 2)
-                sessionResult = {dose, owner, learned};
-        }
-        return sessionResult.pulses ? Progress::Reached : Progress::Abort;
+        if (state == Plateau::Invalid)
+            return failed(ScaleAbort::InvalidSettlement);
+        shotWeight = sample.tenths;
+        const auto learned = calibration ? perLitre(closedPulses, sample.tenths) : estimatePulses();
+        if (learned < 2)
+            return failed(ScaleAbort::NoLearnableFlow);
+        sessionResult = {dose, owner, learned};
+        return Progress::Reached;
     }
     const auto elapsed = uint32_t(now - started);
+    if (sessionShot && session == scale::Program::Failed)
+        return Progress::Abort; // The user canceled the session from the app.
     // Before its tare a negative weight is an offset to clear; after it, a lifted cup.
     const bool tared = !taring || sample.tareId == tareId;
-    if (link(now) != scale::Link::Ready || (tared && sample.low < scale::minimumTenths) ||
-        (sessionShot && session == scale::Program::Failed))
-        return Progress::Abort;
+    if (link(now) != scale::Link::Ready)
+        return failed(ScaleAbort::LinkLost);
+    if (tared && sample.low < scale::minimumTenths)
+        return failed(ScaleAbort::CupRemoved);
     if (taring)
     {
         if (elapsed >= 3000)
-            return Progress::Abort;
+            return failed(ScaleAbort::TareTimeout);
         if (const bool zero = sample.tareId == tareId && sample.low >= -scale::zeroTenths && sample.high <= scale::zeroTenths;
             !zero || !nearZero)
         {
@@ -457,14 +472,16 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         started = now;
         return Progress::Running;
     }
-    if (sample.tareId != tareId || elapsed >= 90000)
-        return Progress::Abort;
+    if (sample.tareId != tareId)
+        return failed(ScaleAbort::TareChanged);
+    if (elapsed >= 90000)
+        return failed(ScaleAbort::PourTimeout);
     if (calibrating())
     {
         if (sample.high < doses::calibrationTenths)
             return Progress::Running;
         if (pulses < 2) // A single edge cannot establish a flow interval.
-            return Progress::Abort;
+            return failed(ScaleAbort::InsufficientPulses);
         cutoff = doses::calibrationTenths;
         session = scale::Program::Saving;
         return Progress::Settling;
@@ -490,7 +507,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         return Progress::Running;
     // Reject both the flow-meter dose and the correction on an implausible peak.
     if (sample.high > cutoff + 50 || sample.tenths < cutoff - 2)
-        return Progress::Abort;
+        return failed(ScaleAbort::ImplausiblePeak);
     shotWeight = sample.tenths;
     shotCorrection = shotTarget - cutoff;
     if (sessionShot)

@@ -8,6 +8,10 @@ void boundedTransitionMatrix();
 // boot.cpp
 void testFirmwareBoot();
 
+// diagnostics.cpp
+void diagnosticJournal();
+void diagnosticJournalRecovery();
+
 // settings.cpp
 void settingsKeyMapping();
 void settingsInvalidAndLoadFailure();

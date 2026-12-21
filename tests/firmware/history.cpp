@@ -1,5 +1,7 @@
 #include "StateMachineFixture.h"
 #include "Scenarios.h"
+#include "storage/Diagnostics.h"
+#include <esp_system.h>
 
 namespace
 {
@@ -177,7 +179,10 @@ namespace
 {
 void startupHistoryRecovery()
 {
+    using namespace diagnostics;
     StateMachineFixture m;
+    journal.begin(m.preferences, ESP_RST_POWERON, "test");
+    const auto &log = journal.entries();
     shots::Record shot;
     shot.group = 1;
     shot.flags = shots::ByWeight;
@@ -186,10 +191,14 @@ void startupHistoryRecovery()
     testStorage["BOOTS"] = 3;
     testFailOpen = true;
     m.history.load(m.preferences);
+    require(log.size == 1 && log.events[0].code == Code::HistoryUnreadable && log.events[0].severity == Severity::Error &&
+                journal.activeContexts(Code::HistoryUnreadable) == 1,
+            "an unreadable history is an active storage error");
     testFailOpen = false;
     testMillis += 5000;
     require(m.handler.persist(m.preferences) && !m.handler.persist(m.preferences) && shots::newest(m.history.entries()) == 21,
             "recovery alone refreshes BLE history exactly once");
+    require(journal.activeContexts(Code::HistoryUnreadable) == 0, "recovery clears the active error");
 
     ShotHistory history;
     testFailOpen = true;
@@ -198,6 +207,7 @@ void startupHistoryRecovery()
     require(!history.commit(181) && !shots::newest(history.entries()), "no provisional IDs before loading the log");
     testMillis += 5000;
     require(!history.save(m.preferences), "an unavailable log stays queued across a failed retry");
+    require(log.totals[unsigned(Code::HistoryUnreadable)].count == 2, "a retry does not duplicate the unreadable episode");
     history.submit(shot);
     history.commit(362);
     testFailOpen = false;
@@ -236,6 +246,9 @@ void startupHistoryRecovery()
     outage.save(m.preferences);
     testFailWrite = false;
     require(testBlobWrites == before + 2, "a failed attempt uses up the idle pass");
+    require(log.size == 4 && log.events[3].code == Code::HistoryWrite && log.events[3].context == 6 &&
+                log.events[3].severity == Severity::Error && journal.activeContexts(Code::HistoryWrite) == (1u << 6),
+            "a failed shot write latches an error on the affected slot");
     for (unsigned seq = 27; seq <= 44; ++seq)
     {
         outage.save(m.preferences);
@@ -247,12 +260,16 @@ void startupHistoryRecovery()
     outage.save(m.preferences);
     require(testBlobWrites == before + 21 && stored(26).seq == 26 && stored(43).weight == 220 && stored(44).weight == 221,
             "only the failed shot is retried and the final weight survives the backlog");
+    require(log.totals[unsigned(Code::HistoryWrite)].count == 1 && journal.activeContexts(Code::HistoryWrite) == 0,
+            "a successful retry clears the failed slot without recording a second error");
 
     const auto beforeUnreadable = testBlobs;
     const unsigned bootBefore = testStorage.at("BOOTS");
     ShotHistory missingNewest;
     testFailReadKey = "SHOT04";
     missingNewest.load(m.preferences);
+    require(log.size == 5 && log.events[4].code == Code::HistoryUnreadable && log.events[4].measurement == (1 << 4),
+            "an unreadable shot records the affected slot in the error mask");
     missingNewest.submit(shot);
     require(missingNewest.storageFault() && shots::newest(missingNewest.entries()) == 43 && !missingNewest.commit(310),
             "keep readable history but never reuse the hidden seq 44");

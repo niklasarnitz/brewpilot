@@ -17,7 +17,12 @@ bool latestHistory(shots::Log &out) { out = {}; return historyReady; }
 static auto stored = network::encode({1883, "first", "password", "old", "u", "secret"});
 static bool failRead, failWrite;
 static unsigned writes;
-network::Packet PreferenceHelper::readNetwork() { return failRead ? network::Packet{} : stored; }
+network::Packet PreferenceHelper::readNetwork(Read *read)
+{
+    if (read)
+        *read = failRead ? Read::Unreadable : stored.length ? Read::Loaded : Read::Missing;
+    return failRead ? network::Packet{} : stored;
+}
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
 {
     if (failWrite)
@@ -352,13 +357,21 @@ int main()
     NimBLEService inactive;
     failRead = true;
     network::start(&inactive, "test");
-    assert(networkTask && inactive.characteristics.size() == 2 && !saved.port);
+    assert(networkTask && inactive.characteristics.size() == 2 && !saved.port && network::settingsUnreadable());
     failRead = false;
     const auto enabled = stored;
+    stored = {};
+    NimBLEService unconfigured;
+    network::start(&unconfigured, "test");
+    assert(!network::settingsUnreadable() && !saved.port);
+    stored = {{99}, 1};
+    NimBLEService corrupt;
+    network::start(&corrupt, "test");
+    assert(network::settingsUnreadable() && !saved.port && stored.bytes[0] == 99);
     stored = network::encode({});
     NimBLEService disabled;
     network::start(&disabled, "test");
-    assert(networkTask && disabled.characteristics.size() == 2 && !saved.port);
+    assert(networkTask && disabled.characteristics.size() == 2 && !saved.port && !network::settingsUnreadable());
     stored = enabled;
     network::start(&service, "test");
     assert(networkTask && service.characteristics.size() == 2 && saved.port == 1883);

@@ -1,6 +1,7 @@
 #include "state/GroupHeadStateHandler.h"
 
 #include "Log.h"
+#include "storage/Diagnostics.h"
 #include <algorithm>
 #include <inttypes.h>
 
@@ -225,6 +226,7 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
     {
         if (!volumetricsHelper.scale.begin(groupNumber, event, now))
         {
+            diagnostics::journal.record(diagnostics::Code::ScaleUnavailable, uint8_t(groupNumber), int32_t(event));
             appLog("SCALE", "Group %d: weight dose unavailable: scale not ready, in use or saving a result", groupNumber);
             return;
         }

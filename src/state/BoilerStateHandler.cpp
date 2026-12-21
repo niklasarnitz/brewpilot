@@ -2,6 +2,7 @@
 #include "state/State.h"
 
 #include "Log.h"
+#include "storage/Diagnostics.h"
 
 #include "config/BoardPins.h"
 
@@ -61,6 +62,8 @@ bool BoilerStateHandler::readBoilerProbe()
     const auto status = readProbe(rawValue);
     digitalWrite(pins::OUT_BOILER_VOLTAGE, LOW);
     hasTurnedOnBoilerProbeVoltage = false;
+    lastProbe = {true, status, rawValue};
+    diagnostics::journal.condition(diagnostics::Code::ProbeRead, 0, status != ESP_OK, status);
     if (status != ESP_OK)
     {
         lastReadingFull = false;
@@ -84,6 +87,8 @@ bool BoilerStateHandler::fillingTooLong(uint32_t now) const
 {
     return isFillingBoiler && now - fillStartedAt >= BOILER_FILL_WARNING_MS;
 }
+
+diagnostics::Probe BoilerStateHandler::probe() const { return lastProbe; }
 
 void BoilerStateHandler::handleState(uint32_t now)
 {

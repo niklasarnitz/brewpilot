@@ -4,7 +4,13 @@
 #include <esp_intr_alloc.h>
 #include <esp_task_wdt.h>
 #endif
+#include <algorithm>
+#include <esp_system.h>
+#include <esp_timer.h>
+#include <esp_wifi.h>
+#include <nvs.h>
 
+#include "Health.h"
 #include "Log.h"
 #include "ble/Ble.h"
 #include "network/Network.h"
@@ -15,6 +21,7 @@
 #include "output/StateActor.h"
 #include "state/State.h"
 #include "state/StateHandler.h"
+#include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
 #include "storage/ShotHistory.h"
 #include "storage/VolumetricsHelper.h"
@@ -28,6 +35,29 @@ StateHandler stateHandler(state, buttonEvent, volumetricsHelper, shotHistory);
 StateActor stateActor;
 InputHandler inputHandler(buttonEvent);
 static bool machineReady = false;
+static int resetReason;
+static uint32_t loopWorkUs, maxLoopWorkUs;
+
+using diagnostics::Code;
+using diagnostics::journal;
+
+diagnostics::Health diagnostics::health()
+{
+    wifi_ap_record_t accessPoint{};
+    const int16_t rssi = esp_wifi_sta_get_ap_info(&accessPoint) == ESP_OK ? accessPoint.rssi : 0;
+    nvs_stats_t storage{};
+    const bool statsAvailable = nvs_get_stats(nullptr, &storage) == ESP_OK;
+    Health snapshot{BREWPILOT_FIRMWARE_VERSION, BREWPILOT_PCB_REV, telemetry::machine,
+                    uint32_t(esp_timer_get_time() / 1000000), journal.entries().boot,
+                    esp_get_free_heap_size(), esp_get_minimum_free_heap_size(), resetReason,
+                    loopWorkUs, maxLoopWorkUs, rssi, statsAvailable, storage.used_entries,
+                    storage.free_entries, storage.total_entries, stateHandler.probe(), {}};
+    if constexpr (FLOWMETERS_ACTIVE && GROUP_ONE_ACTIVE)
+        snapshot.flow[0] = stateHandler.flowMeter(1).sample();
+    if constexpr (FLOWMETERS_ACTIVE && GROUP_TWO_ACTIVE)
+        snapshot.flow[1] = stateHandler.flowMeter(2).sample();
+    return snapshot;
+}
 
 void scale::invalidateScale()
 {
@@ -68,6 +98,9 @@ void setup()
     inputHandler.setup();
 
     Serial.begin(115200);
+    resetReason = esp_reset_reason();
+    diagnostics::watchClock();
+    journal.begin(preferenceHelper, resetReason, BREWPILOT_FIRMWARE_VERSION);
 
     // Arduino's void helper can silently leave loopTask unsubscribed. Verify the
     // current task before starting interrupts, BLE or any machine operation.
@@ -75,6 +108,7 @@ void setup()
     const auto status = esp_task_wdt_status(nullptr);
     if (status != ESP_OK)
     {
+        journal.record(Code::WatchdogUnavailable, 0, status);
         appLog("BOOT", "Loop watchdog unavailable (%d); machine disabled", status);
         return;
     }
@@ -83,6 +117,7 @@ void setup()
     {
         if (!setupFlowMeters())
         {
+            journal.record(Code::FlowSetup);
             appLog("BOOT", "Flow interrupts unavailable; machine disabled");
             return;
         }
@@ -102,9 +137,11 @@ void loop()
 {
     if (!machineReady)
     {
+        journal.persist(preferenceHelper, true); // Setup left the outputs off.
         delay(1000);
         return;
     }
+    const auto startedAt = esp_timer_get_time();
     state.updatingFirmware = firmwareUpdate::loop(stateHandler.readyForFirmwareUpdate(), state.outputs().fill);
     const bool wasBusy = state.backflushSettingBusy();
     const bool wasProgramming = state.programming.busy();
@@ -157,7 +194,17 @@ void loop()
     if (takeDoseRequest(doseRequest))
         volumetricsHelper.configureDoses(doseRequest, busy || programming());
     network::setCommandBusy(state.backflushSettingBusy(), state.programming.busy());
-    publishSnapshot({stateHandler.snapshot(), control.status(), volumetricsHelper.doseStatus()});
+    const auto snapshot = stateHandler.snapshot();
+    journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Network), network::settingsUnreadable());
+    journal.condition(Code::BoilerFill, 0, snapshot.boilerFillWarning, stateHandler.probe().raw);
+    if constexpr (FLOWMETERS_ACTIVE && GROUP_ONE_ACTIVE)
+        journal.condition(Code::NoFlow, 1, snapshot.one.noFlow, snapshot.one.current);
+    if constexpr (FLOWMETERS_ACTIVE && GROUP_TWO_ACTIVE)
+        journal.condition(Code::NoFlow, 2, snapshot.two.noFlow, snapshot.two.current);
+    publishSnapshot({snapshot, control.status(), volumetricsHelper.doseStatus()});
+    journal.persist(preferenceHelper, !busy && !programming());
+    loopWorkUs = uint32_t(esp_timer_get_time() - startedAt);
+    maxLoopWorkUs = std::max(maxLoopWorkUs, loopWorkUs);
 
     delay(10);
 }
