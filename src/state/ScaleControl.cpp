@@ -175,18 +175,36 @@ void ScaleControl::applySettings(const DoseSettings &next)
     {
         ++settingsRevision;
         learning = nullptr;
-        for (unsigned i = 0; i < next.targets.size(); ++i)
-            if (next.mode != doses.mode || next.targets[i] != doses.targets[i])
-                correction[0][i] = correction[1][i] = 0;
     }
     doses = next;
+    correctionDirty = false;
 }
 
-uint8_t ScaleControl::commit(const DoseSettings &next, PreferenceHelper &preferences)
+void ScaleControl::persistCorrection(PreferenceHelper &preferences)
+{
+    if (!correctionDirty || !dosingAllowed())
+        return;
+    const uint32_t now = millis();
+    constexpr uint32_t correctionWriteIntervalMs = 60000;
+    if (correctionWriteAt.has_value() && now - *correctionWriteAt < correctionWriteIntervalMs)
+        return;
+    correctionWriteAt = now;
+    // Only learning is at stake if this write fails or its acknowledgment gets lost.
+    // Keep the live window and retry at the same idle write rate.
+    correctionDirty = preferences.writeDoseSettings(doses) != DoseWrite::Saved;
+}
+
+uint8_t ScaleControl::commit(DoseSettings next, PreferenceHelper &preferences)
 {
     const bool repair = settingsRead == Read::Unreadable;
     if (!repair && next == doses)
         return 0;
+    next.corrections = {};
+    if (!repair && next.mode == doses.mode)
+        for (unsigned i = 0; i < next.targets.size(); ++i)
+            if (next.targets[i] == doses.targets[i])
+                for (unsigned group = 0; group < next.corrections.size(); ++group)
+                    next.corrections[group][i] = doses.corrections[group][i];
     const auto write = preferences.writeDoseSettings(next, repair ? nullptr : &doses, repair);
     if (write == DoseWrite::Uncertain)
     {
@@ -198,6 +216,7 @@ uint8_t ScaleControl::commit(const DoseSettings &next, PreferenceHelper &prefere
         return 2;
     applySettings(next);
     settingsRead = Read::Loaded;
+    correctionWriteAt = millis();
     return 0;
 }
 
@@ -464,7 +483,8 @@ void ScaleControl::update(scale::Sample reading)
     if (state == Plateau::Stable)
     {
         shotWeight = sample.tenths;
-        *learning = (*learning + std::max(0, int(sample.tenths) - cutoff) + 1) / 2;
+        learning->record(sample.tenths, cutoff);
+        correctionDirty = true;
     }
     if (state != Plateau::Waiting)
         learning = nullptr;
@@ -661,7 +681,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         {
             const auto index = unsigned(dose);
             shotTarget = sessionShot ? sessionTarget : uint16_t(doses.targets[index]);
-            shotCorrection = sessionShot ? 0 : std::min(correction[owner - 1][index], shotTarget / 4);
+            shotCorrection = sessionShot ? 0 : doses.corrections[owner - 1][index].offsetTenths(shotTarget);
             cutoff = shotTarget - shotCorrection;
         }
         return Progress::Running;
@@ -710,7 +730,7 @@ ScaleControl::Progress ScaleControl::progressPour(GroupHeadButtonEvent dose, uin
     if (!interrupted)
     {
         confirmClosure(now, pulses);
-        learning = &correction[owner - 1][unsigned(dose)];
+        learning = &doses.corrections[owner - 1][unsigned(dose)];
     }
     return Progress::Reached;
 }

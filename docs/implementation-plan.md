@@ -128,3 +128,11 @@ Check valve, pump, history and learning outcomes, not just reported status. Incl
 - Disconnect during programming, calibration or their settling phases. Discard the result, preserve previous settings and surface the error. Disconnect after an ordinary shot closes: never reopen or learn from incomplete data.
 
 The ordinary shot holds its valve and scale reservation until STOP or a fresh cutoff or cup-removal reading. The relay interlock still guards the opening frame and every wet programming or calibration frame. A missing stream warns once per observed outage. Recovered shots keep the correction they started with and record the closing reading without settling or learning. The scale can lose its zero on reboot; the firmware uses the new reading anyway. The operator must watch the pour and stop it if the reading or water level is wrong.
+
+## Slice 09 saves learning with the target it belongs to
+
+`DOSE_CFG` v2 is 192 bytes (eight live NVS entries before page splits, plus the existing marker). It adds eight five-sample windows to the v1 settings. Each byte represents a measured overshoot above the actual cutoff, including zero overshoot; an unused byte has a separate encoding. The estimate gives recent samples more weight and clamps extreme values to their neighbors once at least three samples exist. The applied correction cannot exceed 5 g or one quarter of the target. Canceled pours, invalid or unstable settlements, calibration, and programming do not update a window.
+
+The same commit that changes a target clears that button's windows for both groups. A mode change clears all windows with all targets. A rename or unchanged target preserves learning. Old snapshots load without learning, and firmware still writes v1 when all windows are empty. Earlier firmware cannot read a v2 snapshot and leaves it untouched, with Continuous available.
+
+Learning changes RAM as soon as a valid plateau arrives. Save the pending windows at idle, at least 60 seconds after the last correction save attempt or confirmed settings write in this boot. A confirmed settings edit also saves the retained windows. A learning-only write failure leaves presets usable and retries at the same idle rate. Losing power before a save can discard buffered measurements, but cannot pair an old correction with a new target.

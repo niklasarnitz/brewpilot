@@ -36,9 +36,9 @@ private:
     bool interrupted = false;
     uint32_t zeroAt = 0;
     uint32_t started = 0;
-    // Tenths of a gram, learned separately for each group and dose.
-    int correction[2][4]{};
-    int *learning = nullptr;
+    RollingCorrection *learning = nullptr;
+    bool correctionDirty = false;
+    std::optional<uint32_t> correctionWriteAt;
     int cutoff = 0, stableWeight = 0;
     uint32_t closedAt = 0, stableAt = 0;
     uint32_t closedPulses = 0;
@@ -73,7 +73,7 @@ private:
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
     uint8_t change(bool calibrating, scale::Program state, uint16_t weightOrGroup);
     uint8_t save(const scale::Request &request, bool busy, PreferenceHelper &preferences);
-    uint8_t commit(const DoseSettings &next, PreferenceHelper &preferences);
+    uint8_t commit(DoseSettings next, PreferenceHelper &preferences);
     void applySettings(const DoseSettings &next);
 
 public:
@@ -87,6 +87,7 @@ public:
     void poll(bool paused);
     void storageUnavailable();
     void recoverSettings(PreferenceHelper &preferences); // Call only when idle.
+    void persistCorrection(PreferenceHelper &preferences); // Call only when idle.
     bool dosingAllowed() const;
     bool reservesProgramming() const;
     uint8_t activeGroup() const;

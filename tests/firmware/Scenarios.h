@@ -54,6 +54,8 @@ void flashWritesWaitForClosedValves();
 
 // rolling-correction.cpp
 void rollingCorrection();
+void correctionPersistence();
+void correctionInvalidation();
 
 // group-state.cpp
 void calibration();
