@@ -132,8 +132,8 @@ void simultaneousProgrammingHasOneOwner()
     machine.tick(Event::CONTINUOUS, Event::NONE, false, 3000);
     require(machine.state.programming.keypad() == ProgrammingTarget::NONE && !machine.state.outputs().tea,
             "owner stop must leave programming and unrelated tea must keep its timer");
-    require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 11 &&
-                machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 15 &&
+    require(pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 11 &&
+                pulseTarget(machine.volumes, Event::RIGHT_DOUBLE_ESPRESSO) == 15 &&
                 machine.volumes.getTeaWaterSetting() == 3000,
             "simultaneous drinks must not overwrite each other's settings");
 
@@ -144,13 +144,13 @@ void simultaneousProgrammingHasOneOwner()
     pending.pulses(1, 17);
     pending.tick(Event::CONTINUOUS);
     require(pending.state.programming.busy() && pending.state.programming.keypad() == ProgrammingTarget::NONE &&
-                pending.state.groupTwo.open() && pending.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 9,
+                pending.state.groupTwo.open() && pulseTarget(pending.volumes, Event::LEFT_SINGLE_ESPRESSO) == 9,
             "group one's learned dose waits for group two's manual water before saving");
     const auto &counts = pending.handler.usageCounters().values().groups;
     const auto extractions = size_t(usage::Group::Extractions);
     pending.tick(Event::NONE, Event::CONTINUOUS_HELD, false, 2000);
     require(!pending.state.groupTwo.open() && !pending.state.programming.busy() && counts[1][extractions] == 1 &&
-                pending.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 17,
+                pulseTarget(pending.volumes, Event::LEFT_SINGLE_ESPRESSO) == 17,
             "a failed programming claim stops and counts the manual pour, then allows the pending save");
     pending.selectProgramming(2);
     require(counts[1][extractions] == 1, "a successful programming entry excludes its flush from the beverage count");
@@ -194,8 +194,8 @@ void programmingIsGroupScoped()
         machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE,
                      group == 2 ? Event::CONTINUOUS : Event::NONE);
         require(machine.state.programming.keypad() == ProgrammingTarget::NONE &&
-                    machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 17 &&
-                    machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 9,
+                    pulseTarget(machine.volumes, Event::RIGHT_DOUBLE_ESPRESSO) == 17 &&
+                    pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 9,
                 "only the owner's Continuous saves its selected shared dose");
         machine.tick(group == 2 ? Event::RIGHT_DOUBLE_ESPRESSO : Event::NONE,
                      group == 1 ? Event::RIGHT_DOUBLE_ESPRESSO : Event::NONE);
@@ -237,7 +237,7 @@ void teaAndGroupProgrammingAreExclusive()
             machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE,
                          group == 2 ? Event::CONTINUOUS : Event::NONE);
             require(machine.state.programming.keypad() == ProgrammingTarget::NONE &&
-                        machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == (learning ? 2 : 5),
+                        pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == (learning ? 2 : 5),
                     "only the group's stop cancels selection or saves its learning dose");
         }
 
@@ -258,7 +258,7 @@ void teaAndGroupProgrammingAreExclusive()
                 "neither group hold can steal waiting or learning Tea programming");
         machine.tick(Event::CONTINUOUS, Event::CONTINUOUS);
         require(machine.state.programming.keypad() == ProgrammingTarget::TEA &&
-                    machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 5,
+                    pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 5,
                 "normal group stops cannot cancel Tea programming or save a dose");
         if (!learning)
             machine.tick(Event::NONE, Event::NONE, true);

@@ -74,5 +74,5 @@ public:
     // A group valve of this machine is open.
     bool groupValveOpen() const;
     bool operationBusy() const;
-    bool backflushSettingBusy() const;
+    bool settingsBlockedByOperation() const;
 };

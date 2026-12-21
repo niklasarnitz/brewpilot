@@ -1395,7 +1395,7 @@ void testFirmwareBoot()
     for (int pin : relays)
         require(testPinModes[pin] == OUTPUT && testPins[pin] == outputOff,
                 "all installed valves and the pump must be inactive on boot");
-    require(volumetricsHelper.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 3,
+    require(pulseTarget(volumetricsHelper, Event::LEFT_SINGLE_ESPRESSO) == 3,
             "boot must restore the stored dose before the first loop");
     require(testPinModes[16] == INPUT && (testPinModes[35] == INPUT) == machineConfig.groupTwoActive,
             "setup must configure the flow meter input of each active group only");

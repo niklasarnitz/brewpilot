@@ -51,8 +51,5 @@ public:
     scale::Activity activity(bool updatingFirmware) const;
 
     bool writeTeaWaterSetting(uint32_t value);
-
-    uint32_t getFlowMeterSetting(GroupHeadButtonEvent key) const;
-
     uint32_t getTeaWaterSetting() const;
 };

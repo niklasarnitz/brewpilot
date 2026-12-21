@@ -77,4 +77,4 @@ bool State::operationBusy() const
     return busy;
 }
 
-bool State::backflushSettingBusy() const { return updatingFirmware || operationBusy(); }
+bool State::settingsBlockedByOperation() const { return updatingFirmware || operationBusy(); }

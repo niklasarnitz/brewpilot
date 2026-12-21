@@ -2,7 +2,6 @@
 
 #include "Log.h"
 #include "config/SelectedMachine.h"
-#include "input/Preset.h"
 #include "storage/Diagnostics.h"
 #include <Arduino.h>
 #include <inttypes.h>
@@ -207,13 +206,6 @@ bool VolumetricsHelper::writeTeaWaterSetting(uint32_t value)
 
     logDoseSettings();
     return true;
-}
-
-uint32_t VolumetricsHelper::getFlowMeterSetting(GroupHeadButtonEvent key) const
-{
-    const auto &settings = dose.settings();
-    const auto preset = presetFor(key);
-    return settings.mode == DoseMode::Volumetric && isPreset(preset) ? settings.targets[unsigned(preset)] : 0;
 }
 
 uint32_t VolumetricsHelper::getTeaWaterSetting() const

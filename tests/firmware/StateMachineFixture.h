@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
+#include "input/Preset.h"
 #include "output/StateActor.h"
 #include "state/StateHandler.h"
 
@@ -26,6 +27,13 @@ inline void require(bool condition, const char *message)
 {
     if (!condition)
         throw std::runtime_error(message);
+}
+
+inline uint32_t pulseTarget(const VolumetricsHelper &volumes, Event key)
+{
+    const auto &settings = volumes.dose.settings();
+    const auto preset = presetFor(key);
+    return settings.mode == DoseMode::Volumetric && isPreset(preset) ? settings.targets[unsigned(preset)] : 0;
 }
 
 // Only the hardware boundary is simulated; handlers and persistence are real.

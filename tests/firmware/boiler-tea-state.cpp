@@ -249,7 +249,7 @@ void firmwareUpdateKeepsBoilerFilled()
     require(machine.handler.readyForFirmwareUpdate(), "the update starts on a settled machine");
 
     machine.state.updatingFirmware = true;
-    require(machine.state.backflushSettingBusy(), "settings changes over BLE are refused during the update");
+    require(machine.state.settingsBlockedByOperation(), "settings changes over BLE are refused during the update");
     auto [one, two] = onGroups(Event::CONTINUOUS);
     machine.tick(one, two, true);
     std::tie(one, two) = onGroups(Event::CONTINUOUS_HELD);

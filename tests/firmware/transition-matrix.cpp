@@ -166,7 +166,7 @@ struct Oracle
             require(a.noFlow == (unsigned(g.button) < 4 && now >= g.deadline), "per-group no-flow warning");
         }
         for (unsigned i = 0; i < 4; ++i)
-            require(machine.volumes.getFlowMeterSetting(Event(i)) == doses[i], "shared dose");
+            require(pulseTarget(machine.volumes, Event(i)) == doses[i], "shared dose");
         require(machine.volumes.getTeaWaterSetting() == teaMs, "tea duration");
         const auto &r = machineConfig.relayConfig;
         require(testPins[pins::RELAY_GROUP_ONE] == (one != r.groupOneInverted), "group 1 relay");

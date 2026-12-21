@@ -342,7 +342,7 @@ void physicalDoseButtons()
 #endif
             machine.tickPanel();
             machine.expectWater(false, false, false);
-            require(machine.volumes.getFlowMeterSetting(panelEvents[key]) == targets[key],
+            require(pulseTarget(machine.volumes, panelEvents[key]) == targets[key],
                     "physical normal extraction must not overwrite its setting");
         }
 }
@@ -639,7 +639,7 @@ void physicalDoseSettingChanges()
             releasePanel();
             scan(2); // The next scan would replay the S27 first dose on release.
         }
-        const bool busy = m.state.backflushSettingBusy() || m.state.programming.busy();
+        const bool busy = m.state.settingsBlockedByOperation() || m.state.programming.busy();
         if (source == Source::Ble)
             require(!busy && m.volumes.dose.setTargets(DoseMode::Volumetric, {2, 9999, 3, 4}) == 0,
                     "save current volumetric targets");
@@ -665,7 +665,7 @@ void physicalDoseSettingChanges()
             continue;
         }
         const unsigned target = source == Source::Ble ? (pending ? 2 : 9999) : 9;
-        require(m.volumes.getFlowMeterSetting(panelEvents[key]) == target, "changed dose must be live");
+        require(pulseTarget(m.volumes, panelEvents[key]) == target, "changed dose must be live");
         m.expectWater(group == 1, group == 2, false);
         m.pulses(group, target);
         scan(1);
@@ -989,7 +989,7 @@ void physicalGroupProgramming()
                 unsigned expected = oldTargets[dose];
                 if (machineConfig.hasFlowMeters && dose == key)
                     expected = 24;
-                require(machine.volumes.getFlowMeterSetting(panelEvents[dose]) == expected,
+                require(pulseTarget(machine.volumes, panelEvents[dose]) == expected,
                         "physical programming updates only the selected shared dose; no pulses preserve the old value");
             }
         }
@@ -1080,8 +1080,8 @@ void mixedPanelSessions()
         machine.tickPanel();
         machine.expectWater(false, false, false);
         require(machine.state.programming.keypad() == ProgrammingTarget::NONE, "mixed session must finish without stale programming");
-        require(machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 5 &&
-                    machine.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 14,
+        require(pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 5 &&
+                    pulseTarget(machine.volumes, Event::RIGHT_DOUBLE_ESPRESSO) == 14,
                 "mixed drinks and tea learning must preserve group settings");
     }
 }
@@ -1317,7 +1317,7 @@ void presetKeepsModeAtStart()
         m.tick(dose);
         require(m.state.outputs().one, "the preset opens before the mode changes");
         const auto next = timed ? DoseMode::Volumetric : DoseMode::Timed;
-        require(m.volumes.dose.setMode(next, true, m.state.backflushSettingBusy()) == 1,
+        require(m.volumes.dose.setMode(next, true, m.state.settingsBlockedByOperation()) == 1,
                 "normal admission still refuses a busy mode change");
         // Bypass busy admission at the internal test seam to exercise the running shot's snapshot.
         require(m.volumes.dose.setMode(next, true, false) == 0 && m.volumes.dose.settings().targets == DoseValues{},

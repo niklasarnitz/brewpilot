@@ -90,8 +90,9 @@ bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
 {
     // Flash can stall the next STOP or probe sample. Only RAM may change while water flows.
     const auto frame = state.outputs();
-    const bool idle = !frame.pump() && !frame.tea && !state.updatingFirmware;
-    if (idle)
+    const bool waterOff = !frame.pump() && !frame.tea;
+    const bool canSaveCompletedWork = waterOff && !state.updatingFirmware;
+    if (canSaveCompletedWork)
     {
         volumes.saveLearnedSettings();
         for (auto &group : groups)
@@ -104,16 +105,17 @@ bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
         if (channel.settled()) weights[i] = channel.lastShotWeight();
     }
     const bool committed = history.commit(weights);
-    const bool restored = idle && history.save(preferences, writeShotSlots);
-    const bool settingsIdle = !state.backflushSettingBusy() && !state.programming.busy();
-    if (settingsIdle)
+    const bool restored = canSaveCompletedWork && history.save(preferences, writeShotSlots);
+    // A reserved learning result may save after cutoff. Settings maintenance waits for the reservation to end.
+    const bool canMaintainSettings = !state.settingsBlockedByOperation() && !state.programming.busy();
+    if (canMaintainSettings)
     {
         volumes.recoverSettings();
         volumes.scale.recoverSelection(preferences);
         volumes.dose.recover();
         volumes.dose.persistCorrection();
     }
-    counters.persist(preferences, settingsIdle);
+    counters.persist(preferences, canMaintainSettings);
     return committed || restored;
 }
 

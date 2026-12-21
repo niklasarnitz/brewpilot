@@ -142,7 +142,7 @@ void cleaningPausedRecovery()
     require(m.state.groupOne.washing() && !m.state.outputs().pump() && v.cleaning().pumpMs == 10000 &&
                 !m.handler.cleaningStatus().countsReliable,
             "a pump-off pause still blocks both due storage reads");
-    require(v.editCleaning(4, {10000, 5000, 2, 100}, m.state.backflushSettingBusy()) == Result::Busy,
+    require(v.editCleaning(4, {10000, 5000, 2, 100}, m.state.settingsBlockedByOperation()) == Result::Busy,
             "the real pause busy gate rejects cleaning writes");
 
     m.tick(Event::CONTINUOUS);
@@ -264,7 +264,7 @@ void cleaningReminders()
     m.tick(Event::LEFT_SINGLE_ESPRESSO);
     m.pulses(1, 7);
     m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
-    require(c.values().sinceCleaning[0] == 1 && m.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 7,
+    require(c.values().sinceCleaning[0] == 1 && pulseTarget(m.volumes, Event::LEFT_SINGLE_ESPRESSO) == 7,
             "a dose-learning pour qualifies at the same boundary as an ordinary beverage");
     for (uint32_t elapsed : {4999u, 5000u})
     {

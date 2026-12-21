@@ -68,7 +68,7 @@ void usageDispensing()
                 count(c, 1, Group::RightDouble) == 1 && count(c, 1, Group::Extractions) == 4 &&
                 count(c, 1, Group::Interrupted) == 1 && count(c, 1, Group::Pulses) == 25 &&
                 count(c, 1, Group::ValveMs) == 2333 && count(c, Machine::PumpMs) == 2333 &&
-                m.volumes.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 13,
+                pulseTarget(m.volumes, Event::RIGHT_DOUBLE_ESPRESSO) == 13,
             "entry flush counts only wear; dose learning and ordinary Continuous stops count as successful pours");
 
     m.tick(Event::AUTO_BACKFLUSH);
@@ -476,12 +476,12 @@ void usageWeightOutcomes()
     testMillis += 1500;
     reading(181);
     m.tick(Event::NONE, Event::NONE, false, 0);
-    require(m.volumes.getFlowMeterSetting(button) == 13, "learn the dispensed pulses after weight settles");
+    require(pulseTarget(m.volumes, button) == 13, "learn the dispensed pulses after weight settles");
     expect(5, 3, "saving learned pulses does not recount a beverage");
     learn(8);
     expect(6, 3, "the second learning pour counts before settlement");
     dropScale();
-    require(!control.owns(group) && m.volumes.getFlowMeterSetting(button) == 13, "a lost scale invalidates the pending result");
+    require(!control.owns(group) && pulseTarget(m.volumes, button) == 13, "a lost scale invalidates the pending result");
     expect(6, 3, "loss during program-by-weight settlement neither recounts nor interrupts the closed pour");
     if constexpr (GROUP_TWO_ACTIVE)
         require(!count(c, 1, Group::Extractions), "weight usage belongs only to the dispensing group");

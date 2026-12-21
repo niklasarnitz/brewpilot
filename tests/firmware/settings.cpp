@@ -20,7 +20,7 @@ void settingsKeyMapping()
     VolumetricsHelper volumes{preferences};
     volumes.setup();
     for (unsigned i = 0; i < 4; ++i)
-        require(volumes.getFlowMeterSetting(doses[i]) == values[i], "load each stored preset into its own slot");
+        require(pulseTarget(volumes, doses[i]) == values[i], "load each stored preset into its own slot");
     require(volumes.getTeaWaterSetting() == 5050, "stored tea key must load independently");
 
     require(testBlobs.at("DOSE_CFG").size() == 192 && testBlobs.at("DOSE_CFG")[0] == 2,
@@ -36,7 +36,7 @@ void settingsKeyMapping()
     VolumetricsHelper reboot{preferences};
     reboot.setup();
     for (unsigned i = 0; i < 4; ++i)
-        require(reboot.getFlowMeterSetting(doses[i]) == values[i] + 10, "the four distinct presets survive reboot");
+        require(pulseTarget(reboot, doses[i]) == values[i] + 10, "the four distinct presets survive reboot");
     require(reboot.dose.settings().corrections[0][0].empty(), "reading a full-width record does not invent learned samples");
 
     testFailReadKey = "DOSE_CFG";
@@ -46,10 +46,10 @@ void settingsKeyMapping()
     testBlobs.at("DOSE_CFG")[0] = 3;
     VolumetricsHelper unknown{preferences};
     unknown.setup();
-    require(!unknown.dose.ready() && !unknown.getFlowMeterSetting(doses[0]), "an unknown version cannot enable presets");
+    require(!unknown.dose.ready() && !pulseTarget(unknown, doses[0]), "an unknown version cannot enable presets");
     testBlobs.at("DOSE_CFG").resize(8);
     reboot.setup();
-    require(reboot.getFlowMeterSetting(doses[0]) == 111, "a truncated record preserves active doses");
+    require(pulseTarget(reboot, doses[0]) == 111, "a truncated record preserves active doses");
     require(reboot.dose.setTargets(DoseMode::Volumetric, {111, 212, 313, 414}) == 2 && testBlobs.at("DOSE_CFG").size() == 8,
             "a complete target edit cannot replace unknown names and mode");
     auto expectedTea = testStorage;
@@ -115,17 +115,14 @@ void settingsInvalidAndLoadFailure()
     history.load(preferences);
     const auto startupStorage = testStorage;
     const auto startupBlobs = testBlobs;
-    require(volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 0 &&
+    require(pulseTarget(volumes, Event::LEFT_SINGLE_ESPRESSO) == 0 &&
                 volumes.getTeaWaterSetting() == 0, "missing keys must load default zero values");
     uint32_t scalar = 77;
     require(preferences.readULong(PreferenceKey::INVALID, scalar) == Read::Unreadable && scalar == 77,
             "invalid key must leave the destination untouched");
     require(!preferences.setULong(PreferenceKey::INVALID, 123), "invalid preference key must not save");
     for (Event event : {Event::CONTINUOUS, Event::CONTINUOUS_HELD, Event::AUTO_BACKFLUSH, Event::NONE})
-    {
-        require(volumes.getFlowMeterSetting(event) == 0, "non-dose events must have no dose setting");
         require(volumes.dose.setTarget(Preset(event), DoseMode::Volumetric, 123, false) != 0, "non-dose events must not save a dose");
-    }
     require(testStorage == startupStorage && testBlobs == startupBlobs,
             "invalid settings must not change NVS");
 
@@ -136,7 +133,7 @@ void settingsInvalidAndLoadFailure()
     testStorage["T_M"] = 9000;
     testFailOpen = true;
     volumes.setup();
-    require(volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 71 &&
+    require(pulseTarget(volumes, Event::LEFT_SINGLE_ESPRESSO) == 71 &&
                 volumes.getTeaWaterSetting() == 8000, "failed NVS load must preserve active settings");
     ShotHistory unreadable;
     unreadable.load(preferences);
@@ -145,11 +142,11 @@ void settingsInvalidAndLoadFailure()
     PreferenceHelper freshPreferences;
     VolumetricsHelper fresh{freshPreferences};
     fresh.setup();
-    require(fresh.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 0 &&
+    require(pulseTarget(fresh, Event::LEFT_SINGLE_ESPRESSO) == 0 &&
                 fresh.getTeaWaterSetting() == 0, "failed initial load must leave default settings");
     testFailOpen = false;
     volumes.setup();
-    require(volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 99 &&
+    require(pulseTarget(volumes, Event::LEFT_SINGLE_ESPRESSO) == 99 &&
                 volumes.getTeaWaterSetting() == 9000, "load must recover after NVS becomes available");
 }
 
@@ -260,11 +257,11 @@ void doseMarkerFaults()
     machine.volumes.setup();
     require(machine.volumes.dose.ready() && testStoredDose(0) == 41 && !testStorage.count("DOSE_CFG_SEEN"),
             "a committed snapshot stays readable while its publication marker cannot be backfilled");
-    require(machine.volumes.dose.setTargets(DoseMode::Volumetric, {62, 88, 11, 43}) == 2 && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 41 &&
+    require(machine.volumes.dose.setTargets(DoseMode::Volumetric, {62, 88, 11, 43}) == 2 && pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 41 &&
                 testStoredDose(0) == 62 && !testStorage.count("DOSE_CFG_SEEN") && !machine.volumes.dose.ready(),
             "do not acknowledge a save without a marker");
     machine.tick(Event::NONE, Event::NONE, false, 5000);
-    require(machine.volumes.dose.ready() && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 62 &&
+    require(machine.volumes.dose.ready() && pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 62 &&
                 !testStorage.count("DOSE_CFG_SEEN"),
             "readable snapshot wins even when idle backfill fails");
     testFailWriteKey.clear();
@@ -279,11 +276,11 @@ void doseMarkerFaults()
     require(machine.volumes.dose.ready() && testStorage.count("DOSE_CFG_SEEN"),
             "a durable marker with failed acknowledgement cannot hide a readable snapshot");
     machine.volumes.setup();
-    require(machine.volumes.dose.ready() && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 62,
+    require(machine.volumes.dose.ready() && pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 62,
             "the next load sees the durable marker and new record");
     testStorage["DOSE_CFG_SEEN"] = 7;
     machine.volumes.setup();
-    require(machine.volumes.dose.ready() && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 62 &&
+    require(machine.volumes.dose.ready() && pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 62 &&
                 testStorage.at("DOSE_CFG_SEEN") == 7,
             "loading a readable snapshot cannot silently repair a corrupt publication marker");
     testStorage["DOSE_CFG_SEEN"] = 1;
@@ -594,7 +591,7 @@ void corruptStorageIsIsolated()
                          (1u << unsigned(Setting::Backflush)) | (1u << unsigned(Setting::CalibrationOne))),
             "corrupt settings report their own error context without recording unrelated settings");
     machine.tick(Event::LEFT_SINGLE_ESPRESSO);
-    require(!machine.state.groupOne.open() && !machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) &&
+    require(!machine.state.groupOne.open() && !pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) &&
                 !testBlobs.count("DOSE_CFG") && testStorage.at("DOSE_CFG") == 17,
             "a corrupt record stays on flash and does not enable automatic dosing");
     for (int group : activeGroups)

@@ -795,7 +795,7 @@ void flashWritesWaitForClosedValves()
             "the shot is in the log and the competing tea result is rejected");
     m.tick(Event::CONTINUOUS);
     require(testStoredDose(1) == 33 && !testStorage.count("T_M") && testBlobs.count("SHOT01") &&
-                v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
+                pulseTarget(v, Event::LEFT_DOUBLE_ESPRESSO) == 33,
             "all of it is written as soon as no valve is open");
     const auto written = testBlobWrites;
     m.save();
@@ -805,7 +805,7 @@ void flashWritesWaitForClosedValves()
     m.save();
     testFailWrite = false;
     m.save();
-    require(testBlobWrites == written + 1 && testStoredDose(1) == 33 && v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
+    require(testBlobWrites == written + 1 && testStoredDose(1) == 33 && pulseTarget(v, Event::LEFT_DOUBLE_ESPRESSO) == 33,
             "a failed dose write keeps the previous dose and is not retried");
 
     // The same through the machine: tea learning finishes while a group still pours.

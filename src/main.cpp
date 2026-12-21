@@ -54,7 +54,7 @@ diagnostics::Health diagnostics::health()
     static bool statsAvailable = false;
     static uint32_t sampledAt = millis() - 60000;
     const auto now = millis();
-    if (!state.backflushSettingBusy() && !state.programming.busy() && now - sampledAt >= 60000)
+    if (!state.settingsBlockedByOperation() && !state.programming.busy() && now - sampledAt >= 60000)
     {
         statsAvailable = nvs_get_stats(nullptr, &storage) == ESP_OK;
         sampledAt = now;
@@ -174,7 +174,7 @@ void loop()
     }
     const auto startedAt = esp_timer_get_time();
     state.updatingFirmware = firmwareUpdate::loop(stateHandler.readyForFirmwareUpdate(), state.outputs().fill);
-    const bool wasBusy = state.backflushSettingBusy();
+    const bool blockedBeforeDecision = state.settingsBlockedByOperation();
     const bool wasProgramming = state.programming.busy();
     auto &control = volumetricsHelper.scale;
     auto &dose = volumetricsHelper.dose;
@@ -190,16 +190,16 @@ void loop()
     if (stateHandler.persist(preferenceHelper, firmwareUpdate::canWriteNewShotSlots()))
         publishHistory(shotHistory.entries());
     // Preserve the stop pass, and re-check reservations after each independent queue.
-    const bool waterOperationBlocked = wasBusy || state.backflushSettingBusy();
+    const bool operationBlocksEdits = blockedBeforeDecision || state.settingsBlockedByOperation();
     const auto programming = [&] { return wasProgramming || state.programming.busy(); };
-    const auto externalEditAllowed = [&] { return !waterOperationBlocked && !programming(); };
+    const auto externalEditAllowed = [&] { return !operationBlocksEdits && !programming(); };
     network::pause(firmwareUpdate::needsBleRadio());
     network::processSettings(!externalEditAllowed());
-    network::setCommandBusy(waterOperationBlocked, programming());
+    network::setCommandBusy(operationBlocksEdits, programming());
     homeAssistant::processCommand(volumetricsHelper, stateHandler, preferenceHelper,
-                                  waterOperationBlocked, externalEditAllowed());
-    processProtocolRequests(waterOperationBlocked, wasProgramming);
-    network::setCommandBusy(state.backflushSettingBusy(), state.programming.busy());
+                                  operationBlocksEdits, externalEditAllowed());
+    processProtocolRequests(operationBlocksEdits, wasProgramming);
+    network::setCommandBusy(state.settingsBlockedByOperation(), state.programming.busy());
     const bool safeForUpdate = externalEditAllowed() && stateHandler.readyForFirmwareUpdate();
     releaseService::setMachineReady(safeForUpdate, firmwareUpdate::bootConfirmed());
     const auto snapshot = stateHandler.snapshot();
