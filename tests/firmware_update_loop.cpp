@@ -130,7 +130,11 @@ int main(int argc, char **argv)
     control->writeEvent(&invalid, 1, phone);
     check(fake::notified.size() == 1, "the early subscription works once encrypted and another peer cannot steal it unencrypted");
     control->subscribe(phone, 0);
+    bystander.encrypted = false;
+    control->subscribe(bystander, 1);
     control->subscribe(phone, 1);
+    control->writeEvent(&invalid, 1, phone);
+    check(fake::notified.size() == 2, "an encrypted peer can take the stream from an early subscriber");
     auto request = [&](std::array<uint8_t, 64> sent = {}) {
         uint8_t enter[ota::enterSize]{ota::enterCommand, uint8_t(imageSize), uint8_t(imageSize >> 8)};
         std::memcpy(enter + 5, sent.data(), sent.size());

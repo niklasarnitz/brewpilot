@@ -199,8 +199,9 @@ bool ShotHistory::save(PreferenceHelper &preferences, bool writeSlots)
             return false;
     }
     const bool committed = appendReady();
+    const bool changed = recovering || committed;
     if (!writeSlots)
-        return recovering || committed;
+        return changed;
     // Start at the oldest slot, including across ring wrap. Even a failed attempt
     // consumes this pass's write budget, but its backoff won't block later shots.
     const auto newest = shots::newest(log);
@@ -217,7 +218,7 @@ bool ShotHistory::save(PreferenceHelper &preferences, bool writeSlots)
         appLog("SHOT", "Shot %" PRIu32 " %s", record.seq, saved ? "saved" : "NOT saved");
         break;
     }
-    return recovering || committed;
+    return changed;
 }
 
 bool ShotHistory::storageFault() const { return retryLoadAt != 0 || retryIdentityAt != 0 || retryNamespaceAt != 0; }

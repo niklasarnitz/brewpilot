@@ -409,7 +409,7 @@ void shotEpochFailureAndRecovery()
                 "an unreadable counter or marker is never overwritten");
     }
     testFailReadKey.clear();
-    for (uint32_t invalid : {0u, 1u, UINT32_MAX})
+    for (uint32_t invalid : {1u, UINT32_MAX})
     {
         testStorage["SHOT_EPOCH"] = invalid;
         ShotHistory exhausted;
@@ -438,6 +438,21 @@ void shotEpochFailureAndRecovery()
     require(!renewal.startShot() && testStorage.at("SHOT_EPOCH") == 3, "a busy loop cannot cross the reservation fence");
     renewal.save(m.preferences);
     require(renewal.startShot() == 0x400000001, "the next idle pass reserves another range");
+}
+
+void shotEpochDamageWithoutHistory()
+{
+    StateMachineFixture m;
+    testStorage["SHOT_EPOCH"] = 0;
+    m.history.load(m.preferences);
+    require(!m.history.startShot() && testStorage.at("SHOT_EPOCH") == 0,
+            "an explicitly stored zero epoch is damage even without summaries or an epoch marker");
+    testStorage.erase("SHOT_EPOCH");
+    testStorage["SHOT_EPOCH_SEEN"] = 1;
+    ShotHistory reboot;
+    reboot.load(m.preferences);
+    require(!reboot.startShot() && !testStorage.count("SHOT_EPOCH"),
+            "the marker by itself fences off IDs even when no shot was stored");
 }
 
 void shotHistoryOtaProbation()
@@ -580,6 +595,7 @@ void shotHistory()
     startupHistoryRecovery();
     shotEpochPowerCuts();
     shotEpochFailureAndRecovery();
+    shotEpochDamageWithoutHistory();
     shotHistoryOtaProbation();
     liveShotWindows();
     repeatedClosuresDuringProgramming();
