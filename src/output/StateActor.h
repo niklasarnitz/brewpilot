@@ -19,7 +19,8 @@ private:
     void closeWeighedValve();
     std::mutex waterLock;
     Solenoid *weighedValve = nullptr;
-    uint32_t pumpSampledAt = 0, pendingPumpMs = 0;
+    uint32_t pumpSampledAt = 0;
+    uint32_t pendingPumpMs = 0;
 
     Relay pumpRelay;
 

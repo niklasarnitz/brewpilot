@@ -22,15 +22,27 @@ struct Totals
     std::array<uint64_t, 2> sinceCleaning; // Reserved for the cleaning slice, by physical group.
 };
 
+// On-flash USAGE snapshot. Both variants share the same physical group order.
+struct Record
+{
+    uint64_t version;
+    Totals totals;
+};
+static_assert(sizeof(Record) == 224);
+
 // Owned by the machine loop. Reset methods schedule persistence at the next idle pass.
 class Counters
 {
     enum class LoadState { Ready, Retry, Blocked };
     Totals totals{};
-    uint64_t clock = 0, savedAt = 0, retryAt = 0;
+    uint64_t clock = 0;
+    uint64_t savedAt = 0;
+    uint64_t retryAt = 0;
     uint32_t sampledAt = 0;
     unsigned extractions = 0;
-    bool wasFilling = false, wasTea = false, resetPending = false;
+    bool wasFilling = false;
+    bool wasTea = false;
+    bool resetPending = false;
     LoadState loadState = LoadState::Ready;
 
     void read(PreferenceHelper &store);

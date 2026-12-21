@@ -9,21 +9,15 @@ namespace usage
 {
 namespace
 {
-// Physical group order is stable across builds. One NVS replacement commits all scopes.
-struct Record
-{
-    uint64_t version;
-    Totals totals;
-};
 constexpr uint64_t format = 1;
-static_assert(sizeof(Record) == 224);
 static_assert(uint8_t(GroupHeadButtonEvent::LEFT_SINGLE_ESPRESSO) == uint8_t(Group::LeftSingle) &&
               uint8_t(GroupHeadButtonEvent::LEFT_DOUBLE_ESPRESSO) == uint8_t(Group::LeftDouble) &&
               uint8_t(GroupHeadButtonEvent::RIGHT_SINGLE_ESPRESSO) == uint8_t(Group::RightSingle) &&
               uint8_t(GroupHeadButtonEvent::RIGHT_DOUBLE_ESPRESSO) == uint8_t(Group::RightDouble) &&
               uint8_t(GroupHeadButtonEvent::CONTINUOUS) == uint8_t(Group::Continuous));
 constexpr auto context = uint8_t(diagnostics::Setting::Usage);
-constexpr uint64_t batchMs = 300000, retryMs = 5000;
+constexpr uint64_t batchMs = 300000;
+constexpr uint64_t retryMs = 5000;
 constexpr unsigned batchSize = 10;
 
 bool installed(int group)
@@ -42,7 +36,7 @@ void Counters::read(PreferenceHelper &store)
 {
     Record record{};
     using Read = PreferenceHelper::Read;
-    const auto result = store.readUsage(&record, sizeof(record));
+    const auto result = store.readUsage(record);
     if (result == Read::Loaded && record.version == format)
     {
         // While the namespace was unavailable, the loop still collected usage in RAM.
@@ -74,8 +68,10 @@ void Counters::sample(uint32_t now, bool filling, bool tea, uint32_t pumpMs)
     machine[size_t(Machine::UptimeMs)] += elapsed;
     machine[size_t(Machine::PumpMs)] += pumpMs;
     machine[size_t(Machine::FillMs)] += wasFilling ? elapsed : 0;
-    machine[size_t(Machine::Fills)] += filling && !wasFilling;
-    machine[size_t(Machine::Tea)] += tea && !wasTea;
+    if (filling && !wasFilling)
+        ++machine[size_t(Machine::Fills)];
+    if (tea && !wasTea)
+        ++machine[size_t(Machine::Tea)];
     wasFilling = filling;
     wasTea = tea;
 }
@@ -92,7 +88,8 @@ void Counters::extraction(int group, uint8_t button, bool interrupted)
     auto &values = totals.groups[group - 1];
     ++values[button];
     ++values[size_t(Group::Extractions)];
-    values[size_t(Group::Interrupted)] += interrupted;
+    if (interrupted)
+        ++values[size_t(Group::Interrupted)];
     if (extractions < batchSize)
         ++extractions;
 }
@@ -114,7 +111,7 @@ void Counters::persist(PreferenceHelper &store, bool idle)
     if (!resetPending && extractions < batchSize && clock - savedAt < batchMs)
         return;
     const Record record{format, totals};
-    const bool saved = store.writeUsage(&record, sizeof(record));
+    const bool saved = store.writeUsage(record);
     diagnostics::journal.condition(diagnostics::Code::SettingsWrite, context, !saved);
     if (!saved)
     {

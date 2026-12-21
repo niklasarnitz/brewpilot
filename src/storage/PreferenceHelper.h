@@ -8,6 +8,8 @@
 #include "network/Packet.h"
 #include "storage/VolumetricSettings.h"
 
+namespace usage { struct Record; }
+
 enum class PreferenceKey
 {
     INVALID,
@@ -40,8 +42,8 @@ public:
     Read readDiagnostics(void *bytes, size_t capacity, size_t &length);
     bool writeDiagnostics(const void *bytes, size_t size);
 
-    Read readUsage(void *bytes, size_t size);
-    bool writeUsage(const void *bytes, size_t size);
+    Read readUsage(usage::Record &record);
+    bool writeUsage(const usage::Record &record);
 
     bool readDoses(DoseValues &values);
     bool writeDoses(const DoseValues &values);

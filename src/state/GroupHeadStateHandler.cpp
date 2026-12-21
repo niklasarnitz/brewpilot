@@ -31,10 +31,12 @@ void GroupHeadStateHandler::outputsApplied()
     if (group.open() && !shot.group)
     {
         // Exclude interrupts during tare and while the opening frame was pending.
-        wearSample = baseline = meter.sample();
+        baseline = meter.sample();
+        wearSample = baseline;
         // A weight dose that aborted during tare opened no record and left its outcome behind.
         outcome = shots::Outcome::Stopped;
-        programmingEntry = interrupted = false;
+        programmingEntry = false;
+        interrupted = false;
         // A calibration or program shot on the other group says nothing about this one.
         const bool ownsScale = scale.owns(groupNumber);
         recording = group.active != GroupHeadButtonEvent::AUTO_BACKFLUSH && !(ownsScale && scale.calibrating());

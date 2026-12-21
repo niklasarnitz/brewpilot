@@ -226,12 +226,12 @@ void usageRecovery()
     }
     for (bool wrongVersion : {true, false})
     {
-        auto &blob = testBlobs.at("USAGE");
+        auto corrupt = testBlobs.at("USAGE");
         if (wrongVersion)
-            blob[0] = 42;
+            corrupt[0] = 42;
         else
-            blob.resize(9);
-        const auto corrupt = blob;
+            corrupt.resize(9);
+        testBlobs.at("USAGE") = corrupt;
         c.load(m.preferences);
         shortPour(m);
         require(!c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) && !c.resetGroup(1),
