@@ -125,7 +125,7 @@ Check valve, pump, history and learning outcomes, not just reported status. Incl
 - While pouring: disconnect repeatedly, pass two seconds and 90 seconds, and cross clock rollover. No automatic stop on elapsed time, no re-tare and no correction update.
 - Recover below, exactly at and above the corrected cutoff. Only a fresh reading from the assigned scale counts. Include a stale high sample followed by a fresh low one.
 - Stop manually while offline and on the same pass as reconnect. Late samples cannot reopen the valve. A valid reading below −2 g stops and warns.
-- Disconnect during programming, calibration or their settling phases. Discard the result, preserve previous settings and surface the error. Disconnect after an ordinary shot closes: never reopen or learn from incomplete data.
+- Disconnect during programming, calibration or their settling phases; retain the 90-second timeout for learning and calibration pours. Discard the result, preserve previous settings and surface the error. Disconnect after an ordinary shot closes: never reopen or learn from incomplete data.
 
 The ordinary shot holds its valve and scale reservation until STOP or a fresh cutoff or cup-removal reading. The relay interlock still guards the opening frame and every wet programming or calibration frame. A missing stream warns once per observed outage. Recovered shots keep the correction they started with and record the closing reading without settling or learning. The scale can lose its zero on reboot; the firmware uses the new reading anyway. The operator must watch the pour and stop it if the reading or water level is wrong.
 

@@ -64,21 +64,22 @@ constexpr uint32_t interval = 60000;
 
 // Follow a real scale session to closure. The one-tenth gap distinguishes
 // the expected correction from a cutoff one unit too early or too late.
-uint32_t reachCutoff(ScaleControl &scale, int group, Event button, int cutoff)
+uint32_t reachCutoff(VolumetricsHelper &volumes, int group, Event button, int cutoff)
 {
     using Progress = ScaleControl::Progress;
+    auto &scale = volumes.scale;
     scale.update({scale::Link::Ready, 50, millis()});
-    require(scale.begin(group, button, millis()), "ready scale accepts the dose");
+    require(scale.begin(group, button, millis(), true), "ready scale accepts the dose");
     const auto tare = scale.tareRequest();
     scale.update({scale::Link::Ready, 0, millis(), tare});
-    require(scale.progress(button, 0, millis()) == Progress::Taring, "require a second fresh tare reading");
+    require(scale.progress(button, 0, millis(), volumes.dose) == Progress::Taring, "require a second fresh tare reading");
     testMillis += 100;
     scale.update({scale::Link::Ready, 0, millis(), tare});
-    require(scale.progress(button, 0, millis()) == Progress::Running, "fresh zero allows the pour");
+    require(scale.progress(button, 0, millis(), volumes.dose) == Progress::Running, "fresh zero allows the pour");
     scale.update({scale::Link::Ready, cutoff - 1, millis(), tare});
-    require(scale.progress(button, 10, millis()) == Progress::Running, "stay open below the expected cutoff");
+    require(scale.progress(button, 10, millis(), volumes.dose) == Progress::Running, "stay open below the expected cutoff");
     scale.update({scale::Link::Ready, cutoff, millis(), tare});
-    require(scale.progress(button, 10, millis()) == Progress::Reached, "close at the expected cutoff");
+    require(scale.progress(button, 10, millis(), volumes.dose) == Progress::Reached, "close at the expected cutoff");
     scale.release(group);
     return tare;
 }
@@ -92,24 +93,24 @@ void reportPlateau(ScaleControl &scale, uint32_t tare, int settled)
     }
 }
 
-void learn(ScaleControl &scale, int group, Event button, int cutoff, int settled)
+void learn(VolumetricsHelper &volumes, int group, Event button, int cutoff, int settled)
 {
-    reportPlateau(scale, reachCutoff(scale, group, button, cutoff), settled);
-    require(scale.settled() && scale.lastShotWeight() == settled, "a fresh plateau records the final weight");
+    reportPlateau(volumes.scale, reachCutoff(volumes, group, button, cutoff), settled);
+    require(volumes.scale.settled() && volumes.scale.lastShotWeight() == settled, "a fresh plateau records the final weight");
 }
 }
 
 void correctionPersistence()
 {
     StateMachineFixture m;
-    auto &scale = m.volumes.scale;
+    auto &volumes = m.volumes;
     testMillis = UINT32_MAX - 2500;
     const auto configuredAt = millis();
     m.enableWeight(weightSettings);
     const auto before = testBlobWrites;
-    learn(scale, 1, first, 240, 250);
-    learn(scale, 1, second, 240, 262);
-    learn(scale, 2, first, 240, 257);
+    learn(volumes, 1, first, 240, 250);
+    learn(volumes, 1, second, 240, 262);
+    learn(volumes, 2, first, 240, 257);
     const auto oldSnapshot = testBlobs.at("DOSE_CFG");
     m.save();
     require(testBlobWrites == before, "batch multiple eligible shots across clock rollover");
@@ -122,7 +123,7 @@ void correctionPersistence()
     testFailWriteKey = "DOSE_CFG";
     m.tick(Event::CONTINUOUS, Event::NONE, false, 0);
     const auto attemptedAt = millis();
-    require(testBlobWrites == before + 1 && scale.dosingAllowed() && testBlobs.at("DOSE_CFG") == oldSnapshot,
+    require(testBlobWrites == before + 1 && volumes.dose.ready() && testBlobs.at("DOSE_CFG") == oldSnapshot,
             "a failed idle save keeps the old snapshot and the live offsets usable");
     testFailWriteKey.clear();
     testMillis = attemptedAt + interval - 1;
@@ -135,13 +136,13 @@ void correctionPersistence()
 
     VolumetricsHelper reboot(m.preferences);
     reboot.setup();
-    reachCutoff(reboot.scale, 2, second, 240);
-    reachCutoff(reboot.scale, 1, second, 218);
-    reachCutoff(reboot.scale, 2, first, 223);
+    reachCutoff(reboot, 2, second, 240);
+    reachCutoff(reboot, 1, second, 218);
+    reachCutoff(reboot, 2, first, 223);
     // Learning again after reboot needs the previous sample, not just its offset.
-    learn(reboot.scale, 1, first, 230, 252);
-    reachCutoff(reboot.scale, 1, first, 222); // (10 + 2 × 22) / 3 = 18.
-    reboot.scale.persistCorrection(m.preferences);
+    learn(reboot, 1, first, 230, 252);
+    reachCutoff(reboot, 1, first, 222); // (10 + 2 × 22) / 3 = 18.
+    reboot.dose.persistCorrection();
 
     const auto stored = testBlobs.at("DOSE_CFG");
     for (char invalid : {char{0}, char{52}})
@@ -150,13 +151,13 @@ void correctionPersistence()
         testBlobs.at("DOSE_CFG")[156] = invalid;
         const auto corrupt = testBlobs.at("DOSE_CFG");
         reboot.setup();
-        require(!reboot.scale.dosingAllowed() && testBlobs.at("DOSE_CFG") == corrupt,
+        require(!reboot.dose.ready() && testBlobs.at("DOSE_CFG") == corrupt,
                 "do not silently replace an invalid correction encoding");
         testBlobs.at("DOSE_CFG") = stored;
     }
     testBlobs.at("DOSE_CFG")[0] = 1;
     reboot.setup();
-    require(!reboot.scale.dosingAllowed(), "a v1 tag cannot reinterpret a longer record as valid settings");
+    require(!reboot.dose.ready(), "a v1 tag cannot reinterpret a longer record as valid settings");
 }
 
 void correctionWriteFaults()
@@ -167,10 +168,10 @@ void correctionWriteFaults()
     for (bool markerFault : {false, true})
     {
         StateMachineFixture m;
-        auto &scale = m.volumes.scale;
+        auto &dose = m.volumes.dose;
         m.enableWeight(weightSettings);
         journal.clear();
-        learn(scale, 1, first, 240, 250);
+        learn(m.volumes, 1, first, 240, 250);
         const auto before = testBlobWrites;
         if (markerFault)
             testFailReadKey = "DOSE_CFG_SEEN";
@@ -179,39 +180,38 @@ void correctionWriteFaults()
         for (int minute = 0; minute < 60; ++minute)
         {
             testMillis += interval;
-            scale.persistCorrection(m.preferences);
+            dose.persistCorrection();
         }
-        require(errors() == 1 && scale.dosingAllowed(), "an hour of a sustained learning fault logs once and leaves presets usable");
+        require(errors() == 1 && dose.ready(), "an hour of a sustained learning fault logs once and leaves presets usable");
         require(testBlobWrites - before == (markerFault ? 1u : 60u),
                 "retry failed blobs once per minute and never rewrite a confirmed blob for an unreadable marker");
         if (markerFault)
         {
             VolumetricsHelper reboot(m.preferences);
             reboot.setup();
-            reachCutoff(reboot.scale, 1, first, 230);
-            require(scale.setTarget(1, 310, false, m.preferences) == 2 && !scale.dosingAllowed() &&
-                        scale.doseSettings().targets[1] == 240,
+            reachCutoff(reboot, 1, first, 230);
+            require(dose.setWeightTarget(1, 310, false) == 2 && !dose.ready() && dose.settings().targets[1] == 240,
                     "an explicit edit still needs the marker before applying or acknowledging its settings");
             testFailReadKey.clear();
             reboot.setup();
-            reachCutoff(reboot.scale, 1, first, 230);
-            reachCutoff(reboot.scale, 1, second, 310);
+            reachCutoff(reboot, 1, first, 230);
+            reachCutoff(reboot, 1, second, 310);
         }
         else
         {
             testFailWriteKey.clear();
             testFailOpen = true;
             testMillis += interval;
-            scale.persistCorrection(m.preferences);
+            dose.persistCorrection();
             testFailOpen = false;
             require(errors() == 1 && testBlobWrites == before + 60, "a failed handle open is part of the same outage");
             testMillis += interval;
-            scale.persistCorrection(m.preferences);
+            dose.persistCorrection();
             require(!journal.activeContexts(Code::SettingsWrite), "a successful retry clears the active fault");
-            learn(scale, 1, first, 230, 252);
+            learn(m.volumes, 1, first, 230, 252);
             testFailWriteKey = "DOSE_CFG";
             testMillis += interval;
-            scale.persistCorrection(m.preferences);
+            dose.persistCorrection();
             testFailWriteKey.clear();
             require(errors() == 2, "a new outage after a successful retry logs another event");
         }
@@ -223,13 +223,12 @@ void correctionPowerCuts()
     for (const auto cut : {PowerCut::BeforeCommit, PowerCut::AfterCommit})
     {
         StateMachineFixture m;
-        auto &scale = m.volumes.scale;
         m.enableWeight(weightSettings);
-        learn(scale, 1, first, 240, 250);
-        learn(scale, 2, first, 240, 257);
+        learn(m.volumes, 1, first, 240, 250);
+        learn(m.volumes, 2, first, 240, 257);
         testMillis += interval;
         m.save();
-        learn(scale, 1, first, 230, 252);
+        learn(m.volumes, 1, first, 230, 252);
         testMillis += interval;
         testPowerCut = cut;
         testPowerCutKey = "DOSE_CFG";
@@ -242,10 +241,10 @@ void correctionPowerCuts()
 
         VolumetricsHelper reboot(m.preferences);
         reboot.setup();
-        require(reboot.scale.dosingAllowed() && reboot.scale.doseSettings().targets == DoseValues{240, 240, 240, 240},
+        require(reboot.dose.ready() && reboot.dose.settings().targets == DoseValues{240, 240, 240, 240},
                 "both sides of the cut leave the original targets usable");
-        reachCutoff(reboot.scale, 1, first, cut == PowerCut::AfterCommit ? 222 : 230);
-        reachCutoff(reboot.scale, 2, first, 223);
+        reachCutoff(reboot, 1, first, cut == PowerCut::AfterCommit ? 222 : 230);
+        reachCutoff(reboot, 2, first, 223);
     }
 }
 
@@ -254,99 +253,106 @@ void correctionSettlementDuringEdits()
     for (bool modeChange : {false, true})
     {
         StateMachineFixture m;
-        auto &scale = m.volumes.scale;
+        auto &volumes = m.volumes;
         m.enableWeight(weightSettings);
-        const auto tare = reachCutoff(scale, 1, first, 240);
+        const auto tare = reachCutoff(volumes, 1, first, 240);
         if (modeChange)
         {
-            require(scale.setMode(scale::Mode::Off, true, false, m.preferences) == 0, "change mode while a shot is settling");
+            require(volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "change mode while a shot is settling");
             m.enableWeight(weightSettings);
         }
         else
-            require(scale.setTarget(1, 310, false, m.preferences) == 0, "edit a different button while a shot is settling");
-        reportPlateau(scale, tare, 252);
-        reachCutoff(scale, 1, first, modeChange ? 240 : 228);
-        reachCutoff(scale, 1, second, modeChange ? 240 : 310);
+            require(volumes.dose.setWeightTarget(1, 310, false) == 0, "edit a different button while a shot is settling");
+        reportPlateau(volumes.scale, tare, 252);
+        reachCutoff(volumes, 1, first, modeChange ? 240 : 228);
+        reachCutoff(volumes, 1, second, modeChange ? 240 : 310);
     }
 
     StateMachineFixture m;
-    auto &scale = m.volumes.scale;
+    auto &volumes = m.volumes;
+    auto &dose = volumes.dose;
     m.enableWeight(weightSettings);
-    learn(scale, 1, first, 240, 250);
-    const auto tare = reachCutoff(scale, 1, first, 230);
-    require(scale.setTarget(0, 260, false, m.preferences) == 0, "edit the settling button's own target");
-    reportPlateau(scale, tare, 252);
-    learn(scale, 1, first, 260, 275);
+    learn(volumes, 1, first, 240, 250);
+    const auto tare = reachCutoff(volumes, 1, first, 230);
+    require(dose.setWeightTarget(0, 260, false) == 0, "edit the settling button's own target");
+    reportPlateau(volumes.scale, tare, 252);
+    learn(volumes, 1, first, 260, 275);
     testFailWriteKey = testFailReadKey = "DOSE_CFG";
-    require(scale.setTarget(1, 310, false, m.preferences) == 2 && !scale.dosingAllowed(),
+    require(dose.setWeightTarget(1, 310, false) == 2 && !dose.ready(),
             "a failed edit with no readback cannot safely keep dosing");
     testFailWriteKey.clear();
     testFailReadKey.clear();
     m.tick(Event::NONE, Event::NONE, false, 5000);
-    require(scale.dosingAllowed(), "recover the durable snapshot without rebooting");
-    reachCutoff(scale, 1, first, 260);
-    reachCutoff(scale, 1, second, 240);
+    require(dose.ready(), "recover the durable snapshot without rebooting");
+    reachCutoff(volumes, 1, first, 260);
+    reachCutoff(volumes, 1, second, 240);
+}
+
+namespace
+{
+void checkInvalidation(bool modeChange, bool published)
+{
+    StateMachineFixture m;
+    auto &volumes = m.volumes;
+    auto &dose = volumes.dose;
+    m.enableWeight(weightSettings);
+    learn(volumes, 1, first, 240, 253);
+    learn(volumes, 2, first, 240, 260);
+    learn(volumes, 2, second, 240, 248);
+    require(dose.setName(0, "House", false) == 0, "rename saves learning without invalidating it");
+    const auto tare = reachCutoff(volumes, 1, first, 227);
+    testMillis += 600;
+    auto reading = scale::Sample{scale::Link::Ready, 250, millis(), tare};
+    if (modeChange)
+        reading.interrupted = true;
+    else
+        reading.receivedGeneration = ++scale::Sample::generation;
+    volumes.scale.update(reading);
+    require(volumes.scale.settled() && volumes.scale.lastShotWeight() == 227, "settlement cannot carry across a connection interruption");
+    learn(volumes, 1, first, 227, 252); // Buffered offset of 21 differs from the saved 13.
+    if (published)
+    {
+        testMillis += interval;
+        testFailAckKey = "DOSE_CFG";
+    }
+    else
+        testFailWriteKey = "DOSE_CFG";
+    const auto result = modeChange ? dose.setMode(DoseMode::Volumetric, true, false) : dose.setWeightTarget(0, 260, false);
+    testFailAckKey.clear();
+    testFailWriteKey.clear();
+    require(result == 2 && dose.ready() != published, "keep confirmed old data or wait for durable reconciliation");
+    const auto writes = testBlobWrites;
+    m.save();
+    require(testBlobWrites == writes, "even a due correction save waits for an ambiguous settings write to resolve");
+    m.tick(Event::NONE, Event::NONE, false, 5000);
+    require(dose.ready(), "idle reload resolves a failed acknowledgment");
+
+    VolumetricsHelper reboot(m.preferences);
+    reboot.setup();
+    for (auto *control : {&volumes, &reboot})
+    {
+        auto &mode = control->dose;
+        require(mode.settings().names[0][0] == 'H', "retain names across correction invalidation");
+        if (modeChange && published)
+        {
+            require(mode.settings().mode == DoseMode::Volumetric && mode.settings().targets == DoseValues{},
+                    "a published mode change clears every target with its corrections");
+            require(mode.setMode(DoseMode::BrewByWeight, true, false) == 0 && mode.setWeightTarget(1, 240, false) == 0,
+                    "re-enter weight mode and reprogram an old target");
+            reachCutoff(*control, 2, second, 240);
+            continue;
+        }
+        const int oldCutoff = control == &volumes ? 219 : 227;
+        reachCutoff(*control, 1, first, published ? 260 : oldCutoff);
+        reachCutoff(*control, 2, first, published ? 260 : 220);
+        reachCutoff(*control, 2, second, 232);
+    }
+}
 }
 
 void correctionInvalidation()
 {
-    using scale::Mode;
     for (bool modeChange : {false, true})
         for (bool published : {false, true})
-        {
-            StateMachineFixture m;
-            auto &scale = m.volumes.scale;
-            m.enableWeight(weightSettings);
-            learn(scale, 1, first, 240, 253);
-            learn(scale, 2, first, 240, 260);
-            learn(scale, 2, second, 240, 248);
-            require(scale.setDoseName(0, "House", false, m.preferences) == 0, "rename saves learning without invalidating it");
-            const auto tare = reachCutoff(scale, 1, first, 227);
-            testMillis += 600;
-            auto reading = scale::Sample{scale::Link::Ready, 250, millis(), tare};
-            if (modeChange)
-                reading.interrupted = true;
-            else
-                reading.receivedGeneration = ++scale::Sample::generation;
-            scale.update(reading);
-            require(scale.settled() && scale.lastShotWeight() == 227, "settlement cannot carry across a connection interruption");
-            learn(scale, 1, first, 227, 252); // Buffered offset of 21 differs from the saved 13.
-            if (published)
-            {
-                testMillis += interval;
-                testFailAckKey = "DOSE_CFG";
-            }
-            else
-                testFailWriteKey = "DOSE_CFG";
-            const auto result = modeChange ? scale.setMode(Mode::Off, true, false, m.preferences)
-                                           : scale.setTarget(0, 260, false, m.preferences);
-            testFailAckKey.clear();
-            testFailWriteKey.clear();
-            require(result == 2 && scale.dosingAllowed() != published, "keep confirmed old data or wait for durable reconciliation");
-            const auto writes = testBlobWrites;
-            m.save();
-            require(testBlobWrites == writes, "even a due correction save waits for an ambiguous settings write to resolve");
-            m.tick(Event::NONE, Event::NONE, false, 5000);
-            require(scale.dosingAllowed(), "idle reload resolves a failed acknowledgment");
-            VolumetricsHelper reboot(m.preferences);
-            reboot.setup();
-            for (auto *control : {&scale, &reboot.scale})
-            {
-                require(control->doseSettings().names[0][0] == 'H', "retain names across correction invalidation");
-                if (modeChange && published)
-                {
-                    require(control->doseSettings().mode == Mode::Off && control->doseSettings().targets == DoseValues{},
-                            "a published mode change clears every target with its corrections");
-                    require(control->setMode(Mode::Brew, true, false, m.preferences) == 0 &&
-                                control->setTarget(1, 240, false, m.preferences) == 0,
-                            "re-enter weight mode and reprogram an old target");
-                    reachCutoff(*control, 2, second, 240);
-                    continue;
-                }
-                const int oldCutoff = control == &scale ? 219 : 227;
-                reachCutoff(*control, 1, first, published ? 260 : oldCutoff);
-                reachCutoff(*control, 2, first, published ? 260 : 220);
-                reachCutoff(*control, 2, second, 232);
-            }
-        }
+            checkInvalidation(modeChange, published);
 }

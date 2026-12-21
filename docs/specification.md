@@ -25,7 +25,7 @@ Changing mode requires explicit confirmation in the app or a deliberate confirme
 
 Wait indefinitely for selection. Continuous before selection cancels. Stop learning after one dose and leave programming. Reject zero or unrepresentable results without replacing a valid target. Reserve one programming session at a time. Other groups continue normal service. A saved change must not alter an extraction already underway.
 
-Program by Weight is a one-shot learning session for volumetric or timed mode. Arm it in the app or HA, then start with a physical dose key. Learn pulses or elapsed time for the requested weight. Preserve the previous value on failure. Calibration similarly requires a fresh physical Continuous press after arming. A scale disconnect during either workflow stops the operation immediately, discards the result and reports an Error with an app popup.
+Program by Weight is a one-shot learning session for volumetric or timed mode. Arm it in the app or HA, then start with a physical dose key. Learn pulses or elapsed time for the requested weight. Preserve the previous value on failure. Calibration similarly requires a fresh physical Continuous press after arming. Both workflows limit the pour to 90 seconds. A scale disconnect or pour timeout stops the operation, discards the result and reports an Error with an app popup.
 
 ## Scale recovery never re-tares a running shot (Q11–13, Q17–21, Q26–32, Q40–41, Q112)
 
