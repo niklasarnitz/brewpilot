@@ -42,8 +42,9 @@ struct NimBLECharacteristicCallbacks
 class NimBLECharacteristic
 {
 public:
+    const std::string uuid;
     const uint32_t properties;
-    NimBLECharacteristic(const char *, uint32_t flags) : properties(flags) {}
+    NimBLECharacteristic(const char *id, uint32_t flags) : uuid(id), properties(flags) {}
     virtual ~NimBLECharacteristic() = default;
     virtual void readEvent(NimBLEConnInfo &) {}
     virtual void writeEvent(const uint8_t *, uint16_t, NimBLEConnInfo &) {}
