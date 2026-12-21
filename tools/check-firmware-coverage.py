@@ -13,10 +13,11 @@ args = parser.parse_args()
 src = Path(__file__).resolve().parents[1] / 'src'
 data = json.load(sys.stdin)['data'][0]
 
-# The portable BLE protocol headers are executable units in both host builds.
+# Require the executable headers even when a test binary is accidentally dropped.
 sources = {p.relative_to(src) for p in src.rglob('*')
            if p.suffix in {'.h', '.hpp', '.cpp', '.c', '.cc', '.ino'} and p.resolve().is_relative_to(src)}
 protocol = {Path('ble') / name for name in ('Backflush.h', 'Doses.h', 'FirmwareUpdateSession.h', 'Scale.h', 'Shots.h', 'Telemetry.h')}
+protocol.update(map(Path, ('network/HomeAssistant.h', 'network/Settings.h', 'ble/scales/remote_scales.h')))
 headers = {p for p in sources if p.suffix in {'.h', '.hpp'}} - protocol
 
 # Match LLVM's checkout aliases, but only use paths from the local source inventory for reads.
@@ -35,11 +36,7 @@ for fn in data['functions']:
 
 inactive = ('LaCimbaliM29ButtonMatrixHandler.cpp' if args.machine == models[0]
             else 'RancilioS27ButtonMatrixHandler.cpp')
-# The host loop substitutes the ESP32 adapters at link time.
-unused = {Path('input/matrix') / inactive, Path('ble/Ble.cpp'), Path('ble/FirmwareUpdate.cpp'),
-          Path('ble/FirmwareSignature.cpp'), Path('ble/ScaleClient.cpp'), Path('network/Network.cpp')}
-# The scale packet suite links the real drivers separately against fake NimBLE.
-unused.update(p for p in sources if p.parent == Path('ble/scales') and p.suffix == '.cpp')
+unused = {Path('input/matrix') / inactive}
 if args.machine == models[0]:
     unused.add(Path('utils/noop.cpp'))  # Only the M29 scanner needs settling time.
 else:
@@ -59,6 +56,12 @@ for path in sorted(sources):
     name = path.name
     source = (src / path).read_text().splitlines()
     allowed = {'lines': 0, 'functions': 0, 'regions': 0, 'branches': 0}
+    # LLVM combines template instantiations for source coverage. Individual
+    # instantiations can miss a path another adapter exercises at the same site.
+    if all(file['summary'][metric]['count'] == file['summary'][metric]['covered'] for metric in allowed):
+        if path in expected and not file['summary']['functions']['count']:
+            failures.append(f'{path}: no functions instrumented')
+        continue
     for fn in functions.get(path, []):
         for start, _, end, _, count, _, _, kind in fn['regions']:
             if kind != 0 or count:
@@ -83,8 +86,6 @@ for path in sorted(sources):
         counts = file['summary'][metric]
         if counts['count'] - counts['covered'] > budget:
             failures.append(f'{path}: {metric} {counts["covered"]}/{counts["count"]} ({budget} unreachable)')
-    if path in expected and file['summary']['functions']['count'] == 0:
-        failures.append(f'{path}: no functions instrumented')
 
 if failures:
     raise SystemExit('\n'.join(failures))

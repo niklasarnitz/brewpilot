@@ -1,0 +1,137 @@
+#pragma once
+
+#include "Arduino.h"
+#include <string>
+
+namespace NIMBLE_PROPERTY
+{
+constexpr uint32_t READ = 1, WRITE = 2, NOTIFY = 4, WRITE_ENC = 8;
+}
+
+using Bytes = std::vector<uint8_t>;
+struct NimBLEConnInfo
+{
+    uint16_t handle = 0x234;
+    uint16_t getConnHandle() const { return handle; }
+};
+
+class NimBLECharacteristic;
+class NimBLEServer;
+struct NimBLECharacteristicCallbacks
+{
+    virtual ~NimBLECharacteristicCallbacks() = default;
+    virtual void onRead(NimBLECharacteristic *, NimBLEConnInfo &) {}
+    virtual void onSubscribe(NimBLECharacteristic *, NimBLEConnInfo &, uint16_t) {}
+};
+struct NimBLEServerCallbacks
+{
+    virtual ~NimBLEServerCallbacks() = default;
+    virtual void onDisconnect(NimBLEServer *, NimBLEConnInfo &, int) {}
+};
+
+class NimBLECharacteristic
+{
+    NimBLECharacteristicCallbacks *callbacks = nullptr;
+
+public:
+    const std::string uuid;
+    const uint32_t properties;
+    Bytes value;
+    struct Notification { uint64_t at; Bytes bytes; };
+    std::vector<Notification> notifications;
+
+    NimBLECharacteristic(const char *uuid, uint32_t properties) : uuid(uuid), properties(properties) {}
+    virtual ~NimBLECharacteristic() = default;
+    virtual void readEvent(NimBLEConnInfo &info) { if (callbacks) callbacks->onRead(this, info); }
+    virtual void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &) { setValue(data, size); }
+
+    void setCallbacks(NimBLECharacteristicCallbacks *cb) { callbacks = cb; }
+    void setValue(const uint8_t *data, size_t size) { value.assign(data, data + size); }
+    void setValue(const std::string &text) { value.assign(text.begin(), text.end()); }
+    bool notify(const uint8_t *data, size_t size)
+    {
+        notifications.push_back({fake::now, Bytes(data, data + size)});
+        return true;
+    }
+    bool notify() { return notify(value.data(), value.size()); }
+
+    Bytes read(NimBLEConnInfo &info)
+    {
+        assert(properties & NIMBLE_PROPERTY::READ);
+        readEvent(info);
+        return value;
+    }
+    void write(NimBLEConnInfo &info, const Bytes &data)
+    {
+        assert(properties & NIMBLE_PROPERTY::WRITE);
+        writeEvent(data.data(), uint16_t(data.size()), info);
+    }
+    void subscribe(NimBLEConnInfo &info, uint16_t value)
+    {
+        assert(properties & NIMBLE_PROPERTY::NOTIFY);
+        assert(callbacks);
+        callbacks->onSubscribe(this, info, value);
+    }
+};
+
+class NimBLEService
+{
+public:
+    std::string uuid;
+    std::vector<std::unique_ptr<NimBLECharacteristic>> characteristics;
+    void addCharacteristic(NimBLECharacteristic *characteristic) { characteristics.emplace_back(characteristic); }
+    NimBLECharacteristic *createCharacteristic(const char *uuid, uint32_t properties)
+    {
+        auto *characteristic = new NimBLECharacteristic(uuid, properties);
+        addCharacteristic(characteristic);
+        return characteristic;
+    }
+};
+
+class NimBLEServer
+{
+public:
+    NimBLEService service;
+    NimBLEServerCallbacks *callbacks = nullptr;
+    bool readvertise = false;
+
+    void setCallbacks(NimBLEServerCallbacks *cb) { callbacks = cb; }
+    void advertiseOnDisconnect(bool enabled) { readvertise = enabled; }
+    NimBLEService *createService(const char *uuid) { service.uuid = uuid; return &service; }
+    void disconnect(NimBLEConnInfo &info) { callbacks->onDisconnect(this, info, 0); }
+};
+
+struct NimBLEAdvertisementData
+{
+    std::string name;
+    void setName(const char *value) { name = value; }
+};
+
+struct NimBLEAdvertising
+{
+    std::string uuid, name;
+    bool scanResponse = false, fail = false, started = false;
+
+    void addServiceUUID(const char *value) { uuid = value; }
+    void enableScanResponse(bool enabled) { scanResponse = enabled; }
+    void setScanResponseData(const NimBLEAdvertisementData &data) { name = data.name; }
+    bool start() { started = !fail; return started; }
+};
+
+struct NimBLEDevice
+{
+    inline static std::string name;
+    inline static bool bonding = false, mitm = false, secureConnections = false;
+    inline static NimBLEServer server;
+    inline static NimBLEAdvertising advertising;
+
+    static void init(const char *value) { name = value; }
+    static void setSecurityAuth(bool bond, bool authenticate, bool secure)
+    {
+        bonding = bond;
+        mitm = authenticate;
+        secureConnections = secure;
+    }
+    static NimBLEServer *createServer() { return &server; }
+    static NimBLEAdvertising *getAdvertising() { return &advertising; }
+};

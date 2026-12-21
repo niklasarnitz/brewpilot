@@ -53,7 +53,13 @@ class NimBLEService
 {
 public:
     std::vector<std::unique_ptr<NimBLECharacteristic>> characteristics;
-    void addCharacteristic(NimBLECharacteristic *characteristic) { characteristics.emplace_back(characteristic); }
+    void (*onControlAdded)(NimBLECharacteristic &) = nullptr;
+    void addCharacteristic(NimBLECharacteristic *characteristic)
+    {
+        characteristics.emplace_back(characteristic);
+        if (characteristics.size() == 1 && onControlAdded)
+            onControlAdded(*characteristic);
+    }
 };
 
 struct NimBLEDevice

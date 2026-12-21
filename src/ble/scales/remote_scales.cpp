@@ -64,6 +64,7 @@ uint32_t RemoteScales::millis() {
   return ::millis();
 #elif defined(ESP_PLATFORM)
   return esp_timer_get_time() / 1000;
-#endif
+#else
   return 0;
+#endif
 }

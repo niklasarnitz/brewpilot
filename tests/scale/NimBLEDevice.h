@@ -3,6 +3,7 @@
 #include "Arduino.h"
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct NimBLEAddress
@@ -19,7 +20,8 @@ struct NimBLEUUID
 struct NimBLEAdvertisedDevice
 {
     std::string name;
-    bool isConnectable() const { return true; }
+    bool connectable = true;
+    bool isConnectable() const { return connectable; }
     std::string getName() const { return name; }
     NimBLEAddress getAddress() const { return {}; }
     bool isAdvertisingService(NimBLEUUID uuid) const { return uuid.id == "ffe0" && name.empty(); }
@@ -34,10 +36,11 @@ struct NimBLEScan
 {
     NimBLEScanCallbacks *callbacks = nullptr;
     bool scanning = false;
+    bool failStart = false;
     void setScanCallbacks(NimBLEScanCallbacks *cb, bool = false) { callbacks = cb; }
     void setActiveScan(bool) {}
     void setMaxResults(int) {}
-    bool start(int) { scanning = true; return true; }
+    bool start(int) { return scanning = !failStart; }
     bool isScanning() const { return scanning; }
     void stop() { scanning = false; }
 };
@@ -51,20 +54,26 @@ struct NimBLERemoteCharacteristic : NimBLERemoteDescriptor
 {
     std::function<void(NimBLERemoteCharacteristic *, uint8_t *, size_t, bool)> notify;
     std::vector<uint8_t> lastWrite;
+    bool notifiable = true, failSubscribe = false;
     bool noResponseOnly = false, responseOnly = false, stallWrite = false, failWrite = false;
     NimBLERemoteDescriptor *getDescriptor(NimBLEUUID) { return this; }
-    bool canNotify() const { return true; }
+    bool canNotify() const { return notifiable; }
     bool canWrite() const { return !noResponseOnly; }
     bool canWriteNoResponse() const { return !responseOnly; }
     bool writeValue(const uint8_t *bytes, size_t length, bool response)
     {
-        assert(std::this_thread::get_id() == fake::worker.get_id());
+        assert(!fake::worker.joinable() || std::this_thread::get_id() == fake::worker.get_id());
         lastWrite.assign(bytes, bytes + length);
         if (stallWrite)
             fake::block();
         return !failWrite && (response ? canWrite() : canWriteNoResponse());
     }
-    bool subscribe(bool, decltype(notify) cb) { notify = cb; return true; }
+    bool subscribe(bool, decltype(notify) cb)
+    {
+        if (failSubscribe) return false;
+        notify = std::move(cb);
+        return true;
+    }
 };
 
 struct NimBLERemoteService
@@ -91,19 +100,24 @@ struct NimBLEClient
     NimBLEClientCallbacks *callbacks = nullptr;
     NimBLERemoteService service;
     bool connecting = false, connected = false;
+    bool failConnect = false;
+    // The host may consider the link down before releasing its handle.
+    bool retiring = false;
+    bool exchangeMtu = true;
     bool stallDisconnect = false;
     void setConnectTimeout(int) {}
     void setClientCallbacks(NimBLEClientCallbacks *cb, bool = true) { callbacks = cb; }
-    bool connect(bool = true, bool = false, bool = true)
+    bool connect(bool = true, bool = false, bool exchange = true)
     {
+        exchangeMtu = exchange;
         connecting = true;
-        fake::block();
+        if (fake::worker.joinable()) fake::block();
         connecting = false;
-        connected = true;
-        return true;
+        connected = !failConnect && !retiring;
+        return !failConnect;
     }
     bool isConnected() const { return connected; }
-    uint16_t getConnHandle() const { return connected ? 1 : BLE_HS_CONN_HANDLE_NONE; }
+    uint16_t getConnHandle() const { return connected || retiring ? 1 : BLE_HS_CONN_HANDLE_NONE; }
     NimBLERemoteService *getService(NimBLEUUID uuid) { return uuid.id == service.id ? &service : nullptr; }
     void disconnect()
     {
@@ -111,6 +125,7 @@ struct NimBLEClient
         if (callbacks)
             callbacks->onDisconnect(this, 0);
         connected = false;
+        retiring = false;
     }
 };
 
@@ -118,10 +133,14 @@ namespace NimBLEDevice
 {
 inline NimBLEScan scan;
 inline NimBLEClient *client = nullptr;
+inline NimBLEClient nextClient;
+inline bool failCreateClient = false;
 inline NimBLEScan *getScan() { return &scan; }
 inline NimBLEClient *createClient(NimBLEAddress)
 {
-    client = new NimBLEClient;
+    assert(!client);
+    if (failCreateClient) return nullptr;
+    client = new NimBLEClient(std::exchange(nextClient, {}));
     return client;
 }
 inline void deleteClient(NimBLEClient *p)

@@ -92,9 +92,8 @@ void reportWeight(float grams)
 
 enum class TareResult { Proceed, Retry, Disconnect };
 
-TareResult handleTare(RemoteScales &driver, uint32_t age)
+TareResult handleTare(RemoteScales &driver, uint32_t request, uint32_t age)
 {
-    const uint32_t request = requestedTare.load();
     const auto before = loadLosses.load();
     // A negative weight is tared like any other: the valve stays closed until fresh zero readings follow.
     if (!request || request == sentTare || lastWeight == noReading || age >= staleAfterMs)
@@ -122,8 +121,10 @@ void stream(RemoteScales &driver)
         while (wanted && driver.isConnected())
         {
             const auto last = lastReport.load();
+            // Snapshot before reading the clock so handleTare can reject a request canceled during the freshness check.
+            const auto request = requestedTare.load();
             const auto age = uint32_t(millis() - last);
-            const auto result = age >= 5000 ? TareResult::Disconnect : handleTare(driver, age);
+            const auto result = age >= 5000 ? TareResult::Disconnect : handleTare(driver, request, age);
             if (result == TareResult::Disconnect)
                 break;
             if (result == TareResult::Retry)
