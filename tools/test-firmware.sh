@@ -6,6 +6,7 @@ build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT HUP INT TERM
 
 coverage=0
+profile_flags=
 case "${1:-}" in
     "") ;;
     --coverage) coverage=1 ;;
@@ -14,6 +15,8 @@ esac
 
 compiler=${CXX:-c++}
 if [ "$coverage" = 1 ]; then
+    profile_flags='-O0 -fprofile-instr-generate -fcoverage-mapping'
+    export LLVM_PROFILE_FILE="$build_dir/%m-%p.profraw"
     compiler=${CXX:-clang++}
     if command -v xcrun >/dev/null 2>&1; then
         llvm_cov=${LLVM_COV:-$(xcrun --find llvm-cov)}
@@ -52,26 +55,14 @@ mbedtls_ldflags="$mbedtls_ldflags -lmbedcrypto"
 
 # The real signature check on files; test_tooling.py runs it on signatures made by tools/sign-firmware.py.
 # shellcheck disable=SC2086 # The flags are lists.
-"$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+"$compiler" $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     $mbedtls_cflags -I "$project_dir/src" \
     "$project_dir/src/ble/FirmwareSignature.cpp" "$project_dir/tests/ota_signature.cpp" \
     $mbedtls_ldflags -o "$build_dir/ota_signature"
 OTA_SIGNATURE_CHECK="$build_dir/ota_signature" python3 -m unittest discover -s "$project_dir/tests"
-# shellcheck disable=SC2086
-"$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -DBREWPILOT_MACHINE_RANCILIO_S27 '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
-    $mbedtls_cflags -I "$project_dir/tests/ota" -I "$project_dir/src" \
-    "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/src/ble/FirmwareSignature.cpp" \
-    "$project_dir/tests/firmware_update_loop.cpp" $mbedtls_ldflags \
-    -o "$build_dir/firmware_update_loop"
-"$build_dir/firmware_update_loop"
-"$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -DBREWPILOT_MACHINE_RANCILIO_S27 '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
-    -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
-    "$project_dir/src/network/Network.cpp" "$project_dir/tests/network_loop.cpp" -o "$build_dir/network_loop"
-"$build_dir/network_loop"
 scales="$project_dir/src/ble/scales"
-"$compiler" -std=c++20 -pthread -fno-rtti -Wall -Wextra -Werror \
+# shellcheck disable=SC2086
+"$compiler" $profile_flags -std=c++20 -pthread -fno-rtti -Wall -Wextra -Werror \
     -Wno-unused-parameter -Wno-unused-private-field \
     -fsanitize=address,undefined -fno-sanitize-recover=all -DARDUINO \
     -I "$project_dir/tests/scale" -I "$project_dir/src" \
@@ -86,16 +77,34 @@ sources=$(find "$project_dir/src" "$project_dir/tests/firmware" -name '*.cpp' \
     ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' | LC_ALL=C sort)
 "${CC:-cc}" -std=c99 -DUNITY_EXCLUDE_SETJMP_H -c "$unity/unity.c" -o "$build_dir/unity.o"
 
+adapter() {
+    test_name=$1
+    shift
+    # shellcheck disable=SC2086
+    "$compiler" $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+        -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
+        "$project_dir/tests/$test_name.cpp" "$@" -I "$project_dir/src" -o "$out/$test_name"
+    "$out/$test_name" > "$out/$test_name.jsonl"
+}
+
 for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     echo "Testing $machine"
     variant="$machine"
-    mkdir -p "$build_dir/$variant"
-    for test in network_settings home_assistant; do
-        "$compiler" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
-            -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
-            -I "$project_dir/src" "$project_dir/tests/$test.cpp" -o "$build_dir/$variant/$test"
-        "$build_dir/$variant/$test" > "$build_dir/$variant/$test.jsonl"
+    out="$build_dir/$variant"
+    mkdir -p "$out"
+    export LLVM_PROFILE_FILE="$out/%m-%p.profraw"
+    # shellcheck disable=SC2086
+    adapter firmware_update_loop $mbedtls_cflags -I "$project_dir/tests/ota" -include "$project_dir/tests/ota/SignatureFaults.h" \
+        "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/src/ble/FirmwareSignature.cpp" $mbedtls_ldflags
+    # The default run covers a pending image. Each other boot needs fresh static state.
+    for boot in usb valid read-error mark-error no-slot; do
+        "$out/firmware_update_loop" "$boot"
     done
+    adapter ble_loop -I "$project_dir/tests/ble" "$project_dir/src/ble/Ble.cpp"
+    adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" \
+        "$project_dir/src/network/Network.cpp"
+    adapter network_settings
+    adapter home_assistant
     python3 -c 'import json, sys; [json.loads(line) for line in sys.stdin]' < "$build_dir/$variant/home_assistant.jsonl"
     binary="$build_dir/$variant/tests"
     set -- -std=c++17 -O2 -g -Wall -Wextra -Werror -Wundef -fsanitize=address,undefined -fno-sanitize-recover=all \
@@ -116,8 +125,10 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     if [ "$coverage" = 1 ]; then
         report_dir="$coverage_dir/$variant"
         mkdir -p "$report_dir"
-        "$llvm_profdata" merge -sparse "$build_dir/$variant/tests.profraw" -o "$build_dir/$variant/coverage.profdata"
-        set -- "$binary" -instr-profile "$build_dir/$variant/coverage.profdata" "$project_dir/src"
+        "$llvm_profdata" merge -sparse "$build_dir"/*.profraw "$out"/*.profraw -o "$out/coverage.profdata"
+        set -- "$binary" -instr-profile "$out/coverage.profdata" -object "$build_dir/scale_packets" \
+            -object "$build_dir/ota_signature" -object "$out/firmware_update_loop" -object "$out/network_loop" \
+            -object "$out/network_settings" -object "$out/home_assistant" -object "$out/ble_loop" "$project_dir/src"
         "$llvm_cov" report "$@" > "$report_dir/summary.txt"
         cat "$report_dir/summary.txt"
         "$llvm_cov" show "$@" -show-branches=count -format=html -output-dir="$report_dir/html"

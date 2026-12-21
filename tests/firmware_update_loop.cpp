@@ -97,6 +97,13 @@ int main(int argc, char **argv)
     }
 
     NimBLEService service;
+    // Inject an early callback before the service is ready to send status.
+    service.onControlAdded = [](NimBLECharacteristic &control) {
+        NimBLEConnInfo early(1);
+        const uint8_t invalid = 0xff;
+        control.writeEvent(&invalid, 1, early);
+        check(fake::notified.empty(), "no notifications during service registration");
+    };
     firmwareUpdate::start(&service);
     auto *control = service.characteristics.at(0).get();
     auto *data = service.characteristics.at(1).get();
