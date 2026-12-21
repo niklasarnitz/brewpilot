@@ -1,9 +1,22 @@
 #include "StateMachineFixture.h"
 #include "Scenarios.h"
 #include "RelayInterlock.h"
+#include "storage/Diagnostics.h"
 
 namespace
 {
+using diagnostics::Code;
+using diagnostics::ScaleAbort;
+using diagnostics::journal;
+
+void expectDiagnostic(Code code, int group, int32_t measurement)
+{
+    const auto &log = journal.entries();
+    require(log.size == 1 && log.events[0].code == code && log.events[0].context == group &&
+                log.events[0].measurement == measurement && log.events[0].severity == diagnostics::Severity::Error,
+            "expected exactly one error with the source's group and cause");
+}
+
 constexpr Event doseKeys[] = {Event::LEFT_SINGLE_ESPRESSO, Event::LEFT_DOUBLE_ESPRESSO,
                            Event::RIGHT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO};
 
@@ -141,10 +154,13 @@ void weightDoses()
     auto &control = f.volumes.scale;
     control.configure(brew, false, f.preferences);
     f.volumes.writeFlowMeterSetting(doseKeys[1], 1);
+    journal.clear();
     f.step(doseKeys[1]);
     require(!f.observed.open(), "never fall back to pulses without the scale");
+    expectDiagnostic(Code::ScaleUnavailable, 1, int32_t(doseKeys[1]));
     f.step(Event::CONTINUOUS);
     require(!f.observed.open(), "continuous cannot bypass required scale");
+    journal.clear();
     uint32_t id = 0;
     auto weight = [&](int value) { control.update({scale::Link::Ready, value, millis(), id}); };
     weight(-25);
@@ -158,6 +174,7 @@ void weightDoses()
     require(control.owns(1) && !f.observed.open(), "a tared weight just outside the zero tolerance waits");
     f.step(Event::CONTINUOUS);
     require(!control.owns(1) && !f.observed.open(), "STOP ends the tare");
+    require(!journal.entries().size, "negative pre-tare offset, tolerance wait and manual STOP are not errors");
     weight(0);
     f.step(doseKeys[1]);
     id = f.tare();
@@ -175,6 +192,8 @@ void weightDoses()
     control.update({scale::Link::Ready, 0, millis(), id, -1000, 0});
     f.step();
     require(!control.owns(1) && !f.observed.open(), "cup removal aborts even during continuous tare");
+    expectDiagnostic(Code::ScaleAborted, 1, int32_t(ScaleAbort::CupRemoved));
+    journal.clear();
     weight(1250);
     f.step(doseKeys[1]);
     id = control.tareRequest();
@@ -185,8 +204,10 @@ void weightDoses()
     ++scale::Sample::generation;
     f.step();
     require(!control.owns(1) && !f.observed.open(), "disconnect after the second zero prevents water release");
+    expectDiagnostic(Code::ScaleAborted, 1, int32_t(ScaleAbort::LinkLost));
     for (int failure : {0, 1})
     {
+        journal.clear();
         weight(1250);
         f.step(Event::CONTINUOUS);
         id = f.tare();
@@ -202,6 +223,7 @@ void weightDoses()
         require(testPins[4] == machineConfig.relayConfig.groupOneInverted &&
                     testPins[5] == machineConfig.relayConfig.pumpInverted,
                 "a disconnect or timeout before actuation keeps valve and pump off");
+        expectDiagnostic(Code::ScaleAborted, 1, int32_t(ScaleAbort::WaterInterlock));
         f.save();
         require(testStorage.at("T_M") == 200, "save deferred tea duration after the weight shot");
         testStorage.erase("T_M");
@@ -280,11 +302,13 @@ void weightDoses()
     f.step(doseKeys[0]);
     f.step(Event::CONTINUOUS);
     require(!control.tareRequest() && !f.observed.open(), "stop cancels pending tare");
+    journal.clear();
     f.step(doseKeys[0]);
     testMillis += 3000;
     weight(10);
     f.step();
     require(!control.owns(1) && !f.observed.open(), "missing zero times out closed");
+    expectDiagnostic(Code::ScaleAborted, 1, int32_t(ScaleAbort::TareTimeout));
     weight(1200);
     f.step(doseKeys[2]);
     id = f.tare();
@@ -302,8 +326,11 @@ void weightDoses()
     f.step();
     require(f.observed.open(), "a spike at cutoff cannot teach a shorter dose");
     f.step(Event::CONTINUOUS);
+    const ScaleAbort causes[]{ScaleAbort::LinkLost, ScaleAbort::LinkLost, ScaleAbort::CupRemoved,
+                             ScaleAbort::PourTimeout, ScaleAbort::TareChanged};
     for (int failure = 0; failure < 5; ++failure)
     {
+        journal.clear();
         weight(1200);
         f.step(doseKeys[2]);
         id = f.tare();
@@ -314,6 +341,7 @@ void weightDoses()
         if (failure == 4) { id = 0; weight(0); }
         f.step();
         require(!f.observed.open(), "stale, disconnect, cup removal and timeout stop water");
+        expectDiagnostic(Code::ScaleAborted, 1, int32_t(causes[failure]));
         if (!failure) require(control.status()[4] == 4, "stale state visible to app");
     }
 }
@@ -376,6 +404,7 @@ void weightProgramming()
     require(!testStorage.count("T_M"), "a competing tea result cannot outlive the program owner");
     for (int pulses : {0, 2, 3, 6, 10, 9})
     {
+        journal.clear();
         command(openProgram, 0);
         command(armProgram(181), 0);
         control.update({scale::Link::Ready, 50, millis()});
@@ -412,6 +441,12 @@ void weightProgramming()
         require(f.volumes.getFlowMeterSetting(doseKeys[0]) == (pulses == 9 ? 9u : 4u) &&
                     session() == (pulses == 9 ? Program::Saved : Program::Failed),
                 "save only a nonzero shot that reached the target; STOP, spikes and cancel do not");
+        if (pulses == 0)
+            expectDiagnostic(Code::ScaleAborted, number, int32_t(ScaleAbort::NoLearnableFlow));
+        else if (pulses == 2 || pulses == 3)
+            expectDiagnostic(Code::ScaleAborted, number, int32_t(ScaleAbort::ImplausiblePeak));
+        else
+            require(!journal.entries().size, "manual STOP, app cancel and accepted target do not emit errors");
         if (pulses == 0)
         {
             f.step(Event::AUTO_BACKFLUSH);
@@ -481,6 +516,7 @@ void weightProgramming()
     };
     for (int failure = 0; failure < 3; ++failure)
     {
+        journal.clear();
         uint32_t id = 0;
         settle(id);
         report(id, 359, 10);
@@ -494,6 +530,8 @@ void weightProgramming()
         f.save();
         require(session() == Program::Failed && f.volumes.getFlowMeterSetting(doseKeys[0]) == 396,
                 "a lost scale, a new tare or a drip beyond the measured history discard the program shot");
+        expectDiagnostic(Code::ScaleAborted, number,
+                         int32_t(failure == 2 ? ScaleAbort::NoLearnableFlow : ScaleAbort::InvalidSettlement));
     }
     // Drips and scale noise: ±0.2 g still settles, and after 5 s the latest weight stands.
     for (bool noisy : {false, true})
@@ -573,6 +611,7 @@ void weightProgramming()
     require(session() == Program::Idle && !control.enabled(), "canceling an armed session releases the scale");
     command(cancelProgram, 0);
     require(session() == Program::Idle, "canceling twice is harmless");
+    journal.clear();
     for (bool armed : {false, true})
     {
         command(openProgram, 0);
@@ -584,6 +623,7 @@ void weightProgramming()
         control.update({scale::Link::Scanning, 0, millis()});
         require(session() == Program::Failed && !control.enabled(), "an unused session times out");
     }
+    require(!journal.entries().size, "routine expiry of an open or armed program is not an error");
 
     f.select();
     f.step(Event::CONTINUOUS);
@@ -1032,6 +1072,7 @@ void learningStopBoundary(int number, uint32_t start)
 void weightedLearningGap(int number)
 {
     {
+        journal.clear();
         GroupFixture f(number);
         require(f.volumes.writeFlowMeterSetting(doseKeys[0], 80), "seed previous dose");
         auto &control = f.volumes.scale;
@@ -1057,6 +1098,7 @@ void weightedLearningGap(int number)
         require(scale::Program(control.status()[5]) == scale::Program::Saved &&
                     f.volumes.getFlowMeterSetting(doseKeys[0]) == 110,
                 "a batch peak at the target teaches the pulses of that pass");
+        require(!journal.entries().size, "an accepted batch peak never reports a scale failure");
     }
     for (uint32_t cutoff : {18000u, 15000u, 14999u, 10000u})
     {
@@ -1348,12 +1390,14 @@ void calibrationOf(int number)
     control.configure(armProgram(181), false, f.preferences);
     require(control.status()[2] == 1 && state() == Calibration::Armed && v.doseStatus()[4] == number,
             "a valid program target reports busy without changing calibration");
+    journal.clear();
     testMillis += scale::sessionTimeoutMs - 1;
     control.update({scale::Link::Scanning, 0, millis()});
     require(state() == Calibration::Armed, "an armed calibration lasts two minutes");
     testMillis += 1;
     control.update({scale::Link::Scanning, 0, millis()});
     require(state() == Calibration::Failed && !control.enabled(), "an unused calibration times out");
+    require(!journal.entries().size, "routine calibration expiry is not an error");
     control.configure(openProgram, false, f.preferences);
     require(send(1) == 1, "calibration waits for a program-by-weight session");
     testMillis += scale::sessionTimeoutMs;
@@ -1378,6 +1422,7 @@ void calibrationOf(int number)
     lost.interrupted = true;
     control.update(lost);
     require(state() == Calibration::Failed, "a first reading followed by loss within one poll disarms calibration");
+    expectDiagnostic(Code::ScaleSessionFailed, number, 2);
     for (auto loss : {scale::Link::Scanning, scale::Link::Stale, scale::Link::Ready})
     {
         control.update({scale::Link::Off, 0, millis()});
