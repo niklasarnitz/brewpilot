@@ -114,14 +114,14 @@ void doseSettings()
     require(le16(reboot.doseStatus(), 9) == 250 && le16(reboot.doseStatus(), 13) == 0 && le16(reboot.doseStatus(), 15) == 1990,
             "doses and calibrations survive a reboot; an impossible calibration loads as none");
 
-    require(v.scale.setMode(DoseMode::BrewByWeight, true, false, m.preferences) == 0, "confirm the mode first");
-    require(v.scale.setTarget(3, 425, false, m.preferences) == 0, "Home Assistant sets a target in the active mode");
-    const auto scale = v.scale.status();
+    require(v.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm the mode first");
+    require(v.dose.setWeightTarget(3, 425, false) == 0, "Home Assistant sets a target in the active mode");
+    const auto scale = v.scaleStatus();
     require(scale[2] == 0 && scale[3] == 1 && le16(scale, 12) == 425 && scale[6] == 0,
             "setting one target keeps the other buttons unset and leaves the BLE result alone");
-    require(v.scale.setTarget(0, 200, true, m.preferences) == 1 && v.scale.status() == scale,
+    require(v.dose.setWeightTarget(0, 200, true) == 1 && v.scaleStatus() == scale,
             "a busy machine keeps its scale targets and BLE status");
-    require(v.scale.setTarget(4, 200, false, m.preferences) == 3 && v.scale.status() == scale,
+    require(v.dose.setWeightTarget(4, 200, false) == 3 && v.scaleStatus() == scale,
             "an unknown target index changes nothing");
 }
 
@@ -133,8 +133,8 @@ void closureOrder()
     {
         StateMachineFixture m;
         auto &s = m.volumes.scale;
-        s.configure({2, 1, 1}, false, m.preferences);
-        s.configure({2, 2, 2, 181}, false, m.preferences);
+        m.volumes.configureScale({2, 1, 1}, false);
+        m.volumes.configureScale({2, 2, 2, 181}, false);
         s.update({scale::Link::Ready, 50, millis()});
         const auto tick = [&](Event own, Event other) {
             m.tick(number == 1 ? own : other, number == 2 ? own : other, false, 0);
@@ -298,8 +298,8 @@ void repeatedClosuresDuringProgramming()
         return;
     StateMachineFixture m;
     auto &control = m.volumes.scale;
-    control.configure({2, 50, 1}, false, m.preferences);
-    control.configure({2, 52, 2, 181}, false, m.preferences);
+    m.volumes.configureScale({2, 50, 1}, false);
+    m.volumes.configureScale({2, 52, 2, 181}, false);
     control.update({scale::Link::Ready, 50, millis()});
     m.tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
     const auto tare = control.tareRequest();

@@ -74,10 +74,9 @@ struct StateMachineFixture
 
     void enableWeight(const scale::Request &request)
     {
-        auto &scale = volumes.scale;
-        require(scale.setMode(DoseMode::BrewByWeight, true, false, preferences) == 0, "confirm weight dosing");
-        scale.configure(request, false, preferences);
-        require(scale.status()[2] == 0, "program the active weight targets");
+        require(volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm weight dosing");
+        volumes.configureScale(request, false);
+        require(volumes.scaleStatus()[2] == 0, "program the active weight targets");
     }
 
     void pulses(int group, unsigned count)

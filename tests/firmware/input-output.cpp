@@ -124,9 +124,9 @@ struct GpioMachine : StateMachineFixture
     {
         // Settled-contact scenarios begin with an already released panel, without shifting test deadlines.
         testMillis -= 20;
-        decoder.input.readInputs(state, {}, volumes.scale.doseIntent(), volumes.pulseDoseRevision());
+        decoder.input.readInputs(state, {}, volumes.dose.intent());
         testMillis += 20;
-        decoder.input.readInputs(state, {}, volumes.scale.doseIntent(), volumes.pulseDoseRevision());
+        decoder.input.readInputs(state, {}, volumes.dose.intent());
     }
 
     explicit GpioMachine(PanelDecoder &decoder, uint32_t teaDuration = 3000) : decoder(decoder)
@@ -143,7 +143,7 @@ struct GpioMachine : StateMachineFixture
     ~GpioMachine()
     {
         releasePanel();
-        decoder.input.readInputs(state, {}, volumes.scale.doseIntent(), volumes.pulseDoseRevision());
+        decoder.input.readInputs(state, {}, volumes.dose.intent());
         testDigitalReadHook = nullptr;
     }
 
@@ -157,9 +157,11 @@ struct GpioMachine : StateMachineFixture
         scanPanel();
     }
 
-    void scanPanel(DoseIntent doseIntent = {}, InputHandler::CalibrationArm arm = {})
+    void scanPanel() { scanPanel(volumes.dose.intent()); }
+
+    void scanPanel(DoseIntent doseIntent, InputHandler::CalibrationArm arm = {})
     {
-        decoder.input.readInputs(state, arm, doseIntent, volumes.pulseDoseRevision());
+        decoder.input.readInputs(state, arm, doseIntent);
         events = decoder.events;
         handler.handleState();
         handler.applyOutputs(actor);
@@ -457,12 +459,12 @@ void contactsAcrossSave()
             s.calibrate(1, number);
         else
         {
-            s.configure({2, 1, 1}, false, m.preferences);
-            s.configure({2, 2, 2, 181}, false, m.preferences);
+            m.volumes.configureScale({2, 1, 1}, false);
+            m.volumes.configureScale({2, 2, 2, 181}, false);
         }
         const auto scan = [&](unsigned ms) {
             testMillis += ms;
-            m.scanPanel(s.doseIntent());
+            m.scanPanel(m.volumes.dose.intent());
         };
         scan(0);
         scan(20);
@@ -494,7 +496,7 @@ void contactsAcrossSave()
             {
                 const bool saved = t == 0;
                 require(calibration ? s.calibrationState() == (saved ? doses::Calibration::Saved : doses::Calibration::Settling)
-                                    : scale::Program(s.status()[5]) == (saved ? scale::Program::Saved : scale::Program::Saving),
+                                    : scale::Program(m.volumes.scaleStatus()[5]) == (saved ? scale::Program::Saved : scale::Program::Saving),
                         "the session must transition from settling to saved on the deadline");
             }
         }
@@ -531,7 +533,7 @@ void contactsAcrossCalibrationArm()
                 testMillis += 10;
                 control.update({scale::Link::Ready, 50, millis()});
                 const int target = armed ? group : 0;
-                m.scanPanel(control.doseIntent(), {target, target});
+                m.scanPanel(m.volumes.dose.intent(), {target, target});
             }
         };
         scan(3);
@@ -592,20 +594,20 @@ void physicalDoseSettingChanges()
         auto &control = m.volumes.scale;
         const bool byWeight = source == Source::ScaleTarget;
         if (byWeight)
-            require(control.setMode(DoseMode::BrewByWeight, true, false, m.preferences) == 0, "confirm weight mode");
+            require(m.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm weight mode");
         const auto scan = [&](int passes) {
             while (passes--)
             {
                 if (byWeight)
                     control.update({scale::Link::Ready, 50, millis()});
-                m.scanPanel(control.doseIntent());
+                m.scanPanel(m.volumes.dose.intent());
                 testMillis += 10;
             }
         };
         scan(3);
         const unsigned key = pending ? 0 : 1;
         if (byWeight)
-            require(control.setTarget(key, 180, false, m.preferences) == 0, "seed a weight target");
+            require(m.volumes.dose.setWeightTarget(key, 180, false) == 0, "seed a weight target");
         else
             require(m.volumes.setDose(key, 5, false) == 0, "seed five-pulse dose");
         panelKeys[group - 1][key] = true;
@@ -621,7 +623,7 @@ void physicalDoseSettingChanges()
         else if (source == Source::Mqtt)
             require(m.volumes.setDose(key, 9, busy) == 0, "save MQTT dose");
         else if (byWeight)
-            require(control.setTarget(key, 425, busy, m.preferences) == 0, "change only the weight target");
+            require(m.volumes.dose.setWeightTarget(key, 425, busy) == 0, "change only the weight target");
         else
         {
             m.volumes.queueLearnedDose(panelEvents[key], 9);
@@ -703,16 +705,16 @@ void physicalDoseIntentChanges()
         auto &control = machine.volumes.scale;
         testMillis = 0;
         if (change == Change::Mode)
-            require(control.setMode(DoseMode::BrewByWeight, true, false, machine.preferences) == 0, "confirm weight mode");
+            require(machine.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm weight mode");
         else
         {
-            control.configure({2, 1, 1}, false, machine.preferences);
-            control.configure({2, 2, 2, 181}, false, machine.preferences);
-            require(scale::Program(control.status()[5]) == scale::Program::Armed, "arm weight program");
+            machine.volumes.configureScale({2, 1, 1}, false);
+            machine.volumes.configureScale({2, 2, 2, 181}, false);
+            require(scale::Program(machine.volumes.scaleStatus()[5]) == scale::Program::Armed, "arm weight program");
         }
         const auto scan = [&] {
             control.update({scale::Link::Scanning, 0, millis()});
-            machine.scanPanel(control.doseIntent());
+            machine.scanPanel(machine.volumes.dose.intent());
             testMillis += 10;
         };
         const auto dry = [&](int passes) {
@@ -734,15 +736,15 @@ void physicalDoseIntentChanges()
                 scan(); // Already held on M29; pending in the S27 chord decoder.
             machine.expectWater(false, false, false);
             if (change == Change::Cancel)
-                control.configure({2, 3, 0}, false, machine.preferences);
+                machine.volumes.configureScale({2, 3, 0}, false);
             else
             {
-                require(control.setMode(DoseMode::Volumetric, true, false, machine.preferences) == 0, "confirm volumetric mode");
+                require(machine.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm volumetric mode");
                 require(machine.volumes.setDose(0, 8, false) == 0, "program a new target after switching modes");
             }
         }
         dry(20);
-        require(!control.enabled(), "weight intent ended");
+        require(!machine.volumes.scaleEnabled(), "weight intent ended");
         panelKeys[0][backflushKey] = true;
         dry(3);
         releasePanel();
@@ -758,9 +760,9 @@ void physicalDoseIntentChanges()
 
         // A change while the group is running must not mask its physical STOP.
         panelKeys[0][stopKey] = true;
-        control.configure({2, 4, 1}, true, machine.preferences);
+        machine.volumes.configureScale({2, 4, 1}, true);
         scan();
-        control.configure({2, 5, 2, 180}, true, machine.preferences);
+        machine.volumes.configureScale({2, 5, 2, 180}, true);
         for (int i = 0; i < 2; ++i)
             scan();
         require(machine.events.groupOne == Event::CONTINUOUS, "active STOP must bypass stale dose lockout");
@@ -1132,15 +1134,14 @@ void physicalKeysWaitForReleaseAfterUpdate()
 void timedDoseFromPanel()
 {
     GpioMachine m;
-    auto &control = m.volumes.scale;
-    require(control.setDoseName(1, "House", false, m.preferences) == 0, "name a shared dose");
-    const auto pulseSettings = control.doseSettings();
+    require(m.volumes.dose.setName(1, "House", false) == 0, "name a shared dose");
+    const auto pulseSettings = m.volumes.dose.settings();
     const auto writes = testBlobWrites;
-    require(control.setMode(DoseMode::Timed, false, false, m.preferences) == 3 &&
-                control.doseSettings() == pulseSettings && testBlobWrites == writes,
+    require(m.volumes.dose.setMode(DoseMode::Timed, false, false) == 3 &&
+                m.volumes.dose.settings() == pulseSettings && testBlobWrites == writes,
             "unconfirmed Timed cannot clear the existing doses");
-    require(control.setMode(DoseMode::Timed, true, false, m.preferences) == 0 &&
-                control.doseSettings().targets == DoseValues{} && control.doseSettings().names == pulseSettings.names,
+    require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0 &&
+                m.volumes.dose.settings().targets == DoseValues{} && m.volumes.dose.settings().names == pulseSettings.names,
             "confirmed Timed clears targets and keeps names");
 
     panelKeys[0][1] = true;
@@ -1160,7 +1161,7 @@ void timedDoseFromPanel()
     panelKeys[0][stopKey] = true;
     m.tickPanel(31);
     m.expectWater(false, false, false);
-    require(control.doseSettings().targets == DoseValues{0, 18031, 0, 0} && !m.state.programming.busy(),
+    require(m.volumes.dose.settings().targets == DoseValues{0, 18031, 0, 0} && !m.state.programming.busy(),
             "learn only the selected dose's valve-open time, then exit programming");
     m.tickPanel(2100);
     m.expectWater(false, false, false);
@@ -1168,33 +1169,33 @@ void timedDoseFromPanel()
     releasePanel();
     m.tickPanel();
 
-    const auto savedSettings = control.doseSettings();
+    const auto savedSettings = m.volumes.dose.settings();
     const auto savedWrites = testBlobWrites;
-    require(control.setMode(DoseMode::Timed, true, false, m.preferences) == 0 && testBlobWrites == savedWrites,
+    require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0 && testBlobWrites == savedWrites,
             "reselecting Timed leaves the learned target in place");
     require(testBlobs.at("DOSE_CFG").compare(4, 4, "\x02\0\0\0", 4) == 0, "Timed still uses mode 2 in the persisted record");
     scale::Request scaleSettings{1, 1, 2, 180, 0, 104, 1, 240, 0, 224, 1};
-    control.configure(scaleSettings, false, m.preferences);
-    require(control.status()[2] == 3, "legacy weight fields cannot overwrite durations even with the same mode byte");
+    m.volumes.configureScale(scaleSettings, false);
+    require(m.volumes.scaleStatus()[2] == 3, "legacy weight fields cannot overwrite durations even with the same mode byte");
     scaleSettings[1] = 2;
     scaleSettings[2] = 0;
-    control.configure(scaleSettings, false, m.preferences);
-    require(control.status()[2] == 3 && control.status()[3] == 0, "legacy scale settings cannot change Timed");
+    m.volumes.configureScale(scaleSettings, false);
+    require(m.volumes.scaleStatus()[2] == 3 && m.volumes.scaleStatus()[3] == 0, "legacy scale settings cannot change Timed");
     for (auto request : {scale::Request{2, 3, 1}, scale::Request{2, 4, 2, 180}})
     {
-        control.configure(request, false, m.preferences);
-        require(control.status()[2] == 3 && !control.enabled() && !m.state.programming.busy(),
+        m.volumes.configureScale(request, false);
+        require(m.volumes.scaleStatus()[2] == 3 && !m.volumes.scaleEnabled() && !m.state.programming.busy(),
                 "Program by Weight cannot open or arm in Timed");
     }
     m.volumes.configureDoses({1, 1, 22}, false);
     require(m.volumes.doseStatus()[2] == 3 && m.volumes.doseStatus()[5] == 0 && m.volumes.doseStatus()[7] == 0 &&
-                m.volumes.setDose(1, 22, false) == 3 && control.setTarget(1, 180, false, m.preferences) == 3 &&
-                control.setMode(DoseMode::BrewByWeight, false, false, m.preferences) == 3 && control.doseSettings() == savedSettings,
+                m.volumes.setDose(1, 22, false) == 3 && m.volumes.dose.setWeightTarget(1, 180, false) == 3 &&
+                m.volumes.dose.setMode(DoseMode::BrewByWeight, false, false) == 3 && m.volumes.dose.settings() == savedSettings,
             "legacy pulse and weight commands cannot read milliseconds as pulses or edit Timed");
 
     VolumetricsHelper reboot{m.preferences};
     reboot.setup();
-    require(!reboot.doseStorageFault() && reboot.scale.doseSettings() == savedSettings,
+    require(reboot.dose.ready() && reboot.dose.settings() == savedSettings,
             "reloading restores Timed and its target together");
     for (int group : activeGroups)
     {
@@ -1238,8 +1239,7 @@ void timedDoseFromPanel()
 void timedValveWindow()
 {
     StateMachineFixture m;
-    auto &control = m.volumes.scale;
-    require(control.setMode(DoseMode::Timed, true, false, m.preferences) == 0, "select Timed");
+    require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0, "select Timed");
     uint32_t expected = 0;
     constexpr uint64_t limit = UINT32_MAX;
     for (const uint64_t duration : std::array<uint64_t, 4>{7123, 0, limit, limit + 7})
@@ -1264,7 +1264,7 @@ void timedValveWindow()
         testTimerEpochMs = 0;
         if (duration && duration <= UINT32_MAX)
             expected = uint32_t(duration);
-        require(control.doseSettings().targets == DoseValues{expected, 0, 0, 0} && !m.state.programming.busy(),
+        require(m.volumes.dose.settings().targets == DoseValues{expected, 0, 0, 0} && !m.state.programming.busy(),
                 "learn to the applied closing frame; zero and unrepresentable results keep the previous target");
     }
 
@@ -1292,11 +1292,10 @@ void presetKeepsModeAtStart()
     for (const auto mode : {DoseMode::Volumetric, DoseMode::Timed})
     {
         StateMachineFixture m;
-        auto &control = m.volumes.scale;
         const bool timed = mode == DoseMode::Timed;
         if (timed)
         {
-            require(control.setMode(mode, true, false, m.preferences) == 0, "select Timed");
+            require(m.volumes.dose.setMode(mode, true, false) == 0, "select Timed");
             m.selectProgramming();
             m.tick(dose);
             m.tick(Event::CONTINUOUS, Event::NONE, false, duration);
@@ -1307,10 +1306,10 @@ void presetKeepsModeAtStart()
         m.tick(dose);
         require(m.state.outputs().one, "the preset opens before the mode changes");
         const auto next = timed ? DoseMode::Volumetric : DoseMode::Timed;
-        require(control.setMode(next, true, m.state.backflushSettingBusy(), m.preferences) == 1,
+        require(m.volumes.dose.setMode(next, true, m.state.backflushSettingBusy()) == 1,
                 "normal admission still refuses a busy mode change");
         // Bypass busy admission at the internal test seam to exercise the running shot's snapshot.
-        require(control.setMode(next, true, false, m.preferences) == 0 && control.doseSettings().targets == DoseValues{},
+        require(m.volumes.dose.setMode(next, true, false) == 0 && m.volumes.dose.settings().targets == DoseValues{},
                 "the confirmed change clears the shared targets");
         m.pulses(1, timed ? duration + 1 : 6);
         m.tick(Event::NONE, Event::NONE, false, duration - 1);
@@ -1332,13 +1331,12 @@ void failedTimedSaveKeepsPreviousDose()
 {
     StateMachineFixture m;
     constexpr auto dose = Event::LEFT_SINGLE_ESPRESSO;
-    auto &control = m.volumes.scale;
-    require(control.setMode(DoseMode::Timed, true, false, m.preferences) == 0, "select Timed");
+    require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0, "select Timed");
     m.selectProgramming();
     m.tick(dose);
     m.tick(Event::CONTINUOUS, Event::NONE, false, 3217);
     const DoseSettings previous{DoseMode::Timed, {3217, 0, 0, 0}};
-    require(control.doseSettings() == previous, "save the original duration");
+    require(m.volumes.dose.settings() == previous, "save the original duration");
 
     m.selectProgramming();
     m.tick(dose);
@@ -1347,8 +1345,8 @@ void failedTimedSaveKeepsPreviousDose()
     testFailWriteKey.clear();
     VolumetricsHelper reboot{m.preferences};
     reboot.setup();
-    require(!m.state.outputs().one && !m.state.programming.busy() && !m.volumes.doseStorageFault() &&
-                control.doseSettings() == previous && reboot.scale.doseSettings() == previous,
+    require(!m.state.outputs().one && !m.state.programming.busy() && m.volumes.dose.ready() &&
+                m.volumes.dose.settings() == previous && reboot.dose.settings() == previous,
             "a rejected timed write exits programming and preserves the prior target in RAM and flash");
 }
 
@@ -1359,8 +1357,7 @@ void timedRelearnWhileOtherGroupPours()
     constexpr auto dose = Event::LEFT_SINGLE_ESPRESSO;
     constexpr uint32_t original = 9000;
     constexpr uint32_t replacement = 1300;
-    auto &control = m.volumes.scale;
-    require(control.setMode(DoseMode::Timed, true, false, m.preferences) == 0, "select Timed");
+    require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0, "select Timed");
     m.selectProgramming();
     m.tick(dose);
     m.tick(Event::CONTINUOUS, Event::NONE, false, original);
@@ -1372,14 +1369,14 @@ void timedRelearnWhileOtherGroupPours()
     require(m.state.outputs().one && m.state.outputs().two, "group two learns the same key while group one pours");
     m.tick(Event::NONE, Event::CONTINUOUS, false, replacement);
     require(m.state.outputs().one && !m.state.outputs().two && m.state.programming.busy() &&
-                m.state.programming.keypad() == ProgrammingTarget::NONE && control.doseSettings().targets[0] == original &&
-                control.setMode(DoseMode::Volumetric, true, false, m.preferences) == 1,
+                m.state.programming.keypad() == ProgrammingTarget::NONE && m.volumes.dose.settings().targets[0] == original &&
+                m.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 1,
             "the pending save holds programming through concurrent dispensing and blocks even a confirmed mode change");
 
     m.tick(Event::NONE, Event::NONE, false, original - 1 - (millis() - opened));
     require(m.state.outputs().one, "group one stays open until the original cutoff");
     m.tick(Event::NONE, Event::NONE, false, 1);
-    require(!m.state.outputs().one && !m.state.programming.busy() && control.doseSettings().targets[0] == replacement,
+    require(!m.state.outputs().one && !m.state.programming.busy() && m.volumes.dose.settings().targets[0] == replacement,
             "the pending duration commits only after the running preset ends");
     m.tick(dose, dose);
     m.tick(Event::NONE, Event::NONE, false, replacement - 1);

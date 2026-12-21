@@ -308,8 +308,8 @@ void persistencePowerCuts()
                     testStorage.at("FM_P_R_D") == 17 && migrated.getTeaWaterSetting() == 2300 && testStorage.count("DOSE_CFG_SEEN"),
                 "a reboot retries an interrupted migration and retains unprogrammed buttons and rollback keys");
 
-        require(migrated.scale.setDoseName(3, "Long black", false, store) == 0, "name a physical button before the cut");
-        const auto names = migrated.scale.doseSettings().names;
+        require(migrated.dose.setName(3, "Long black", false) == 0, "name a physical button before the cut");
+        const auto names = migrated.dose.settings().names;
         const network::Packet oldNetwork{{0}, 1};
         const network::Packet newNetwork{{1, 0x5b, 7, 'A', 0, 0, 'h', 'a', 0, 0, 0}, 11};
         shots::Record shot{};
@@ -324,7 +324,7 @@ void persistencePowerCuts()
         const auto newShot = shots::encode(shot);
         require(PreferenceHelper::writeNetwork(oldNetwork) && store.writeShot(9, oldShot), "seed independent settings");
 
-        interrupt([&migrated](PreferenceHelper &p) { migrated.scale.setMode(DoseMode::BrewByWeight, true, false, p); });
+        interrupt([&migrated](PreferenceHelper &) { migrated.dose.setMode(DoseMode::BrewByWeight, true, false); });
         interrupt([&newNetwork](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
         interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot); });
         for (const auto key : {PreferenceKey::TeaWaterMilliseconds, PreferenceKey::PulsesPerLitreGroupOne,
@@ -362,8 +362,8 @@ void persistencePowerCuts()
         require(bool(testStorage.count("DOSE_CFG_SEEN")) == committed, "power cuts can interrupt backfill itself");
         VolumetricsHelper afterMarkerCut{reboot};
         afterMarkerCut.setup();
-        require(!afterMarkerCut.doseStorageFault() && testStorage.count("DOSE_CFG_SEEN") &&
-                    afterMarkerCut.scale.doseSettings().targets == doses.targets,
+        require(afterMarkerCut.dose.ready() && testStorage.count("DOSE_CFG_SEEN") &&
+                    afterMarkerCut.dose.settings().targets == doses.targets,
                 "marker recovery never substitutes stale legacy doses");
     }
 }
@@ -375,29 +375,29 @@ void doseMarkerFaults()
     testStorage["FM_P_L_S"] = 41;
     testFailWriteKey = "DOSE_CFG_SEEN";
     machine.volumes.setup();
-    require(!machine.volumes.doseStorageFault() && testStoredDose(0) == 41 && !testStorage.count("DOSE_CFG_SEEN"),
+    require(machine.volumes.dose.ready() && testStoredDose(0) == 41 && !testStorage.count("DOSE_CFG_SEEN"),
             "interrupted migration still serves the identical legacy dose");
     machine.volumes.configureDoses({1, 9, 62, 0, 88, 0, 11, 0, 43, 0}, false);
     require(machine.volumes.doseStatus()[2] == 2 && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 41 &&
-                testStoredDose(0) == 62 && !testStorage.count("DOSE_CFG_SEEN") && machine.volumes.doseStorageFault(),
+                testStoredDose(0) == 62 && !testStorage.count("DOSE_CFG_SEEN") && !machine.volumes.dose.ready(),
             "do not acknowledge a save without a marker");
     machine.tick(Event::NONE, Event::NONE, false, 5000);
-    require(!machine.volumes.doseStorageFault() && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 62 &&
+    require(machine.volumes.dose.ready() && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 62 &&
                 machine.volumes.doseStatus()[2] == 2 && !testStorage.count("DOSE_CFG_SEEN"),
             "readable snapshot wins even when idle backfill fails; keep the original reply");
     testFailWriteKey.clear();
     testFailReadKey = "DOSE_CFG_SEEN";
     machine.volumes.setup();
-    require(!machine.volumes.doseStorageFault() && !testStorage.count("DOSE_CFG_SEEN"),
+    require(machine.volumes.dose.ready() && !testStorage.count("DOSE_CFG_SEEN"),
             "do not overwrite an unreadable marker or discard readable targets");
     testFailReadKey.clear();
     testFailAckKey = "DOSE_CFG_SEEN";
     machine.volumes.setup();
     testFailAckKey.clear();
-    require(!machine.volumes.doseStorageFault() && testStorage.count("DOSE_CFG_SEEN"),
+    require(machine.volumes.dose.ready() && testStorage.count("DOSE_CFG_SEEN"),
             "a durable marker with failed acknowledgement cannot hide a readable snapshot");
     machine.volumes.setup();
-    require(!machine.volumes.doseStorageFault() && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 62,
+    require(machine.volumes.dose.ready() && machine.volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 62,
             "the next load sees the durable marker and new record");
 
     // The NVS API may report a CRC-dropped blob as missing, not unreadable.
@@ -405,12 +405,12 @@ void doseMarkerFaults()
     testStorage.erase("DOSE_CFG");
     VolumetricsHelper cold{store};
     cold.setup();
-    require(cold.doseStorageFault() && !cold.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) &&
+    require(!cold.dose.ready() && !cold.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) &&
                 testStorage.at("FM_P_L_S") == 41 && !testBlobs.count("DOSE_CFG"), "the surviving marker blocks stale fallback");
     testFailReadKey = "DOSE_CFG_SEEN";
     cold.setup();
     testFailReadKey.clear();
-    require(cold.doseStorageFault() && !testBlobs.count("DOSE_CFG"), "an unreadable marker is not permission to migrate");
+    require(!cold.dose.ready() && !testBlobs.count("DOSE_CFG"), "an unreadable marker is not permission to migrate");
 }
 
 void legacyDoseMigration()
@@ -429,37 +429,35 @@ void legacyDoseMigration()
         m.volumes.setup();
         const auto active = mode == 1 ? DoseMode::BrewByWeight : DoseMode::Volumetric;
         const auto oldTargets = mode == 1 ? DoseValues{143, 0, 273, 221} : DoseValues{0x78563412, 0, 0, 151};
-        auto &control = m.volumes.scale;
-        const auto &settings = control.doseSettings();
+        const auto &settings = m.volumes.dose.settings();
         require(settings.mode == active && settings.targets == oldTargets && testBlobs.count("DOSE_CFG"),
                 "migrate only active targets, preserving partial programming and raw pulses");
         const auto next = mode == 1 ? DoseMode::Volumetric : DoseMode::BrewByWeight;
-        const auto select = [&](DoseMode value) { return control.setMode(value, true, false, m.preferences); };
+        const auto select = [&](DoseMode value) { return m.volumes.dose.setMode(value, true, false); };
         require(select(next) == 0 && select(active) == 0 && settings.targets == DoseValues{}, "returning never restores a legacy set");
         VolumetricsHelper reboot{m.preferences};
         reboot.setup();
-        require(reboot.scale.doseSettings().targets == DoseValues{} && testBlobs.at("DOSES") == pulseBlob &&
+        require(reboot.dose.settings().targets == DoseValues{} && testBlobs.at("DOSES") == pulseBlob &&
                     testScaleBytes == std::string(legacy.begin(), legacy.end()) && testStorage.at("FM_P_L_S") == 42,
                 "reboot uses the cleared snapshot while rollback data stays intact");
     }
 
     StateMachineFixture m;
-    auto &control = m.volumes.scale;
     testStorage["DOSES_SEEN"] = 1;
     testStorage["FM_P_L_S"] = 42;
     m.volumes.setup();
-    require(m.volumes.doseStorageFault(), "a lost legacy blob must not restore a stale scalar dose");
+    require(!m.volumes.dose.ready(), "a lost legacy blob must not restore a stale scalar dose");
     testStorage["DOSES"] = 17;
     testBlobs["DOSES"] = std::string(17, '\x02');
     m.volumes.setup();
-    require(m.volumes.doseStorageFault() && !testBlobs.count("DOSE_CFG"), "an unsupported legacy version must stay untouched");
+    require(!m.volumes.dose.ready() && !testBlobs.count("DOSE_CFG"), "an unsupported legacy version must stay untouched");
 
     for (const auto invalid : {scale::Request{1, 0, 3}, scale::Request{1, 0, 1, 9}, scale::Request{1, 0, 1, 0xff, 0xff}})
     {
         testStorage["SCALE"] = invalid.size();
         testScaleBytes.assign(invalid.begin(), invalid.end());
         m.volumes.setup();
-        require(!control.dosingAllowed() && control.setDoseName(0, "Unsafe", false, m.preferences) == 2 &&
+        require(!m.volumes.dose.ready() && m.volumes.dose.setName(0, "Unsafe", false) == 2 &&
                     !testBlobs.count("DOSE_CFG"), "unknown legacy modes or targets cannot create a new snapshot");
     }
 
@@ -468,7 +466,7 @@ void legacyDoseMigration()
         require(m.preferences.writeDoseSettings(corrupt) == PreferenceHelper::DoseWrite::Saved,
                 "inject a structurally complete but invalid snapshot");
         m.volumes.setup();
-        require(!control.dosingAllowed(), "a new-format snapshot also validates mode and active weights");
+        require(!m.volumes.dose.ready(), "a new-format snapshot also validates mode and active weights");
     }
 }
 
@@ -477,44 +475,43 @@ void unconfirmedModeCommit()
     for (const bool durable : {false, true})
     {
         StateMachineFixture m;
-        auto &control = m.volumes.scale;
         const auto before = durable ? DoseMode::BrewByWeight : DoseMode::Volumetric;
         const auto after = durable ? DoseMode::Volumetric : DoseMode::BrewByWeight;
         if (durable)
         {
-            require(control.setMode(before, true, false, m.preferences) == 0, "confirm weight mode");
-            require(control.setTarget(0, 170, false, m.preferences) == 0, "seed a saved weight target");
+            require(m.volumes.dose.setMode(before, true, false) == 0, "confirm weight mode");
+            require(m.volumes.dose.setWeightTarget(0, 170, false) == 0, "seed a saved weight target");
         }
         else
             require(m.volumes.setDose(0, 17, false) == 0, "seed a saved pulse target");
-        control.configure({2, 33, 0}, false, m.preferences);
+        m.volumes.configureScale({2, 33, 0}, false);
         if (durable)
             testFailAckKey = "DOSE_CFG";
         else
             testFailWriteKey = "DOSE_CFG";
-        require(control.setMode(after, true, false, m.preferences) == 2 && control.doseSettings().mode == before,
+        require(m.volumes.dose.setMode(after, true, false) == 2 && m.volumes.dose.settings().mode == before,
                 "an unconfirmed commit must not apply a new mode to RAM");
         testFailAckKey.clear();
         testFailWriteKey.clear();
-        require(control.status()[1] == 33 && control.status()[2] == 0, "mode failure preserves the previous BLE reply");
-        require(control.dosingAllowed() == !durable, "an unchanged readback stays usable, an ambiguous write blocks edits");
+        require(m.volumes.scaleStatus()[1] == 33 && m.volumes.scaleStatus()[2] == 0, "mode failure preserves the previous BLE reply");
+        require(m.volumes.dose.ready() == !durable, "an unchanged readback stays usable, an ambiguous write blocks edits");
         m.tick(Event::LEFT_SINGLE_ESPRESSO);
         require(m.state.outputs().pump() == !durable, "preset runs only when the previous mode is confirmed");
         m.tick(Event::CONTINUOUS);
         require(m.state.outputs().pump() == durable, "manual water can start or stop in both storage states");
         if (durable)
         {
-            require(control.setTarget(1, 185, false, m.preferences) == 2, "never write a stale partial update");
+            require(m.volumes.dose.setWeightTarget(1, 185, false) == 2, "never write a stale partial update");
             m.tick(Event::NONE, Event::NONE, false, 5000);
-            require(!control.dosingAllowed() && control.doseSettings().mode == before, "live water postpones the retry");
+            require(!m.volumes.dose.ready() && m.volumes.dose.settings().mode == before, "live water postpones the retry");
             m.tick(Event::CONTINUOUS);
-            require(control.dosingAllowed() && control.doseSettings().mode == after && control.doseSettings().targets == DoseValues{},
+            require(m.volumes.dose.ready() && m.volumes.dose.settings().mode == after && m.volumes.dose.settings().targets == DoseValues{},
                     "an idle reload reconciles the durable mode and cleared targets together");
         }
         VolumetricsHelper reboot{m.preferences};
         reboot.setup();
-        require(reboot.scale.doseSettings().mode == DoseMode::Volumetric &&
-                    reboot.scale.doseSettings().targets == (durable ? DoseValues{} : DoseValues{17, 0, 0, 0}),
+        require(reboot.dose.settings().mode == DoseMode::Volumetric &&
+                    reboot.dose.settings().targets == (durable ? DoseValues{} : DoseValues{17, 0, 0, 0}),
                 "reboot resolves the mode and all targets together");
     }
 }
@@ -522,7 +519,6 @@ void unconfirmedModeCommit()
 void doseRecoveryAndRepair()
 {
     StateMachineFixture m;
-    auto &control = m.volumes.scale;
     auto &store = m.preferences;
     require(m.volumes.setDose(1, 57, false) == 0, "seed a durable pulse target");
     testFailOpen = true;
@@ -530,9 +526,9 @@ void doseRecoveryAndRepair()
     m.tick(Event::NONE, Event::NONE, false, 5000);
     testFailOpen = false;
     m.tick(Event::NONE, Event::NONE, false, 4999);
-    require(!control.dosingAllowed(), "a failed open waits another five seconds before retrying");
+    require(!m.volumes.dose.ready(), "a failed open waits another five seconds before retrying");
     m.tick(Event::NONE, Event::NONE, false, 1);
-    require(control.dosingAllowed() && control.doseSettings().targets == DoseValues{0, 57, 0, 0},
+    require(m.volumes.dose.ready() && m.volumes.dose.settings().targets == DoseValues{0, 57, 0, 0},
             "retry a boot open failure without rebooting");
 
     m.volumes.queueLearnedDose(Event::LEFT_SINGLE_ESPRESSO, 219);
@@ -541,54 +537,54 @@ void doseRecoveryAndRepair()
     m.save();
     testFailAckKey.clear();
     testFailReadKey.clear();
-    require(!control.dosingAllowed() && control.doseSettings().targets == DoseValues{0, 57, 0, 0} &&
-                control.repairSettings({}, true, false, store) == 2,
+    require(!m.volumes.dose.ready() && m.volumes.dose.settings().targets == DoseValues{0, 57, 0, 0} &&
+                m.volumes.dose.repair({}, true, false) == 2,
             "a learned write with no readback blocks edits and cannot be repaired before retrying");
     m.tick(Event::NONE, Event::NONE, false, 5000);
-    require(control.dosingAllowed() && control.doseSettings().targets == DoseValues{219, 57, 0, 0},
+    require(m.volumes.dose.ready() && m.volumes.dose.settings().targets == DoseValues{219, 57, 0, 0},
             "an idle read recovers the learned dose if it reached storage");
 
     testBlobs["DOSE_CFG"] = "truncated";
     testBlobs["DOSE_CFG_SEEN"] = "wrong type";
     m.volumes.setup();
     DoseSettings replacement{DoseMode::BrewByWeight, {0, 183, 0, 349}, {{{'S', 'h', 'o', 'r', 't'}}}};
-    require(control.repairSettings(replacement, false, false, store) == 3 &&
-                control.repairSettings(replacement, true, true, store) == 1 &&
+    require(m.volumes.dose.repair(replacement, false, false) == 3 &&
+                m.volumes.dose.repair(replacement, true, true) == 1 &&
                 testBlobs.at("DOSE_CFG") == "truncated", "repair requires confirmation and idle water outputs");
     require(m.volumes.programming.claim(ProgrammingTarget::GROUP_ONE), "reserve the keypad");
-    require(control.repairSettings(replacement, true, false, store) == 1, "repair respects programming reservations");
+    require(m.volumes.dose.repair(replacement, true, false) == 1, "repair respects programming reservations");
     m.volumes.programming.release(ProgrammingTarget::GROUP_ONE);
     auto invalid = replacement;
     invalid.mode = DoseMode(3);
-    require(control.repairSettings(invalid, true, false, store) == 3, "repair rejects unknown modes");
+    require(m.volumes.dose.repair(invalid, true, false) == 3, "repair rejects unknown modes");
     invalid = replacement;
     invalid.targets[1] = 1001;
-    require(control.repairSettings(invalid, true, false, store) == 3, "repair rejects out-of-range weights");
+    require(m.volumes.dose.repair(invalid, true, false) == 3, "repair rejects out-of-range weights");
     invalid = replacement;
     invalid.names[3][7] = 'x';
-    require(control.repairSettings(invalid, true, false, store) == 3, "repair rejects hidden bytes after a name terminator");
+    require(m.volumes.dose.repair(invalid, true, false) == 3, "repair rejects hidden bytes after a name terminator");
     testFailOpen = true;
-    require(control.repairSettings(replacement, true, false, store) == 2 && !control.dosingAllowed() &&
-                control.doseSettings().targets == DoseValues{219, 57, 0, 0}, "failed repair preserves last readable settings");
+    require(m.volumes.dose.repair(replacement, true, false) == 2 && !m.volumes.dose.ready() &&
+                m.volumes.dose.settings().targets == DoseValues{219, 57, 0, 0}, "failed repair preserves last readable settings");
     testFailOpen = false;
-    require(control.repairSettings(replacement, true, false, store) == 0 && control.dosingAllowed() &&
-                control.doseSettings() == replacement && !testBlobs.count("DOSE_CFG_SEEN"), "repair replaces the entire snapshot and marker");
-    require(control.repairSettings({}, true, false, store) == 2, "repair cannot replace a healthy snapshot");
+    require(m.volumes.dose.repair(replacement, true, false) == 0 && m.volumes.dose.ready() &&
+                m.volumes.dose.settings() == replacement && !testBlobs.count("DOSE_CFG_SEEN"), "repair replaces the entire snapshot and marker");
+    require(m.volumes.dose.repair({}, true, false) == 2, "repair cannot replace a healthy snapshot");
     VolumetricsHelper reboot{store};
     reboot.setup();
-    require(reboot.scale.doseSettings() == replacement, "the complete repair survives reboot");
+    require(reboot.dose.settings() == replacement, "the complete repair survives reboot");
 
     const auto writes = testBlobWrites;
-    require(control.setTarget(1, 183, false, store) == 0 && control.setDoseName(0, "Short", false, store) == 0 &&
+    require(m.volumes.dose.setWeightTarget(1, 183, false) == 0 && m.volumes.dose.setName(0, "Short", false) == 0 &&
                 testBlobWrites == writes, "unchanged targets and names skip flash");
     testFailAckKey = "DOSE_CFG";
-    control.configure({1, 91, 1, 211, 0, 173, 0, 99, 0, 43, 1}, false, store);
+    m.volumes.configureScale({1, 91, 1, 211, 0, 173, 0, 99, 0, 43, 1}, false);
     testFailAckKey.clear();
-    require(control.status()[2] == 2 && !control.dosingAllowed() && control.doseSettings() == replacement &&
-                control.setDoseName(1, "Stale", false, store) == 2, "ambiguous weight edit blocks all stale partial writes");
+    require(m.volumes.scaleStatus()[2] == 2 && !m.volumes.dose.ready() && m.volumes.dose.settings() == replacement &&
+                m.volumes.dose.setName(1, "Stale", false) == 2, "ambiguous weight edit blocks all stale partial writes");
     m.tick(Event::NONE, Event::NONE, false, 5000);
-    require(control.dosingAllowed() && control.status()[1] == 91 && control.status()[2] == 2 &&
-                control.doseSettings().targets == DoseValues{211, 173, 99, 299} && control.doseSettings().names == replacement.names,
+    require(m.volumes.dose.ready() && m.volumes.scaleStatus()[1] == 91 && m.volumes.scaleStatus()[2] == 2 &&
+                m.volumes.dose.settings().targets == DoseValues{211, 173, 99, 299} && m.volumes.dose.settings().names == replacement.names,
             "recovery reconciles the new weight snapshot without rewriting the BLE reply");
 }
 

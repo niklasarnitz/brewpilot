@@ -384,10 +384,10 @@ void usageWeightOutcomes()
     require(!head.open(), "the output interlock closes the active weight preset");
     expect(4, 3, "the output interlock counts an already-open preset as interrupted");
 
-    require(control.setMode(DoseMode::Volumetric, true, false, m.preferences) == 0, "program a volumetric dose by weight");
+    require(m.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "program a volumetric dose by weight");
     const auto learn = [&](unsigned pulses) {
-        control.configure({2, 50, 1}, false, m.preferences);
-        control.configure({2, 51, 2, 181}, false, m.preferences);
+        m.volumes.configureScale({2, 50, 1}, false);
+        m.volumes.configureScale({2, 51, 2, 181}, false);
         open();
         m.pulses(group, pulses);
         reading(181);

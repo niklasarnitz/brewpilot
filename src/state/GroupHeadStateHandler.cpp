@@ -22,7 +22,9 @@ GroupHeadStateHandler::GroupHeadStateHandler(GroupState &group, const GroupHeadB
 GroupHeadStateHandler::Input GroupHeadStateHandler::sample() const
 {
     // Both panels see the same armed program even if the first group takes the scale this pass.
-    return {meter.sample(), volumetricsHelper.scale.required(event, groupNumber)};
+    const auto &dose = volumetricsHelper.dose;
+    const bool weightDosing = dose.settings().mode == DoseMode::BrewByWeight && dose.ready();
+    return {meter.sample(), weightDosing || volumetricsHelper.scale.required(event, groupNumber)};
 }
 
 void GroupHeadStateHandler::outputsApplied()
@@ -143,8 +145,9 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     using Progress = ScaleControl::Progress;
     auto &scale = volumetricsHelper.scale;
     const bool cancel = event == GroupHeadButtonEvent::CONTINUOUS && scale.phase() != scale::Phase::Settling;
-    if (const auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now);
-        progress == Progress::Abort)
+    const auto &targets = volumetricsHelper.dose.settings().targets;
+    const auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now, targets);
+    if (progress == Progress::Abort)
     {
         interrupted = !cancel || group.active != GroupHeadButtonEvent::CONTINUOUS;
         if (!cancel)
@@ -259,16 +262,18 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
 {
     const bool isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
     auto &scale = volumetricsHelper.scale;
-    if (!isContinuous && !scale.dosingAllowed())
+    const auto &dose = volumetricsHelper.dose;
+    const auto &settings = dose.settings();
+    if (!isContinuous && !dose.ready())
         return;
     if (input.requiresScale)
     {
-        if (!isContinuous && scale.unset(event))
+        if (!isContinuous && !settings.targets[unsigned(event)] && !scale.armedWeight())
         {
             appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
             return;
         }
-        if (!scale.begin(groupNumber, event, now))
+        if (!scale.begin(groupNumber, event, now, settings.mode == DoseMode::BrewByWeight))
         {
             diagnostics::journal.record(diagnostics::Code::ScaleUnavailable, uint8_t(groupNumber), int32_t(event));
             appLog("SCALE", "Group %d: weight dose unavailable: scale not ready, in use or saving a result", groupNumber);
@@ -280,7 +285,6 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
         // Reserve the button during physical tare. Keep pump and valve off.
         return;
     }
-    const auto &settings = scale.doseSettings();
     timed = settings.mode == DoseMode::Timed;
     const bool learning = programming.keypad() == ownTarget;
     target = isContinuous || learning ? 0 : settings.targets[unsigned(event)];

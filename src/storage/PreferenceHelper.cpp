@@ -162,7 +162,7 @@ static_assert(sizeof(DoseRecord) == 152 && std::has_unique_object_representation
 bool validWeights(const DoseValues &weights)
 {
     return std::all_of(weights.begin(), weights.end(), [](uint32_t value) {
-        return value == 0 || (value >= scale::minTarget && value <= scale::maxTarget);
+        return value == 0 || validDoseWeight(value);
     });
 }
 } // namespace

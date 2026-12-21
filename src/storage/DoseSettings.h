@@ -7,6 +7,7 @@
 enum class DoseMode : uint8_t { Volumetric = 0, BrewByWeight = 1, Timed = 2 };
 
 using DoseValues = std::array<uint32_t, 4>;
+bool validDoseWeight(uint32_t tenths);
 
 struct DoseSettings
 {

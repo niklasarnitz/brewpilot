@@ -27,11 +27,10 @@ void InputHandler::setup()
     buttonMatrix.initializePins();
 }
 
-void InputHandler::readInputs(const State &state, CalibrationArm arm, DoseIntent doseIntent, uint32_t doseRevision)
+void InputHandler::readInputs(const State &state, CalibrationArm arm, DoseIntent doseIntent)
 {
     // Boot and OTA already require a settled release; the first scan establishes the baseline.
-    const bool doseChanged = !waitForRelease &&
-                             (doseIntent != previousDoseIntent || doseRevision != previousDoseRevision);
+    const bool doseChanged = !waitForRelease && doseIntent != previousDoseIntent;
     // A first contact on this scan belongs to the new intent if the panel was already clear.
     const bool wasReleased[] = {groupReleased[0], groupReleased[1]};
     const bool continuousWasReleased[] = {continuousReleased[0], continuousReleased[1]};
@@ -103,7 +102,6 @@ void InputHandler::readInputs(const State &state, CalibrationArm arm, DoseIntent
         handleGroup(2, handlers[groupCount - 1], state.groupTwo, buttonEvent.groupTwo);
     previousCalibrationGroup = arm.afterPoll;
     previousDoseIntent = doseIntent;
-    previousDoseRevision = doseRevision;
     if (locked)
         buttonEvent = ButtonEvent{};
 }
