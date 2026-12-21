@@ -64,6 +64,8 @@ jobs:
           BREWPILOT_RELEASE_STORE_FILE: ${{ runner.temp }}/brewpilot-release.keystore
           BREWPILOT_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           BREWPILOT_RELEASE_KEY_ALIAS: brewpilot
+          # Shown on the firmware page next to the machine firmware (src/lib/app-build.ts).
+          EXPO_PUBLIC_BUILD_COMMIT: ${{ github.sha }}
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
 
       # A debug-signed or differently signed APK must never reach the artifact.
