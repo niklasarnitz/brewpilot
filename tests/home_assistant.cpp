@@ -23,6 +23,9 @@ static void checkCommand(std::string_view topic, std::string_view json, const st
         ++selects;
         assert(key == "scale_mode" && json.find(base + "/scale_mode/set") != std::string_view::npos);
         assert(json.find(R"("options":["Volumetric","Brew by weight"])") != std::string_view::npos);
+        assert(json.find(R"("state_topic":")" + base + R"(/state")") != std::string_view::npos);
+        assert(json.find(R"("value_template":"{{ value_json.scale_mode }}")") != std::string_view::npos);
+        assert(json.find(R"("optimistic":true)") == std::string_view::npos);
     }
     else
         assert(json.find("command_topic") == std::string_view::npos);
