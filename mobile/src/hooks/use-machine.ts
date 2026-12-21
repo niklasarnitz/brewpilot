@@ -868,6 +868,13 @@ export function useMachine() {
         await pull();
       }
 
+      function watchLegacyHistory(device: Device, supported: boolean) {
+        if (!legacyShots || !supported) return;
+        void watchHistory(device).catch(() => {
+          if (active) setNotice('Shot history unavailable. Reconnect to retry.');
+        });
+      }
+
       function install(device: Device, info: Board, release: Release) {
         if (info.protocol >= 2 && !release.signatureUrl)
           return Promise.reject(new Error('This release is not signed, so the machine would refuse it.'));
@@ -1074,10 +1081,7 @@ export function useMachine() {
             void watchDoses(device).catch(() => {
               if (active) setNotice('Dose settings unavailable. Reconnect to retry.');
             });
-          if (legacyShots && features.history)
-            void watchHistory(device).catch(() => {
-              if (active) setNotice('Shot history unavailable. Reconnect to retry.');
-            });
+          watchLegacyHistory(device, features.history);
           if (info?.protocol === 3 && manager && router) {
             const ble = manager;
             const has = (uuid: string) => characteristics.some((item) => item.uuid.toLowerCase() === uuid && item.isReadable);

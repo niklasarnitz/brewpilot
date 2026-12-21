@@ -18,6 +18,7 @@ export default function ShotArchive() {
     return () => { active = false; };
   }, []));
 
+  const emptyMessage = rows ? 'No earlier shots saved.' : 'Loading earlier shots…';
   return (
     <FlatList
       contentInsetAdjustmentBehavior="automatic"
@@ -28,7 +29,7 @@ export default function ShotArchive() {
         <Text tone="muted">Earlier app versions saved shots by machine name. This archive keeps them separate from identified machines.</Text>
       )}
       ListEmptyComponent={(
-        <Text>{failed ? 'Could not load earlier shots.' : rows ? 'No earlier shots saved.' : 'Loading earlier shots…'}</Text>
+        <Text>{failed ? 'Could not load earlier shots.' : emptyMessage}</Text>
       )}
       renderItem={({ item: { machine, shot } }) => (
         <Link href={{ pathname: '/history/[key]', params: { key: shot.key, archive: machine } }} asChild>
