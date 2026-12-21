@@ -41,6 +41,19 @@ extern "C" bool verifyRollbackLater()
     return true;
 }
 
+ota::Result ota::Session::finishDownload(Result outcome)
+{
+    if (phase == Phase::Waiting || phase == Phase::Receiving)
+        stop(outcome);
+    if (phase == Phase::Restarting)
+        return result;
+    const auto terminal = result;
+    result = Result::None;
+    owner = 0;
+    size = received = 0;
+    return terminal;
+}
+
 namespace
 {
 constexpr auto controlId = "6E400008-B5A3-F393-E0A9-E50E24DCCA9E";
@@ -242,18 +255,18 @@ struct DownloadDeadline
         xSemaphoreGive(deadline.lock);
     }
 
-    bool arm(int fd, uint32_t start)
+    ota::Result arm(int fd, uint32_t start)
     {
         const uint32_t elapsed = millis() - start;
-        if (fd < 0 || elapsed >= ota::downloadTimeoutMs)
-            return false;
+        if (elapsed >= ota::downloadTimeoutMs)
+            return ota::Result::Timeout;
         if (!timer)
         {
             esp_timer_create_args_t args{};
             args.callback = expire;
             args.arg = this;
             if (esp_timer_create(&args, &timer) != ESP_OK)
-                return false;
+                return ota::Result::Disconnected;
         }
         xSemaphoreTake(lock, portMAX_DELAY);
         socket = fd;
@@ -262,7 +275,7 @@ struct DownloadDeadline
         if (!armed)
             socket = -1;
         xSemaphoreGive(lock);
-        return armed;
+        return armed ? ota::Result::None : ota::Result::Disconnected;
     }
 
     void disarm()
@@ -306,7 +319,7 @@ bool validResponse(std::string_view headers, uint32_t size)
         return false;
     headers.remove_prefix(status.size() + 2);
     bool hasLength = false;
-    while (!headers.empty())
+    for (;;) // The caller supplies the full header block, including the final blank line.
     {
         const auto line = headers.substr(0, headers.find("\r\n"));
         if (line.empty())
@@ -360,8 +373,7 @@ ota::Result receiveDownload(esp_transport_handle_t transport, uint32_t size, con
         const int bytes = esp_transport_read(transport, chunk, sizeof(chunk), ota::stallTimeoutMs);
         if (bytes <= 0)
             return transportError(bytes);
-        if (bytes > int(sizeof(chunk)))
-            return ota::Result::BadRequest;
+        // esp_transport_read returns at most the supplied buffer length.
         const auto from = headers.size() > 3 ? headers.size() - 3 : 0;
         headers.append(chunk, bytes);
         body = headers.find("\r\n\r\n", from);
@@ -387,7 +399,7 @@ ota::Result receiveDownload(esp_transport_handle_t transport, uint32_t size, con
         const int bytes = esp_transport_read(transport, chunk, sizeof(chunk), ota::stallTimeoutMs);
         if (bytes <= 0)
             return transportError(bytes);
-        if (bytes > int(sizeof(chunk)) || uint32_t(bytes) > remaining)
+        if (uint32_t(bytes) > remaining)
             return ota::Result::BadRequest;
         writeDownload(reinterpret_cast<const uint8_t *>(chunk), bytes);
     }
@@ -449,9 +461,10 @@ ota::Result streamDownload(std::string_view address, uint32_t size, const uint8_
         return ota::Result::Disconnected;
 
     static DownloadDeadline deadline;
-    if (!deadline.arm(socket, start))
-        return millis() - start >= ota::downloadTimeoutMs ? ota::Result::Timeout : ota::Result::Disconnected;
-    auto result = sendGet(transport.get(), authority, resource);
+    auto result = deadline.arm(socket, start);
+    if (result != ota::Result::None)
+        return result;
+    result = sendGet(transport.get(), authority, resource);
     if (result == ota::Result::None)
         result = receiveDownload(transport.get(), size, signature, start);
     deadline.disarm(); // Disarm before the SDK closes the socket and the descriptor can be reused.

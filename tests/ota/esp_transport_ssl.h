@@ -19,9 +19,14 @@ inline int connectResult = 1, connectTimeout = 0;
 inline esp_err_t (*attachBundle)(void *) = nullptr;
 inline std::string httpRequest, httpHost;
 inline int httpPort = 0;
+inline int httpSocket = 17;
+inline bool failRequestWrite = false;
 inline int64_t httpLength = 0;
 inline int httpStatus = 200;
 inline std::string extraHeaders, bufferedBody;
+inline std::string rawResponse;
+inline std::function<void()> onConnect;
+inline std::function<void()> onSocket;
 inline std::function<void()> httpHeaders;
 inline std::function<int(char *, int)> httpRead;
 inline std::function<void()> httpCleanup;
@@ -45,18 +50,29 @@ inline int esp_transport_connect_async(esp_transport_handle_t, const char *host,
     fake::httpPort = port;
     fake::connectTimeout = timeout;
     fake::httpRequest.clear();
+    if (fake::onConnect)
+        fake::onConnect();
     return fake::connectResult;
 }
 
-inline int esp_transport_get_socket(esp_transport_handle_t) { return 17; }
+inline int esp_transport_get_socket(esp_transport_handle_t)
+{
+    if (fake::onSocket)
+        fake::onSocket();
+    return fake::httpSocket;
+}
 
 inline int esp_transport_write(esp_transport_handle_t transport, const char *data, int bytes, int)
 {
+    if (fake::failRequestWrite)
+        return -1;
     const int written = std::min(bytes, 333); // A long signed request spans several TLS writes.
     fake::httpRequest.append(data, written);
     if (fake::httpRequest.find("\r\n\r\n") != std::string::npos)
-        transport->headers = "HTTP/1.1 " + std::to_string(fake::httpStatus) + " Test\r\ncOnTeNt-LeNgTh:\t" +
-                             std::to_string(fake::httpLength) + " \r\n" + fake::extraHeaders + "\r\n" + fake::bufferedBody;
+        transport->headers = fake::rawResponse.empty()
+                                 ? "HTTP/1.1 " + std::to_string(fake::httpStatus) + " Test\r\ncOnTeNt-LeNgTh:\t" +
+                                       std::to_string(fake::httpLength) + " \r\n" + fake::extraHeaders + "\r\n" + fake::bufferedBody
+                                 : fake::rawResponse;
     return written;
 }
 

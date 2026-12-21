@@ -19,6 +19,8 @@ namespace fake
 inline esp_timer_create_args_t timer{};
 inline uint32_t timerStartedAt = 0;
 inline uint32_t timerDurationMs = 0;
+inline bool failTimerCreate = false;
+inline bool failTimerStart = false;
 
 inline void pollTimer(uint32_t now)
 {
@@ -32,6 +34,8 @@ inline void pollTimer(uint32_t now)
 
 inline int esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handle_t *timer)
 {
+    if (fake::failTimerCreate)
+        return -1;
     fake::timer = *args;
     *timer = &fake::timer;
     return 0;
@@ -39,6 +43,8 @@ inline int esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handl
 
 inline int esp_timer_start_once(esp_timer_handle_t, uint64_t microseconds)
 {
+    if (fake::failTimerStart)
+        return -1;
     fake::timerStartedAt = millis();
     fake::timerDurationMs = microseconds / 1000;
     return 0;

@@ -130,6 +130,48 @@ struct TransferTests
         return count;
     }
 
+    void checkDownloadUrls()
+    {
+        using ota::Result;
+        const int clients = fake::httpClients;
+        const std::string longUrl = std::string(url) + '?' + std::string(4096, 'x');
+        for (const auto *rejected : {longUrl.c_str(), "https://example.test/a b", "https://example.test/#fragment",
+                                    "https://example.test/\x7f", "https:///asset", "https://bad_host/asset",
+                                    "https://example.test:65536/a", "https://example.test:443x/a", "https://example.test:0/a"})
+            check(firmwareUpdate::download(rejected, imageSize, signature) == Result::BadRequest,
+                  "unsupported release URL is rejected");
+        check(fake::httpClients == clients, "invalid release URLs never open a TLS client");
+    }
+
+    void checkDownloadTlsFailures()
+    {
+        using ota::Result;
+        const int begins = fake::updateBegun;
+        fake::onConnect = [] { fake::now += ota::stallTimeoutMs; };
+        check(download() == Result::Timeout, "a TLS handshake that completes at the deadline is refused");
+        fake::onConnect = nullptr;
+        for (const int socket : {-1, 18})
+        {
+            fake::httpSocket = socket;
+            check(download() == Result::Disconnected && fake::httpRequest.empty(),
+                  "an unavailable socket or failed socket setup prevents a GET");
+        }
+        fake::httpSocket = 17;
+        fake::onSocket = [] { fake::now += ota::downloadTimeoutMs; };
+        check(download() == Result::Timeout && fake::httpRequest.empty(), "an expired worker cannot arm a new deadline");
+        fake::onSocket = nullptr;
+        fake::failTimerCreate = true;
+        check(download() == Result::Disconnected && fake::httpRequest.empty(), "a timer allocation failure prevents a GET");
+        fake::failTimerCreate = false;
+        fake::failTimerStart = true;
+        check(download() == Result::Disconnected && fake::httpRequest.empty(), "a timer arm failure prevents a GET");
+        fake::failTimerStart = false;
+        fake::failRequestWrite = true;
+        check(download() == Result::Disconnected && !fake::timerDurationMs, "write failure closes TLS and disarms the timer");
+        fake::failRequestWrite = false;
+        check(fake::updateBegun == begins && !firmwareUpdate::loop(true, false), "TLS setup failures leave the machine unlocked");
+    }
+
     void checkDownloadAdmission()
     {
         using ota::Phase;
@@ -148,6 +190,7 @@ struct TransferTests
         settled = true;
         firmwareUpdate::loop(true, false);
         check(fake::confirmations == 1 && fake::httpClients == 0, "offline boot confirmation needs no download or Wi-Fi");
+        checkDownloadUrls();
 
         check(firmwareUpdate::download("http://releases.example/fw", imageSize, signature) == Result::BadRequest &&
                   firmwareUpdate::download(url, 1, signature) == Result::BadRequest &&
@@ -169,6 +212,7 @@ struct TransferTests
         check(download() == Result::Timeout && fake::updateBegun == 0 && !firmwareUpdate::loop(true, false),
               "a TLS handshake that never completes cannot lock controls or flash");
         fake::connectResult = 1;
+        checkDownloadTlsFailures();
         fake::httpLength = -2;
         check(download() == Result::Timeout, "a header stall aborts");
         fake::httpLength = -1;
@@ -211,6 +255,43 @@ struct TransferTests
         check(!firmwareUpdate::loop(true, false) && fake::updateBegun == 0, "idle does not resume a rejected download");
     }
 
+    void checkDownloadHeaders()
+    {
+        using ota::Result;
+        const int begins = fake::updateBegun;
+        for (const char *response : {"OTHER/1.1 200 OK\r\nContent-Length: 512\r\n\r\n",
+                                     "HTTP/1.1 200 OK\r\nUnexpected\r\n\r\n",
+                                     "HTTP/1.1 200 OK\r\n: 512\r\n\r\n",
+                                     "HTTP/1.1 200 OK\r\n Content-Length: 512\r\n\r\n",
+                                     "HTTP/1.1 200 OK\r\nContent-Length: \t\r\n\r\n",
+                                     "HTTP/1.1 200 OK\r\nContent-Length: unknown\r\n\r\n",
+                                     "HTTP/1.1 200 OK\r\nContent-Length: 512oops\r\n\r\n",
+                                     "HTTP/1.1 200 OK\r\nServer: release-store\r\n\r\n"})
+        {
+            fake::rawResponse = response;
+            check(download() == Result::BadRequest && fake::updateBegun == begins, "invalid framing cannot open flash");
+        }
+        fake::rawResponse = "HTTP/1.1 200 OK\r\nX-Long: " + std::string(8192, 'x') + "\r\n\r\n";
+        check(download() == Result::BadRequest && fake::updateBegun == begins, "HTTP headers have a hard size limit");
+        fake::rawResponse.clear();
+        fake::bufferedBody = std::string(imageSize + 1, 'x');
+        check(download() == Result::BadRequest && fake::updateBegun == begins, "surplus data in the header read is rejected");
+        fake::bufferedBody.clear();
+
+        fake::rawResponse = "HTTP/1.0 200 OK\r\nContent-Weight: 12\r\nContent-Length: 512\r\n\r\n";
+        fake::failBegin = true;
+        for (const auto &[address, requestLine] : {std::pair{"https://releases.example:8443", "GET / HTTP/1.1\r\n"},
+                                                   std::pair{"https://releases.example:8443?asset=x", "GET /?asset=x HTTP/1.1\r\n"}})
+        {
+            check(firmwareUpdate::download(address, imageSize, signature) == Result::FlashError,
+                  "valid fixed-length response reaches flash admission, which can fail");
+            check(fake::httpRequest.find(requestLine) == 0 && fake::httpPort == 8443,
+                  "a release URL without a path defaults to / and preserves its query and port");
+        }
+        fake::failBegin = false;
+        fake::rawResponse.clear();
+    }
+
     void checkDownloadTransfer()
     {
         using ota::Result;
@@ -239,6 +320,9 @@ struct TransferTests
         using ota::Phase;
         using ota::Result;
         uint32_t offset = 0;
+        // A BLE result can still be pending when a direct worker takes the reservation.
+        request(signature);
+        check(!firmwareUpdate::loop(false, false) && !firmwareUpdate::loop(true, false), "restore readiness after a BLE rejection");
         control->subscribe(phone, 1);
         const auto notifications = fake::notified.size();
         fake::httpRead = [&](char *buffer, int capacity) {
@@ -247,6 +331,8 @@ struct TransferTests
             firmwareUpdate::publishPending();
             check(download() == Result::Busy, "a competing direct request is rejected without being queued");
             request(signature);
+            const uint8_t packet[5]{};
+            data->writeEvent(packet, sizeof(packet), phone);
             control->readEvent(phone);
             check(control->getValue()[1] == idle && control->getValue()[2] == busy,
                   "the BLE client sees busy rather than the direct download's offset");
@@ -309,6 +395,63 @@ struct TransferTests
         };
         check(download() == Result::Timeout && fake::updateEndAttempts == 0 && !fake::timerDurationMs,
               "regular progress cannot extend the total deadline");
+        fake::httpRead = nullptr;
+
+        fake::shutdownSocket = -1;
+        const auto dispatched = fake::timer;
+        dispatched.callback(dispatched.arg); // The previous callback was dispatched before disarm.
+        check(fake::shutdownSocket == -1, "a dispatched callback cannot touch a closed socket");
+        fake::httpHeaders = [dispatched] {
+            dispatched.callback(dispatched.arg);
+            check(fake::shutdownSocket == -1, "a stale callback cannot interrupt a younger request on a reused descriptor");
+        };
+        fake::httpStatus = 404;
+        check(download() == Result::BadRequest, "the next socket remains usable after a timeout");
+        fake::httpStatus = 200;
+        fake::httpHeaders = nullptr;
+    }
+
+    void checkLateDownload()
+    {
+        using ota::Result;
+        fake::httpRead = [](char *buffer, int) {
+            fake::now += ota::stallTimeoutMs + 1;
+            buffer[0] = 'x';
+            return 1;
+        };
+        check(download() == Result::Timeout, "a write arriving after the stall deadline loses even before the loop polls");
+
+        const int begins = fake::updateBegun;
+        uint32_t start = fake::now;
+        fake::httpHeaders = [&] { fake::now = start + ota::downloadTimeoutMs - 1; };
+        fake::onDelay = nullptr;
+        check(download() == Result::Timeout && fake::updateBegun == begins,
+              "waiting for admission cannot outlast the total deadline");
+        fake::onDelay = [] { firmwareUpdate::loop(true, false); };
+
+        fake::httpHeaders = [&] { fake::now = start + ota::downloadTimeoutMs - 2; };
+        fake::httpRead = [](char *buffer, int) {
+            ++fake::now;
+            buffer[0] = 'x';
+            return 1;
+        };
+        start = fake::now;
+        check(download() == Result::Timeout && fake::updateBegun == begins + 1,
+              "the worker discards bytes that arrive exactly at the total deadline");
+
+#ifdef OTA_SIGNATURE_FAULTS
+        fake::httpRead = [&](char *buffer, int capacity) {
+            check(capacity >= int(imageSize), "the final read has room for the complete test image");
+            std::memcpy(buffer, image, imageSize);
+            return imageSize;
+        };
+        signatureFaults::onHashFinish = [] { ++fake::now; };
+        start = fake::now;
+        check(download() == Result::Timeout && fake::updateEndAttempts == 0,
+              "verification extending past the deadline cannot select the boot slot");
+        signatureFaults::onHashFinish = nullptr;
+#endif
+        fake::httpHeaders = nullptr;
         fake::httpRead = nullptr;
     }
 
@@ -648,9 +791,11 @@ int main(int argc, char **argv)
     if (boot == "download")
     {
         tests.checkDownloadAdmission();
+        tests.checkDownloadHeaders();
         tests.checkDownloadTransfer();
         tests.checkStalledDownload();
         tests.checkDownloadDeadline();
+        tests.checkLateDownload();
         tests.checkDownloadWriteFailures();
         tests.checkDownloadInstall();
     }
