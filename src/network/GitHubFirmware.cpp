@@ -16,6 +16,7 @@ namespace
 constexpr auto api = "https://api.github.com/repos/niklasarnitz/brewpilot/releases?per_page=1&page=";
 constexpr auto assets = "https://github.com/niklasarnitz/brewpilot/releases/download/";
 constexpr unsigned maxPages = 40;
+constexpr unsigned maxTotalPages = 160;
 constexpr size_t maxPageBytes = 24 * 1024;
 constexpr size_t maxLocationBytes = 4096;
 constexpr int requestTimeoutMs = 3000;
@@ -229,14 +230,14 @@ std::optional<Response> asset(std::string url, uint32_t size, bool read, AttachT
 } // namespace
 
 ScanResult scanGitHub(Selector &selector, unsigned &nextPage, AttachTrust trust, unsigned &requests,
-                     const std::function<bool()> &canContinue)
+                     const std::function<ScanResult()> &beforePage)
 {
     requests = 0;
     const auto started = esp_timer_get_time();
     while (requests < maxPages)
     {
-        if (!canContinue())
-            return ScanResult::Transport;
+        if (const auto gate = beforePage(); gate != ScanResult::Complete)
+            return gate;
         ++requests;
         Headers headers;
         std::string body;
@@ -252,6 +253,8 @@ ScanResult scanGitHub(Selector &selector, unsigned &nextPage, AttachTrust trust,
             consider(selector, releases->child);
         if (!headers.next)
             return ScanResult::Complete;
+        if (nextPage == maxTotalPages)
+            return ScanResult::Limit;
         ++nextPage;
         if (esp_timer_get_time() - started >= scanTimeoutUs)
             break;

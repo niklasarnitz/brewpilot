@@ -54,7 +54,7 @@ void testGitHub(const char *fixture)
     auto scan = [&] {
         Selector selector("v1.0.0", telemetry::machine, "0.3");
         unsigned requests, nextPage = 1;
-        const auto complete = scanGitHub(selector, nextPage, trust, requests, [] { return true; });
+        const auto complete = scanGitHub(selector, nextPage, trust, requests, [] { return ScanResult::Complete; });
         assert(replies.empty() && !selector.latest());
         return complete;
     };
@@ -149,7 +149,7 @@ void testGitHub(const char *fixture)
         unsigned requests = 0, nextPage = 1;
         replies.push_back({first, 200, length, captured, {}, nextLink});
         replies.push_back({second, 200, 0, "[null]", {}, R"(<https://api.github.com/repositories/885340920/releases?per_page=1&page=1>; rel="prev")"});
-        assert(scanGitHub(selector, nextPage, trust, requests, [] { return true; }) == ScanResult::Complete);
+        assert(scanGitHub(selector, nextPage, trust, requests, [] { return ScanResult::Complete; }) == ScanResult::Complete);
         assert(replies.empty() && requests == 2 && selector.latest() && selector.latest()->tag == "fw-v0.1.4");
     }
 
@@ -387,6 +387,52 @@ int main(int argc, char **argv)
 
         releaseService::setMachineReady(true, true);
         poll();
+        if (last == "late")
+        {
+            page(1, compatible);
+            runWorker(true, 21601);
+            assert(haContains(R"("check_status":"limit")"));
+            assert(statusContains(R"("latest_version":"v1.0.0")") && statusContains(R"("ticket":null)"));
+            return 0;
+        }
+        const bool hasOffer = last == "install" || last == "age";
+        uint64_t started = 1;
+        if (hasOffer)
+        {
+            page(1, compatible);
+            runWorker();
+            assert(!ticket().empty() && !releaseService::mqttStatus().ticket.empty());
+            poll(true, 91);
+            releaseService::mqttCommand("firmware_check", "check");
+            started = 92;
+            poll(true, started);
+            assert(statusContains(R"("ticket":null)") && releaseService::mqttStatus().ticket.empty());
+        }
+        const bool busy = last == "busy" || last == "heap";
+        if (busy)
+        {
+            auto cleanup = fake::httpCleanup;
+            fake::httpCleanup = [cleanup, last] {
+                cleanup();
+                if (last == "busy")
+                    releaseService::setMachineReady(false, true);
+                else
+                    fake::freeHeap = 48 * 1024;
+            };
+            page(1, compatible, true);
+            runWorker();
+            fake::httpCleanup = std::move(cleanup);
+            assert(haContains(R"("check_status":"incomplete")") && statusContains(R"("check_failed":false)"));
+            poll(true, 91);
+            assert(!task);
+            releaseService::setMachineReady(true, true);
+            fake::freeHeap = 100 * 1024;
+            poll(true, 92);
+            page(2, "[null]");
+            runWorker(true, 92);
+            assert(statusContains(R"("latest_version":"v1.1.0")") && !ticket().empty());
+            return 0;
+        }
         const unsigned batch = last == "timed" ? 3 : 40;
         if (last == "timed")
         {
@@ -399,8 +445,8 @@ int main(int argc, char **argv)
             };
         }
         for (unsigned i = 1; i <= batch; ++i)
-            page(i, i == 1 ? compatible : "[null]", i < batch || last != "terminal");
-        runWorker();
+            page(i, i == 1 ? (hasOffer ? newer : compatible) : "[null]", i < batch || last != "terminal");
+        runWorker(true, started);
         if (last == "terminal")
         {
             assert(statusContains(R"("latest_version":"v1.1.0")") && !ticket().empty());
@@ -408,8 +454,61 @@ int main(int argc, char **argv)
             assert(statusContains(R"("ticket":null)"));
             return 0;
         }
-        assert(haContains(R"("check_status":"incomplete")") && statusContains(R"("phase":"checking")"));
+        assert(haContains(R"("check_status":"incomplete")") && statusContains(R"("phase":"idle")"));
+        if (hasOffer)
+        {
+            assert(statusContains(R"("latest_version":"v1.1.0")") && !ticket().empty() && !releaseService::mqttStatus().ticket.empty());
+            if (last == "install")
+            {
+                assert(releaseService::lanInstall(ticket()));
+                poll(true, started + 1);
+                prepare(true); // Only the v1.1.0 asset URLs are accepted by the fake.
+                runWorker(true, started + 1);
+                assert(statusContains(R"("install_result":5)"));
+                poll(true, started + 3600);
+                assert(!task);
+                releaseService::mqttCommand("firmware_check", "check");
+                poll(true, started + 3601);
+                page(1, "[]");
+                runWorker(true, started + 3601);
+            }
+            else
+            {
+                const auto offered = ticket();
+                releaseService::setMachineReady(false, true);
+                poll(true, started + 21600);
+                assert(haContains(R"("check_status":"limit")") && statusContains(R"("check_failed":true)"));
+                releaseService::setMachineReady(true, true);
+                assert(!releaseService::lanInstall(offered) && releaseService::mqttStatus().ticket.empty());
+                poll(true, started + 22499);
+                assert(!task);
+                poll(true, started + 22500);
+                page(1, "[]");
+                runWorker(true, started + 22500);
+            }
+            assert(statusContains(R"("latest_version":"v1.0.0")") && statusContains(R"("ticket":null)"));
+            return 0;
+        }
         assert(statusContains(R"("latest_version":"v1.0.0")") && statusContains(R"("ticket":null)") && releaseService::mqttStatus().ticket.empty());
+        if (last == "limit")
+        {
+            for (unsigned first = 41; first <= 121; first += 40)
+            {
+                started += 3600;
+                poll(true, started);
+                for (unsigned i = first; i < first + 40; ++i)
+                    page(i, "[null]", true);
+                runWorker(true, started);
+            }
+            assert(haContains(R"("check_status":"limit")") && statusContains(R"("check_failed":true)"));
+            assert(statusContains(R"("ticket":null)") && releaseService::mqttStatus().ticket.empty());
+            poll(true, started + 3599);
+            assert(!task);
+            poll(true, started + 3600);
+            page(1, "[]");
+            runWorker(true, started + 3600);
+            return 0;
+        }
         releaseService::mqttCommand("firmware_check", "check");
         assert(haContains(R"("command_status":"busy")"));
         const unsigned cooldown = batch * 90;
@@ -618,14 +717,13 @@ int main(int argc, char **argv)
     poll(true, 270);
     assert(!task);
     poll(true, 271);
-    fake::freeHeap = 48 * 1024;
+    replies.push_back({std::string(api) + "1", 403, 0, {}, {}});
     runWorker(true, 271);
-    fake::freeHeap = 100 * 1024;
     assert(statusContains(R"("check_failed":true)") && haContains(R"("check_status":"transport")"));
     poll(true, 390);
     assert(!task);
     poll(true, 391);
-    page(1, compatible);
+    page(1, compatible, true);
     reconnectWhenPageCloses = true;
     runWorker(true, 391);
     reconnectWhenPageCloses = false;

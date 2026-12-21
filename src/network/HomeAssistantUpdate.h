@@ -32,6 +32,7 @@ public:
     bool beginCheck(uint64_t operatingSeconds, bool online, bool manual = false);
     // Pass a complete scan for this machine and installed version, or nullptr if the scan failed.
     void finishCheck(const firmware_releases::Selector *scan);
+    void pauseCheck();
 
     // Call only for an explicit command. Pass the current machine-loop readiness, not MQTT telemetry.
     // Hand the returned metadata immediately to the worker; never retain a rejected request.
@@ -46,7 +47,7 @@ public:
     std::string attributesJson(bool online, bool settled, bool reportBootSelection = true) const;
 
 private:
-    enum class Phase { Idle, Checking, Installing, Restarting };
+    enum class Phase { Idle, Checking, Installing, Restarting, Paused };
 
     std::string installed;
     std::optional<firmware_releases::Update> available;

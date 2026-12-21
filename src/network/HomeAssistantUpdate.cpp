@@ -98,7 +98,8 @@ bool Controller::beginCheck(uint64_t operatingSeconds, bool online, bool manual)
         checkedOnline = false;
         return false;
     }
-    if (phase != Phase::Idle || (checkedOnline && !manual && operatingSeconds - lastCheck < checkInterval))
+    if (phase != Phase::Paused &&
+        (phase != Phase::Idle || (checkedOnline && !manual && operatingSeconds - lastCheck < checkInterval)))
         return false;
     checkedOnline = true;
     lastCheck = operatingSeconds;
@@ -108,13 +109,15 @@ bool Controller::beginCheck(uint64_t operatingSeconds, bool online, bool manual)
 
 void Controller::finishCheck(const firmware_releases::Selector *scan)
 {
-    if (phase != Phase::Checking)
+    if (phase != Phase::Checking && phase != Phase::Paused)
         return;
     if (scan)
         available = scan->latest();
     checkFailed = scan == nullptr;
     phase = Phase::Idle;
 }
+
+void Controller::pauseCheck() { phase = Phase::Paused; }
 
 std::optional<firmware_releases::Update> Controller::requestInstall(bool online, bool settled)
 {
@@ -161,7 +164,7 @@ std::string Controller::stateJson() const
 
 std::string Controller::attributesJson(bool online, bool settled, bool reportBootSelection) const
 {
-    constexpr const char *phases[] = {"idle", "checking", "installing", "restarting"};
+    constexpr const char *phases[] = {"idle", "checking", "installing", "restarting", "idle"};
     std::string json = R"({"phase":)";
     quote(json, phases[unsigned(phase)]).append(R"(,"ready":)");
     json += ready(online, settled) ? "true" : "false";
@@ -174,6 +177,6 @@ std::string Controller::attributesJson(bool online, bool settled, bool reportBoo
 
 bool Controller::ready(bool online, bool settled) const
 {
-    return online && settled && available && phase == Phase::Idle;
+    return online && settled && available && (phase == Phase::Idle || phase == Phase::Paused);
 }
 } // namespace homeAssistant::firmware

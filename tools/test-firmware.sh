@@ -143,7 +143,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     "$out/release_update_loop" 8 v1.0.0 none
     "$out/release_update_loop" 9 v1.0.0 none
     "$out/release_update_loop" closed
-    for catalog in terminal retained better invalid disconnect timed; do
+    for catalog in terminal retained better invalid disconnect timed busy heap install age limit late; do
         "$out/release_update_loop" pagination "$catalog"
     done
     adapter network_settings
