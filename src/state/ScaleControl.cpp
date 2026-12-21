@@ -15,6 +15,7 @@ using diagnostics::ScaleAbort;
 using diagnostics::journal;
 using Read = PreferenceHelper::Read;
 using DoseWrite = PreferenceHelper::DoseWrite;
+constexpr uint8_t selectionContext = uint8_t(diagnostics::Setting::Scale);
 // The legacy status decoder requires four nonzero weights even without weight dosing.
 constexpr DoseValues inactiveWeightReadback{180, 360, 240, 480};
 
@@ -41,29 +42,35 @@ ScaleControl::ScaleControl(Programming &reservation) : reservation(reservation) 
 void ScaleControl::loadSelection(PreferenceHelper &preferences)
 {
     scale::Identity identity{};
-    const auto read = preferences.readScaleIdentity(identity);
-    if (read == Read::Loaded)
+    selectionRead = preferences.readScaleIdentity(identity);
+    if (selectionRead == Read::Loaded)
     {
         selection = identity;
-        selectionPending = true;
+        selectionSince = millis();
     }
-    else if (read == Read::Unreadable)
-        journal.record(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Scale));
+    if (selectionRead == Read::Unavailable)
+        settingsLoadAttempt = millis();
+    journal.condition(Code::SettingsUnreadable, selectionContext,
+                      selectionRead == Read::Unavailable || selectionRead == Read::Unreadable);
 }
 
 uint8_t ScaleControl::setScaleIdentity(const scale::Identity &identity, bool busy, PreferenceHelper &preferences)
 {
     if (!scale::validIdentity(identity))
         return 3;
+    if (selection && *selection == identity)
+        return 0;
     if (busy || owner || reservation.busy() || learning)
         return 1;
     if (!preferences.writeScaleIdentity(identity))
     {
-        journal.record(Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
+        journal.record(Code::SettingsWrite, selectionContext);
         return 2;
     }
     selection = identity;
-    selectionPending = true;
+    selectionSince = millis();
+    selectionRead = Read::Loaded;
+    journal.condition(Code::SettingsUnreadable, selectionContext, false);
     return 0;
 }
 
@@ -71,11 +78,19 @@ const std::optional<scale::Identity> &ScaleControl::scaleIdentity() const { retu
 
 void ScaleControl::poll(bool paused)
 {
-    const bool connect = selection && !selectionPending && !paused && enabled();
+    const bool connect = selection && !selectionSince && !paused && enabled();
     update(scale::pollClient(connect, tareRequest(), phase() == scale::Phase::Running));
     // Keep polling disabled until the radio task has shut down the old peer and cleared its samples.
-    if (selectionPending)
-        selectionPending = !scale::selectClientScale(selection);
+    if (selectionSince)
+    {
+        if (scale::selectClientScale(selection))
+        {
+            selectionSince.reset();
+            journal.condition(Code::ScaleHandoffTimeout, 0, false);
+        }
+        else if (uint32_t(millis() - *selectionSince) >= 10000)
+            journal.condition(Code::ScaleHandoffTimeout, 0, true);
+    }
 }
 
 uint32_t ScaleControl::doseIntent() const
@@ -109,10 +124,12 @@ void ScaleControl::recoverSettings(PreferenceHelper &preferences)
 {
     constexpr uint32_t retryMs = 5000;
     const uint32_t now = millis();
-    if (settingsRead != Read::Unavailable || now - settingsLoadAttempt < retryMs)
+    if ((settingsRead != Read::Unavailable && selectionRead != Read::Unavailable) || now - settingsLoadAttempt < retryMs)
         return;
     settingsLoadAttempt = now;
-    if (preferences.open())
+    if (selectionRead == Read::Unavailable)
+        loadSelection(preferences);
+    if (settingsRead == Read::Unavailable && preferences.open())
     {
         load(preferences);
         preferences.close();

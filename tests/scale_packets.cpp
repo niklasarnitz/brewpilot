@@ -191,7 +191,10 @@ static void driverContracts()
         next.service.weight.responseOnly = *name != '\0';
         assert(driver.connect());
         auto &data = client->service.weight;
-        assert(data.lastWrite.empty()); // Neither unnamed peers nor response-only links get a wake write.
+        if (data.responseOnly)
+            assert(data.lastWrite.empty()); // Never wake with a blocking, acknowledged write.
+        else
+            assert(data.lastWrite == std::vector<uint8_t>{'2'});
         uint8_t packet[18] = {1, 2, '+', '0', '0', '1', '2', '5', '0', 'g', ' '};
         readings = 0;
         data.notify(&data, packet, sizeof(packet), true); // Safe before any callback is installed.
@@ -473,7 +476,8 @@ int main()
     expectTare(client->service.command, {0x03, 0x0a, 0x01, 0, 0, 0x08}, cup, 201);
 
     assign(Driver::Felicita);
-    connectScale("Felicita Arc", "FFE0", "FFE1");
+    connectScale("", "FFE0", "FFE1");
+    assert(client->service.weight.lastWrite == std::vector<uint8_t>{'2'});
     uint8_t arc[18] = {1, 2, '+', '0', '1', '2', '3', '4', '5', ' ', 'g'};
     expectWeight(arc, 1235);
     arc[1] = 3;

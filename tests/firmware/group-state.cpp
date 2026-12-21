@@ -1754,4 +1754,38 @@ void weightSessionsAreGroupScoped()
     shot = pourBoth(Event::CONTINUOUS);
     require(control.calibrating() && shot.group == 1 && shot.flags == 0 && shot.targetPulses == 7 && shot.seq == 3,
             "a calibration shot on group two does not keep group one's dose out of the history");
+
+    for (int weighed : activeGroups)
+    {
+        StateMachineFixture both;
+        both.enableWeight(brew);
+        auto &scale = both.volumes.scale;
+        const auto buttons = [&](Event manualKey, Event scaleKey) {
+            both.tick(weighed == 1 ? scaleKey : manualKey, weighed == 2 ? scaleKey : manualKey, false, 0);
+        };
+        const int manualValve = weighed == 1 ? pins::RELAY_GROUP_TWO : pins::RELAY_GROUP_ONE;
+        const int weighedValve = weighed == 1 ? pins::RELAY_GROUP_ONE : pins::RELAY_GROUP_TWO;
+        scale.update({scale::Link::Ready, 50, millis()});
+        buttons(Event::NONE, doseKeys[0]);
+        const auto request = scale.tareRequest();
+        for (uint32_t delay : {0u, 100u})
+        {
+            testMillis += delay;
+            scale.update({scale::Link::Ready, 0, millis(), request});
+            buttons(Event::NONE, Event::NONE);
+        }
+        buttons(Event::CONTINUOUS, Event::NONE);
+        buttons(Event::CONTINUOUS_HELD, Event::NONE);
+        require(scale.owns(weighed) && !both.state.programming.busy() && testPins[manualValve] && testPins[weighedValve],
+                "held manual Continuous in Brew can share the pump without claiming the scale or programming");
+        both.actor.scaleLost();
+        require(testPins[manualValve] && !testPins[weighedValve] && testPins[pins::RELAY_PUMP],
+                "the asynchronous weight cutoff leaves the other valve and shared pump running");
+        scale.update({scale::Link::Scanning, 0, millis()});
+        buttons(Event::NONE, Event::NONE);
+        require(!scale.activeGroup() && testPins[manualValve] && testPins[pins::RELAY_PUMP],
+                "the next loop still honors manual pump demand after weight loss");
+        buttons(Event::CONTINUOUS, Event::NONE);
+        require(!testPins[manualValve] && !testPins[pins::RELAY_PUMP], "only the manual Stop ends its pump demand");
+    }
 }

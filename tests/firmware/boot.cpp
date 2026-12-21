@@ -4,6 +4,7 @@
 #include "Log.h"
 #include "ble/Ble.h"
 #include "network/Network.h"
+#include "state/BoilerStateHandler.h"
 #include "storage/Diagnostics.h"
 #include <algorithm>
 #include <esp_system.h>
@@ -574,6 +575,20 @@ void testFirmwareBoot()
         invalid = replacement;
         invalid.driver = static_cast<scale::Driver>(255);
         require(control.setScaleIdentity(invalid, false, rebootStore) == 3, "unknown drivers cannot replace the assignment");
+        invalid = replacement;
+        invalid.address = {};
+        require(control.setScaleIdentity(invalid, false, rebootStore) == 3, "zero is not an assignable BLE address");
+        const auto writes = testBlobWrites;
+        require(control.setScaleIdentity(original, false, rebootStore) == 0, "an identical assignment succeeds as a no-op");
+        require(testBlobWrites == writes, "an identical assignment does not write flash");
+        loop();
+        require(scaleWanted, "an identical assignment does not reconnect");
+        auto changed = original;
+        changed.addressType = 1;
+        require(control.setScaleIdentity(changed, true, rebootStore) == 1, "the same bytes with a different address type are a change");
+        changed = original;
+        changed.driver = scale::Driver::Bookoo;
+        require(control.setScaleIdentity(changed, true, rebootStore) == 1, "a different driver for the same peer is a change");
         require(control.setScaleIdentity(replacement, true, rebootStore) == 1, "active water or OTA blocks reassignment");
         require(volumetricsHelper.programming.claim(ProgrammingTarget::TEA), "reserve programming while testing reassignment");
         require(control.setScaleIdentity(replacement, false, rebootStore) == 1, "a programming reservation blocks reassignment");
@@ -589,25 +604,34 @@ void testFirmwareBoot()
             require(scaleWanted && matches(radioIdentity, original) && matches(control.scaleIdentity(), original),
                     "the last saved assignment survives a failed write");
         }
+        const uint32_t handoffAt = millis();
         require(control.setScaleIdentity(replacement, false, rebootStore) == 0, "explicit reassignment saves the new identity");
-        scaleClosingPolls = 2;
+        scaleClosingPolls = 4;
         scaleSample = {scale::Link::Ready, 194, millis()};
-        for (int i = 0; i < 2; ++i)
+        const auto handoffErrors = [&] { return journal.entries().totals[unsigned(Code::ScaleHandoffTimeout)].count; };
+        const auto beforeHandoff = handoffErrors();
+        for (uint32_t elapsed : {0u, 9990u, 10000u, 12000u})
         {
+            testMillis = handoffAt + elapsed;
             loop();
             require(!scaleWanted && matches(radioIdentity, original) && publishedScale[4] != uint8_t(scale::Link::Ready),
                     "the old peer stays disabled while its connection closes");
+            require(handoffErrors() == beforeHandoff + (elapsed >= 10000), "diagnose a stuck handoff once at ten seconds");
         }
         loop();
-        require(!scaleWanted && matches(radioIdentity, replacement), "retry installs the replacement with polling still disabled");
+        require(!scaleWanted && matches(radioIdentity, replacement) && !journal.activeContexts(Code::ScaleHandoffTimeout),
+                "retry installs the replacement with polling still disabled and clears the fault");
         loop();
         require(scaleWanted && publishedScale[4] == uint8_t(scale::Link::Scanning), "resuming starts fresh, with no old reading");
         reboot.setup();
         require(matches(reboot.scale.scaleIdentity(), replacement), "a new controller loads the replacement from flash");
 
         const auto savedIdentity = testBlobs.at("SCALE_ID");
-        for (int fault : {-2, -1, 0, 8})
+        constexpr auto scaleContext = uint32_t{1} << unsigned(diagnostics::Setting::Scale);
+        for (int fault : {-2, -1, 0, 7, 8})
         {
+            journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Scale), false);
+            journal.clear();
             testBlobs["SCALE_ID"] = savedIdentity;
             if (fault == -2)
             {
@@ -624,9 +648,60 @@ void testFirmwareBoot()
                     "a missing, truncated or unsupported assignment does not change the dose mode or select a scale");
             unassigned.scale.poll(false);
             require(!scaleWanted, "there is no radio fallback in Brew mode without a saved identity");
+            const auto &log = journal.entries();
+            require(fault == -2 ? log.size == 0 : log.size == 1 && log.events[0].code == Code::SettingsUnreadable &&
+                        log.events[0].context == uint8_t(diagnostics::Setting::Scale),
+                    "a missing identity is normal, but a corrupt record journals a scale settings fault");
+            if (fault == 8)
+                require(unassigned.scale.setScaleIdentity(replacement, false, rebootStore) == 0 &&
+                            !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
+                        "an explicit assignment replaces the corrupt identity and clears the fault");
             testStorage["SCALE_ID"] = savedIdentity.size();
         }
         testBlobs["SCALE_ID"] = savedIdentity;
+        for (bool bootFailure : {true, false})
+        {
+            journal.clear();
+            VolumetricsHelper retry(rebootStore);
+            const uint32_t attemptedAt = millis();
+            testFailOpen = true;
+            if (bootFailure)
+                retry.setup();
+            else
+                retry.scale.loadSelection(rebootStore);
+            testFailOpen = false;
+            require(!retry.scale.scaleIdentity() && (journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
+                    "an unavailable NVS handle is diagnosed, not treated as an absent assignment");
+            ButtonEvent retryButtons{};
+            State retryState{retry.programming};
+            ShotHistory retryHistory;
+            StateHandler retryHandler(retryState, retryButtons, retry, retryHistory);
+            BoilerStateHandler boiler(retryState);
+            const auto previousProbe = testProbe;
+            testProbe = 3000;
+            boiler.handleState(attemptedAt + 4950);
+            testMillis = attemptedAt + 4999;
+            retryHandler.persist(rebootStore);
+            require(!retry.scale.scaleIdentity(), "the NVS retry waits for its interval");
+            testMillis += 1;
+            boiler.handleState(millis());
+            require(retryState.outputs().fill, "a dry probe starts filling at the retry deadline");
+            retryHandler.persist(rebootStore);
+            require(!retry.scale.scaleIdentity(), "the scale record is not retried while water is running");
+            testProbe = 0;
+            for (int i = 0; i < 2; ++i)
+            {
+                testMillis += 2100;
+                boiler.handleState(millis());
+                testMillis += 50;
+                boiler.handleState(millis());
+            }
+            testProbe = previousProbe;
+            require(!retryState.outputs().fill, "a wet probe ends the fill");
+            retryHandler.persist(rebootStore);
+            require(matches(retry.scale.scaleIdentity(), replacement) && !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
+                    "idle recovery loads the original assignment and clears its active storage fault");
+        }
         updating = true;
         loop();
         require(!scaleWanted && networkPaused, "OTA takes the radio from an enabled scale");

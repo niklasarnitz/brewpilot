@@ -61,9 +61,9 @@ bool FelicitaScale::performConnectionHandshake() {
     if (!dataCharacteristic->subscribe(true, [this](NimBLERemoteCharacteristic* characteristic, uint8_t* data, size_t length, bool isNotify) {
         notifyCallback(characteristic, data, length, isNotify);
     })) return false;
-    // Only wake named scales. Other serial devices also advertise FFE0.
+    // The client has already matched the assigned identity, even if it advertised no name.
     // Without response only, like tare(): a write with response can block for the GATT timeout.
-    if (!getDeviceName().empty() && dataCharacteristic->canWriteNoResponse()) {
+    if (dataCharacteristic->canWriteNoResponse()) {
         uint8_t mode[] = {'2'};
         dataCharacteristic->writeValue(mode, 1, false);
     }

@@ -22,7 +22,8 @@ private:
     Programming &reservation;
     DoseSettings doses{};
     std::optional<scale::Identity> selection;
-    bool selectionPending = false;
+    std::optional<uint32_t> selectionSince;
+    PreferenceHelper::Read selectionRead = PreferenceHelper::Read::Missing;
     uint32_t settingsRevision = 0;
     PreferenceHelper::Read settingsRead = PreferenceHelper::Read::Loaded;
     uint32_t settingsLoadAttempt = 0;

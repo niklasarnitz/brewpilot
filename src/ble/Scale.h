@@ -13,12 +13,17 @@ struct Identity
     std::array<uint8_t, 6> address; // NimBLE getVal() order.
     uint8_t addressType;
     Driver driver;
+
+    constexpr bool operator==(const Identity &other) const
+    {
+        return address == other.address && addressType == other.addressType && driver == other.driver;
+    }
 };
 
 constexpr bool validIdentity(const Identity &identity)
 {
     // Public, random and the two resolved identity address types.
-    return identity.addressType <= 3 && identity.driver <= Driver::Felicita;
+    return identity.addressType <= 3 && identity.driver <= Driver::Felicita && identity.address != decltype(Identity::address){};
 }
 
 constexpr uint32_t staleAfterMs = 1000;

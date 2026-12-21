@@ -59,6 +59,7 @@ VolumetricsHelper::VolumetricsHelper(PreferenceHelper &preferenceHelper)
 
 void VolumetricsHelper::setup()
 {
+    scale.loadSelection(preferenceHelper);
     if (!preferenceHelper.open())
     {
         cleaningRead = Read::Unavailable;
@@ -69,7 +70,6 @@ void VolumetricsHelper::setup()
     }
 
     scale.load(preferenceHelper);
-    scale.loadSelection(preferenceHelper);
     uint32_t stored = 0;
     if (preferenceHelper.readULong(PreferenceKey::TeaWaterMilliseconds, stored) != Read::Unreadable)
         teaWaterMilliseconds = stored;
