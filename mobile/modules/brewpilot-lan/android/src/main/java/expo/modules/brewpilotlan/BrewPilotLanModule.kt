@@ -11,13 +11,17 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.Proxy
+import java.net.Socket
 import java.net.URL
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 
 private class PinnedServer(private val pin: ByteArray) : X509TrustManager {
@@ -33,6 +37,25 @@ private class PinnedServer(private val pin: ByteArray) : X509TrustManager {
 
   fun matches(leaf: X509Certificate?): Boolean = leaf != null &&
     MessageDigest.isEqual(pin, MessageDigest.getInstance("SHA-256").digest(leaf.encoded))
+}
+
+// Some Android providers enable legacy protocols even with a versioned SSLContext.
+private class ModernTlsSockets(private val delegate: SSLSocketFactory) : SSLSocketFactory() {
+  private fun restrict(socket: Socket): SSLSocket = (socket as SSLSocket).apply {
+    enabledProtocols = enabledProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
+  }
+
+  override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+  override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+  override fun createSocket(): Socket = restrict(delegate.createSocket())
+  override fun createSocket(socket: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+    restrict(delegate.createSocket(socket, host, port, autoClose))
+  override fun createSocket(host: String, port: Int): Socket = restrict(delegate.createSocket(host, port))
+  override fun createSocket(host: String, port: Int, local: InetAddress, localPort: Int): Socket =
+    restrict(delegate.createSocket(host, port, local, localPort))
+  override fun createSocket(host: InetAddress, port: Int): Socket = restrict(delegate.createSocket(host, port))
+  override fun createSocket(host: InetAddress, port: Int, local: InetAddress, localPort: Int): Socket =
+    restrict(delegate.createSocket(host, port, local, localPort))
 }
 
 // The legacy resolver allows only one active resolution at a time. Keep the queue on the main thread.
@@ -140,10 +163,10 @@ class BrewPilotLanModule : Module() {
       require(digest.size == 32 && bearer.matches(Regex("[0-9a-f]{64}")) && body.size <= 172)
       require(host.matches(Regex("[a-zA-Z0-9.-]+")) && route in setOf("session", "command", "status"))
       val pinned = PinnedServer(digest)
-      val tls = SSLContext.getInstance("TLS")
+      val tls = if (Build.VERSION.SDK_INT >= 29) SSLContext.getInstance("TLSv1.3") else SSLContext.getInstance("TLSv1.2")
       tls.init(null, arrayOf(pinned), null)
       val connection = URL("https", host, 443, "/v3/$route").openConnection(Proxy.NO_PROXY) as HttpsURLConnection
-      connection.sslSocketFactory = tls.socketFactory
+      connection.sslSocketFactory = ModernTlsSockets(tls.socketFactory)
       // The exact enrolled certificate identifies the machine regardless of its current IP.
       connection.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, session ->
         pinned.matches(session.peerCertificates.firstOrNull() as? X509Certificate)
