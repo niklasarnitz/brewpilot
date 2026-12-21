@@ -5,6 +5,7 @@
 
 #include <Arduino.h>
 #include <algorithm>
+#include <cstdlib>
 
 namespace
 {
@@ -312,11 +313,10 @@ ScaleControl::Plateau ScaleControl::plateau(uint32_t now)
 {
     // Observe after the valve closes without keeping the group busy. Reject
     // a removed cup, a changed connection or an implausible late addition.
-    if (const auto elapsed = uint32_t(now - closedAt);
-        link(now) != scale::Link::Ready || sample.tareId != tareId || elapsed >= 5000 ||
+    if (link(now) != scale::Link::Ready || sample.tareId != tareId ||
         sample.low < cutoff - 2 || sample.high > cutoff + (calibrating() ? 300 : 50))
         return Plateau::Invalid;
-    if (sample.tenths != stableWeight || sample.low != sample.high)
+    if (std::abs(sample.tenths - stableWeight) > scale::settleTenths || sample.high - sample.low > scale::settleTenths)
     {
         stableWeight = sample.tenths;
         stableAt = sample.at;
@@ -324,7 +324,10 @@ ScaleControl::Plateau ScaleControl::plateau(uint32_t now)
     // Only fresh notifications can establish a plateau, never repeated polls.
     if (int32_t(sample.at - closedAt) >= 1500 && int32_t(sample.at - stableAt) >= 500)
         return Plateau::Stable;
-    return Plateau::Waiting;
+    if (uint32_t(now - closedAt) < 5000)
+        return Plateau::Waiting;
+    // Only programming a dose can use a moving final weight, never meter calibration or automatic correction.
+    return programming() ? Plateau::Stable : Plateau::Invalid;
 }
 
 scale::Link ScaleControl::link(uint32_t now) const
@@ -359,7 +362,8 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent dose, uint32_t now)
 {
     if (group < 1 || group > 2)
         return false;
-    if (owner || session == scale::Program::Saving || link(now) != scale::Link::Ready || sample.low < -1)
+    // A negative weight is tared away before any water flows.
+    if (owner || session == scale::Program::Saving || link(now) != scale::Link::Ready)
         return false;
     owner = group;
     shotGeneration = sample.receivedGeneration;
@@ -431,13 +435,16 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         return sessionResult.pulses ? Progress::Reached : Progress::Abort;
     }
     const auto elapsed = uint32_t(now - started);
-    if (link(now) != scale::Link::Ready || sample.low < scale::minimumTenths || (sessionShot && session == scale::Program::Failed))
+    // Before its tare a negative weight is an offset to clear; after it, a lifted cup.
+    const bool tared = !taring || sample.tareId == tareId;
+    if (link(now) != scale::Link::Ready || (tared && sample.low < scale::minimumTenths) ||
+        (sessionShot && session == scale::Program::Failed))
         return Progress::Abort;
     if (taring)
     {
         if (elapsed >= 3000)
             return Progress::Abort;
-        if (const bool zero = sample.tareId == tareId && sample.low >= -1 && sample.high <= 1;
+        if (const bool zero = sample.tareId == tareId && sample.low >= -scale::zeroTenths && sample.high <= scale::zeroTenths;
             !zero || !nearZero)
         {
             nearZero = zero;
@@ -468,20 +475,21 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
     int &offset = correction[owner - 1][index];
     shotTarget = sessionShot ? sessionTarget : targets[index];
     cutoff = sessionShot ? sessionTarget : targets[index] - std::min(offset, targets[index] / 4);
-    if (sessionShot && sample.tenths > 1 && (!points || sample.tenths > history[points - 1].weight))
+    // A batch whose peak crossed the target ends at that peak: the pulses of this pass are the closest match.
+    const int weight = sessionShot && sample.high >= cutoff ? sample.high : sample.tenths;
+    if (sessionShot && weight > 1 && (!points || weight > history[points - 1].weight))
     {
         if (points == history.size())
         {
             std::move(history.begin() + 1, history.end(), history.begin());
             --points;
         }
-        history[points++] = {sample.tenths, pulses};
+        history[points++] = {weight, pulses};
     }
     if (sample.high < cutoff)
         return Progress::Running;
     // Reject both the flow-meter dose and the correction on an implausible peak.
-    // A batch peak stops water, but only its final reading has a matching pulse count.
-    if (sample.high > cutoff + 50 || sample.tenths < (sessionShot ? cutoff : cutoff - 2))
+    if (sample.high > cutoff + 50 || sample.tenths < cutoff - 2)
         return Progress::Abort;
     shotWeight = sample.tenths;
     shotCorrection = shotTarget - cutoff;
