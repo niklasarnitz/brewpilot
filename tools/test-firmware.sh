@@ -98,7 +98,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     adapter firmware_update_loop $mbedtls_cflags -I "$project_dir/tests/ota" -include "$project_dir/tests/ota/SignatureFaults.h" \
         "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/src/ble/FirmwareSignature.cpp" $mbedtls_ldflags
     # The default run covers a pending image. Each other boot needs fresh static state.
-    for boot in usb factory valid read-error mark-error no-slot; do
+    for boot in download usb factory valid read-error mark-error no-slot; do
         "$out/firmware_update_loop" "$boot"
     done
     adapter ble_loop -I "$project_dir/tests/ble" "$project_dir/src/ble/Ble.cpp" "$project_dir/src/protocol/Envelope.cpp"
