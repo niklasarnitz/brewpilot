@@ -564,7 +564,7 @@ void testFirmwareBoot()
 
         // A weight shot enters the history only after the weight in the cup has settled.
         auto &control = volumetricsHelper.scale;
-        require(control.setMode(scale::Mode::Brew, true, false, rebootStore) == 0, "invoke the internal confirmed mode operation");
+        require(volumetricsHelper.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "invoke the internal confirmed mode operation");
         scaleRequest = byWeight;
         loop();
         require(scaleWanted && !networkPaused, "a migrated or confirmed weight mode keeps the scale available");
@@ -644,9 +644,9 @@ void testFirmwareBoot()
                 testBlobs["SCALE_ID"][fault] = 99;
             VolumetricsHelper unassigned(rebootStore);
             unassigned.setup();
-            require(unassigned.scale.doseSettings().mode == scale::Mode::Brew && !unassigned.scale.scaleIdentity(),
+            require(unassigned.dose.settings().mode == DoseMode::BrewByWeight && !unassigned.scale.scaleIdentity(),
                     "a missing, truncated or unsupported assignment does not change the dose mode or select a scale");
-            unassigned.scale.poll(false);
+            unassigned.scale.poll(unassigned.scaleEnabled());
             require(!scaleWanted, "there is no radio fallback in Brew mode without a saved identity");
             const auto &log = journal.entries();
             require(fault == -2 ? log.size == 0 : log.size == 1 && log.events[0].code == Code::SettingsUnreadable &&
@@ -741,7 +741,7 @@ void testFirmwareBoot()
 
         calibrationTransitions();
         tareTransitions();
-        require(control.setMode(scale::Mode::Off, true, false, rebootStore) == 0, "confirm return to volumetric mode");
+        require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm return to volumetric mode");
         require(volumetricsHelper.setDose(0, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
         weigh(1250);
         for (uint32_t beforeExpiry : {10u, 0u, 50u})

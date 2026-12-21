@@ -22,7 +22,10 @@ GroupHeadStateHandler::GroupHeadStateHandler(GroupState &group, const GroupHeadB
 GroupHeadStateHandler::Input GroupHeadStateHandler::sample() const
 {
     // Both panels see the same armed program even if the first group takes the scale this pass.
-    return {meter.sample(), volumetricsHelper.scale.required(event, groupNumber)};
+    const auto &dose = volumetricsHelper.dose;
+    const bool weightDosing = event != GroupHeadButtonEvent::CONTINUOUS &&
+                              dose.settings().mode == DoseMode::BrewByWeight && dose.ready();
+    return {meter.sample(), weightDosing || volumetricsHelper.scale.required(event, groupNumber)};
 }
 
 void GroupHeadStateHandler::outputsApplied()
@@ -53,7 +56,10 @@ void GroupHeadStateHandler::outputsApplied()
         shot.button = uint8_t(group.active);
         const bool learning = programming.keypad() == ownTarget || (ownsScale && scale.programming());
         shot.flags = (ownsScale ? shots::ByWeight : 0) | (learning ? shots::Programming : 0);
-        shot.targetPulses = timed ? 0 : uint16_t(std::min<uint32_t>(target, UINT16_MAX));
+        if (timed)
+            shot.targetPulses = 0;
+        else
+            shot.targetPulses = uint16_t(std::min<uint32_t>(target, UINT16_MAX));
     }
     else if (!group.open() && shot.group)
     {
@@ -140,8 +146,9 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     using Progress = ScaleControl::Progress;
     auto &scale = volumetricsHelper.scale;
     const bool cancel = event == GroupHeadButtonEvent::CONTINUOUS && scale.phase() != scale::Phase::Settling;
-    if (const auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now);
-        progress == Progress::Abort)
+    const auto &targets = volumetricsHelper.dose.settings().targets;
+    const auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now, targets);
+    if (progress == Progress::Abort)
     {
         interrupted = !cancel || group.active != GroupHeadButtonEvent::CONTINUOUS;
         if (!cancel)
@@ -176,7 +183,7 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
     const bool isContinuous = group.active == GroupHeadButtonEvent::CONTINUOUS;
     const bool learning = programming.keypad() == ownTarget;
     if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous &&
-        volumetricsHelper.scale.doseSettings().mode != scale::Mode::Brew && programming.keypad() == ProgrammingTarget::NONE)
+        volumetricsHelper.dose.settings().mode != DoseMode::BrewByWeight && programming.keypad() == ProgrammingTarget::NONE)
     {
         programmingEntry = true;
         stop();
@@ -257,16 +264,18 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
 {
     const bool isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
     auto &scale = volumetricsHelper.scale;
-    if (!isContinuous && !scale.dosingAllowed())
+    const auto &dose = volumetricsHelper.dose;
+    const auto &settings = dose.settings();
+    if (!isContinuous && !dose.ready())
         return;
     if (input.requiresScale)
     {
-        if (!isContinuous && scale.unset(event))
+        if (!isContinuous && !settings.targets[unsigned(event)] && !scale.armedWeight())
         {
             appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
             return;
         }
-        if (!scale.begin(groupNumber, event, now))
+        if (!scale.begin(groupNumber, event, now, settings.mode == DoseMode::BrewByWeight))
         {
             diagnostics::journal.record(diagnostics::Code::ScaleUnavailable, uint8_t(groupNumber), int32_t(event));
             appLog("SCALE", "Group %d: weight dose unavailable: scale not ready, in use or saving a result", groupNumber);
@@ -278,8 +287,7 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
         // Reserve the button during physical tare. Keep pump and valve off.
         return;
     }
-    const auto &settings = scale.doseSettings();
-    timed = settings.mode == scale::Mode::Timed;
+    timed = settings.mode == DoseMode::Timed;
     const bool learning = programming.keypad() == ownTarget;
     target = isContinuous || learning ? 0 : settings.targets[unsigned(event)];
     if (isContinuous || learning || target != 0)

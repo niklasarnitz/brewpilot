@@ -162,7 +162,7 @@ static_assert(sizeof(DoseRecord) == 152 && std::has_unique_object_representation
 bool validWeights(const DoseValues &weights)
 {
     return std::all_of(weights.begin(), weights.end(), [](uint32_t value) {
-        return value == 0 || (value >= scale::minTarget && value <= scale::maxTarget);
+        return value == 0 || validDoseWeight(value);
     });
 }
 } // namespace
@@ -191,9 +191,9 @@ PreferenceHelper::Read PreferenceHelper::readDoseSettings(DoseSettings &settings
 
     DoseSettings next;
     // Legacy mode 2 was a learning session for volumetric doses.
-    if (legacy[2] == uint8_t(scale::Mode::Brew))
+    if (legacy[2] == uint8_t(DoseMode::BrewByWeight))
     {
-        next.mode = scale::Mode::Brew;
+        next.mode = DoseMode::BrewByWeight;
         for (unsigned i = 0; i < next.targets.size(); ++i)
             next.targets[i] = legacy[3 + 2 * i] | (legacy[4 + 2 * i] << 8);
         if (!validWeights(next.targets))
@@ -203,7 +203,7 @@ PreferenceHelper::Read PreferenceHelper::readDoseSettings(DoseSettings &settings
         return Read::Unreadable;
 
     // An unsuccessful migration leaves the identical legacy settings available.
-    if (next.mode == scale::Mode::Brew || next.targets != DoseValues{})
+    if (next.mode == DoseMode::BrewByWeight || next.targets != DoseValues{})
         writeDoseSettings(next);
     settings = next;
     return Read::Loaded;
@@ -220,13 +220,13 @@ PreferenceHelper::Read PreferenceHelper::readDoseSnapshot(DoseSettings &settings
     }
     if (status != Read::Loaded)
         return status;
-    if (record.version != 1 || record.mode > uint8_t(scale::Mode::Timed))
+    if (record.version != 1 || record.mode > uint8_t(DoseMode::Timed))
         return Read::Unreadable;
-    if (record.mode == uint8_t(scale::Mode::Brew) && !validWeights(record.targets))
+    if (record.mode == uint8_t(DoseMode::BrewByWeight) && !validWeights(record.targets))
         return Read::Unreadable;
     if (!preferences.markDoseSettings())
         diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
-    settings = {scale::Mode(record.mode), record.targets, record.names};
+    settings = {DoseMode(record.mode), record.targets, record.names};
     return Read::Loaded;
 }
 

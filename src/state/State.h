@@ -1,6 +1,17 @@
 #pragma once
 
 #include "input/ButtonEvents.h"
+#include "storage/DoseSettings.h"
+
+struct DoseIntent
+{
+    uint32_t settingsRevision = 0;
+    uint16_t armedWeightTenths = 0;
+    DoseMode mode = DoseMode::Volumetric;
+    bool dosingAllowed = true;
+
+    bool operator!=(const DoseIntent &other) const;
+};
 
 enum class ProgrammingTarget
 {
