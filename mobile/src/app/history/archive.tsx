@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { FlatList, Pressable } from 'react-native';
-import { Link } from 'expo-router';
+import { Link, useFocusEffect } from 'expo-router';
 import { ShotRow } from '@/components/shot-row';
 import { Text } from '@/components/ui/text';
 import { shotTitle } from '@/lib/shot-format';
@@ -9,14 +9,14 @@ import { loadShotArchive } from '@/lib/shot-store';
 export default function ShotArchive() {
   const [rows, setRows] = useState<Awaited<ReturnType<typeof loadShotArchive>>>();
   const [failed, setFailed] = useState(false);
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     let active = true;
     void loadShotArchive().then(
-      (rows) => { if (active) setRows(rows); },
+      (rows) => { if (active) { setRows(rows); setFailed(false); } },
       () => { if (active) setFailed(true); },
     );
     return () => { active = false; };
-  }, []);
+  }, []));
 
   return (
     <FlatList

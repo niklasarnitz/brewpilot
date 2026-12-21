@@ -49,7 +49,7 @@ import {
   lanIPv4, updateLanEnrollment, type LanCredential,
 } from '@/lib/machine-identity';
 import { allowLan, discoverLan, lanConnection, loadEnrollment, saveEnrollment } from '@/lib/machine-lan';
-import { loadShots, saveShots } from '@/lib/shot-store';
+import { loadShots, removeArchivedShot, saveShots } from '@/lib/shot-store';
 import { shotRecorder, type LiveShot } from '@/lib/shot-recorder';
 import { fromRecord, mergeShots, type Shot } from '@/lib/shots';
 import { useShotHistory } from '@/hooks/use-shot-history';
@@ -135,6 +135,7 @@ export function useMachine() {
       end: (group: number) => Promise<void>;
     }
   >();
+  const [legacyHistory, setLegacyHistory] = useState<{ name: string; shots: Shot[] }>();
   const [live, setLive] = useState<LiveShot[]>([]);
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
@@ -163,6 +164,7 @@ export function useMachine() {
     setMqtt(undefined);
     setBalance(undefined);
     setDosing(undefined);
+    setLegacyHistory(undefined);
     setLive([]);
     setSnapshot(undefined);
     setReconnecting(false);
@@ -303,6 +305,7 @@ export function useMachine() {
           if (!open()) return;
           persist = true;
           list = mergeShots(saved, list);
+          setLegacyHistory({ name: historyKey, shots: list });
         }, () => {
           if (open()) setNotice('Could not load the shot history on this phone.');
         });
@@ -407,10 +410,13 @@ export function useMachine() {
     function store(incoming: Shot[]) {
       list = mergeShots(list, incoming);
       const name = machine;
-      if (name)
-        stored = stored.then(() => (persist ? saveShots(name, list) : undefined)).catch(() => {
-          if (open()) setNotice('Could not save the shot history on this phone.');
-        });
+      if (!name) return;
+      stored = stored.then(async () => {
+        const shots = persist ? await saveShots(name, list) : list;
+        if (open()) setLegacyHistory({ name, shots });
+      }).catch(() => {
+        if (open()) setNotice('Could not save the shot history on this phone.');
+      });
     }
 
     function track(state: Snapshot) {
@@ -1151,6 +1157,13 @@ export function useMachine() {
     };
   }, [request]);
 
+  const legacyConnection = transport === 'ble' && (!board || board.protocol < 3);
+  const shownLegacy = legacyConnection || !transport ? legacyHistory : undefined;
+  async function removeLegacyShot(name: string, key: string) {
+    await removeArchivedShot(name, key);
+    setLegacyHistory((old) => old?.name === name ? { ...old, shots: old.shots.filter((shot) => shot.key !== key) } : old);
+  }
+
   return {
     saved,
     remembered,
@@ -1168,10 +1181,11 @@ export function useMachine() {
     balance,
     wash,
     dosing,
-    shots: shotHistory.shots,
+    shots: shownLegacy?.shots ?? shotHistory.shots,
     historyIssue: shotHistory.issue,
-    removeShot: shotHistory.remove,
-    live: transport === 'ble' && (!board || board.protocol < 3) ? live : shotHistory.live,
+    removeShot: shownLegacy ? (key: string) => removeLegacyShot(shownLegacy.name, key) : shotHistory.remove,
+    removeLegacyShot,
+    live: legacyConnection ? live : shotHistory.live,
     notice,
     reconnecting,
     dismiss: () => setNotice(''),

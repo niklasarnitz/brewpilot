@@ -18,6 +18,7 @@ export default function ShotDetail() {
 }
 
 function ArchiveDetail({ name, shotKey }: Readonly<{ name: string; shotKey: string }>) {
+  const { removeLegacyShot } = use(MachineContext)!;
   const [shot, setShot] = useState<Shot | null>();
   useEffect(() => {
     let active = true;
@@ -28,7 +29,7 @@ function ArchiveDetail({ name, shotKey }: Readonly<{ name: string; shotKey: stri
     return () => { active = false; };
   }, [name, shotKey]);
   if (shot === undefined) return <Text className="p-5" tone="muted">Loading shot…</Text>;
-  return <Details shot={shot ?? undefined} />;
+  return <Details shot={shot ?? undefined} remove={(key) => removeLegacyShot(name, key)} />;
 }
 
 function Details({ shot, remove }: Readonly<{
@@ -60,8 +61,13 @@ function Details({ shot, remove }: Readonly<{
       } },
     ]);
   }
-  const control = shot.byWeight ? 'Weight' : (shot.targetPulses ? 'Flow meter' : 'No pulse target');
-  const rows = [
+  const pulseControl = shot.targetPulses ? 'Flow meter' : 'No pulse target';
+  const control = shot.byWeight ? 'Weight' : pulseControl;
+  const rows = shot.incomplete ? [
+    ['Duration', `At least ${tenths(shot.duration)} s`],
+    ['Flow meter', pulseCount(shot.pulses, 0)],
+    ['Record', 'No machine summary received'],
+  ] : [
     ['Duration', `${tenths(shot.duration)} s`],
     ['Amount', shotAmount(shot)],
     ['Flow meter', pulseCount(shot.pulses, shot.targetPulses)],

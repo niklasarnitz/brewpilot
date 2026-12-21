@@ -20,6 +20,8 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
     const { signal } = abort;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let scanAt = 0;
+    let scanDelay = 2000;
+    let lastRequest: MachineRequest | undefined;
     let fault = false;
     let loaded = false;
     let sync: ReturnType<typeof shotSync> | undefined;
@@ -40,33 +42,43 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
         const latest = current();
         const { snapshot } = latest;
         const request = latest.machineId === id ? latest.request : undefined;
+        if (request !== lastRequest) {
+          scanAt = 0;
+          scanDelay = 2000;
+          lastRequest = request;
+        }
         let changed = false;
         let live: LiveShot[] = [];
         if (request) {
           for (const [index, group] of (snapshot?.groups ?? []).entries()) {
             if (!group.enabled) continue;
             try {
-              const result = await sync.livePage(request, index + 1, signal);
+              const button = group.extracting ? buttons.indexOf(group.button) : undefined;
+              const result = await sync.livePage(request, index + 1, signal, button);
               if (result.more) delay = 0;
-              if (result.closed) scanAt = 0;
+              if (result.refresh) {
+                scanAt = 0;
+                scanDelay = 2000;
+              }
               changed ||= result.changed;
             } catch {
               issue = 'Some live samples could not be read. The app will retry.';
             }
           }
-          live = liveShots(sync.windows, snapshot);
           if (Date.now() >= scanAt) {
-            scanAt = Date.now() + 10_000;
             try {
               const result = await sync.history(request, signal);
               fault = result.fault;
               changed ||= result.changed;
+              // Check for summaries delayed by settlement, then back off when the machine is idle.
+              scanAt = Date.now() + scanDelay;
+              scanDelay = Math.min(120_000, scanDelay * 2);
             } catch {
+              scanAt = Date.now() + 2000;
               issue = 'Could not sync shot history. The app will retry.';
             }
           }
-        } else {
-          scanAt = 0;
+          live = liveShots(sync.windows, snapshot);
         }
         const shots = changed ? await store.load(id) : undefined;
         if (!signal.aborted) {
@@ -111,7 +123,7 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
 function liveShots(windows: ReturnType<typeof shotSync>['windows'], snapshot?: Snapshot): LiveShot[] {
   return Array.from(windows).flatMap(([group, window]) => {
     const state = snapshot?.groups[group - 1];
-    if (!window.active || !state?.extracting || state.cycle) return [];
+    if (!window.active || window.start === undefined || !state?.extracting || state.cycle) return [];
     const last = window.curve.at(-1);
     return [{
       group, start: window.start, button: buttons.indexOf(state.button),

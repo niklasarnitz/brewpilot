@@ -12,6 +12,8 @@ export type Shot = {
   uptime: number | null;
   // Unix ms at shot end, null when unknown.
   time: number | null;
+  estimatedTime?: boolean;
+  incomplete?: boolean;
   group: number;
   button: number;
   outcome: number | null;
@@ -48,8 +50,7 @@ export function fromRecord(
   now: { ms: number; boot: number; uptime: number },
 ): Shot {
   const { seq, boot, uptime, unix, ...fields } = record;
-  void unix;
-  return { ...fields, key: shotKey(record), seq, boot, uptime, time: resolveTime(record, now) };
+  return { ...fields, key: shotKey(record), seq, boot, uptime, time: resolveTime({ unix, boot, uptime }, now) };
 }
 
 // A firmware record never changes, so two copies agree on uptime and duration as well.
