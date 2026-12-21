@@ -67,7 +67,7 @@ test('LAN renews a stale read session once and restarts request IDs on the new t
 });
 
 test('LAN passes through repeated stale reads, stale shot IDs and stale writes without replaying them', async () => {
-  for (const [op, result, attempts] of [[1, 4, 2], [6, 4, 1], [7, 4, 1], [4, 1, 1]]) {
+  for (const [op, result, attempts] of [[1, 4, 2], [16, 4, 2], [6, 4, 1], [7, 4, 1], [15, 4, 1], [4, 1, 1]]) {
     let opens = 0;
     const operations = [];
     const send = await lanCommands(async () => {
@@ -105,7 +105,7 @@ test('read-only commands fall back on transport loss, but not on application rej
   await assert.rejects(target.request(1, bytes()), MachineCommandRejected);
   assert.deepEqual(calls, []);
   target.attach('lan', 'A', { request: async () => { calls.push('lan'); throw new Error('lost'); }, failed: () => {} });
-  assert.deepEqual(await target.request(1, bytes()), bytes(99));
+  assert.deepEqual(await target.request(16, bytes()), bytes(99));
   assert.deepEqual(calls, ['lan', 'ble']);
 });
 

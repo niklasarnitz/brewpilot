@@ -3,6 +3,7 @@ const requestHeader = 10;
 const replyHeader = 11;
 const requestLimit = 172;
 const replyLimit = 244;
+const scaleAssignments = 16;
 
 type Transport = 'lan' | 'ble';
 export type MachineRequest = (operation: number, payload: Uint8Array) => Promise<Uint8Array>;
@@ -66,8 +67,8 @@ export async function lanCommands(open: () => Promise<MachineRequest>): Promise<
       } catch (error) {
         if (!(error instanceof MachineCommandRejected) || error.result !== 4) throw error;
         send = undefined;
-        // Ops 1–5 are reads with no application-level stale result. Op 6 can have a stale shot ID.
-        if (attempt || operation < 1 || operation > 5) throw error;
+        // Unlike the other reads, operation 6 can have an application-level stale shot ID.
+        if (attempt || operation < 1 || (operation > 5 && operation !== scaleAssignments)) throw error;
       }
     }
   };
@@ -141,7 +142,7 @@ export function machineCommands(machineId: string) {
       if (!Number.isInteger(operation) || operation < 1 || operation > 255 || payload.length > requestLimit - requestHeader)
         return Promise.reject(new Error('Invalid machine command'));
       const bytes = payload.slice();
-      const readOnly = operation <= 6;
+      const readOnly = operation <= 6 || operation === scaleAssignments;
       const run = tail.then(async () => {
         for (const transport of ['lan', 'ble'] as const) {
           const link = links[transport];
