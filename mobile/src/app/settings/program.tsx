@@ -100,11 +100,24 @@ export default function ProgramByWeight() {
               ? 'Enter 1.0 to 100.0 g with at most one decimal.'
               : state === 'armed' && armed !== undefined
                 ? `Ready for ${(armed / 10).toFixed(1)} g. Place the cup on the scale, then press the dose key you want to program.`
-                : 'BrewPilot stops the next dose key you press at this weight and saves its flow meter count.'}
+                : state === 'armed'
+                  ? `Still armed for ${armed !== undefined ? (armed / 10).toFixed(1) : 'the previous'} g. Tap Arm to switch to this weight.`
+                  : 'Not armed yet. Tap Arm, then press the dose key to program. Until then, dose keys pour their saved amount without the scale.'}
           </Text>
+          {state === 'armed' && armed !== undefined && (
+            <Text variant="detail" tone="muted">
+              Disarms after two minutes without a dose key.
+            </Text>
+          )}
           <Action
             primary
-            label={state === 'armed' && armed === target ? 'Ready' : 'Use this weight'}
+            label={
+              state === 'armed' && armed === target
+                ? `Armed for ${(target / 10).toFixed(1)} g`
+                : invalid
+                  ? 'Arm'
+                  : `Arm for ${(target / 10).toFixed(1)} g`
+            }
             off={sending || invalid || (state === 'armed' && armed === target)}
             run={() => void arm()}
           />
