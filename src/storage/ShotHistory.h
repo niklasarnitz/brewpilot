@@ -16,9 +16,12 @@ class ShotHistory
     unsigned count = 0, ready = 0;
     int64_t retryLoadAt = 0;
     int64_t retryIdentityAt = 0;
+    int64_t retryNamespaceAt = 0;
+    uint64_t syncNamespace = 0;
     uint32_t epoch = 0;
     uint32_t serial = 0;
     void reserveIdentity(PreferenceHelper &preferences);
+    void loadNamespace(PreferenceHelper &preferences);
     // A slot known to exist stays suspect until it reads successfully, even if NVS drops it.
     uint32_t unreadableSlots = 0;
     bool appendReady();
@@ -40,5 +43,6 @@ public:
     // Attempts at most one dirty slot per idle pass. True if recovery changed the published log.
     bool save(PreferenceHelper &preferences);
     bool storageFault() const;
+    uint64_t historyNamespace() const;
     const shots::Log &entries() const;
 };

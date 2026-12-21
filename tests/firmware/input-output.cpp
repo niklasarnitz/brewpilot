@@ -1190,7 +1190,7 @@ void timedDoseFromPanel()
     scaleSettings[1] = 2;
     scaleSettings[2] = 0;
     m.volumes.configureScale(scaleSettings, false);
-    require(m.volumes.scaleStatus()[2] == 3 && m.volumes.scaleStatus()[3] == 0, "legacy scale settings cannot change Timed");
+    require(m.volumes.scaleStatus()[2] == 3 && m.volumes.scaleStatus()[3] == 2, "legacy scale settings cannot change Timed");
     m.volumes.configureDoses({1, 1, 22}, false);
     require(m.volumes.doseStatus()[2] == 3 && m.volumes.doseStatus()[5] == 0 && m.volumes.doseStatus()[7] == 0 &&
                 m.volumes.setDose(1, 22, false) == 3 && m.volumes.dose.setWeightTarget(1, 180, false) == 3 &&

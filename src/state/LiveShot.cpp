@@ -2,10 +2,10 @@
 
 namespace shots
 {
-void LiveShot::begin(Id id)
+void LiveShot::begin(Id id, int16_t weight)
 {
     shotId = id;
-    samples[0] = {};
+    samples[0] = {0, 0, weight};
     next = 1;
     pouring = true;
 }

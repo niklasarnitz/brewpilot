@@ -24,6 +24,8 @@ void ShotHistory::load(PreferenceHelper &preferences)
     using Read = PreferenceHelper::Read;
     if (!epoch && !retryIdentityAt)
         reserveIdentity(preferences);
+    if (!syncNamespace && !retryNamespaceAt)
+        loadNamespace(preferences);
     for (unsigned slot = 0; slot < shots::capacity; ++slot)
     {
         shots::Record record;
@@ -70,6 +72,12 @@ void ShotHistory::reserveIdentity(PreferenceHelper &preferences)
         serial = 0;
     journal.condition(Code::SettingsWrite, uint8_t(diagnostics::Setting::ShotIdentity), !saved);
     retryIdentityAt = saved ? 0 : esp_timer_get_time() + retryMicros;
+}
+
+void ShotHistory::loadNamespace(PreferenceHelper &preferences)
+{
+    syncNamespace = preferences.loadHistoryNamespace();
+    retryNamespaceAt = syncNamespace ? 0 : esp_timer_get_time() + retryMicros;
 }
 
 shots::Id ShotHistory::startShot()
@@ -150,15 +158,21 @@ bool ShotHistory::appendReady()
 bool ShotHistory::save(PreferenceHelper &preferences)
 {
     const auto now = esp_timer_get_time();
-    if ((retryIdentityAt || serial == shotsPerEpoch) && now >= retryIdentityAt)
+    const bool reserve = (retryIdentityAt || serial == shotsPerEpoch) && now >= retryIdentityAt;
+    const bool reloadNamespace = retryNamespaceAt && now >= retryNamespaceAt;
+    if (reserve || reloadNamespace)
     {
         if (preferences.open())
         {
-            reserveIdentity(preferences);
+            if (reserve) reserveIdentity(preferences);
+            if (reloadNamespace) loadNamespace(preferences);
             preferences.close();
         }
         else
-            retryIdentityAt = now + retryMicros;
+        {
+            if (reserve) retryIdentityAt = now + retryMicros;
+            if (reloadNamespace) retryNamespaceAt = now + retryMicros;
+        }
     }
     const bool recovering = retryLoadAt != 0;
     if (recovering)
@@ -190,5 +204,7 @@ bool ShotHistory::save(PreferenceHelper &preferences)
 }
 
 bool ShotHistory::storageFault() const { return retryLoadAt != 0 || retryIdentityAt != 0; }
+
+uint64_t ShotHistory::historyNamespace() const { return syncNamespace; }
 
 const shots::Log &ShotHistory::entries() const { return log; }

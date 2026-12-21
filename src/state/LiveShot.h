@@ -18,7 +18,7 @@ public:
     static constexpr size_t capacity = 128;
     static constexpr uint32_t intervalMs = 250;
 
-    void begin(Id id);
+    void begin(Id id, int16_t weight);
     void sample(Sample value, bool closing);
     Id id() const;
     bool active() const;

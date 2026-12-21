@@ -237,6 +237,8 @@ void settingsInvalidAndLoadFailure()
     volumes.setup();
     ShotHistory history;
     history.load(preferences);
+    const auto startupStorage = testStorage;
+    const auto startupBlobs = testBlobs;
     require(volumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 0 &&
                 volumes.getTeaWaterSetting() == 0, "missing keys must load default zero values");
     uint32_t scalar = 77;
@@ -248,8 +250,8 @@ void settingsInvalidAndLoadFailure()
         require(volumes.getFlowMeterSetting(event) == 0, "non-dose events must have no dose setting");
         require(!volumes.writeFlowMeterSetting(event, 123), "non-dose events must not save a dose");
     }
-    require(testStorage == decltype(testStorage){{"BOOTS", 1}, {"SHOT_EPOCH", 1}, {"SHOT_EPOCH_SEEN", 1}},
-            "invalid settings must not create NVS keys beyond shot startup bookkeeping");
+    require(testStorage == startupStorage && testBlobs == startupBlobs,
+            "invalid settings must not change NVS");
 
     require(volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 71), "seed active dose");
     require(volumes.writeTeaWaterSetting(8000), "seed active tea");

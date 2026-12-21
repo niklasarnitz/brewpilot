@@ -58,6 +58,9 @@ static std::string testState()
     puts(state.c_str());
     status[0] = status[1] = status[2] = 0;
     assert(homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 10) == state);
+    status[3] = 2;
+    assert(homeAssistant::state(machine, status, doseStatus, history, 0, 1).find(R"("scale_mode":"Volumetric")") != std::string::npos);
+    status[3] = 1;
     status[4] = uint8_t(scale::Link::Stale);
     history.records[21 % shots::capacity] = {};
     const auto stale = homeAssistant::state(machine, status, doseStatus, history, 0, 1);

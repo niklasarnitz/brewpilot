@@ -336,8 +336,9 @@ void shotEpochPowerCuts()
         if (!cuttingMarker)
         {
             m.history.load(m.preferences);
+            const auto startupBlobs = testBlobs;
             m.tick(Event::CONTINUOUS);
-            require(m.handler.liveShot(1).id() == 0x100000001 && testBlobs.empty(),
+            require(m.handler.liveShot(1).id() == 0x100000001 && !shots::newest(m.history.entries()) && testBlobs == startupBlobs,
                     "the first live ID is reserved even when no history record exists");
         }
         testPowerCutKey = key;
@@ -427,6 +428,7 @@ void liveShotWindows()
 {
     StateMachineFixture m;
     m.history.load(m.preferences);
+    const auto startupBlobs = testBlobs;
     const auto &one = m.handler.liveShot(1);
     require(!one.id() && !one.active() && !one.nextIndex(), "a boot starts with no live samples");
     m.pulses(1, 13); // Before the valve opens.
@@ -450,7 +452,7 @@ void liveShotWindows()
         m.pulses(2, 19);
         m.tick(Event::NONE, Event::CONTINUOUS, false, 5000);
         require(!two.active() && two.at(1).elapsedMs == 5001 && two.at(1).pulses == 19 && one.active() &&
-                    one.at(2).pulses == 3 && m.history.entries().records[1].id == secondId && testBlobs.empty(),
+                    one.at(2).pulses == 3 && m.history.entries().records[1].id == secondId && testBlobs == startupBlobs,
                 "closing one group freezes its curve and queues its summary without touching flash during the other pour");
     }
     const auto before = one.nextIndex();
@@ -685,6 +687,7 @@ void flashWritesWaitForClosedValves()
     StateMachineFixture m;
     m.history.load(m.preferences);
     const auto before = testStorage;
+    const auto startupBlobs = testBlobs;
     auto &v = m.volumes;
     // A learned dose reserves the write. No competing result may displace it.
     v.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 33);
@@ -698,7 +701,7 @@ void flashWritesWaitForClosedValves()
     for (int pass = 0; pass < 2; ++pass)
     {
         m.save();
-        require(testStorage == before && testBlobs.empty(), "nothing is written to flash while a group valve is open");
+        require(testStorage == before && testBlobs == startupBlobs, "nothing is written to flash while a group valve is open");
     }
     require(shots::newest(m.history.entries()) == 1 && v.getTeaWaterSetting() == 0,
             "the shot is in the log and the competing tea result is rejected");

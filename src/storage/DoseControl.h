@@ -23,9 +23,11 @@ class DoseControl
     void applySettings(const DoseSettings &next);
 
 public:
+    enum class StorageState : uint8_t { Loaded, Unreadable, Unavailable };
     DoseControl(PreferenceHelper &preferences, const Programming &reservation, ScaleControl &scale);
     const DoseSettings &settings() const;
     bool ready() const;
+    StorageState storageState() const;
     DoseIntent intent() const;
 
     void load(); // The caller has opened preferences.

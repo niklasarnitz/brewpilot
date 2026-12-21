@@ -14,7 +14,7 @@ import { isBusy } from '@/lib/activities';
 
 const descriptions = [
   'The machine uses saved flow meter pulses. The scale stays off.',
-  'Every shot requires a connected scale, including continuous shots. Dose buttons stop at the target weight.',
+  'Dose buttons use the scale and stop at the target weight. Continuous pours stop manually.',
   'Dose buttons stop after the saved duration. The scale stays off.',
 ];
 // Without flow meters there are no pulses to stop a volumetric dose.
@@ -121,14 +121,15 @@ export default function ScaleSettings() {
         </Card>
       )}
       <Text variant="detail" tone="muted">
-        Brew by weight connects automatically to a nearby Acaia, Bookoo or Felicita Arc.
+        Brew by weight supports Acaia, Bookoo and Felicita Arc scales.
       </Text>
-      {mode !== 2 && !!session.snapshot?.meters && !!balance.program && (
+      {(mode === 2 || !!session.snapshot?.meters) && mode !== 1 && !!balance.program && (
         <Card className="gap-3">
           <Text className="font-medium">Program by weight</Text>
           <Text variant="detail" tone="muted">
-            Teach one dose key how much water to use by weighing a single shot. Regular shots keep
-            using the flow meter afterwards.
+            {mode === 2
+              ? 'Teach one dose key how long to pour by weighing a single shot.'
+              : 'Teach one dose key how much water to use by weighing a single shot.'}
           </Text>
           <Action
             label="Program by weight"

@@ -21,6 +21,7 @@ private:
     BoilerStateHandler boilerStateHandler;
     GroupHeadStateHandler groups[groupCount];
     TeaStateHandler teaStateHandler;
+    std::array<bool, 2> previousGroupOpen{};
 
 public:
     StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper, ShotHistory &history);

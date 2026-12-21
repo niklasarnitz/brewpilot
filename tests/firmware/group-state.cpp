@@ -89,7 +89,7 @@ void scaleSettings()
     for (auto index : {0, 2, 3, 10})
     {
         auto invalid = brew;
-        invalid[index] = index == 3 ? 0 : 255;
+        invalid[index] = index == 3 ? 9 : 255;
         f.volumes.configureScale(invalid, false);
         require(f.volumes.scaleStatus()[2] == 3, "reject invalid version, mode and targets");
     }
@@ -109,7 +109,7 @@ void scaleSettings()
     testFailOpen = testFailWrite = false;
     f.volumes.configureScale(brew, false);
     control.update({scale::Link::Ready, -2, millis()});
-    require(f.volumes.scaleStatus() == scale::Status{1,42,0,1,3,0,10,0,105,1,240,0,232,3,254,255,255,255},
+    require(f.volumes.scaleStatus() == scale::Status{2,42,0,1,3,0,10,0,105,1,240,0,232,3,254,255,255,255},
             "BLE reports applied targets and signed tenths in little endian");
     const auto saved = f.volumes.scaleStatus();
     auto invalidId = volumetric;
@@ -664,7 +664,7 @@ struct TimedWeightFixture : GroupFixture
         volumes.configureScale(openProgram, false);
         require(session() == Program::Open, "Timed accepts the existing Program by Weight open command");
         volumes.configureScale(armProgram(360), false);
-        require(session() == Program::Armed && volumes.scaleStatus()[3] == 0, "Timed arms without changing legacy mode readback");
+        require(session() == Program::Armed && volumes.scaleStatus()[3] == 2, "Timed arms with actual mode readback");
         control.update({scale::Link::Ready, 500, millis()});
         step(dose);
         tareId = tare();

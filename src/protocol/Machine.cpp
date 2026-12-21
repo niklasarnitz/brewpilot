@@ -68,19 +68,40 @@ bool validName(std::string_view name)
     return true;
 }
 
-uint32_t doseRevision(const VolumetricsHelper &settings)
+uint32_t doseRevision(const DoseControl &dose)
 {
-    return settings.scale.doseIntent() + (settings.pulseDoseRevision() << 13);
+    return (dose.intent().settingsRevision << 2) | uint8_t(dose.storageState());
+}
+
+constexpr size_t identitySize = 8;
+
+void putIdentity(Writer out, const std::optional<scale::Identity> &identity)
+{
+    out.put(uint8_t(identity.has_value()));
+    if (!identity) return;
+    for (const auto byte : identity->address)
+        out.put(byte);
+    out.put(identity->addressType);
+    out.put(uint8_t(identity->driver));
+}
+
+scale::Identity getIdentity(const uint8_t *data)
+{
+    scale::Identity identity{};
+    std::copy_n(data, identity.address.size(), identity.address.begin());
+    identity.addressType = data[6];
+    identity.driver = scale::Driver(data[7]);
+    return identity;
 }
 
 void settings(Machine machine, Writer out)
 {
     static_assert(replyHeader + 6 + sizeof(DoseValues) + sizeof(DoseSettings::names) + 4 + 5 * 4 + 9 <= replyLimit);
-    const auto &control = machine.settings.scale;
-    const auto &doses = control.doseSettings();
-    out.put(doseRevision(machine.settings));
+    const auto &dose = machine.settings.dose;
+    const auto &doses = dose.settings();
+    out.put(doseRevision(dose));
     out.put(uint8_t(doses.mode));
-    out.put(uint8_t(machine.settings.doseStorageFault()));
+    out.put(uint8_t(dose.storageState()));
     for (const auto value : doses.targets)
         out.put(value);
     for (const auto &name : doses.names)
@@ -89,15 +110,7 @@ void settings(Machine machine, Writer out)
     for (const auto value : {cleaning.pumpMs, cleaning.pauseMs, cleaning.cycles, cleaning.reminderEvery,
                              machine.settings.getTeaWaterSetting()})
         out.put(value);
-    const auto &scale = control.scaleIdentity();
-    out.put(uint8_t(scale.has_value()));
-    if (scale)
-    {
-        for (const auto byte : scale->address)
-            out.put(byte);
-        out.put(scale->addressType);
-        out.put(uint8_t(scale->driver));
-    }
+    putIdentity(out, machine.settings.scale.scaleIdentity());
 }
 
 void health(Writer out)
@@ -180,11 +193,14 @@ Result diagnostic(unsigned kind, unsigned index, Writer out)
 
 Result history(const ShotHistory &history, unsigned slot, Writer out)
 {
-    constexpr unsigned perPage = 6;
-    static_assert(replyHeader + 2 + perPage * sizeof(shots::StoredBytes) <= replyLimit);
+    constexpr unsigned perPage = 5;
+    static_assert(replyHeader + 8 + 2 + perPage * sizeof(shots::StoredBytes) <= replyLimit);
     if (slot >= shots::capacity)
         return Result::Invalid;
+    if (!history.historyNamespace())
+        return Result::Storage;
     const auto end = std::min(slot + perPage, shots::capacity);
+    out.put(history.historyNamespace());
     out.put(uint8_t(end));
     out.put(uint8_t(history.storageFault()));
     for (; slot < end; ++slot)
@@ -197,13 +213,15 @@ Result history(const ShotHistory &history, unsigned slot, Writer out)
     return Result::Ok;
 }
 
-Result live(const StateHandler &state, unsigned group, shots::Id expected, uint64_t next, Writer out)
+Result live(Machine machine, unsigned group, shots::Id expected, uint64_t next, Writer out)
 {
     constexpr unsigned perPage = 14;
-    static_assert(replyHeader + 25 + perPage * (8 + 4 + 2) <= replyLimit);
+    static_assert(replyHeader + 8 + 25 + perPage * (8 + 4 + 2) <= replyLimit);
     if (!installed(group))
         return Result::Invalid;
-    const auto &shot = state.liveShot(group);
+    if (!machine.history.historyNamespace())
+        return Result::Storage;
+    const auto &shot = machine.state.liveShot(group);
     if (expected && expected != shot.id())
         return Result::Stale;
     const auto end = shot.id() ? shot.nextIndex() : 0;
@@ -211,6 +229,7 @@ Result live(const StateHandler &state, unsigned group, shots::Id expected, uint6
     if (next > end)
         return Result::Invalid;
     const auto from = std::max(next, first);
+    out.put(machine.history.historyNamespace());
     out.put(shot.id());
     out.put(uint8_t(shot.id() && shot.active()));
     out.put(from);
@@ -246,25 +265,33 @@ Result reset(usage::Counters &counts, unsigned scope, unsigned group, unsigned i
 Result write(Machine machine, Operation operation, const uint8_t *data, size_t size)
 {
     auto &scale = machine.settings.scale;
+    auto &dose = machine.settings.dose;
     const auto *in = data;
     switch (operation)
     {
     case Operation::SetMode:
         if (size != 6 || data[5] != 1)
             return Result::Invalid;
-        if (shots::get<uint32_t>(in) != doseRevision(machine.settings))
+        if (shots::get<uint32_t>(in) != doseRevision(dose))
             return Result::Stale;
-        return Result(scale.setMode(scale::Mode(data[4]), true, machine.busy, machine.store));
+        return Result(dose.setMode(DoseMode(data[4]), true, machine.busy));
     case Operation::SetTargets:
     {
         if (size != 20)
             return Result::Invalid;
-        if (shots::get<uint32_t>(in) != doseRevision(machine.settings))
+        if (shots::get<uint32_t>(in) != doseRevision(dose))
             return Result::Stale;
+        if (machine.busy || scale.activeGroup() || machine.settings.programming.busy())
+            return Result::Busy;
         DoseValues values{};
         for (auto &value : values)
             value = shots::get<uint32_t>(in);
-        return Result(machine.settings.setActiveTargets(values, machine.busy));
+        const auto mode = dose.settings().mode;
+        if (mode == DoseMode::BrewByWeight && std::any_of(values.begin(), values.end(), [](uint32_t value) {
+            return value && !validDoseWeight(value);
+        }))
+            return Result::Invalid;
+        return Result(dose.setTargets(mode, values));
     }
     case Operation::SetName:
     {
@@ -273,7 +300,7 @@ Result write(Machine machine, Operation operation, const uint8_t *data, size_t s
         const std::string_view name(reinterpret_cast<const char *>(data + 1), size - 1);
         if (!validName(name))
             return Result::Invalid;
-        return Result(scale.setDoseName(data[0], name, machine.busy, machine.store));
+        return Result(dose.setName(data[0], name, machine.busy));
     }
     case Operation::SetCleaning:
     {
@@ -296,13 +323,15 @@ Result write(Machine machine, Operation operation, const uint8_t *data, size_t s
     }
     case Operation::SetScale:
     {
-        if (size != 8)
+        constexpr auto extended = identitySize + 1;
+        auto secondary = scale.secondaryIdentity();
+        if (size == extended && data[identitySize] == 0)
+            secondary.reset();
+        else if (size == extended + identitySize && data[identitySize] == 1)
+            secondary = getIdentity(data + extended);
+        else if (size != identitySize)
             return Result::Invalid;
-        scale::Identity identity{};
-        std::copy_n(data, identity.address.size(), identity.address.begin());
-        identity.addressType = data[6];
-        identity.driver = scale::Driver(data[7]);
-        return Result(scale.setScaleIdentity(identity, machine.busy, machine.store));
+        return Result(scale.setScaleAssignments(getIdentity(data), secondary, machine.busy, machine.store));
     }
     case Operation::ResetCounters:
         if (size != 4 || data[3] != 1)
@@ -319,10 +348,10 @@ Result write(Machine machine, Operation operation, const uint8_t *data, size_t s
     {
         if (size < 26 || data[5] != 1)
             return Result::Invalid;
-        if (shots::get<uint32_t>(in) != doseRevision(machine.settings))
+        if (shots::get<uint32_t>(in) != doseRevision(dose))
             return Result::Stale;
         DoseSettings next;
-        next.mode = scale::Mode(*in++);
+        next.mode = DoseMode(*in++);
         ++in;
         for (auto &value : next.targets)
             value = shots::get<uint32_t>(in);
@@ -340,7 +369,7 @@ Result write(Machine machine, Operation operation, const uint8_t *data, size_t s
             std::copy(text.begin(), text.end(), name.begin());
             in += length;
         }
-        return in == end ? Result(scale.repairSettings(next, true, machine.busy, machine.store)) : Result::Invalid;
+        return in == end ? Result(dose.repair(next, true, machine.busy)) : Result::Invalid;
     }
     default:
         return Result::Invalid;
@@ -375,8 +404,13 @@ Result dispatch(Machine machine, const Request &request, Writer out)
         if (size != 17) return Result::Invalid;
         const auto *in = data + 1;
         const auto id = shots::get<shots::Id>(in);
-        return live(machine.state, data[0], id, shots::get<uint64_t>(in), out);
+        return live(machine, data[0], id, shots::get<uint64_t>(in), out);
     }
+    case Operation::ScaleAssignments:
+        if (size) return Result::Invalid;
+        putIdentity(out, machine.settings.scale.scaleIdentity());
+        putIdentity(out, machine.settings.scale.secondaryIdentity());
+        return Result::Ok;
     default:
         return write(machine, operation, data, size);
     }

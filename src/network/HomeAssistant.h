@@ -244,7 +244,8 @@ struct StateWriter
         static constexpr const char *links[] = {"Off", "Searching", "Connecting", "Connected", "Signal lost"};
         static constexpr const char *targets[] = {"scale_left_single", "scale_left_double",
                                                   "scale_right_single", "scale_right_double"};
-        label("scale_mode", modes, status[3]);
+        // The legacy HA select still has two options; newer clients read the real mode over the protocol.
+        label("scale_mode", modes, status[3] == 2 ? 0 : status[3]);
         label("scale_link", links, status[4]);
         auto readLE16 = [&status](unsigned offset) { return status[offset] | (uint32_t(status[offset + 1]) << 8); };
         for (unsigned i = 0; i < std::size(targets); ++i)

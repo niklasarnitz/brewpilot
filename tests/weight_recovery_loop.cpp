@@ -19,6 +19,8 @@ void network::pause(bool) {}
 bool network::takeCommand(network::Command &) { return false; }
 bool takeScaleRequest(scale::Request &) { return false; }
 bool takeDoseRequest(doses::Request &) { return false; }
+uint32_t takeProtocolRequest(protocol::Request &) { return 0; }
+void publishProtocolReply(const protocol::Reply &) {}
 void publishSnapshot(const Published &) {}
 static shots::Log history;
 void publishHistory(const shots::Log &log) { history = log; }

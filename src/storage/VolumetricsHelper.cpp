@@ -17,8 +17,6 @@ using diagnostics::journal;
 using Read = PreferenceHelper::Read;
 constexpr auto backflushContext = uint8_t(Setting::Backflush);
 constexpr PreferenceKey perLitreKeys[2] = {PreferenceKey::PulsesPerLitreGroupOne, PreferenceKey::PulsesPerLitreGroupTwo};
-// Legacy clients require four nonzero weights, even when weight dosing is off.
-constexpr DoseValues inactiveWeightReadback{180, 360, 240, 480};
 
 uint16_t requestWeight(const scale::Request &request, unsigned index)
 {
@@ -362,7 +360,7 @@ uint8_t VolumetricsHelper::saveScaleTargets(const scale::Request &request, bool 
     for (unsigned i = 0; i < targets.size(); ++i)
     {
         targets[i] = requestWeight(request, i);
-        if (!validDoseWeight(targets[i]))
+        if (targets[i] && !validDoseWeight(targets[i]))
             return uint8_t(Result::Invalid);
     }
     if (busy || scale.activeGroup())
@@ -373,7 +371,7 @@ uint8_t VolumetricsHelper::saveScaleTargets(const scale::Request &request, bool 
     if (DoseMode(request[2]) != mode)
         return uint8_t(Result::Invalid); // The legacy packet cannot confirm a destructive mode change.
     if (mode == DoseMode::Volumetric)
-        return uint8_t(targets == inactiveWeightReadback ? Result::Ok : Result::Invalid);
+        return uint8_t(targets == DoseValues{} ? Result::Ok : Result::Invalid);
     return dose.setTargets(DoseMode::BrewByWeight, targets);
 }
 
@@ -411,13 +409,14 @@ scale::Status VolumetricsHelper::scaleStatus() const
     const bool byWeight = settings.mode == DoseMode::BrewByWeight;
     const auto reading = scale.reading(scaleEnabled());
     const auto reportedResult = !scaleRequestId && !dose.ready() ? uint8_t(scale::Result::StorageError) : scaleResult;
-    // Legacy BLE and HA only understand whether weight dosing is on.
-    scale::Status bytes{1, scaleRequestId, reportedResult, uint8_t(byWeight), uint8_t(reading.link), uint8_t(reading.program)};
-    const auto &targets = byWeight ? settings.targets : inactiveWeightReadback;
-    for (unsigned i = 0; i < targets.size(); ++i)
+    scale::Status bytes{2, scaleRequestId, reportedResult, uint8_t(settings.mode), uint8_t(reading.link), uint8_t(reading.program)};
+    if (byWeight)
     {
-        bytes[6 + 2 * i] = uint8_t(targets[i]);
-        bytes[7 + 2 * i] = uint8_t(targets[i] >> 8);
+        for (unsigned i = 0; i < settings.targets.size(); ++i)
+        {
+            bytes[6 + 2 * i] = uint8_t(settings.targets[i]);
+            bytes[7 + 2 * i] = uint8_t(settings.targets[i] >> 8);
+        }
     }
     if (reading.link == scale::Link::Ready)
     {

@@ -36,6 +36,7 @@ public:
         bool requiresLiveScale() const;
         bool permitsWater() const;
         uint32_t sampleTime() const;
+        int16_t liveWeight(uint32_t now) const;
         scale::ClientSlot clientSlot() const;
         void confirmClosure(uint32_t now, uint32_t pulses);
         Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings);
@@ -121,6 +122,7 @@ public:
     uint8_t setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
                                 bool busy, PreferenceHelper &preferences);
     const std::optional<scale::Identity> &scaleIdentity() const;
+    const std::optional<scale::Identity> &secondaryIdentity() const;
     Channel &forGroup(int group);
     const Channel &forGroup(int group) const;
     void poll(bool enabled);

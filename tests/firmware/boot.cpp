@@ -118,6 +118,7 @@ void publishHistory(const shots::Log &log) { publishedHistory = log; }
 
 // Firmware entry points and globals from src/main.cpp.
 extern State state;
+extern StateHandler stateHandler;
 extern VolumetricsHelper volumetricsHelper;
 void setup();
 void loop();
@@ -616,12 +617,25 @@ void DualScaleRig::ordinaryShots()
     const auto record = [](uint32_t seq) { return publishedHistory.records[seq % shots::capacity]; };
     auto before = seq();
     openBoth();
+    const auto &primaryLive = stateHandler.liveShot(1);
+    const auto &secondaryLive = stateHandler.liveShot(2);
+    require(primaryLive.id() && secondaryLive.id() && primaryLive.id() != secondaryLive.id() &&
+                primaryLive.at(0).weight == 0 && secondaryLive.at(0).weight == 0,
+            "each applied opening captures its own tare baseline and durable ID");
+    weigh(38, 71);
+    require(primaryLive.at(primaryLive.nextIndex() - 1).weight == 38 &&
+                secondaryLive.at(secondaryLive.nextIndex() - 1).weight == 71,
+            "overlapping live samples use each group's own fresh reading");
     constexpr int leftCutoff = 100;
     constexpr int rightCutoff = 100;
     weigh(leftCutoff, rightCutoff - 1);
     require(!testPins[4] && testPins[2] && testPins[5], "primary cutoff leaves secondary water on");
     weigh(leftCutoff + 5, rightCutoff);
     require(!testPins[2] && !testPins[5] && seq() == before, "both closed records wait for their own plateaus");
+    require(!primaryLive.active() && !secondaryLive.active() &&
+                primaryLive.at(primaryLive.nextIndex() - 1).weight == leftCutoff &&
+                secondaryLive.at(secondaryLive.nextIndex() - 1).weight == rightCutoff,
+            "each live ring records its own closing weight before settlement");
     testMillis += 600;
     weigh(leftCutoff + 10, rightCutoff + 8);
     testMillis += 900;
@@ -813,6 +827,51 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     loop();
     loop();
     require(scaleWanted && !secondScaleWanted && !secondRadioIdentity, "shared assignment enables only one radio");
+}
+
+void sharedScaleLiveWeights()
+{
+    const auto weigh = [](int tenths, uint32_t age = 0) {
+        scaleSample = {scale::Link::Ready, tenths, millis() - age};
+        loop();
+    };
+    const auto continuous = [&](bool one, bool two = false) {
+        panelKeys[0][stopKey] = one;
+        if constexpr (groupCount == 2)
+            panelKeys[1][stopKey] = two;
+        for (int i = 0; i < 20; ++i) weigh(42);
+        releasePanel();
+        for (int i = 0; i < 3; ++i) weigh(42);
+    };
+    const auto latest = [](int group) {
+        const auto &live = stateHandler.liveShot(group);
+        return live.at(live.nextIndex() - 1).weight;
+    };
+    continuous(true);
+    require(state.groupOne.open() && latest(1) == 42, "a lone manual pour can sample the unowned scale");
+    for (const int reading : {-32769, 32768})
+    {
+        testMillis += 250;
+        weigh(reading);
+        require(latest(1) == shots::unknownWeight, "out-of-range readings must not wrap into weights");
+    }
+    testMillis += 250;
+    weigh(42, scale::staleAfterMs);
+    require(latest(1) == shots::unknownWeight, "an expired weight cannot extend the live curve");
+    if constexpr (groupCount == 2)
+    {
+        continuous(false, true);
+        testMillis += 250;
+        weigh(42);
+        require(state.groupTwo.open() && latest(1) == shots::unknownWeight && latest(2) == shots::unknownWeight,
+                "two manual pours must not copy a shared scale reading into both curves");
+        continuous(true, true);
+        require(latest(1) == shots::unknownWeight && latest(2) == shots::unknownWeight,
+                "simultaneous closure cannot attribute the pre-close reading to either group");
+    }
+    else
+        continuous(true);
+    require(!state.groupValveOpen(), "the manual test pours leave both valves closed");
 }
 } // namespace
 
@@ -1319,6 +1378,7 @@ void testFirmwareBoot()
         tareTransitions();
         weightRecovery();
         dualWeightShots(rebootStore, original, replacement);
+        sharedScaleLiveWeights();
         require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm return to volumetric mode");
         require(volumetricsHelper.setDose(0, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
         learningRecovery();

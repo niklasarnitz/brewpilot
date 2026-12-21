@@ -29,49 +29,64 @@ GroupHeadStateHandler::Input GroupHeadStateHandler::sample() const
     return {meter.sample(), weightDosing || volumetricsHelper.scale.required(event, groupNumber)};
 }
 
-void GroupHeadStateHandler::outputsApplied()
+int16_t GroupHeadStateHandler::liveWeight(const ScaleControl::Channel &scale, bool otherGroupOpen) const
+{
+    if constexpr (groupCount == 2)
+    {
+        if (!scale.owns(groupNumber) &&
+            (scale.activeGroup() || (otherGroupOpen && !volumetricsHelper.scale.secondaryIdentity())))
+            return shots::unknownWeight;
+    }
+    return scale.liveWeight(millis());
+}
+
+void GroupHeadStateHandler::openShot(const ScaleControl::Channel &scale, bool otherGroupOpen)
+{
+    valveOpenedAt = valveTimeMs();
+    // Exclude interrupts during tare and while the opening frame was pending.
+    baseline = meter.sample();
+    wearSample = baseline;
+    // A weight dose that aborted during tare opened no record and left its outcome behind.
+    outcome = shots::Outcome::Stopped;
+    programmingEntry = false;
+    interrupted = false;
+    // A calibration or program shot on the other group says nothing about this one.
+    const bool ownsScale = scale.owns(groupNumber);
+    recording = group.active != GroupHeadButtonEvent::AUTO_BACKFLUSH && !(ownsScale && scale.calibrating());
+    shot = {};
+    shot.group = uint8_t(groupNumber);
+    shot.button = uint8_t(group.active);
+    const bool learning = programming.keypad() == ownTarget || (ownsScale && scale.programming());
+    shot.flags = (ownsScale ? shots::ByWeight : 0) | (learning ? shots::Programming : 0);
+    if (ownsScale)
+    {
+        shot.targetTenths = scale.lastShotTarget();
+        shot.correction = scale.lastShotCorrection();
+    }
+    shot.targetPulses = timed ? 0 : uint16_t(std::min<uint32_t>(target, UINT16_MAX));
+    if (recording)
+    {
+        shot.id = history.startShot();
+        live.begin(shot.id, liveWeight(scale, otherGroupOpen));
+    }
+}
+
+void GroupHeadStateHandler::outputsApplied(bool otherGroupOpen)
 {
     auto &scale = volumetricsHelper.scale.forGroup(groupNumber);
-    if (shot.group)
+    if (!shot.group)
     {
-        const auto flow = meter.sample();
-        counters.groupWear(groupNumber, flow.at - wearSample.at, flow.count - wearSample.count);
-        wearSample = flow;
-        if (recording)
-            live.sample({flow.at - baseline.at, flow.count - baseline.count}, !group.open());
+        if (group.open())
+            openShot(scale, otherGroupOpen);
+        return;
     }
-    if (group.open() && !shot.group)
-    {
-        if (timed)
-            valveOpenedAt = valveTimeMs();
-        // Exclude interrupts during tare and while the opening frame was pending.
-        baseline = meter.sample();
-        wearSample = baseline;
-        // A weight dose that aborted during tare opened no record and left its outcome behind.
-        outcome = shots::Outcome::Stopped;
-        programmingEntry = false;
-        interrupted = false;
-        // A calibration or program shot on the other group says nothing about this one.
-        const bool ownsScale = scale.owns(groupNumber);
-        recording = group.active != GroupHeadButtonEvent::AUTO_BACKFLUSH && !(ownsScale && scale.calibrating());
-        shot = {};
-        shot.group = uint8_t(groupNumber);
-        shot.button = uint8_t(group.active);
-        const bool learning = programming.keypad() == ownTarget || (ownsScale && scale.programming());
-        shot.flags = (ownsScale ? shots::ByWeight : 0) | (learning ? shots::Programming : 0);
-        if (ownsScale)
-        {
-            shot.targetTenths = scale.lastShotTarget();
-            shot.correction = scale.lastShotCorrection();
-        }
-        shot.targetPulses = timed ? 0 : uint16_t(std::min<uint32_t>(target, UINT16_MAX));
-        if (recording)
-        {
-            shot.id = history.startShot();
-            live.begin(shot.id);
-        }
-    }
-    else if (!group.open() && shot.group)
+    const auto flow = meter.sample();
+    const auto pulses = flow.count - baseline.count;
+    counters.groupWear(groupNumber, flow.at - wearSample.at, flow.count - wearSample.count);
+    wearSample = flow;
+    if (recording)
+        live.sample({valveTimeMs() - valveOpenedAt, pulses, liveWeight(scale, otherGroupOpen)}, !group.open());
+    if (!group.open())
         finishAppliedPour(scale);
 }
 

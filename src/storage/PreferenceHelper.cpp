@@ -7,6 +7,7 @@
 #include "storage/UsageCounters.h"
 #include <algorithm>
 #include <cstring>
+#include <esp_random.h>
 #include <type_traits>
 #ifdef ESP_PLATFORM
 #include <nvs.h>
@@ -440,6 +441,27 @@ bool PreferenceHelper::reserveShotEpoch(uint32_t &epoch)
         return false;
     epoch = saved + 1;
     return true;
+}
+
+uint64_t PreferenceHelper::loadHistoryNamespace()
+{
+    constexpr char key[] = "SHOT_NAMESPACE";
+    std::array<uint8_t, sizeof(uint64_t)> bytes{};
+    const auto status = preferences.readBytes(key, bytes.data(), bytes.size());
+    if (status == Read::Loaded)
+    {
+        const auto *in = bytes.data();
+        return shots::get<uint64_t>(in);
+    }
+    if (status != Read::Missing)
+        return 0;
+    const uint64_t high = esp_random();
+    const auto value = (high << 32) | esp_random();
+    if (!value)
+        return 0;
+    auto *out = bytes.data();
+    shots::put(out, value);
+    return preferences.putBytes(key, bytes.data(), bytes.size()) == bytes.size() ? value : 0;
 }
 
 // The on-flash name of a key, or nullptr for PreferenceKey::INVALID.

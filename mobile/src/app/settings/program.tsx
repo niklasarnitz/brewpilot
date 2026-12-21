@@ -76,7 +76,7 @@ function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: n
   );
 }
 
-// One weighed shot teaches a dose key its flow meter pulses. Nothing here is a saved setting.
+// One weighed shot teaches a dose key its pulses or valve-open time.
 export default function ProgramByWeight() {
   const session = use(MachineContext)!;
   const balance = session.balance!;
@@ -277,7 +277,7 @@ export default function ProgramByWeight() {
             </Text>
           )}
           <Text variant="detail" tone="muted">
-            In volumetric mode, this key now pours the saved amount using the flow meter.
+            This key now uses the saved setting for the current dose mode.
           </Text>
         </Card>
       )}
