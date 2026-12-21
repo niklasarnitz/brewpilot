@@ -23,6 +23,7 @@ enum class Severity : uint8_t { Warning, Error };
 enum class Setting : uint8_t
 {
     Doses, Scale, Tea, Backflush, CalibrationOne, CalibrationTwo, Network, ShotBoot, Usage, ShotIdentity, ShotNamespace,
+    LanIdentity,
 };
 // ScaleAborted uses measurement for the cause, not a potentially stale weight.
 enum class ScaleAbort : int32_t

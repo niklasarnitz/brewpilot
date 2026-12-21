@@ -428,9 +428,10 @@ void firmwareUpdate::start(NimBLEService *service)
     started.emplace_back("ota");
 }
 
-void network::start(NimBLEService *service, const char *deviceName)
+void network::start(NimBLEService *service, const char *deviceName, const char *factoryId)
 {
     assert(service->uuid == serviceId && !NimBLEDevice::advertising.started && std::string(deviceName) == name);
+    assert(std::string(factoryId) == "12A004BC00FE");
     started.emplace_back("network");
 }
 

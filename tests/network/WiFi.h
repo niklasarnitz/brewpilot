@@ -8,11 +8,18 @@
 #include "network/Settings.h"
 
 constexpr int WIFI_OFF = 0;
+enum arduino_event_id_t { ARDUINO_EVENT_WIFI_STA_DISCONNECTED };
 struct FakeWiFi
 {
     unsigned starts = 0;
     bool available = true;
     std::string ssid;
+    void (*event)(arduino_event_id_t) = nullptr;
+    void onEvent(void (*callback)(arduino_event_id_t), arduino_event_id_t type)
+    {
+        assert(type == ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+        event = callback;
+    }
     void persistent(bool) const {}
     void mode(int mode) { assert(mode == WIFI_OFF); ssid.clear(); }
     void begin(const char *name, const char *) { ++starts; ssid = name; }

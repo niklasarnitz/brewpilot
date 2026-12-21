@@ -13,6 +13,8 @@
 #include "Health.h"
 #include "Log.h"
 #include "ble/Ble.h"
+#include "network/Lan.h"
+#include "network/LanCommands.h"
 #include "network/Network.h"
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
@@ -135,17 +137,18 @@ void setup()
     machineReady = true;
 }
 
-static void processProtocolRequest(bool busy)
+static void processProtocolRequests(bool busy)
 {
+    const protocol::Machine machine{volumetricsHelper, stateHandler, shotHistory, preferenceHelper, busy};
     static protocol::Session bleSession;
     protocol::Request request;
     if (const auto token = takeProtocolRequest(request))
     {
         if (bleSession.token != token)
             bleSession = {token, 0};
-        publishProtocolReply(protocol::execute({volumetricsHelper, stateHandler, shotHistory, preferenceHelper, busy},
-                                               bleSession, request));
+        publishProtocolReply(protocol::execute(machine, bleSession, request));
     }
+    lan::processCommands(machine);
 }
 
 void loop()
@@ -206,10 +209,11 @@ void loop()
     doses::Request doseRequest;
     if (takeDoseRequest(doseRequest))
         volumetricsHelper.configureDoses(doseRequest, busy || programming());
-    processProtocolRequest(busy || programming());
+    processProtocolRequests(busy || programming());
     network::setCommandBusy(state.backflushSettingBusy(), state.programming.busy());
     const auto snapshot = stateHandler.snapshot();
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Network), network::settingsUnreadable());
+    journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::LanIdentity), lan::identityCorrupt());
     journal.condition(Code::BoilerFill, 0, snapshot.boilerFillWarning, stateHandler.probe().raw);
     if constexpr (FLOWMETERS_ACTIVE && GROUP_ONE_ACTIVE)
         journal.condition(Code::NoFlow, 1, snapshot.one.noFlow, snapshot.one.current);

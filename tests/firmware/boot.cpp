@@ -3,6 +3,8 @@
 #include "StateMachineFixture.h"
 #include "Log.h"
 #include "ble/Ble.h"
+#include "network/Lan.h"
+#include "network/LanCommands.h"
 #include "network/Network.h"
 #include "state/BoilerStateHandler.h"
 #include "storage/Diagnostics.h"
@@ -42,6 +44,8 @@ bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 void network::processSettings(bool) {}
 static bool networkFault;
 bool network::settingsUnreadable() { return networkFault; }
+static bool lanFault;
+bool lan::identityCorrupt() { return lanFault; }
 static bool commandsBusy, dosesBusy, busyAtDequeue;
 void network::setCommandBusy(bool busy, bool programming)
 {
@@ -1155,18 +1159,106 @@ void testFirmwareBoot()
                 "Home Assistant settings must wait while programming is selected");
         doseRequest = doses::Request{1, 21, 10, 0, 20, 0, 30, 0, 40, 0};
         machineRequest = {{1, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
+        require(!lan::submit(17, machineRequest), "LAN cannot claim commands before HTTPS starts");
+        lan::enableCommands(true);
+        require(lan::submit(17, machineRequest) && !lan::submit(17, machineRequest), "LAN admits only one pending envelope");
+        protocol::Reply lanReply;
+        require(!lan::receive(lanReply), "the network task cannot execute the shared command");
         loop();
         require(published.doses[1] == 21 && published.doses[2] == 1 && storedDoses(3, 4, 5, 6),
                 "a BLE dose change must wait while programming is selected");
         require(machineReply.bytes[10] == uint8_t(protocol::Result::Busy),
                 "the shared command channel blocks writes during keypad programming");
+        require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes,
+                "LAN and BLE validate busy writes identically, with separate sessions");
+
+        const auto readBoth = [&](const protocol::Request &request) {
+            machineRequest = request;
+            require(lan::submit(17, request), "LAN admits the same read as BLE");
+            loop();
+            require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes &&
+                        lanReply.bytes[10] == uint8_t(protocol::Result::Ok),
+                    "LAN and BLE return the same successful read during keypad programming");
+        };
+        readBoth({{1, 16, 17, 0, 0, 0, 2}, 10});
+        constexpr uint8_t assignments[] = {1, 0x21, 0x9d, 0xe2, 0x67, 0xd3, 0x74, 0, uint8_t(scale::Driver::Acaia), 0};
+        require(lanReply.size == 11 + sizeof(assignments) &&
+                    std::equal(std::begin(assignments), std::end(assignments), lanReply.bytes.begin() + 11),
+                "op 16 reports the saved primary and absent secondary even while writes are blocked");
+
+        const auto checkNamespace = [&](size_t minimumSize) {
+            require(lanReply.size >= minimumSize, "the reply includes the new namespace and the existing fields");
+            const auto *payload = lanReply.bytes.data() + 11;
+            const auto &saved = testBlobs.at("SHOT_NAMESPACE");
+            require(saved.size() == 8 && shots::get<uint64_t>(payload) &&
+                        std::equal(saved.begin(), saved.end(), lanReply.bytes.begin() + 11,
+                                   [](char stored, uint8_t wire) { return uint8_t(stored) == wire; }),
+                    "both links publish the durable history namespace");
+        };
+        readBoth({{1, uint8_t(protocol::Operation::History), 17, 0, 0, 0, 3}, 11});
+        checkNamespace(21);
+        require(lanReply.bytes[19] == 5, "the first namespaced history page scans five slots");
+        readBoth({{1, uint8_t(protocol::Operation::Live), 17, 0, 0, 0, 4, 0, 0, 0, firstGroup}, 27});
+        checkNamespace(44);
+
         volumetricsHelper.programming.release(ProgrammingTarget::TEA);
         networkCommand = {network::Command::Kind::Cycles, 0, 8};
         scaleRequest = settings;
-        machineRequest = {{1, uint8_t(protocol::Operation::Settings), 17, 0, 0, 0, 2}, 10};
+        machineRequest = {{1, uint8_t(protocol::Operation::Settings), 17, 0, 0, 0, 5}, 10};
+        const auto readSettings = machineRequest;
+        require(lan::submit(17, readSettings), "LAN can queue the same read as BLE");
         loop();
-        require(machineReply.size > 11 && machineReply.bytes[6] == 2 && !machineReply.bytes[10],
+        require(machineReply.size > 11 && machineReply.bytes[6] == 5 && !machineReply.bytes[10],
                 "the same session can read settings after programming");
+        require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes,
+                "LAN and BLE return the same real settings envelope");
+        require(lan::submit(17, readSettings), "duplicate admission reaches the common dispatcher");
+        loop();
+        require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Duplicate),
+                "LAN retains the dispatcher replay guard");
+
+        const protocol::Request writeTea{{1, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 6, 0, 0, 0, 12, 3}, 14};
+        const auto oldTea = volumetricsHelper.getTeaWaterSetting();
+        require(lan::submit(17, writeTea), "the authenticated LAN write enters the machine handoff");
+        lan::enableCommands(false);
+        loop();
+        require(!lan::receive(lanReply) && volumetricsHelper.getTeaWaterSetting() == oldTea,
+                "Wi-Fi teardown discards an unclaimed write");
+        lan::enableCommands(true);
+        loop();
+        require(!lan::receive(lanReply) && volumetricsHelper.getTeaWaterSetting() == oldTea,
+                "restarting HTTPS leaves the machine idle until a new request arrives");
+        require(lan::submit(18, writeTea), "an old envelope can arrive after reopening the LAN session");
+        loop();
+        require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Stale) &&
+                    volumetricsHelper.getTeaWaterSetting() == oldTea,
+                "the old envelope cannot mutate settings in the new session");
+        auto freshWrite = writeTea;
+        freshWrite.bytes[2] = 18;
+        freshWrite.bytes[6] = 1;
+        require(lan::submit(18, freshWrite), "a new LAN session starts its IDs over");
+        static bool claimed;
+        claimed = false;
+        testBeforeFlashCommit = [](const char *key) {
+            if (std::string_view(key) != "T_M")
+                return;
+            claimed = true;
+            const protocol::Request next;
+            lan::dropPending(); // HTTP times out just before the machine commits the setting.
+            require(!lan::submit(18, next), "a timed-out write still owns the slot while claimed");
+        };
+        loop();
+        testBeforeFlashCommit = nullptr;
+        require(claimed && volumetricsHelper.getTeaWaterSetting() == 780 && testStorage.at("T_M") == 780,
+                "the real shared dispatcher persists a claimed LAN write even if HTTP timed out");
+        auto nextRead = readSettings;
+        nextRead.bytes[2] = 18;
+        nextRead.bytes[6] = 2;
+        require(lan::submit(18, nextRead) && !lan::receive(lanReply), "the next request cannot pick up the timed-out reply");
+        loop();
+        require(lan::receive(lanReply) && lanReply.size > 11 && lanReply.bytes[6] == 2 && !lanReply.bytes[10],
+                "the next LAN response is the new request's settings envelope");
+        lan::enableCommands(false);
         PreferenceHelper rebootStore;
         VolumetricsHelper reboot{rebootStore};
         reboot.setup();
@@ -1474,12 +1566,16 @@ void testFirmwareBoot()
 
     journal.clear();
     networkFault = true;
+    lanFault = true;
     loop();
     loop();
-    require(diagnosticsLog.size == 1 && diagnosticsLog.events[0].code == Code::SettingsUnreadable &&
-                diagnosticsLog.events[0].context == uint8_t(diagnostics::Setting::Network),
-            "the machine loop journals a sustained network settings fault once");
+    require(diagnosticsLog.size == 2 && diagnosticsLog.events[0].code == Code::SettingsUnreadable &&
+                diagnosticsLog.events[0].context == uint8_t(diagnostics::Setting::Network) &&
+                diagnosticsLog.events[1].code == Code::SettingsUnreadable &&
+                diagnosticsLog.events[1].context == uint8_t(diagnostics::Setting::LanIdentity),
+            "the machine loop journals sustained network and LAN identity faults once and separately");
     networkFault = false;
+    lanFault = false;
     testRssi = -61;
     const auto connected = diagnostics::health();
     testRssi = 0;
