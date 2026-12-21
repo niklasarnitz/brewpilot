@@ -1,13 +1,13 @@
 import type { Board } from '@/ble/firmware';
 import type { DiagnosticEvent, DiagnosticTotal, MachineCounters, MachineHealth, MachineSettings } from '@/ble/machine-settings';
-import type { decodeDoses, decodeNetwork, decodeScale, Snapshot } from '@/ble/protocol';
+import type { decodeNetwork, Snapshot } from '@/ble/protocol';
 import type { LogLine } from '@/hooks/use-machine';
 
 type DiagnosticInput = {
   board?: Board;
   snapshot?: Snapshot;
-  dosing?: Pick<ReturnType<typeof decodeDoses>, 'pulses' | 'perLitre'>;
-  balance?: Pick<ReturnType<typeof decodeScale>, 'mode' | 'targets' | 'link'> & { monitorLost?: boolean };
+  dosing?: { perLitre: readonly number[] };
+  balance?: { link: number; monitorLost?: boolean };
   mqtt?: { link: ReturnType<typeof decodeNetwork>['link'] | 'applying' | null };
   lines?: readonly LogLine[];
   settings?: MachineSettings;
@@ -15,7 +15,6 @@ type DiagnosticInput = {
   counters?: MachineCounters;
   events?: readonly DiagnosticEvent[];
   totals?: readonly (DiagnosticTotal | undefined)[];
-  legacy?: boolean;
 };
 
 // Match whole messages emitted by current firmware (appLog calls in src/). A subsystem
@@ -115,8 +114,8 @@ function reportTotals(totals: NonNullable<DiagnosticInput['totals']>) {
   } : null);
 }
 
-function reportAvailability({ settings, health, counters, events, totals, lines, legacy }: DiagnosticInput) {
-  const missing = legacy ? 'unsupported' : 'unavailable';
+function reportAvailability({ settings, health, counters, events, totals, lines }: DiagnosticInput) {
+  const missing = 'unavailable';
   let totalStatus: string = missing;
   if (totals?.some(Boolean)) totalStatus = totals.every(Boolean) ? 'available' : 'partial';
   return {
@@ -155,10 +154,7 @@ export function diagnosticReport(input: DiagnosticInput) {
       teaMs: settings.teaMs,
       scaleDriver: settings.scale?.driver,
     } : {
-      dosePulses: dosing && Array.from(dosing.pulses),
       pulsesPerLitre: dosing && Array.from(dosing.perLitre),
-      doseMode: balance?.mode,
-      weightTargetsDecigrams: balance?.mode === 1 ? Array.from(balance.targets) : undefined,
     },
     health: {
       model: snapshot?.model,

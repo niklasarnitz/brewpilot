@@ -13,7 +13,6 @@ export default function SettingsLayout() {
       }}
     >
       <Stack.Screen name="index" options={{ headerShown: false }} />
-      <Stack.Screen name="scale" options={{ title: 'Scale & doses' }} />
       <Stack.Screen name="program" options={{ title: 'Program by weight' }} />
       <Stack.Screen name="doses" options={{ title: 'Doses' }} />
       <Stack.Screen name="calibrate" options={{ title: 'Calibrate' }} />

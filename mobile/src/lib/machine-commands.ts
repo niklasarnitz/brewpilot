@@ -8,7 +8,7 @@ const scaleAssignments = 16;
 type Transport = 'lan' | 'ble';
 export type MachineRequest = (operation: number, payload: Uint8Array, forEdit?: boolean) => Promise<Uint8Array>;
 
-const isRead = (operation: number) => (operation >= 1 && operation <= 6) || operation === scaleAssignments;
+const isRead = (operation: number) => (operation >= 1 && operation <= 6) || operation === scaleAssignments || operation === 18;
 
 export class MachineCommandRejected extends Error {
   readonly result: number;

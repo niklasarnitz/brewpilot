@@ -47,26 +47,6 @@ export async function loadShotArchive() {
   return rows.map(({ machine, data }) => ({ machine, shot: JSON.parse(data) as Shot }));
 }
 
-// Replaces the machine's rows with the merged list, which can drop a live entry its record absorbed.
-export async function saveShots(machine: string, shots: Shot[]) {
-  const database = await db();
-  let visible = shots;
-  await database.withExclusiveTransactionAsync(async (tx) => {
-    const removed = await tx.getAllAsync<{ key: string }>("SELECT key FROM shots WHERE machine = ? AND data = 'null'", machine);
-    const keys = new Set(removed.map(({ key }) => key));
-    visible = shots.filter((shot) => !keys.has(shot.key));
-    await tx.runAsync("DELETE FROM shots WHERE machine = ? AND data <> 'null'", machine);
-    for (const shot of visible)
-      await tx.runAsync(
-        'INSERT INTO shots (machine, key, data) VALUES (?, ?, ?)',
-        machine,
-        shot.key,
-        JSON.stringify(shot),
-      );
-  });
-  return visible;
-}
-
 export async function removeArchivedShot(machine: string, key: string) {
   await (await db()).runAsync(`
     INSERT INTO shots (machine, key, data) VALUES (?, ?, 'null')

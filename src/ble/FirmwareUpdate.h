@@ -2,12 +2,12 @@
 
 #include "FirmwareUpdateSession.h"
 
-class NimBLEService;
+class NimBLECharacteristic;
 
 namespace firmwareUpdate
 {
-// Adds the update characteristics to the BrewPilot service. Call from the BLE task before advertising.
-void start(NimBLEService *service);
+// Call from the BLE task before advertising.
+std::array<NimBLECharacteristic *, 2> characteristics();
 
 // Ends an update owned by this connection.
 void disconnected(uint16_t connection);

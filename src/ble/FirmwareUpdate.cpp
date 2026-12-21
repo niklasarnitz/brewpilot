@@ -19,7 +19,7 @@
 #include <type_traits>
 
 #include "FirmwareSignature.h"
-#include "Telemetry.h"
+#include "config/BuildIdentity.h"
 #include <ble/FirmwareSigningKey.h>
 
 #if !defined(CONFIG_APP_ROLLBACK_ENABLE)
@@ -131,15 +131,13 @@ std::optional<ota::Status> bleStatus()
 // that changed the status earlier can never send an older status after a later one.
 void publish()
 {
-    auto *characteristic = control.load();
-    if (!characteristic)
-        return;
     xSemaphoreTake(publishing(), portMAX_DELAY);
     const auto peer = statusPeer.load();
     if (peer != noPeer && NimBLEDevice::getServer()->getPeerInfoByHandle(peer).isEncrypted())
     {
+        // Only a registered Control can set statusPeer.
         if (const auto status = bleStatus())
-            characteristic->notify(status->data(), status->size(), peer);
+            control.load()->notify(status->data(), status->size(), peer);
     }
     xSemaphoreGive(publishing());
 }
@@ -559,13 +557,11 @@ bool confirmRunningImage()
 
 namespace firmwareUpdate
 {
-void start(NimBLEService *service)
+std::array<NimBLECharacteristic *, 2> characteristics()
 {
-    NimBLEDevice::setMTU(517); // Up to 508 firmware bytes per write.
     auto *characteristic = new Control();
-    service->addCharacteristic(characteristic);
-    service->addCharacteristic(new Data());
     control = characteristic;
+    return {characteristic, new Data()};
 }
 
 void disconnected(uint16_t connection)

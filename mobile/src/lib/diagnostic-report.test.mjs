@@ -8,7 +8,7 @@ const unavailable = { settings: 'unavailable', controller: 'unavailable', counte
 test('report keeps diagnostic settings and live health without exporting credentials or identifiers', () => {
   const input = {
     board: {
-      machine: 'la-cimbali-m29-select', pcb: '0.3', firmware: 'v0.1.4-2-g1234567', protocol: 2,
+      machine: 'la-cimbali-m29-select', pcb: '0.3', firmware: 'v0.1.4-2-g1234567', protocol: 4,
       name: 'BrewPilot-M29-AABBCCDDEEFF',
     },
     dosing: {
@@ -34,10 +34,9 @@ test('report keeps diagnostic settings and live health without exporting credent
   };
   assert.deepEqual(JSON.parse(diagnosticReport(input)), {
     availability: { ...unavailable, logs: 'available' },
-    build: { machine: 'la-cimbali-m29-select', pcb: '0.3', firmware: 'v0.1.4-2-g1234567', protocol: 2 },
+    build: { machine: 'la-cimbali-m29-select', pcb: '0.3', firmware: 'v0.1.4-2-g1234567', protocol: 4 },
     settings: {
-      dosePulses: [0, 220, 400, 0], pulsesPerLitre: [1950, 0],
-      doseMode: 1, weightTargetsDecigrams: [250, 320, 400, 510],
+      pulsesPerLitre: [1950, 0],
     },
     health: {
       model: 'La Cimbali M29 Select', uptimeSeconds: 81, boilerFilling: true, boilerFillWarning: false,
@@ -86,17 +85,8 @@ test('report exports known log lines in order and drops unknown content without 
   });
 });
 
-test('report marks missing sections and distinguishes unsupported reads from empty logs', () => {
+test('report marks missing sections', () => {
   assert.deepEqual(JSON.parse(diagnosticReport({})), { availability: unavailable, settings: {}, health: {} });
-  assert.deepEqual(JSON.parse(diagnosticReport({
-    legacy: true, lines: [],
-    balance: { mode: 0, targets: [10, 10, 10, 10], link: 0 },
-    mqtt: { link: null },
-  })), {
-    availability: { settings: 'unsupported', controller: 'unsupported', counters: 'unsupported',
-      events: 'unsupported', totals: 'unsupported', logs: 'available' },
-    settings: { doseMode: 0 }, health: { networkLink: null, scaleLink: 0 }, logs: { entries: [], omitted: 0 },
-  });
 });
 
 test('report keeps numeric history without exporting free text, scale identity or lossy integers', () => {

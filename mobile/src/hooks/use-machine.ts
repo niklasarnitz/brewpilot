@@ -1,26 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, PermissionsAndroid, Platform } from 'react-native';
 import { BleATTErrorCode, BleError, BleManager, Device, State, Subscription } from 'react-native-ble-plx';
 import { fromByteArray, toByteArray } from 'base64-js';
 import * as storage from 'expo-secure-store';
 import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
-import { UpdateProgress, uploadFirmware } from '@/ble/ota';
+import { firmwareControl, firmwareData, UpdateProgress, uploadFirmware } from '@/ble/ota';
 import { commandCharacteristic, enrollLan, enrollmentCharacteristic, openBleCommands } from '@/ble/machine-commands';
+import { decodeScaleActivity, machineCommands as machineSettings, type MachineSettings } from '@/ble/machine-settings';
 import {
-  buttons,
-  calibrationPacket,
-  capabilities,
+  telemetry,
   infoId,
   decode,
-  decodeDoses,
-  doses,
-  dosesPacket,
-  history,
-  readHistory,
   decodeNetwork,
   decodeNetworkConfig,
   decodeNetworkTlsIssue,
-  decodeScale,
   logReader,
   logs,
   network,
@@ -28,15 +21,9 @@ import {
   networkTlsIssue,
   newestProtocol,
   saveNetwork,
-  scale,
-  scaleMonitor,
-  scalePacket,
-  programPacket,
-  type programCommands,
-  waitForCommit,
+  scaleActivity,
   service,
   Snapshot,
-  withScalePhase,
 } from '@/ble/protocol';
 import { bleRecovery } from '@/lib/ble-recovery';
 import { machineCommands, type MachineRequest } from '@/lib/machine-commands';
@@ -46,9 +33,7 @@ import {
   lanIPv4, updateLanEnrollment, type LanCredential,
 } from '@/lib/machine-identity';
 import { allowLan, discoverLan, lanConnection, loadEnrollment, saveEnrollment } from '@/lib/machine-lan';
-import { loadShots, removeArchivedShot, saveShots } from '@/lib/shot-store';
-import { shotRecorder, type LiveShot } from '@/lib/shot-recorder';
-import { fromRecord, mergeShots, type Shot } from '@/lib/shots';
+import { removeArchivedShot } from '@/lib/shot-store';
 import { useShotHistory } from '@/hooks/use-shot-history';
 
 type Machine = { id: string; name?: string };
@@ -63,11 +48,6 @@ const savedKey = 'machine-discovery-v3';
 const enrollmentWarning = 'Saved Wi-Fi credentials are unreadable. Choose “Set up Wi-Fi access again” to replace them over Bluetooth.';
 let manager: BleManager | undefined;
 
-function matchesScale(mode: number, targets: number[]) {
-  return (reply: ReturnType<typeof decodeScale>) =>
-    reply.mode === mode && targets.every((value, i) => reply.targets[i] === value);
-}
-
 async function allowed() {
   if (Platform.OS !== 'android') return true;
   const p = PermissionsAndroid.PERMISSIONS;
@@ -81,7 +61,6 @@ export function useMachine() {
   const discovery = useRef(machineDiscovery());
   const savedMachines = useRef(new Map<string, Machine>());
   const commands = useRef<{ selection: Request; router: ReturnType<typeof machineCommands> }>(undefined);
-  const shotSession = useRef<{ id: string; recorder: ReturnType<typeof shotRecorder> }>(undefined);
   const [saved, setSaved] = useState<Machine>();
   const [remembered, setRemembered] = useState<Machine[]>([]);
   const [restored, setRestored] = useState(false);
@@ -108,35 +87,14 @@ export function useMachine() {
   const [mqtt, setMqtt] = useState<{
     link: number | 'applying' | null;
     tlsIssue?: string;
-    // Undefined on firmware that cannot report its saved settings, or when reading them failed.
+    // Undefined when the saved settings could not be read.
     config?: ReturnType<typeof decodeNetworkConfig>;
     // The characteristic exists but its read failed. Don't replace unknown settings.
     configFailed: boolean;
-    networkModes: boolean;
     // Reads the saved settings again after a failed read.
     reload: () => Promise<void>;
     save: (payload: Uint8Array) => Promise<string>;
   }>();
-  const [balance, setBalance] = useState<
-    ReturnType<typeof decodeScale> & {
-      monitorLost: boolean;
-      save: (mode: number, targets: number[]) => Promise<void>;
-      // Undefined on firmware without the program-by-weight session.
-      program?: (command: keyof typeof programCommands, target?: number) => Promise<void>;
-      // Cancels the program-by-weight session if the machine still holds one open.
-      end: () => Promise<void>;
-    }
-  >();
-  const [dosing, setDosing] = useState<
-    ReturnType<typeof decodeDoses> & {
-      save: (pulses: number[]) => Promise<void>;
-      calibrate: (command: 'cancel' | 'arm', group: number) => Promise<void>;
-      // Cancels the calibration of this group if the machine still has it armed.
-      end: (group: number) => Promise<void>;
-    }
-  >();
-  const [legacyHistory, setLegacyHistory] = useState<{ name: string; shots: Shot[] }>();
-  const [live, setLive] = useState<LiveShot[]>([]);
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
@@ -147,12 +105,52 @@ export function useMachine() {
   }, [request]);
   const machineId = request && 'id' in request ? request.id : undefined;
   const shotHistory = useShotHistory(machineId, commandReady && !updating ? send : undefined, snapshot);
+  const [settings, setSettings] = useState<MachineSettings>();
+  const [activity, setActivity] = useState<ReturnType<typeof decodeScaleActivity>>();
+  const [activityFresh, setActivityFresh] = useState(false);
+  const commandsOnline = commandReady && !updating;
+  const edits = useMemo(() => ({
+    program: (...args: Parameters<ReturnType<typeof machineSettings>['teach']>) => machineSettings(send).teach(...args),
+    endProgram: () => machineSettings(send).teach('disarm'),
+    calibrate: (...args: Parameters<ReturnType<typeof machineSettings>['calibrate']>) => machineSettings(send).calibrate(...args),
+    endCalibration: (group: number) => machineSettings(send).calibrate('disarm', group),
+  }), [send]);
+
+  useEffect(() => {
+    if (!commandsOnline) return;
+    const machineApi = machineSettings(send);
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      const data = await machineApi.settings().catch(() => undefined);
+      if (!active) return;
+      if (data) setSettings(data);
+      timer = setTimeout(() => void poll(), 1000);
+    }
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [commandsOnline, send]);
+
+  useEffect(() => {
+    if (!commandsOnline || transport !== 'lan') return;
+    const machineApi = machineSettings(send);
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      const data = await machineApi.scaleActivity().catch(() => undefined);
+      if (!active) return;
+      if (data) setActivity(data);
+      setActivityFresh(!!data);
+      timer = setTimeout(() => void poll(), 600);
+    }
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [commandsOnline, send, transport]);
 
   function setRequest(next?: Request) {
     commands.current?.router.close();
     commands.current = undefined;
     wifiFirmware?.close();
-    shotSession.current = undefined;
     setTransport(undefined);
     setCommandReady(false);
     setAvailable([]);
@@ -164,10 +162,9 @@ export function useMachine() {
     setBoard(undefined);
     setUpdating(undefined);
     setMqtt(undefined);
-    setBalance(undefined);
-    setDosing(undefined);
-    setLegacyHistory(undefined);
-    setLive([]);
+    setSettings(undefined);
+    setActivity(undefined);
+    setActivityFresh(false);
     setSnapshot(undefined);
     setReconnecting(false);
     changeRequest(next);
@@ -178,12 +175,9 @@ export function useMachine() {
     async function restore() {
       try {
         const raw = await storage.getItemAsync(savedKey);
-        const legacy = raw ? null : await storage.getItemAsync('last-machine');
         if (!active) return;
-        const id = bleAdvertisedId(legacy);
-        const remembered: ReturnType<Discovery['remember']> = raw ? JSON.parse(raw) : {
-          machines: id ? [{ id, name: legacy ?? undefined }] : [], lastSelectedId: id,
-        };
+        if (!raw) return;
+        const remembered: ReturnType<Discovery['remember']> = JSON.parse(raw);
         discovery.current = machineDiscovery(remembered);
         savedMachines.current = new Map(remembered.machines.map((machine) => [machine.id, machine]));
         setRemembered([...savedMachines.current.values()]);
@@ -207,8 +201,6 @@ export function useMachine() {
     const open = () => !lifetime.signal.aborted;
     let bleReady = false;
     let lanReady = false;
-    let bleCommandReady = false;
-    let legacyShots = false;
     let connectedOnce = false;
     let bleError = '';
     let credential: LanCredential | undefined;
@@ -227,27 +219,11 @@ export function useMachine() {
       return undefined;
     });
     if (router) commands.current = { selection: current, router };
-    if (selection && shotSession.current?.id !== selection.id)
-      shotSession.current = { id: selection.id, recorder: shotRecorder(buttons) };
-    const recorder = shotSession.current?.recorder ?? shotRecorder(buttons);
-    // Latest values the shot recorder and history need between notifications.
-    let uptime = 0;
-    let boot: number | null = null;
-    let calibrating = 0;
-    let list: Shot[] = [];
-    let machine: string | undefined;
-    // Saving rewrites the machine's rows, so it waits for the load and stops if the load failed.
-    let stored: Promise<unknown> = Promise.resolve();
-    let persist = false;
-    let ready = () => {};
-    const started = new Promise<void>((resolve) => {
-      ready = resolve;
-    });
 
     function publishTransports() {
       setAvailable([...(lanReady ? ['lan' as const] : []), ...(bleReady ? ['ble' as const] : [])]);
       setTransport(lanReady ? 'lan' : bleReady ? 'ble' : undefined);
-      setCommandReady(lanReady || (bleReady && bleCommandReady));
+      setCommandReady(lanReady || bleReady);
     }
 
     function retrySelection(message: string) {
@@ -263,7 +239,6 @@ export function useMachine() {
       setNotice(enrollmentUnreadable ? enrollmentWarning : message);
       setNearby([]);
       setSnapshot(undefined);
-      setLive([]);
       changeRequest(undefined);
     }
 
@@ -299,23 +274,7 @@ export function useMachine() {
       clearTimeout(outageTimer);
       outageTimer = undefined;
       setReconnecting(false);
-      if (source === 'ble' && legacyShots && !lanReady && !machine) {
-        // Keep pre-slice-17 history visible under its original, factory-derived key.
-        const historyKey = `BrewPilot-${state.model === 'Rancilio S27' ? 'S27' : 'M29'}-${selection.id}`;
-        machine = historyKey;
-        stored = loadShots(historyKey).then((saved) => {
-          if (!open()) return;
-          persist = true;
-          list = mergeShots(saved, list);
-          setLegacyHistory({ name: historyKey, shots: list });
-        }, () => {
-          if (open()) setNotice('Could not load the shot history on this phone.');
-        });
-      }
-      if (source === 'lan' || !lanReady) {
-        setSnapshot(state);
-        if (source === 'ble' && legacyShots) track(state);
-      }
+      if (source === 'lan' || !lanReady) setSnapshot(state);
     }
 
     function dropLan() {
@@ -323,6 +282,7 @@ export function useMachine() {
       detachLan();
       if (!lanReady || !open()) return;
       lanReady = false;
+      setActivityFresh(false);
       setWifiFirmware(undefined);
       publishTransports();
       if (!bleReady) {
@@ -374,9 +334,13 @@ export function useMachine() {
         lanAbort = signal;
         const link = lanConnection(target.id, address, credential, signal.signal);
         try {
-          const state = decode(await link.status());
-          if (!open()) return;
+          const [state, scaleState] = await Promise.all([
+            link.status().then(decode), machineSettings(link.commands).scaleActivity(),
+          ]);
+          if (!open() || signal.signal.aborted) return;
           detachLan = commandRouter.attach('lan', target.id, { request: link.commands, failed: dropLan });
+          setActivity(scaleState);
+          setActivityFresh(true);
           lanReady = true;
           setWifiFirmware({
             id: target.id, selection: current,
@@ -416,26 +380,6 @@ export function useMachine() {
       await probe();
     }
 
-    function store(incoming: Shot[]) {
-      list = mergeShots(list, incoming);
-      const name = machine;
-      if (!name) return;
-      stored = stored.then(async () => {
-        const shots = persist ? await saveShots(name, list) : list;
-        if (open()) setLegacyHistory({ name, shots });
-      }).catch(() => {
-        if (open()) setNotice('Could not save the shot history on this phone.');
-      });
-    }
-
-    function track(state: Snapshot) {
-      uptime = state.uptime;
-      ready();
-      const { live, finished } = recorder.status(state, Date.now(), calibrating, boot);
-      if (finished.length) store(finished);
-      if (live) setLive(live);
-    }
-
     const bluetooth = bleRecovery((signal, endAttempt) => {
       let active = true;
       let scanning = false;
@@ -443,6 +387,7 @@ export function useMachine() {
       const subscriptions: Subscription[] = [];
       let timer: ReturnType<typeof setTimeout>;
       let networkTimer: ReturnType<typeof setTimeout>;
+      let activityTimer: ReturnType<typeof setTimeout>;
       let discoveryTimer: ReturnType<typeof setInterval>;
       let detachBle = () => {};
       let transferring = false;
@@ -476,11 +421,11 @@ export function useMachine() {
         active = false;
         clearTimeout(timer);
         clearTimeout(networkTimer);
+        clearTimeout(activityTimer);
         stopScan();
         subscriptions.splice(0).forEach((sub) => sub.remove());
         void connecting?.cancelConnection().catch(() => {});
         detachBle();
-        bleCommandReady = false;
       }, { once: true });
 
       function fail(message: string, retry = false) {
@@ -492,7 +437,7 @@ export function useMachine() {
         publishTransports();
         setHasLogs(false);
         setMqtt((old) => old && { ...old, link: null, tlsIssue: undefined });
-        setBalance((old) => old && { ...old, grams: null, monitorLost: true });
+        if (!lanReady) setActivityFresh(false);
         setBoard((old) => old && { ...old, install: undefined });
         if (!installed) setUpdating(undefined);
         if (lanReady) return;
@@ -512,11 +457,10 @@ export function useMachine() {
         timer = setTimeout(() => fail(message, retry), ms);
       }
 
-      function watchNetwork(device: Device, features: ReturnType<typeof capabilities>, networkModes: boolean) {
+      function watchNetwork(device: Device) {
         let config: ReturnType<typeof decodeNetworkConfig> | undefined;
         let configFailed = false;
         async function loadConfig(attempts = 3) {
-          if (!features.networkConfig) return;
           for (let i = 0; i < attempts && active; i++) {
             try {
               const data = await device.readCharacteristicForService(service, networkConfig);
@@ -556,13 +500,13 @@ export function useMachine() {
               () => null,
             );
             if (!active) return;
-            const tlsIssue = link === 2 && features.networkTlsIssue && !writing() ? await readTlsIssue() : undefined;
+            const tlsIssue = link === 2 && !writing() ? await readTlsIssue() : undefined;
             if (!active) return;
             if (!writing())
               setMqtt((previous) =>
                 link === null && !previous
                   ? undefined
-                  : { link, tlsIssue, config, configFailed, networkModes, reload, save },
+                  : { link, tlsIssue, config, configFailed, reload, save },
               );
           }
           if (active) networkTimer = setTimeout(poll, 3000);
@@ -580,7 +524,7 @@ export function useMachine() {
             if (active) setMqtt((previous) => previous && { ...previous, link, tlsIssue: undefined });
             await loadConfig();
           }
-          if (active) setMqtt({ link, config, configFailed, networkModes, reload, save });
+          if (active) setMqtt({ link, config, configFailed, reload, save });
           return [
             '',
             'Wait until the machine is idle.',
@@ -598,241 +542,7 @@ export function useMachine() {
         void loadConfig().then(poll);
       }
 
-      async function watchScale(device: Device, programmable: boolean, feed: string) {
-        async function read() {
-          if (!active) throw new Error('Disconnected');
-          const data = await device.readCharacteristicForService(service, feed);
-          return decodeScale(toByteArray(data.value ?? ''));
-        }
-        const save = (mode: number, targets: number[]) =>
-          enqueue(async () => {
-            const current = await read();
-            if (!active) throw new Error('Disconnected');
-            const id = (current.id % 255) + 1;
-            await device.writeCharacteristicWithResponseForService(
-              service,
-              scale,
-              fromByteArray(scalePacket(id, mode, targets)),
-            );
-            const reply = await waitForCommit(read, id, matchesScale(mode, targets));
-            if (reply.result)
-              throw new Error(
-                [
-                  '',
-                  'Wait until the machine is idle.',
-                  'Machine could not save.',
-                  'Check the dose targets.',
-                ][reply.result],
-              );
-            if (active) monitor.saved(reply);
-          });
-        async function run(command: keyof typeof programCommands, target: number) {
-          const id = ((await read()).id % 255) + 1;
-          if (!active) throw new Error('Disconnected');
-          await device.writeCharacteristicWithResponseForService(
-            service,
-            scale,
-            fromByteArray(programPacket(id, command, target)),
-          );
-          const reply = await waitForCommit(read, id, () => true);
-          // The machine refuses a cancel only after the shot reached its target. It saves that
-          // dose, and the reply's state shows it.
-          if (reply.result && !(command === 'cancel' && reply.result === 1))
-            throw new Error(
-              ['', 'Wait for the current weight shot to finish.', '', 'Enter 1.0 to 100.0 g.'][
-                reply.result
-              ] || 'The machine rejected the request.',
-            );
-          if (active) void updateScale(reply);
-        }
-        const program = programmable
-          ? (command: keyof typeof programCommands, target = 0) => enqueue(() => run(command, target))
-          : undefined;
-        // Runs after every write queued before it and asks the machine, not the screen's
-        // last state, whether a session is still open.
-        const end = () =>
-          enqueue(async () => {
-            const { programState } = await read();
-            if (programState === 'open' || programState === 'armed') await run('cancel', 0);
-          });
-        const initial = await read();
-        if (!active) return;
-        sample(initial);
-        const monitor = scaleMonitor(
-          initial,
-          (status) => setBalance({ ...status, save, program, end }),
-          read,
-        );
-        subscriptions.push(monitor);
-        async function updateScale(status?: ReturnType<typeof decodeScale>) {
-          try {
-            const accepted = await monitor.update(status);
-            if (active && accepted) sample(accepted);
-          } catch {
-            if (active) setNotice('Scale status unavailable. Reconnect to retry.');
-          }
-        }
-        try {
-          subscriptions.push(
-            device.monitorCharacteristicForService(service, feed, (error, data) => {
-              if (!active) return;
-              if (error || !data?.value) return updateScale();
-              try {
-                void updateScale(decodeScale(toByteArray(data.value)));
-              } catch {
-                void updateScale();
-              }
-            }),
-          );
-        } catch {
-          void updateScale();
-        }
-      }
-
-      function sample(status: ReturnType<typeof decodeScale>) {
-        if (!legacyShots || lanReady) return;
-        const shots = recorder.sample(status, Date.now());
-        if (shots) setLive(shots);
-      }
-
-      async function watchDoses(device: Device) {
-        async function read() {
-          if (!active) throw new Error('Disconnected');
-          const data = await device.readCharacteristicForService(service, doses);
-          return decodeDoses(toByteArray(data.value ?? ''));
-        }
-        function publish(status: ReturnType<typeof decodeDoses>) {
-          calibrating =
-            status.calibration === 'running' || status.calibration === 'settling' ? status.group : 0;
-          setDosing({ ...status, save, calibrate, end });
-        }
-        async function run(
-          packet: (id: number) => Uint8Array,
-          matches: (reply: ReturnType<typeof decodeDoses>) => boolean,
-          messages: string[],
-        ) {
-          const id = ((await read()).id % 255) + 1;
-          if (!active) throw new Error('Disconnected');
-          await device.writeCharacteristicWithResponseForService(
-            service,
-            doses,
-            fromByteArray(packet(id)),
-          );
-          const reply = await waitForCommit(read, id, matches);
-          if (reply.result) throw new Error(messages[reply.result]);
-          if (active) publish(reply);
-        }
-        const send = (...args: Parameters<typeof run>) => enqueue(() => run(...args));
-        const save = (pulses: number[]) =>
-          send(
-            (id) => dosesPacket(id, pulses),
-            (r) => pulses.every((p, i) => r.pulses[i] === p),
-            [
-              '',
-              'Wait until the machine is idle and no dose is being programmed.',
-              'Machine could not save.',
-              'Machine rejected the doses. Check for a firmware update.',
-            ],
-          );
-        const calibration = (command: 'cancel' | 'arm') => [
-          '',
-          command === 'arm'
-            ? 'Wait until the machine is idle and no weight shot or program by weight runs.'
-            : 'The bowl is full. The machine is saving the calibration.',
-          'Machine could not save.',
-          command === 'arm'
-            ? 'This group has no flow meter or is not active.'
-            : 'The machine rejected the request.',
-        ];
-        const calibrate = (command: 'cancel' | 'arm', group: number) =>
-          send((id) => calibrationPacket(id, command, group), () => true, calibration(command));
-        // Runs after every write queued before it and asks the machine, not the screen's
-        // last state, whether this group is still armed.
-        const end = (group: number) =>
-          enqueue(async () => {
-            const current = await read();
-            if (current.calibration !== 'armed' || current.group !== group) return;
-            await run((id) => calibrationPacket(id, 'cancel', group), () => true, calibration('cancel'));
-          });
-        const initial = await read();
-        if (!active) return;
-        publish(initial);
-        subscriptions.push(
-          device.monitorCharacteristicForService(service, doses, (error, data) => {
-            if (!active || error || !data?.value) return;
-            try {
-              publish(decodeDoses(toByteArray(data.value)));
-            } catch {
-              // Keep the last valid status.
-            }
-          }),
-        );
-      }
-
-      // Fetches all records on connect (the cursor starts at 0) and the new ones on each notify.
-      async function watchHistory(device: Device) {
-        let cursor = 0;
-        let fetching = false;
-        let again = false;
-        async function read() {
-          if (!active) throw new Error('Disconnected');
-          const data = await device.readCharacteristicForService(service, history);
-          return toByteArray(data.value ?? '');
-        }
-        async function write(packet: Uint8Array) {
-          if (!active) throw new Error('Disconnected');
-          await device.writeCharacteristicWithResponseForService(
-            service,
-            history,
-            fromByteArray(packet),
-          );
-        }
-        async function pull() {
-          if (fetching) {
-            again = true;
-            return;
-          }
-          fetching = true;
-          try {
-            do {
-              again = false;
-              const page = await readHistory(read, write, cursor);
-              if (!active) return;
-              boot = page.boot;
-              const now = { ms: Date.now(), boot: page.boot, uptime };
-              if (page.records.length) {
-                cursor = page.records.at(-1)!.seq;
-                store(page.records.map((record) => fromRecord(record, now)));
-              }
-            } while (again && active);
-          } finally {
-            fetching = false;
-          }
-        }
-        await started;
-        if (!active) return;
-        // Subscribe before the first read, so a shot that ends during it still triggers a pull.
-        subscriptions.push(
-          device.monitorCharacteristicForService(service, history, (error, data) => {
-            if (!active || error || !data?.value) return;
-            void pull().catch(() => {
-              if (active) setNotice('Could not read the latest shot. Reconnect to retry.');
-            });
-          }),
-        );
-        await pull();
-      }
-
-      function watchLegacyHistory(device: Device, supported: boolean) {
-        if (!legacyShots || !supported) return;
-        void watchHistory(device).catch(() => {
-          if (active) setNotice('Shot history unavailable. Reconnect to retry.');
-        });
-      }
-
       function install(device: Device, info: Board, release: Release) {
-        if (info.protocol >= 2 && !release.signatureUrl)
-          return Promise.reject(new Error('This release is not signed, so the machine would refuse it.'));
         return enqueue(() => transfer(device, info, release));
       }
 
@@ -849,8 +559,8 @@ export function useMachine() {
             return new Uint8Array(await response.arrayBuffer());
           };
           const image = await get(release.url);
-          const md5 = verifyImage(info, release, image);
-          const signature = release.signatureUrl ? await get(release.signatureUrl) : undefined;
+          verifyImage(info, release, image);
+          const signature = await get(release.signatureUrl);
           if (!active) return;
           const connection = Platform.OS === 'android' ? await device.requestMTU(517) : device;
           if (!active) return;
@@ -864,7 +574,7 @@ export function useMachine() {
               if (active) setUpdating(progress);
             },
             signal,
-            { protocol: info.protocol, md5, signature },
+            signature,
           );
           installed = true;
           if (active) {
@@ -912,15 +622,16 @@ export function useMachine() {
           if (!active) return;
           if (hasInfo && !info) return fail('Machine information unavailable. Reconnect to retry.', true);
           if (info?.protocol !== newestProtocol) return fail('Incompatible machine firmware. Use matching app and firmware versions.');
-          // Older Info has no ID. Only those boards use the fixed BLE locator as the ID.
-          const peerId = info?.id === undefined ? id : hardwareId(info.id);
-          if (peerId !== id) return fail('Bluetooth identity changed. Scan for the machine again.');
-          const features = capabilities(characteristics, info?.protocol);
-          const statusFeed = features.statusFeed;
-          if (!statusFeed) return fail('Machine status is missing. Check the firmware version.');
+          const peerId = hardwareId(info.id);
+          if (!peerId || peerId !== id) return fail('Bluetooth identity changed. Scan for the machine again.');
+          const find = (uuid: string) => characteristics.find((item) => item.uuid.toLowerCase() === uuid);
+          const status = find(telemetry);
+          const command = find(commandCharacteristic);
+          if (!status?.isReadable || !status.isNotifiable || !command?.isReadable || !command.isWritableWithResponse)
+            return fail('Machine status or commands are missing. Check the firmware version.');
           {
             try {
-              await device.readCharacteristicForService(service, statusFeed);
+              await device.readCharacteristicForService(service, telemetry);
             } catch (error) {
               if (error instanceof BleError && (
                 error.attErrorCode === BleATTErrorCode.InsufficientAuthentication ||
@@ -930,10 +641,37 @@ export function useMachine() {
               throw error;
             }
           }
+          function acceptActivity(data: ReturnType<typeof decodeScaleActivity>) {
+            clearTimeout(activityTimer);
+            if (active && !lanReady) {
+              setActivity(data);
+              setActivityFresh(true);
+              activityTimer = setTimeout(() => {
+                if (!lanReady) setActivityFresh(false);
+              }, 1500);
+            }
+          }
+          let initialActivity: ReturnType<typeof decodeScaleActivity>;
+          try {
+            const value = await device.readCharacteristicForService(service, scaleActivity);
+            initialActivity = decodeScaleActivity(toByteArray(value.value ?? ''));
+          } catch {
+            return fail('Incompatible machine activity. Use matching app and firmware versions.');
+          }
           if (!active) return;
           if (Platform.OS === 'android')
             device = await device.requestMTU(247).catch(() => device);
           if (!active) return;
+          if (!manager || !router) return fail('Bluetooth command connection ended. Reconnect to retry.', true);
+          let send: Awaited<ReturnType<typeof openBleCommands>>;
+          try {
+            const ble = manager;
+            send = await enqueue(() => openBleCommands(device, ble, signal));
+          } catch {
+            return fail('Bluetooth commands unavailable or incompatible. Check the firmware version and reconnect.');
+          }
+          if (!active) return;
+          const commandRouter = router;
           const name = info?.name || savedMachines.current.get(id)?.name || advertisedName;
           const supportsEnrollment = info.id !== undefined
             && characteristics.some((item) => item.uuid.toLowerCase() === enrollmentCharacteristic && item.isReadable);
@@ -967,8 +705,7 @@ export function useMachine() {
           }
           const observedAt = performance.now();
           registry.observe({ id, name, transport: 'ble', address: device.id, observedAt, expiresAt: observedAt + 30000 });
-          legacyShots = false;
-          setHasLogs(features.logs);
+          setHasLogs(!!find(logs)?.isNotifiable);
           const read = logReader();
           function initializeStatus(bytes: Uint8Array) {
             if (info) {
@@ -982,10 +719,14 @@ export function useMachine() {
                 id: board.id === undefined ? undefined : peerId,
                 name,
                 infoReadAt,
-                install: features.ota ? (release) => install(device, board, release) : undefined,
+                install: find(firmwareControl)?.isWritableWithResponse && find(firmwareData)?.isWritableWithoutResponse ? (release) => install(device, board, release) : undefined,
               });
             }
             if (connectedOnce && name !== savedMachines.current.get(id)?.name) rememberMachine(name);
+            detachBle = commandRouter.attach('ble', id, { request: (op, bytes) => enqueue(() => send(op, bytes)), failed: () => {
+              fail('Bluetooth command connection stopped. Reconnecting…', true);
+            } });
+            acceptActivity(initialActivity);
             bleReady = true;
             publishTransports();
             setUpdating(undefined);
@@ -993,7 +734,7 @@ export function useMachine() {
           }
           let first = true;
           subscriptions.push(
-            device.monitorCharacteristicForService(service, statusFeed, (error, data) => {
+            device.monitorCharacteristicForService(service, telemetry, (error, data) => {
               if (!active) return;
               if (installed && error) return disconnected();
               if (error || !data?.value)
@@ -1014,7 +755,7 @@ export function useMachine() {
               }
             }),
           );
-          if (features.logs)
+          if (find(logs)?.isNotifiable)
             subscriptions.push(
               device.monitorCharacteristicForService(service, logs, (error, data) => {
                 if (!active) return;
@@ -1033,32 +774,16 @@ export function useMachine() {
                 }
               }),
             );
-          if (features.network) watchNetwork(device, features, info?.networkModes === true);
-          if (features.scale)
-            void watchScale(device, features.program, features.scaleFeed).catch(() => {
-              if (active) setNotice('Scale status unavailable. Reconnect to retry.');
-            });
-          if (features.doses)
-            void watchDoses(device).catch(() => {
-              if (active) setNotice('Dose settings unavailable. Reconnect to retry.');
-            });
-          watchLegacyHistory(device, features.history);
-          if (manager && router) {
-            const ble = manager;
-            const has = (uuid: string) => characteristics.some((item) => item.uuid.toLowerCase() === uuid && item.isReadable);
-            if (has(commandCharacteristic)) {
-              void enqueue(() => openBleCommands(device, ble, signal)).then((send) => {
-                if (!active) return;
-                detachBle = router.attach('ble', peerId, { request: (op, bytes) => enqueue(() => send(op, bytes)), failed: () => {
-                  fail('Bluetooth command connection stopped. Reconnecting…', true);
-                } });
-                bleCommandReady = true;
-                if (bleReady) setCommandReady(true);
-              }).catch(() => {
-                if (active && !lanReady) setNotice('Bluetooth commands unavailable. Reconnect to retry.');
-              });
+          if (find(network)?.isWritableWithResponse && find(networkConfig)?.isReadable) watchNetwork(device);
+          subscriptions.push(device.monitorCharacteristicForService(service, scaleActivity, (error, data) => {
+            if (!active || !bleReady || lanReady) return;
+            try {
+              if (error || !data?.value) throw new Error('Scale activity unavailable');
+              acceptActivity(decodeScaleActivity(toByteArray(data.value)));
+            } catch {
+              setActivityFresh(false);
             }
-          }
+          }));
         } catch (error) {
           if (active && gattAuthorizationRejected(error)) {
             const { message } = new LanEnrollmentRejected('unauthorized');
@@ -1122,12 +847,27 @@ export function useMachine() {
     };
   }, [request]);
 
-  const legacyConnection = transport === 'ble' && (!board || board.protocol < 3);
-  const shownLegacy = legacyConnection || !transport ? legacyHistory : undefined;
-  async function removeLegacyShot(name: string, key: string) {
-    await removeArchivedShot(name, key);
-    setLegacyHistory((old) => old?.name === name ? { ...old, shots: old.shots.filter((shot) => shot.key !== key) } : old);
-  }
+  const groupWithScale = activity?.groups.findIndex((group) => group.phase !== 'idle') ?? -1;
+  const groupToShow = activity?.group ? activity.group - 1 : groupWithScale >= 0 ? groupWithScale :
+    Math.max(0, activity?.groups.findIndex((group) => group.link === 3) ?? 0);
+  const observation = activity?.groups[groupToShow];
+  const currentBalance = settings && activity && observation && {
+    ...observation,
+    mode: settings.mode,
+    owner: groupWithScale + 1,
+    programState: activity.programState,
+    monitorLost: !commandsOnline || !activityFresh,
+    program: edits.program,
+    end: edits.endProgram,
+  };
+  const currentDosing = settings && activity && {
+    perLitre: activity.perLitre,
+    pulses: settings.mode === 0 ? settings.targets : [0, 0, 0, 0],
+    group: activity.group,
+    calibration: activity.calibration,
+    calibrate: edits.calibrate,
+    end: edits.endCalibration,
+  };
 
   return {
     saved,
@@ -1139,24 +879,30 @@ export function useMachine() {
     transport,
     available,
     wifiFirmware: wifiFirmware?.selection === request ? wifiFirmware : undefined,
-    snapshot: snapshot && withScalePhase(snapshot, balance?.monitorLost ? undefined : balance, dosing),
+    snapshot: snapshot && {
+      ...snapshot,
+      groups: snapshot.groups.map((group, i) => ({ ...group,
+        taring: activityFresh && activity?.groups[i]?.phase === 'taring',
+        settling: activityFresh && activity?.groups[i]?.phase === 'settling',
+      })),
+    },
     board,
     hasLogs,
     updating,
     mqtt,
-    balance,
-    dosing,
-    shots: shownLegacy?.shots ?? shotHistory.shots,
+    balance: currentBalance,
+    dosing: currentDosing,
+    shots: shotHistory.shots,
     historyIssue: shotHistory.issue,
-    removeShot: shownLegacy ? (key: string) => removeLegacyShot(shownLegacy.name, key) : shotHistory.remove,
-    removeLegacyShot,
-    live: legacyConnection ? live : shotHistory.live,
+    removeShot: shotHistory.remove,
+    removeLegacyShot: removeArchivedShot,
+    live: shotHistory.live,
     notice,
     reconnecting,
     dismiss: () => setNotice(''),
     lines,
     connection: request,
-    // Protocol 3 operations. Mutations throw UncertainMachineWrite if the reply is lost;
+    // Mutations throw UncertainMachineWrite if the reply is lost;
     // consumers must read back the affected state before retrying.
     request: send,
     connectByIp: (machine: Machine, input: string) => {

@@ -182,7 +182,7 @@ void replay(std::initializer_list<Step> steps)
     StateMachineFixture machine;
     Oracle model;
     for (unsigned i = 0; i < 4; ++i)
-        if (model.doses[i]) machine.volumes.writeFlowMeterSetting(Event(i), model.doses[i]);
+        if (model.doses[i]) machine.volumes.setDose(unsigned(Event(i)), model.doses[i], false);
     machine.volumes.writeTeaWaterSetting(model.teaMs);
     machine.volumes.editCleaning(4, {10000, 5000, 2, 100}, false);
     unsigned tick = 0;

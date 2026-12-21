@@ -59,7 +59,7 @@ namespace
 {
 constexpr Event first = Event::LEFT_SINGLE_ESPRESSO;
 constexpr Event second = Event::LEFT_DOUBLE_ESPRESSO;
-constexpr scale::Request weightSettings{1, 42, 1, 240, 0, 240, 0, 240, 0, 240, 0};
+constexpr DoseValues weightSettings{240, 240, 240, 240};
 constexpr uint32_t interval = 60000;
 
 // Follow a real scale session to closure. The one-tenth gap distinguishes

@@ -29,8 +29,8 @@ void usageDispensing()
     StateMachineFixture m;
     auto &c = m.handler.usageCounters();
     c.load(m.preferences);
-    m.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 5);
-    m.volumes.writeFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO, 9);
+    m.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 5, false);
+    m.volumes.setDose(unsigned(Event::RIGHT_DOUBLE_ESPRESSO), 9, false);
     m.volumes.editCleaning(4, {10000, 5000, 2, 100}, false);
     m.volumes.queueLearnedTea(500);
     m.save();
@@ -377,13 +377,13 @@ void usageWeightOutcomes()
         require(count(c, group, Group::RightSingle) == beverages && count(c, group, Group::Extractions) == beverages &&
                     count(c, group, Group::Interrupted) == interrupted && !count(c, group, Group::Continuous), message);
     };
-    m.enableWeight({1, 42, 1, 10, 0, 105, 1, 240, 0, 232, 3});
+    m.enableWeight({10, 361, 240, 1000});
     uint32_t tare = 0;
     const auto reading = [&](int tenths) { control.update({scale::Link::Ready, tenths, millis(), tare}); };
     const auto startTare = [&] {
         reading(500);
         key(button);
-        tare = control.tareRequest();
+        tare = control.forGroup(group).tareRequest();
         require(tare && !head.open(), "a weight preset never dispenses during tare");
     };
     const auto readyToOpen = [&](bool alongsideWash = false) {
@@ -463,13 +463,13 @@ void usageWeightOutcomes()
 
     require(m.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "program a volumetric dose by weight");
     const auto learn = [&](unsigned pulses) {
-        m.volumes.configureScale({2, 50, 1}, false);
-        m.volumes.configureScale({2, 51, 2, 181}, false);
+        m.volumes.teach(scale::Program::Open, 0, false);
+        m.volumes.teach(scale::Program::Armed, 181, false);
         open();
         m.pulses(group, pulses);
         reading(181);
         m.tick();
-        require(!head.open() && control.phase() == scale::Phase::Settling, "program-by-weight closes at its own target");
+        require(!head.open() && control.forGroup(group).phase() == scale::Phase::Settling, "program-by-weight closes at its own target");
     };
     learn(13);
     expect(5, 3, "program-by-weight dispenses a beverage without an interruption");

@@ -1,9 +1,8 @@
 import '@/global.css';
-import { use, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as storage from 'expo-secure-store';
 import { Platform, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { DarkTheme, ThemeProvider } from 'expo-router/react-navigation';
 import Animated, { FadeIn, FadeOutUp, useReducedMotion } from 'react-native-reanimated';
@@ -16,7 +15,6 @@ import { Image } from '@/components/ui/image';
 import { Text } from '@/components/ui/text';
 import { Banner } from '@/components/machine/banner';
 import { DiagnosticAlerts } from '@/components/machine/diagnostic-alerts';
-import { compatibility } from '@/ble/protocol';
 import { MachineContext } from '@/context/machine';
 import { useFirmware } from '@/hooks/use-firmware';
 import { useLanFirmware } from '@/hooks/use-lan-firmware';
@@ -132,7 +130,6 @@ function MachineApp() {
             <MachineContext value={{ ...session, firmware, lanFirmware }}>
               <Banner />
               <DiagnosticAlerts />
-              <FirmwarePrompt />
               <NativeTabs tintColor={c.accent}>
                 <NativeTabs.Trigger name="index">
                   <NativeTabs.Trigger.Icon sf="cup.and.saucer.fill" md="coffee" />
@@ -162,23 +159,4 @@ function MachineApp() {
       </SafeAreaView>
     </ThemeProvider>
   );
-}
-
-// A machine on an older protocol opens the firmware update screen once per connection, with the
-// latest matching release ready and nothing running. This component lives only while connected, so its ref resets.
-function FirmwarePrompt() {
-  const session = use(MachineContext)!;
-  const { board, firmware } = session;
-  const offered = useRef(false);
-  const offer =
-    !!board?.install &&
-    compatibility(board.protocol) === 'machine-older' &&
-    !!firmware.release &&
-    !isBusy(session);
-  useEffect(() => {
-    if (!offer || offered.current) return;
-    offered.current = true;
-    router.push('/settings/firmware', { withAnchor: true });
-  }, [offer]);
-  return null;
 }

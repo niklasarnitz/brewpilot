@@ -56,11 +56,6 @@ void ScaleControl::recoverSelection(PreferenceHelper &preferences)
         loadSelection(preferences);
 }
 
-uint8_t ScaleControl::setScaleIdentity(const scale::Identity &identity, bool busy, PreferenceHelper &preferences)
-{
-    return setScaleAssignments(identity, std::nullopt, busy, preferences);
-}
-
 uint8_t ScaleControl::setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
                                           bool busy, PreferenceHelper &preferences)
 {
@@ -80,7 +75,7 @@ uint8_t ScaleControl::setScaleAssignments(const scale::Identity &primary, std::o
         else if (secondarySelection == secondary)
             return 0;
     }
-    if (busy || activeGroup() || reservation.busy() || !settled())
+    if (busy || anyActive() || reservation.busy() || !settled())
         return 1;
     if (selectionRead == Read::Unavailable)
         return 2; // A group-specific edit cannot replace an assignment we could not read.
@@ -111,28 +106,6 @@ unsigned ScaleControl::channelIndex(int group) const
 const ScaleControl::Channel &ScaleControl::forGroup(int group) const { return channels[channelIndex(group)]; }
 ScaleControl::Channel &ScaleControl::forGroup(int group) { return channels[channelIndex(group)]; }
 
-const ScaleControl::Channel &ScaleControl::reportedChannel() const
-{
-    if constexpr (groupCount == 2)
-    {
-        // The single activity slot must describe the session that can settle after valve closure.
-        if (channels.back().sessionShot) return channels.back();
-        if (channels.front().activeGroup()) return channels.front();
-        if (channels.back().activeGroup()) return channels.back();
-        if (calibration && session == scale::Program::Armed)
-            return forGroup(sessionTarget);
-        // Programming has no group selector. Report the ready peer until a key claims the session.
-        if (secondarySelection.has_value() && !selectionSince.has_value() &&
-            (session == scale::Program::Open || session == scale::Program::Armed))
-        {
-            const auto now = millis();
-            if (channels.front().link(now) != scale::Link::Ready && channels.back().link(now) == scale::Link::Ready)
-                return channels.back();
-        }
-    }
-    return channels.front();
-}
-
 void ScaleControl::poll(bool enabled)
 {
     const bool connect = enabled && selection && !selectionSince.has_value();
@@ -159,7 +132,7 @@ void ScaleControl::poll(bool enabled)
 
 uint16_t ScaleControl::armedWeight() const
 {
-    return !calibration && session == scale::Program::Armed ? sessionTarget : 0;
+    return session == scale::Program::Armed ? teachingTarget : 0;
 }
 
 void ScaleControl::invalidateCorrection(const std::array<bool, 4> &changed)
@@ -180,6 +153,23 @@ uint8_t ScaleControl::program(scale::Program command, uint16_t weight)
     return change(false, command, weight);
 }
 
+scale::Program ScaleControl::teachingState() const
+{
+    return calibrationGroup ? scale::Program::Idle : session;
+}
+
+void ScaleControl::disarmTeaching()
+{
+    if (teachingState() == scale::Program::Open || teachingState() == scale::Program::Armed)
+        program(scale::Program::Idle, 0);
+}
+
+void ScaleControl::disarmCalibration(int group)
+{
+    if (calibrationState() == doses::Calibration::Armed && calibrationTarget() == group)
+        calibrate(0, group);
+}
+
 uint8_t ScaleControl::calibrate(uint8_t command, int group)
 {
     return change(true, command ? scale::Program::Armed : scale::Program::Idle, group);
@@ -191,9 +181,7 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
     if (state == Program::Idle)
     {
         // A running shot aborts in progress(); a reached target is always saved.
-        // Legacy group 0 can disarm calibration, but stopping water needs an exact group.
-        const bool disarmAny = weightOrGroup == 0 && session == Program::Armed;
-        if (calibration != calibrating || (calibrating && weightOrGroup != sessionTarget && !disarmAny))
+        if (bool(calibrationGroup) != calibrating || (calibrating && weightOrGroup != calibrationGroup))
             return 0;
         if (session == Program::Saving)
             return 1;
@@ -202,8 +190,8 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
         return 0;
     }
     // The other kind's open session, and any session shot until its result is saved, come first.
-    if (activeGroup() || (session >= Program::Open && session <= Program::Saving &&
-                  (calibration != calibrating || session >= Program::Running)))
+    if (anyActive() ||
+        (reservesProgramming() && (bool(calibrationGroup) != calibrating || session >= Program::Running)))
         return 1;
     if (!reservesProgramming())
     {
@@ -213,28 +201,28 @@ uint8_t ScaleControl::change(bool calibrating, scale::Program state, uint16_t we
         if (!reservation.claim(ProgrammingTarget::SCALE))
             return 1;
     }
-    calibration = calibrating;
     session = state;
-    sessionTarget = weightOrGroup;
+    teachingTarget = calibrating ? 0 : weightOrGroup;
+    calibrationGroup = calibrating ? weightOrGroup : 0;
     sessionAt = millis();
-    calibrationReady = calibration && forGroup(sessionTarget).link(sessionAt) == scale::Link::Ready;
+    calibrationReady = calibrationGroup && forGroup(calibrationGroup).link(sessionAt) == scale::Link::Ready;
     return 0;
 }
 
 bool ScaleControl::enabled() const
 {
-    return session == scale::Program::Open || session == scale::Program::Armed || reportedChannel().sessionShot;
+    return session == scale::Program::Open || session == scale::Program::Armed ||
+           std::any_of(channels.begin(), channels.end(), [](const auto &channel) { return channel.sessionShot; });
 }
 
 uint32_t ScaleControl::Channel::tareRequest() const { return taring ? tareId : 0; }
-uint32_t ScaleControl::tareRequest() const { return reportedChannel().tareRequest(); }
 
 bool ScaleControl::required(GroupHeadButtonEvent dose, int group) const
 {
     // The session's group starts no water until its result is written: begin() refuses every key during Saving.
     const bool continuous = dose == GroupHeadButtonEvent::CONTINUOUS;
     return savingForGroup(group) ||
-           (session == scale::Program::Armed && (calibration ? group == sessionTarget && continuous : !continuous));
+           (session == scale::Program::Armed && (calibrationGroup ? group == calibrationGroup && continuous : !continuous));
 }
 
 bool ScaleControl::savingForGroup(int group) const
@@ -278,21 +266,23 @@ doses::Calibration ScaleControl::calibrationState() const
     // Calibration has no Open state, so each of its states is one lower on the wire.
     static_assert(int(doses::Calibration::Armed) == int(scale::Program::Armed) - 1 &&
                   int(doses::Calibration::Failed) == int(scale::Program::Failed) - 1);
-    return doses::Calibration(calibration && session != scale::Program::Idle ? uint8_t(session) - 1 : 0);
+    return doses::Calibration(calibrationGroup && session != scale::Program::Idle ? uint8_t(session) - 1 : 0);
 }
 
 int ScaleControl::calibrationTarget() const
 {
-    return calibration && session != scale::Program::Idle ? sessionTarget : 0;
+    return session != scale::Program::Idle ? calibrationGroup : 0;
 }
 
-bool ScaleControl::Channel::calibrating() const { return sessionShot && control.calibration; }
-bool ScaleControl::calibrating() const { return reportedChannel().calibrating(); }
+bool ScaleControl::Channel::calibrating() const { return sessionShot && control.calibrationGroup; }
 
-bool ScaleControl::Channel::programming() const { return sessionShot && !control.calibration; }
+bool ScaleControl::Channel::programming() const { return sessionShot && !control.calibrationGroup; }
 
 uint8_t ScaleControl::Channel::activeGroup() const { return uint8_t(owner); }
-uint8_t ScaleControl::activeGroup() const { return reportedChannel().activeGroup(); }
+bool ScaleControl::anyActive() const
+{
+    return std::any_of(channels.begin(), channels.end(), [](const auto &channel) { return channel.activeGroup(); });
+}
 
 scale::Phase ScaleControl::Channel::phase() const
 {
@@ -301,7 +291,6 @@ scale::Phase ScaleControl::Channel::phase() const
     return sessionShot && control.session == scale::Program::Saving ? scale::Phase::Settling : scale::Phase::Running;
 }
 
-scale::Phase ScaleControl::phase() const { return reportedChannel().phase(); }
 
 bool ScaleControl::reservesProgramming() const
 {
@@ -311,7 +300,7 @@ bool ScaleControl::reservesProgramming() const
 // A calibration weighs no shot.
 bool ScaleControl::Channel::settled() const
 {
-    return !learning && (control.calibration || !saving());
+    return !learning && (control.calibrationGroup || !saving());
 }
 
 bool ScaleControl::Channel::saving() const
@@ -365,16 +354,16 @@ void ScaleControl::updateSession(const Channel &channel, uint32_t now, uint32_t 
     if ((session == scale::Program::Open || session == scale::Program::Armed) &&
         uint32_t(now - sessionAt) >= scale::sessionTimeoutMs)
         finishSession(false);
-    else if (calibration && session == scale::Program::Armed)
+    else if (calibrationGroup && session == scale::Program::Armed)
     {
         if constexpr (groupCount == 2)
-            if (&channel != &forGroup(sessionTarget)) return;
+            if (&channel != &forGroup(calibrationGroup)) return;
         // Allow initial discovery, but never carry an arm across a disconnect between polls.
         const auto &sample = channel.sample;
         const bool ready = channel.link(now) == scale::Link::Ready;
         if (sample.interrupted || (calibrationReady && (!ready || previousGeneration != sample.receivedGeneration)))
         {
-            journal.record(Code::ScaleSessionFailed, uint8_t(sessionTarget), 2); // Disconnected while armed.
+            journal.record(Code::ScaleSessionFailed, calibrationGroup, 2); // Disconnected while armed.
             finishSession(false);
         }
         calibrationReady = ready;
@@ -418,11 +407,14 @@ int16_t ScaleControl::Channel::liveWeight(uint32_t now) const
     return int16_t(sample.tenths);
 }
 
-ScaleControl::Reading ScaleControl::reading(bool enabled, int group) const
+scale::Observation ScaleControl::observe(int group, uint32_t now, bool enabled) const
 {
-    const auto &channel = group ? forGroup(group) : reportedChannel();
-    const auto state = enabled && (!group || !selectionSince) ? channel.link(millis()) : scale::Link::Off;
-    return {state, calibration ? scale::Program::Idle : session, channel.sample.tenths};
+    const auto &channel = forGroup(group);
+    const auto link = enabled && !selectionSince ? channel.link(now) : scale::Link::Off;
+    if constexpr (groupCount == 2)
+        if (channel.activeGroup() && !channel.owns(group))
+            return {link, scale::Phase::Idle, INT32_MIN};
+    return {link, channel.phase(), link == scale::Link::Ready ? channel.sample.tenths : INT32_MIN};
 }
 
 bool ScaleControl::begin(int group, GroupHeadButtonEvent dose, uint32_t now, bool byWeight)
@@ -440,7 +432,7 @@ bool ScaleControl::Channel::begin(int group, GroupHeadButtonEvent dose, uint32_t
         return false;
     const bool continuous = dose == GroupHeadButtonEvent::CONTINUOUS;
     const bool startsSession = session == scale::Program::Armed &&
-                               (control.calibration ? group == control.sessionTarget && continuous : !continuous);
+                               (control.calibrationGroup ? group == control.calibrationGroup && continuous : !continuous);
     if ((!byWeight || continuous) && !startsSession)
         return false;
     owner = group;
@@ -580,7 +572,7 @@ ScaleControl::Progress ScaleControl::Channel::progressTare(GroupHeadButtonEvent 
     {
         const auto index = unsigned(dose);
         const auto &config = settings.settings();
-        shotTarget = sessionShot ? control.sessionTarget : uint16_t(config.targets[index]);
+        shotTarget = sessionShot ? control.teachingTarget : uint16_t(config.targets[index]);
         shotCorrection = sessionShot ? 0 : config.corrections[owner - 1][index].offsetTenths(shotTarget);
         cutoff = shotTarget - shotCorrection;
     }

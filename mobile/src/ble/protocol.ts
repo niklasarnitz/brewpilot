@@ -2,11 +2,8 @@ export const service = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 export const logs = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 export const telemetry = '6e400012-b5a3-f393-e0a9-e50e24dcca9e';
 export const infoId = '6e400005-b5a3-f393-e0a9-e50e24dcca9e';
-export const scale = '6e400007-b5a3-f393-e0a9-e50e24dcca9e';
 export const network = '6e40000a-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkConfig = '6e40000b-b5a3-f393-e0a9-e50e24dcca9e';
-export const doses = '6e40000c-b5a3-f393-e0a9-e50e24dcca9e';
-export const history = '6e40000d-b5a3-f393-e0a9-e50e24dcca9e';
 export const scaleActivity = '6e40000e-b5a3-f393-e0a9-e50e24dcca9e';
 export const machineCommands = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkTlsIssue = '6e400011-b5a3-f393-e0a9-e50e24dcca9e';
@@ -21,36 +18,6 @@ export function networkStatus(link: number | 'applying' | null, config?: ReturnT
 
 export const newestProtocol = 4;
 
-// A mismatched machine and app must be updated as a pair.
-export function compatibility(protocol: number) {
-  if (protocol > newestProtocol) return 'app-older' as const;
-  return protocol < newestProtocol ? ('machine-older' as const) : ('current' as const);
-}
-
-export function capabilities(characteristics: {
-  uuid: string; isReadable: boolean; isWritableWithResponse: boolean;
-  isWritableWithoutResponse: boolean; isNotifiable: boolean;
-}[], protocol?: number) {
-  const find = (id: string) => characteristics.find((item) => item.uuid.toLowerCase() === id);
-  const supported = protocol === newestProtocol;
-  const writable = (id: string) => supported && !!find(id)?.isReadable && !!find(id)?.isWritableWithResponse;
-  const status = find(telemetry);
-  const control = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
-  const data = '6e400009-b5a3-f393-e0a9-e50e24dcca9e';
-  return {
-    statusFeed: supported && status?.isReadable && status.isNotifiable ? telemetry : undefined,
-    logs: supported && !!find(logs)?.isNotifiable,
-    scale: writable(scale) && !!find(scale)?.isNotifiable,
-    scaleFeed: find(scaleActivity)?.isReadable && find(scaleActivity)?.isNotifiable ? scaleActivity : scale,
-    program: writable(scale) && !!find(scale)?.isNotifiable,
-    network: writable(network),
-    networkConfig: writable(network) && !!find(networkConfig)?.isReadable,
-    networkTlsIssue: writable(network) && !!find(networkTlsIssue)?.isReadable,
-    doses: writable(doses) && !!find(doses)?.isNotifiable,
-    history: writable(history) && !!find(history)?.isNotifiable,
-    ota: supported && writable(control) && !!find(data)?.isWritableWithoutResponse,
-  };
-}
 
 export function decodeNetwork(bytes: Uint8Array) {
   const [version, id, result, link] = bytes;
@@ -71,7 +38,7 @@ export function decodeNetworkTlsIssue(bytes: Uint8Array) {
   return bytes.length === 1 ? tlsIssues[bytes[0]] : undefined;
 }
 
-export type NetworkMode = 'legacy' | 'wifi' | 'plain' | 'tls';
+export type NetworkMode = 'wifi' | 'plain' | 'tls';
 
 export function defaultMqttPort(mode: NetworkMode) {
   return mode === 'tls' ? '8883' : '1883';
@@ -82,9 +49,9 @@ export function mqttPortDraft(port: string, mode: NetworkMode) {
   return port === defaultMqttPort(mode) ? '' : port;
 }
 
-// A null password keeps the one saved on the machine (firmware with networkConfig only).
+// A null password keeps the one saved on the machine.
 export type NetworkSettings = {
-  mode?: NetworkMode;
+  mode: NetworkMode;
   ssid: string;
   wifiPassword: string | null;
   host: string;
@@ -169,9 +136,7 @@ export function networkPayload(settings: NetworkSettings | null) {
   const encoder = new TextEncoder();
   if (wifiPassword && encoder.encode(wifiPassword).length < 8)
     throw new Error('Use at least 8 bytes for the Wi-Fi password or leave it empty.');
-  let type = 1;
-  if (mode === 'tls') type = 0x82;
-  else if (mode === 'plain') type = 2;
+  const type = mode === 'tls' ? 0x82 : 2;
   const bytes = [type, +port & 255, +port >> 8];
   for (const [name, value, limit] of [
     ['Network name', ssid, 32],
@@ -206,204 +171,8 @@ export async function saveNetwork(
   return waitForCommit(read, id, () => true);
 }
 
-export const scaleModes = ['Volumetric', 'Brew by weight'];
-export const doseModeLabels = [...scaleModes, 'Timed'];
-// Byte 5: the one-time program-by-weight session.
-export const programStates = ['idle', 'open', 'armed', 'running', 'saving', 'saved', 'failed'] as const;
+export const doseModeLabels = ['Volumetric', 'Brew by weight', 'Timed'];
 export const scaleLinks = ['Off', 'Searching…', 'Connecting…', 'Connected', 'Signal lost'];
-const phases = ['idle', 'taring', 'running', 'settling'] as const;
-
-export function decodeScale(bytes: Uint8Array) {
-  const [version, id, result, mode, link, program] = bytes;
-  const extended = bytes.length === 20;
-  const owner = extended ? bytes[18] : undefined;
-  const phase = extended ? phases[bytes[19]] : undefined;
-  if (
-    (bytes.length !== 18 && !extended) ||
-    (extended && (bytes[18] > 2 || !phase || (owner === 0) !== (phase === 'idle'))) ||
-    (version !== 1 && version !== 2) ||
-    result > 3 ||
-    link > 4 ||
-    program >= programStates.length ||
-    mode > 2
-  )
-    throw new Error('Invalid scale state');
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const targets = Array.from({ length: 4 }, (_, i) => view.getUint16(6 + i * 2, true));
-  const validTarget = (target: number) => target >= 10 && target <= 1000;
-  const valid = version === 1 ? targets.every(validTarget)
-    : targets.every((target) => target === 0 || (mode === 1 && validTarget(target)));
-  if (!valid)
-    throw new Error('Invalid scale target');
-  return {
-    version,
-    id,
-    result,
-    // Firmware before protocol 2 had a mode 2, program by weight. Newer firmware loads it as
-    // volumetric, so the app shows it that way.
-    mode: version === 1 && mode === 2 ? 0 : mode,
-    link,
-    programState: programStates[program],
-    owner,
-    phase,
-    targets,
-    grams: link === 3 ? view.getInt32(14, true) / 10 : null,
-  };
-}
-
-type ScaleStatus = ReturnType<typeof decodeScale>;
-
-function sameSettings(a: ScaleStatus, b: ScaleStatus) {
-  return a.id === b.id && a.mode === b.mode && a.targets.every((t, i) => t === b.targets[i]);
-}
-
-export function scaleMonitor(
-  initial: ScaleStatus,
-  publish: (status: ScaleStatus & { monitorLost: boolean }) => void,
-  read: () => Promise<ScaleStatus>,
-) {
-  let timer: ReturnType<typeof setTimeout>;
-  let current = { ...initial, monitorLost: false };
-  let checking: ReturnType<typeof setTimeout> | undefined;
-  let removed = false;
-  function cancelCheck() {
-    clearTimeout(checking);
-    checking = undefined;
-  }
-  function update(status?: ScaleStatus) {
-    cancelCheck();
-    clearTimeout(timer);
-    current = status ? { ...status, monitorLost: false } : { ...current, grams: null, monitorLost: true };
-    publish(current);
-    if (status) timer = setTimeout(update, 1500);
-  }
-  update(initial);
-  return {
-    async update(status?: ScaleStatus) {
-      if (removed) return;
-      // Home Assistant keeps the last BLE ID (even 0). Confirm settings as well as the
-      // opaque ID so a delayed packet cannot undo a save or renew the freshness timer.
-      if (status && !sameSettings(status, current)) {
-        if ((!status.id && current.id) || checking !== undefined) return;
-        const check = setTimeout(cancelCheck, 1500);
-        checking = check;
-        try {
-          const confirmed = await read();
-          if (checking !== check || !sameSettings(confirmed, status)) return;
-          status = confirmed;
-        } catch {
-          return; // An unconfirmed packet must not extend the freshness deadline.
-        } finally {
-          if (checking === check) cancelCheck();
-        }
-      }
-      update(status);
-      return status;
-    },
-    saved({ id, result, mode, targets }: ScaleStatus) {
-      cancelCheck();
-      // A settings read confirms the write, not the health of the notification stream.
-      current = { ...current, id, result, mode, targets };
-      if (mode === 0) current = { ...current, link: 0, grams: null };
-      publish(current);
-    },
-    remove() {
-      removed = true;
-      cancelCheck();
-      clearTimeout(timer);
-    },
-  };
-}
-
-export function scalePacket(id: number, mode: number, targets: number[]) {
-  if (
-    !Number.isInteger(id) ||
-    id < 1 ||
-    id > 255 ||
-    !Number.isInteger(mode) ||
-    mode < 0 ||
-    mode >= scaleModes.length ||
-    targets.length !== 4 ||
-    targets.some((t) => !Number.isInteger(t) || (t !== 0 && (t < 10 || t > 1000)))
-  )
-    throw new Error('Invalid scale setting');
-  return Uint8Array.of(1, id, mode, ...targets.flatMap((t) => [t & 255, t >> 8]));
-}
-
-export const programCommands = { cancel: 0, open: 1, arm: 2 } as const;
-
-// Same 11-byte write as scalePacket, version 2. Only arm carries a target in tenths of a gram.
-export function programPacket(id: number, command: keyof typeof programCommands, target = 0) {
-  if (
-    !Number.isInteger(id) ||
-    id < 1 ||
-    id > 255 ||
-    !(command in programCommands) ||
-    !Number.isInteger(target) ||
-    (command === 'arm' ? target < 10 || target > 1000 : target !== 0)
-  )
-    throw new Error('Invalid program command');
-  const packet = new Uint8Array(11);
-  packet.set([2, id, programCommands[command], target & 255, target >> 8]);
-  return packet;
-}
-
-// Byte 3 of the doses status: the flow meter calibration session.
-export const calibrationStates = ['idle', 'armed', 'running', 'settling', 'saved', 'failed'] as const;
-
-export function decodeDoses(bytes: Uint8Array) {
-  const [version, id, result, calibration, group] = bytes;
-  if (
-    !((version === 1 && bytes.length === 17) || (version === 2 && bytes.length === 25)) ||
-    result > 3 ||
-    calibration >= calibrationStates.length ||
-    group > 2
-  )
-    throw new Error('Invalid doses status');
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const pulses = Array.from({ length: 4 }, (_, i) => {
-    const high = version === 2 ? view.getUint16(17 + i * 2, true) : 0;
-    return high * 65536 + view.getUint16(5 + i * 2, true);
-  });
-  return {
-    id,
-    result,
-    calibration: calibrationStates[calibration],
-    group,
-    pulses,
-    perLitre: [view.getUint16(13, true), view.getUint16(15, true)],
-  };
-}
-
-export function dosesPacket(id: number, pulses: number[]) {
-  if (
-    !Number.isInteger(id) ||
-    id < 1 ||
-    id > 255 ||
-    pulses.length !== 4 ||
-    !pulses.some(Boolean) ||
-    pulses.some((p) => !Number.isInteger(p) || p < 0 || p > 0xffffffff)
-  )
-    throw new Error('Invalid doses');
-  if (pulses.some((p) => p > 0xffff))
-    return Uint8Array.of(3, id, ...pulses.flatMap((p) => [p, p >>> 8, p >>> 16, p >>> 24]));
-  return Uint8Array.of(1, id, ...pulses.flatMap((p) => [p & 255, p >> 8]));
-}
-
-// Cancel carries the group it ends (0 when none is known); arm needs group 1 or 2.
-export function calibrationPacket(id: number, command: 'cancel' | 'arm', group: number) {
-  if (
-    !Number.isInteger(id) ||
-    id < 1 ||
-    id > 255 ||
-    !Number.isInteger(group) ||
-    group < (command === 'arm' ? 1 : 0) ||
-    group > 2
-  )
-    throw new Error('Invalid calibration command');
-  return Uint8Array.of(2, id, command === 'arm' ? 1 : 0, group);
-}
-
 export const outcomes = ['Finished', 'Stopped', 'Aborted'];
 
 export function decodeShotRecord(view: DataView, at: number) {
@@ -434,46 +203,7 @@ export function decodeShotRecord(view: DataView, at: number) {
   };
 }
 
-export function decodeHistory(bytes: Uint8Array) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const n = bytes[7];
-  if (bytes.length < 8 || bytes[0] !== 1 || n > 8 || bytes.length !== 8 + n * 30)
-    throw new Error('Invalid shot history');
-  const records = Array.from({ length: n }, (_, i) => decodeShotRecord(view, 8 + i * 30));
-  return { boot: view.getUint16(1, true), newest: view.getUint32(3, true), records };
-}
-
 export type ShotRecord = ReturnType<typeof decodeShotRecord>;
-
-export function historyCursor(cursor: number) {
-  if (!Number.isInteger(cursor) || cursor < 0 || cursor > 0xffffffff)
-    throw new Error('Invalid history cursor');
-  const packet = new Uint8Array(5);
-  packet[0] = 1;
-  new DataView(packet.buffer).setUint32(1, cursor, true);
-  return packet;
-}
-
-// Pages through the records newer than cursor. The firmware keeps its cursor between reads,
-// so every page sets it explicitly.
-export async function readHistory(
-  read: () => Promise<Uint8Array>,
-  write: (packet: Uint8Array) => Promise<void>,
-  cursor: number,
-) {
-  const records: ShotRecord[] = [];
-  let page: ReturnType<typeof decodeHistory> | undefined;
-  for (let i = 0; i < 8; i++) {
-    await write(historyCursor(cursor));
-    page = decodeHistory(await read());
-    const last = page.records.at(-1);
-    if (!last || last.seq <= cursor) break;
-    records.push(...page.records.filter((r) => r.seq > cursor));
-    cursor = last.seq;
-    if (cursor >= page.newest) break;
-  }
-  return { boot: page!.boot, newest: page!.newest, records };
-}
 
 // ATT acknowledges delivery before the controller has committed to flash.
 export async function waitForCommit<T extends { id: number; result: number }>(
@@ -534,7 +264,7 @@ export function decode(bytes: Uint8Array) {
       enabled: !!(flags & (32 << i)),
       extracting: !!(flags & (8 << i)),
       noFlow: !!(targetAndWarnings & (0x20 << i)),
-      taring: !!(flags & (32 << i)) && !(flags & (8 << i)) && !bytes[5 + i] && button <= 4,
+      taring: false,
       settling: false,
       button: buttons[button],
       cycle: bytes[5 + i],
@@ -546,23 +276,6 @@ export function decode(bytes: Uint8Array) {
 
 export type Snapshot = ReturnType<typeof decode>;
 
-export function withScalePhase(state: Snapshot, balance?: ScaleStatus, doses?: ReturnType<typeof decodeDoses>): Snapshot {
-  return {
-    ...state,
-    groups: state.groups.map((g, i) => {
-      if (balance?.owner === i + 1)
-        return { ...g, taring: balance.phase === 'taring', settling: balance.phase === 'settling' };
-      if (balance?.owner === 0) return { ...g, taring: false };
-      // The other group can tare independently even when the activity slot belongs to this owner.
-      if (balance?.owner !== undefined) return g;
-      // Older machines reserve the same button during tare and after valve closure.
-      if (g.taring && (balance?.programState === 'saving' ||
-          (doses?.calibration === 'settling' && doses.group === i + 1)))
-        return { ...g, taring: false, settling: true };
-      return g;
-    }),
-  };
-}
 
 // A notification may end inside a UTF-8 code point or contain several lines.
 export function logReader() {

@@ -257,7 +257,7 @@ Result setTargets(const Machine &machine, const uint8_t *in, size_t size, uint32
         return Result::Invalid;
     if (shots::get<uint32_t>(in) != revision)
         return Result::Stale;
-    if (machine.busy || machine.settings.scale.activeGroup() || machine.settings.programming.busy())
+    if (machine.busy || machine.settings.scale.anyActive() || machine.settings.programming.busy())
         return Result::Busy;
     DoseValues values{};
     for (auto &value : values)
@@ -376,6 +376,38 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         return Result::Ok;
     case Operation::RepairDoses:
         return repairDoses(machine, data, size, revision);
+    case Operation::Teach:
+    {
+        using scale::Program;
+        if (size != 3 || data[0] > 3)
+            return Result::Invalid;
+        ++in;
+        const auto weight = shots::get<uint16_t>(in);
+        if (data[0] != 2 && weight)
+            return Result::Invalid;
+        if (data[0] == 3)
+        {
+            machine.settings.scale.disarmTeaching();
+            return Result::Ok;
+        }
+        constexpr Program commands[]{Program::Idle, Program::Open, Program::Armed};
+        return Result(machine.settings.teach(commands[data[0]], weight, machine.scaleStartBlocked));
+    }
+    case Operation::Calibrate:
+    {
+        if constexpr (!FLOWMETERS_ACTIVE)
+            return Result::Invalid;
+        if (size != 2 || data[0] > 2 || !installed(data[1]))
+            return Result::Invalid;
+        if (data[0] == 2)
+        {
+            machine.settings.scale.disarmCalibration(data[1]);
+            return Result::Ok;
+        }
+        if (data[0] && machine.scaleStartBlocked)
+            return Result::Busy;
+        return Result(machine.settings.scale.calibrate(data[0], data[1]));
+    }
     default:
         return Result::Invalid;
     }
@@ -416,6 +448,11 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
         if (size) return Result::Invalid;
         putIdentity(out, machine.settings.scale.scaleIdentity());
         putIdentity(out, machine.settings.scale.secondaryIdentity());
+        return Result::Ok;
+    case Operation::ScaleActivity:
+        if (size) return Result::Invalid;
+        for (const auto byte : telemetry::encodeActivity(machine.settings.activity(machine.state.snapshot().updatingFirmware)))
+            out.put(byte);
         return Result::Ok;
     default:
         return sessionToken ? write(machine, operation, data, size, revision) : Result::Invalid;

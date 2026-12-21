@@ -25,72 +25,16 @@ constexpr auto serviceId = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto txId = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto statusId = "6E400012-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto infoId = "6E400005-B5A3-F393-E0A9-E50E24DCCA9E";
-constexpr auto scaleId = "6E400007-B5A3-F393-E0A9-E50E24DCCA9E";
-constexpr auto dosesId = "6E40000C-B5A3-F393-E0A9-E50E24DCCA9E";
-constexpr auto historyId = "6E40000D-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto scaleActivityId = "6E40000E-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto commandsId = "6E40000F-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr uint16_t noPeer = UINT16_MAX;
 constexpr auto secureRead = NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC;
 constexpr auto secureWrite = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC;
-QueueHandle_t scaleRequests;
-QueueHandle_t doseRequests;
 QueueHandle_t snapshots;
 QueueHandle_t histories;
 QueueHandle_t protocolRequests;
 QueueHandle_t protocolReplies;
 std::atomic<uint32_t> protocolToken{0};
-// The newest shot the app has already read; every connection starts at 0.
-std::atomic<uint32_t> historyCursor{0};
-
-class DoseSetting : public NimBLECharacteristic
-{
-    void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &) override
-    {
-        if (size < 2 || !data[1] || size != doses::requestSize(data[0]))
-            return;
-        doses::Request request{};
-        std::copy(data, data + size, request.begin());
-        xQueueSend(doseRequests, &request, 0);
-    }
-
-public:
-    DoseSetting() : NimBLECharacteristic(dosesId, secureRead | secureWrite | NIMBLE_PROPERTY::NOTIFY) {}
-};
-
-class ShotLog : public NimBLECharacteristic
-{
-    void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &) override
-    {
-        if (size == 5 && data[0] == 1)
-            historyCursor = data[1] | (data[2] << 8) | (data[3] << 16) | (uint32_t(data[4]) << 24);
-    }
-
-    void readEvent(NimBLEConnInfo &) override
-    {
-        static shots::Log log; // Too large for the host task's stack.
-        if (!latestHistory(log))
-            return;
-        unsigned length = 0;
-        const auto page = shots::page(log, historyCursor, length);
-        setValue(page.data(), length);
-    }
-
-public:
-    ShotLog() : NimBLECharacteristic(historyId, secureRead | secureWrite | NIMBLE_PROPERTY::NOTIFY) {}
-};
-
-class ScaleSetting : public NimBLECharacteristic
-{
-    void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &) override
-    {
-        if (size != scale::Request{}.size() || !data[1]) return;
-        xQueueSend(scaleRequests, data, 0);
-    }
-
-public:
-    ScaleSetting() : NimBLECharacteristic(scaleId, secureRead | secureWrite | NIMBLE_PROPERTY::NOTIFY) {}
-};
 
 // Host-task owned. The connection must read its nonce before submitting one request at a time.
 class MachineCommands final : public NimBLECharacteristic
@@ -165,10 +109,7 @@ QueueHandle_t lines;
 std::atomic<unsigned> subscription{0}; // Odd while subscribed, changes on disconnect.
 std::atomic logPeer{noPeer};
 std::atomic statusPeer{noPeer};
-std::atomic scalePeer{noPeer};
 std::atomic activityPeer{noPeer};
-std::atomic dosesPeer{noPeer};
-std::atomic historyPeer{noPeer};
 
 void notify(const NimBLEServer &server, NimBLECharacteristic &characteristic, uint16_t peer, const uint8_t *data, size_t size)
 {
@@ -180,10 +121,7 @@ class Subscription : public NimBLEServerCallbacks, public NimBLECharacteristicCa
 {
 public:
     NimBLECharacteristic *status = nullptr;
-    NimBLECharacteristic *scaleSetting = nullptr;
     NimBLECharacteristic *scaleActivity = nullptr;
-    NimBLECharacteristic *doseSetting = nullptr;
-    NimBLECharacteristic *shotLog = nullptr;
     MachineCommands *commands = nullptr;
 
     // Only the NimBLE host task mutates readable values. Notifications use their own bytes.
@@ -197,15 +135,11 @@ public:
             const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
             characteristic->setValue(bytes.data(), bytes.size());
         }
-        else if (characteristic == scaleSetting)
-            scaleSetting->setValue(snapshot.scale.data(), snapshot.scale.size());
         else if (characteristic == scaleActivity)
         {
-            const auto activity = telemetry::encodeScale(snapshot.machine, snapshot.scale);
+            const auto activity = telemetry::encodeActivity(snapshot.activity);
             scaleActivity->setValue(activity.data(), activity.size());
         }
-        else if (characteristic == doseSetting)
-            doseSetting->setValue(snapshot.doses.data(), doses::statusSize(snapshot.doses));
     }
 
     void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &connection, uint16_t value) override
@@ -213,14 +147,8 @@ public:
         auto *stream = &logPeer;
         if (characteristic == status)
             stream = &statusPeer;
-        else if (characteristic == scaleSetting)
-            stream = &scalePeer;
         else if (characteristic == scaleActivity)
             stream = &activityPeer;
-        else if (characteristic == doseSetting)
-            stream = &dosesPeer;
-        else if (characteristic == shotLog)
-            stream = &historyPeer;
         const auto peer = connection.getConnHandle();
         const auto previous = stream->load();
         if (value)
@@ -246,10 +174,7 @@ public:
         firmwareUpdate::disconnected(peer);
         commands->disconnect(peer);
         network::disconnected();
-        xQueueReset(scaleRequests);
-        xQueueReset(doseRequests);
-        historyCursor = 0;
-        for (auto *stream : {&scalePeer, &activityPeer, &dosesPeer, &historyPeer, &statusPeer})
+        for (auto *stream : {&activityPeer, &statusPeer})
             if (stream->load() == peer)
                 *stream = noPeer;
         if (logPeer.load() == peer)
@@ -263,28 +188,14 @@ public:
 void publishTelemetry(const NimBLEServer &server, const Subscription &streams)
 {
     Published snapshot;
-    static shots::Log log; // Too large for this task's stack.
-    static uint32_t announced = UINT32_MAX;
     xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
     const auto uptime = esp_timer_get_time() / 1000000;
     const auto bytes = telemetry::encode(snapshot.machine, uptime);
     notify(server, *streams.status, statusPeer.load(), bytes.data(), bytes.size());
-    notify(server, *streams.scaleSetting, scalePeer.load(), snapshot.scale.data(), snapshot.scale.size());
     if (const auto peer = activityPeer.load(); peer != noPeer)
     {
-        const auto activity = telemetry::encodeScale(snapshot.machine, snapshot.scale);
+        const auto activity = telemetry::encodeActivity(snapshot.activity);
         notify(server, *streams.scaleActivity, peer, activity.data(), activity.size());
-    }
-    notify(server, *streams.doseSetting, dosesPeer.load(), snapshot.doses.data(), doses::statusSize(snapshot.doses));
-    // Announce a new shot with the bare header; the app then reads the records.
-    latestHistory(log);
-    if (const auto newest = shots::newest(log); newest != announced)
-    {
-        announced = newest;
-        unsigned length = 0;
-        const auto header = shots::page(log, newest, length);
-        // Sent without setValue(): the host task writes this value in readEvent() for the page being read.
-        notify(server, *streams.shotLog, historyPeer.load(), header.data(), shots::headerSize);
     }
 }
 
@@ -313,24 +224,16 @@ void runBle(void *)
     callbacks.status = service->createCharacteristic(statusId, secureRead | NIMBLE_PROPERTY::NOTIFY);
     callbacks.status->setCallbacks(&callbacks);
     service->createCharacteristic(infoId, NIMBLE_PROPERTY::READ)->setValue(std::string_view(telemetry::info(mac).data()));
-    auto *scaleSetting = new ScaleSetting();
-    callbacks.scaleSetting = scaleSetting;
-    scaleSetting->setCallbacks(&callbacks);
-    service->addCharacteristic(scaleSetting);
-    auto *doseSetting = new DoseSetting();
-    callbacks.doseSetting = doseSetting;
-    doseSetting->setCallbacks(&callbacks);
-    service->addCharacteristic(doseSetting);
-    auto *shotLog = new ShotLog();
-    callbacks.shotLog = shotLog;
-    shotLog->setCallbacks(&callbacks);
-    service->addCharacteristic(shotLog);
     auto *scaleActivity = service->createCharacteristic(scaleActivityId, secureRead | NIMBLE_PROPERTY::NOTIFY);
     callbacks.scaleActivity = scaleActivity;
     scaleActivity->setCallbacks(&callbacks);
     publishTelemetry(*server, callbacks); // Wait for the first snapshot before starting OTA and network.
-    firmwareUpdate::start(service);
-    network::start(service, name.data(), telemetry::factoryId(mac).data());
+    NimBLEDevice::setMTU(517); // Up to 508 firmware bytes per write.
+    for (auto *endpoint : firmwareUpdate::characteristics())
+        service->addCharacteristic(endpoint);
+    for (auto *endpoint : network::start(name.data(), telemetry::factoryId(mac).data()))
+        if (endpoint)
+            service->addCharacteristic(endpoint);
     callbacks.commands = new MachineCommands();
     service->addCharacteristic(callbacks.commands);
     auto *advertising = NimBLEDevice::getAdvertising();
@@ -399,16 +302,6 @@ bool latestSnapshot(Published &published)
     return snapshots && xQueuePeek(snapshots, &published, 0) == pdTRUE;
 }
 
-bool takeScaleRequest(scale::Request &request)
-{
-    return scaleRequests && xQueueReceive(scaleRequests, &request, 0) == pdTRUE;
-}
-
-bool takeDoseRequest(doses::Request &request)
-{
-    return doseRequests && xQueueReceive(doseRequests, &request, 0) == pdTRUE;
-}
-
 uint32_t takeProtocolRequest(protocol::Request &request)
 {
     return protocolRequests && xQueueReceive(protocolRequests, &request, 0) == pdTRUE ? protocolToken.load() : 0;
@@ -442,11 +335,9 @@ void startBle()
     lines = xQueueCreate(16, sizeof(LogLine));
     snapshots = xQueueCreate(1, sizeof(Published));
     histories = xQueueCreate(1, sizeof(shots::Log));
-    scaleRequests = xQueueCreate(1, sizeof(scale::Request));
-    doseRequests = xQueueCreate(1, sizeof(doses::Request));
     protocolRequests = xQueueCreate(1, sizeof(protocol::Request));
     protocolReplies = xQueueCreate(1, sizeof(protocol::Reply));
-    if (!lines || !snapshots || !histories || !scaleRequests || !doseRequests || !protocolRequests || !protocolReplies ||
+    if (!lines || !snapshots || !histories || !protocolRequests || !protocolReplies ||
         xTaskCreatePinnedToCore(runBle, "ble", 8192, nullptr, 1, nullptr, 0) != pdPASS)
         appLog("BLE", "BLE unavailable; continuing with USB only");
 }

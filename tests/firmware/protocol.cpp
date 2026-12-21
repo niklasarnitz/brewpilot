@@ -132,9 +132,10 @@ void wireSettings(Client &client)
     client.call(Op::SetMode, mode, Result::Stale);
     client.call(Op::SetTargets, words({client.revision(), 182, 0, 1001, 355}), Result::Invalid);
     client.call(Op::SetTargets, words({client.revision(), 182, 0, 71, 355}));
-    const auto weights = client.f.volumes.scaleStatus();
-    require(weights[0] == 2 && weights[3] == 1 && weights[6] == 182 && weights[8] == 0,
-            "v2 exposes real active weights with independently unset targets");
+    const auto weights = client.call(Op::Settings);
+    const auto *weightTargets = weights.data() + 6;
+    require(weights[4] == uint8_t(DoseMode::BrewByWeight) && shots::get<uint32_t>(weightTargets) == 182 && shots::get<uint32_t>(weightTargets) == 0,
+            "current Settings exposes real active weights with independently unset targets");
     require(client.f.volumes.programming.claim(ProgrammingTarget::TEA), "reserve keypad learning");
     client.call(Op::SetTargets, words({client.revision(), 180, 0, 0, 0}), Result::Busy);
     client.f.volumes.programming.release(ProgrammingTarget::TEA);
@@ -176,9 +177,34 @@ void wireSettings(Client &client)
     require(Bytes(assigned.end() - 9, assigned.end()) == Bytes{1, 1, 2, 3, 44, 55, 66, 0, uint8_t(scale::Driver::Acaia)},
             "settings read back only the committed BLE scale identity");
 
+    client.call(Op::ScaleActivity, {0}, Result::Invalid);
+    for (const Bytes &invalid : {Bytes{1, 0}, Bytes{4, 0, 0}, Bytes{1, 181, 0}})
+        client.call(Op::Teach, invalid, Result::Invalid);
+    for (const Bytes &invalid : {Bytes{1}, Bytes{3, 1}, Bytes{1, 0}})
+        client.call(Op::Calibrate, invalid, Result::Invalid);
+    client.busy = true;
+    client.call(Op::Teach, {1, 0, 0}, Result::Busy);
+    client.call(Op::Calibrate, {1, 1}, Result::Busy);
+    client.busy = false;
+    require(client.call(Op::ScaleActivity).size() == 20, "workflow activity has a fixed shape");
+    client.call(Op::Teach, {1, 0, 0});
+    client.call(Op::Teach, {3, 0, 0});
+    require(client.call(Op::ScaleActivity)[1] == 0, "disarm releases an open teaching session");
+    client.call(Op::Calibrate, {1, 1});
+    require(client.call(Op::ScaleActivity)[2] == 1, "calibration arms independently of teaching");
+    control.disarmCalibration(2);
+    control.calibrate(0, 2);
+    require(client.call(Op::ScaleActivity)[2] == 1, "a different group's commands leave calibration armed");
+    client.call(Op::Calibrate, {2, 1});
+    require(client.call(Op::ScaleActivity)[2] == 0, "disarm releases an unused calibration");
+
     dose.storageUnavailable();
     require(client.call(Op::Settings)[5] == 2 && initial[5] == 0,
             "temporary loss and loaded settings have distinct wire states");
+    mode = words({client.revision()});
+    mode.insert(mode.end(), {0, 1});
+    client.call(Op::SetMode, mode, Result::Storage);
+    client.call(Op::Teach, {2, 181, 0}, Result::Storage);
     auto repair = words({client.revision()});
     repair.insert(repair.end(), {0, 1});
     const auto values = words({9, 0, 99, 0});
@@ -456,17 +482,16 @@ void namespaceRecovery()
                 testStorage.at(marker) == 1 && testBlobs.at(key) == savedNamespace,
             "a failed marker read blocks publication without replacing the marker or namespace");
     testFailReadKey.clear();
-    testBlobs[key] = savedNamespace.substr(0, 7);
-    ShotHistory truncated;
-    truncated.load(f.preferences);
-    require(!truncated.historyNamespace() && (journal.activeContexts(Code::SettingsUnreadable) & context) &&
-                testBlobs.at(key) == savedNamespace.substr(0, 7),
-            "a truncated namespace is corrupt and must not be replaced");
     testBlobs[key] = std::string(8, '\0');
     ShotHistory invalidValue;
     invalidValue.load(f.preferences);
     require(!invalidValue.historyNamespace() && testBlobs.at(key) == std::string(8, '\0'),
             "a stored zero is damage and must not trigger a replacement");
+    testBlobs[key] = "short";
+    ShotHistory shortValue;
+    shortValue.load(f.preferences);
+    require(!shortValue.historyNamespace() && (journal.activeContexts(Code::SettingsUnreadable) & context) &&
+                testBlobs.at(key) == "short", "a truncated namespace is corrupt and must not be replaced");
     testBlobs[key] = savedNamespace;
     testFailReadKey = key;
     ShotHistory unreadable;

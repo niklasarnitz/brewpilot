@@ -377,7 +377,7 @@ void testRoutes(const std::string &auth, const std::string &wrong)
     assert(routes[2].handler(&status) == ESP_FAIL && status.statusCode == 503);
     testMillis = 0x12435U;
     snapshotReady = true;
-    snapshot.machine = {0b00011101, 4, {6, 11, 300, 455, true}, {6, 255, 65537, 1599}, false, 0, scale::Phase::Idle, true};
+    snapshot.machine = {0b00011101, 4, {6, 11, 300, 455, true}, {6, 255, 65537, 1599}, false, true};
     const auto bleBytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
     httpd_req_t dashboard{auth};
     assert(routes[2].handler(&dashboard) == ESP_OK && dashboard.reply.size() == 20);

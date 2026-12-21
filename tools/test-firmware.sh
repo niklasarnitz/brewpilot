@@ -188,7 +188,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     LLVM_PROFILE_FILE="$out/acceptance.profraw" "$binary" --acceptance
     LLVM_PROFILE_FILE="$out/acceptance-weight.profraw" "$binary" --acceptance-weight
 
-    # Run the real OTA adapter through the machine loop and both protocol 3 command queues.
+    # Run the real OTA adapter through the machine loop and BLE/LAN protocol requests.
     # shellcheck disable=SC2086 # Compiler flags are lists.
     set -- $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
         -DTEST_OTA_MACHINE_LOOP -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \

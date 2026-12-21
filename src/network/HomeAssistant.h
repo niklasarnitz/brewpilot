@@ -76,6 +76,7 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"group1_extracting", "Group 1 extracting", Kind::Binary},
         {"group1_no_flow", "Group 1 no flow", Kind::Problem},
         {"group1_taring", "Group 1 taring", Kind::Binary},
+        {"group1_scale_phase", "Group 1 scale phase", Kind::Sensor},
         {"group1_button", "Group 1 button", Kind::Sensor},
         {"group1_cycle", "Group 1 backflush cycle", Kind::Sensor},
         {"group1_pulses", "Group 1 pulses", Kind::Sensor},
@@ -85,6 +86,7 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"group2_extracting", "Group 2 extracting", Kind::Binary},
         {"group2_no_flow", "Group 2 no flow", Kind::Problem},
         {"group2_taring", "Group 2 taring", Kind::Binary},
+        {"group2_scale_phase", "Group 2 scale phase", Kind::Sensor},
         {"group2_button", "Group 2 button", Kind::Sensor},
         {"group2_cycle", "Group 2 backflush cycle", Kind::Sensor},
         {"group2_pulses", "Group 2 pulses", Kind::Sensor},
@@ -219,18 +221,20 @@ struct StateWriter
         appendGrams(field(key), tenths);
     }
 
-    void writeGroup(const telemetry::Group &group, uint8_t flags, unsigned i, uint16_t calibration)
+    void writeGroup(const telemetry::Group &group, uint8_t flags, unsigned i, uint16_t calibration, scale::Phase phase)
     {
-        static constexpr const char *keys[][8]{
-            {"group1_enabled", "group1_extracting", "group1_taring", "group1_button", "group1_cycle", "group1_pulses", "group1_target", "group1_calibration"},
-            {"group2_enabled", "group2_extracting", "group2_taring", "group2_button", "group2_cycle", "group2_pulses", "group2_target", "group2_calibration"},
+        static constexpr const char *phases[]{"Idle", "Taring", "Running", "Settling"};
+        static constexpr const char *keys[][9]{
+            {"group1_enabled", "group1_extracting", "group1_taring", "group1_button", "group1_cycle", "group1_pulses", "group1_target", "group1_calibration", "group1_scale_phase"},
+            {"group2_enabled", "group2_extracting", "group2_taring", "group2_button", "group2_cycle", "group2_pulses", "group2_target", "group2_calibration", "group2_scale_phase"},
         };
         const auto &key = keys[i];
         const bool enabled = flags & (32 << i);
         const bool extracting = flags & (8 << i);
         binary(key[0], enabled);
         binary(key[1], extracting);
-        binary(key[2], enabled && !extracting && !group.cycle && group.button <= 4);
+        binary(key[2], phase == scale::Phase::Taring);
+        label(key[8], phases, uint8_t(phase));
         quote(field(key[3]), doseLabel(names, group.button));
         field(key[4]) += std::to_string(group.cycle);
         field(key[5]) += std::to_string(group.current);
@@ -238,29 +242,36 @@ struct StateWriter
         field(key[7]) += std::to_string(calibration);
     }
 
-    // Scale status packs four little-endian targets and a signed weight in tenths of a gram.
-    void writeScale(const scale::Status &status)
+    void writeScale(DoseMode mode, const DoseValues &values, const scale::Activity &activity)
     {
         static constexpr const char *modes[] = {"Volumetric", "Brew by weight", "Timed"};
         static constexpr const char *targets[] = {"scale_left_single", "scale_left_double",
                                                   "scale_right_single", "scale_right_double"};
-        label("scale_mode", modes, status[0] == 1 && status[3] == 2 ? 0 : status[3]);
-        label("scale_link", scaleLinks, status[4]);
-        auto readLE16 = [&status](unsigned offset) { return status[offset] | (uint32_t(status[offset + 1]) << 8); };
+        label("scale_mode", modes, uint8_t(mode));
+        auto group = activity.groups.begin();
+        // Keep the existing scalar scale sensor; phases above remain group-specific.
+        if constexpr (GROUP_TWO_ACTIVE)
+        {
+            const auto &secondary = activity.groups.back();
+            if (group->phase == scale::Phase::Idle && (secondary.phase != scale::Phase::Idle ||
+                (group->link != scale::Link::Ready && secondary.link == scale::Link::Ready)))
+                group = &secondary;
+        }
+        label("scale_link", scaleLinks, uint8_t(group->link));
         for (unsigned i = 0; i < std::size(targets); ++i)
-            grams(targets[i], readLE16(6 + 2 * i));
-        if (status[4] == uint8_t(scale::Link::Ready))
-            grams("scale_weight", int32_t(readLE16(14) | (readLE16(16) << 16)));
+            grams(targets[i], mode == DoseMode::BrewByWeight ? values[i] : 0);
+        if (group->link == scale::Link::Ready && group->tenths != INT32_MIN)
+            grams("scale_weight", group->tenths);
         else
             field("scale_weight") += "null";
     }
 
-    void writeDoses(const doses::Status &status)
+    void writeDoses(DoseMode mode, const DoseValues &values)
     {
         static constexpr const char *keys[] = {"dose_left_single", "dose_left_double",
                                                "dose_right_single", "dose_right_double"};
         for (unsigned i = 0; i < std::size(keys); ++i)
-            field(keys[i]) += std::to_string(doses::pulses(status, i));
+            field(keys[i]) += std::to_string(mode == DoseMode::Volumetric ? values[i] : 0);
     }
 
     void writeShots(const shots::Log &history)
@@ -291,8 +302,8 @@ inline time_t bootTime(int64_t nowUs, int64_t uptimeUs)
     return nowUs > 1700000000LL * 1000000 ? time_t((nowUs - uptimeUs + 500000) / 1000000) : 0;
 }
 
-inline std::string state(const telemetry::Snapshot &machine, const scale::Status &scaleStatus,
-                         const doses::Status &doseStatus, const shots::Log &history, uint32_t uptime, uint8_t cycles,
+inline std::string state(const telemetry::Snapshot &machine, DoseMode mode, const DoseValues &values,
+                         const scale::Activity &activity, const shots::Log &history, uint32_t uptime, uint8_t cycles,
                          const DoseNames &names = {}, time_t boot = 0)
 {
     static constexpr const char *programming[] = {"Off", "Group 1", "Group 2", "Hot water"};
@@ -310,11 +321,11 @@ inline std::string state(const telemetry::Snapshot &machine, const scale::Status
     writer.binary("meters", machine.flags & 128);
     writer.binary("updating", machine.updatingFirmware);
     writer.label("programming", programming, machine.programming);
-    writer.writeGroup(machine.one, machine.flags, 0, doseStatus[13] | (doseStatus[14] << 8));
+    writer.writeGroup(machine.one, machine.flags, 0, activity.pulsesPerLitre[0], activity.groups[0].phase);
     if constexpr (GROUP_TWO_ACTIVE)
-        writer.writeGroup(machine.two, machine.flags, 1, doseStatus[15] | (doseStatus[16] << 8));
-    writer.writeScale(scaleStatus);
-    writer.writeDoses(doseStatus);
+        writer.writeGroup(machine.two, machine.flags, 1, activity.pulsesPerLitre[1], activity.groups[1].phase);
+    writer.writeScale(mode, values, activity);
+    writer.writeDoses(mode, values);
     writer.writeShots(history);
     writer.field("uptime") += std::to_string(uptime / 60 * 60);
     writer.timestamp("last_boot", boot);

@@ -72,7 +72,7 @@ Read loadSettings(Settings &settings)
 {
     Read read;
     const auto packet = PreferenceHelper::readNetwork(&read);
-    if (read == Read::Loaded && !packet.decode(settings, {}))
+    if (read == Read::Loaded && !packet.decode(settings))
         read = Read::Unreadable;
     if (read != Read::Loaded)
         settings = {}; // Never merge passwords from a partially decoded record.
@@ -117,7 +117,7 @@ class NetworkConfig : public NimBLECharacteristic
         Settings settings;
         PreferenceHelper::Read read;
         const auto stored = PreferenceHelper::readNetwork(&read);
-        if (!stored.decode(settings, {}) && read != PreferenceHelper::Read::Missing)
+        if (!stored.decode(settings) && read != PreferenceHelper::Read::Missing)
         {
             // An inaccessible or corrupt record is not an empty network configuration.
             const uint8_t unavailable[]{0};
@@ -366,7 +366,7 @@ struct Connection
         std::string last;
         uint32_t sentAt = 0;
     } maintenanceState, diagnosticState;
-    std::array<uint8_t, 10> previous{};
+    std::array<uint8_t, 13> previous{};
     releaseService::Publication publishedFirmware;
 
     bool publishRetained(const char *topic, const char *payload) const
@@ -516,12 +516,14 @@ struct Connection
         if (!latestSnapshot(latest) || !latestHistory(history))
             return;
         const auto &machine = latest.machine;
-        const auto &scaleStatus = latest.scale;
+        const auto &activity = latest.activity;
         // Send transitions promptly, but sample changing weights and pulse counters at 1 Hz.
         const auto count = latest.cleaningCycles;
-        const std::array<uint8_t, 10> current{machine.flags, machine.programming, machine.one.button,
-            machine.two.button, machine.updatingFirmware, scaleStatus[3], scaleStatus[4], count,
-            latest.doses[1], uint8_t(shots::newest(history))};
+        const std::array<uint8_t, 13> current{machine.flags, machine.programming, machine.one.button,
+            machine.two.button, machine.updatingFirmware, uint8_t(latest.mode), count,
+            uint8_t(activity.groups[0].link), uint8_t(activity.groups[1].link),
+            uint8_t(activity.groups[0].phase), uint8_t(activity.groups[1].phase),
+            uint8_t(latest.doseRevision), uint8_t(shots::newest(history))};
         if (current == previous && millis() - lastPublish < 1000)
             return;
         previous = current;
@@ -533,7 +535,7 @@ struct Connection
             gettimeofday(&now, nullptr);
             boot = homeAssistant::bootTime(int64_t(now.tv_sec) * 1000000 + now.tv_usec, uptimeUs);
         }
-        const auto payload = homeAssistant::state(machine, scaleStatus, latest.doses, history,
+        const auto payload = homeAssistant::state(machine, latest.mode, latest.targets, activity, history,
                                                   uptimeUs / 1000000, count, latest.names, boot);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
     }
@@ -619,7 +621,7 @@ struct Connection
 }
 } // namespace
 
-void start(NimBLEService *service, const char *name, const char *factoryId)
+std::array<NimBLECharacteristic *, 4> start(const char *name, const char *factoryId)
 {
     device = name;
     deviceId = factoryId;
@@ -640,19 +642,13 @@ void start(NimBLEService *service, const char *name, const char *factoryId)
                 vQueueDelete(allocated);
         configurations = commands = maintenance = nullptr;
         appLog("Network", "Could not start network task");
-        // Keep later GATT handles stable without advertising network operations or installing handlers.
-        for (const auto *id : {networkSettingId, networkConfigId, networkTlsIssueId, lanEnrollmentId})
-            service->addCharacteristic(new NimBLECharacteristic(id, 0));
-        return;
+        return {};
     }
     Settings settings;
     if (loadSettings(settings) == Read::Loaded && settings.ssid[0])
         xQueueOverwrite(configurations, &settings);
     requests = queue;
-    service->addCharacteristic(new NetworkSetting());
-    service->addCharacteristic(new NetworkConfig());
-    service->addCharacteristic(new NetworkTlsIssue());
-    service->addCharacteristic(new LanEnrollment());
+    return {new NetworkSetting(), new NetworkConfig(), new NetworkTlsIssue(), new LanEnrollment()};
 }
 
 bool maintenanceRequested() { return sampleMaintenance.exchange(false); }
@@ -721,7 +717,7 @@ void processSettings(bool busy)
     Settings settings;
     const auto stored = loadSettings(saved);
     bool missingSaved;
-    if (!received.packet.decode(settings, saved, &missingSaved))
+    if (!received.packet.decode(settings, &saved, &missingSaved))
         reply.store({received.id, missingSaved ? Result::StorageError : Result::Invalid});
     else if (busy)
         reply.store({received.id, Result::Busy});

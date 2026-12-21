@@ -1,6 +1,6 @@
 #include "network/ReleaseService.h"
 #include "ble/FirmwareUpdate.h"
-#include "ble/Telemetry.h"
+#include "config/BuildIdentity.h"
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_heap_caps.h>
@@ -41,7 +41,7 @@ ota::Progress progress{};
 constexpr auto root = "https://github.com/niklasarnitz/brewpilot/releases/download/fw-v1.1.0/";
 constexpr auto api = "https://api.github.com/repos/niklasarnitz/brewpilot/releases?per_page=1&page=";
 constexpr auto nextLink = R"(<https://api.github.com/repositories/885340920/releases?per_page=1&page=2>; rel="next", <https://api.github.com/repositories/885340920/releases?per_page=1&page=6>; rel="last")";
-const std::string image = std::string("BrewPilot-") + telemetry::machine + "-pcb-0.3-fw-v1.1.0.bin";
+const std::string image = std::string("BrewPilot-") + build::machine + "-pcb-0.3-fw-v1.1.0.bin";
 const std::string longUrl = "https://release-assets.githubusercontent.com/a?x=" + std::string(1100, 's');
 constexpr std::string_view wrongUrl = "https://release-assets.githubusercontent.com.example/firmware";
 
@@ -52,7 +52,7 @@ void testGitHub(const char *fixture)
     const auto first = std::string(api) + "1";
     const auto second = std::string(api) + "2";
     auto scan = [&] {
-        Selector selector("v1.0.0", telemetry::machine, "0.3");
+        Selector selector("v1.0.0", build::machine, "0.3");
         unsigned requests, nextPage = 1;
         const auto complete = scanGitHub(selector, nextPage, trust, requests, [] { return ScanResult::Complete; });
         assert(replies.empty() && !selector.latest());
@@ -145,7 +145,7 @@ void testGitHub(const char *fixture)
     assert(captured.size() > 13'000);
     for (const int64_t length : {int64_t(captured.size()), int64_t(0)})
     {
-        Selector selector("v0.1.3", telemetry::machine, "0.3");
+        Selector selector("v0.1.3", build::machine, "0.3");
         unsigned requests = 0, nextPage = 1;
         replies.push_back({first, 200, length, captured, {}, nextLink});
         replies.push_back({second, 200, 0, "[null]", {}, R"(<https://api.github.com/repositories/885340920/releases?per_page=1&page=1>; rel="prev")"});

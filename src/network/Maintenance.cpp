@@ -1,6 +1,6 @@
 #include "Maintenance.h"
 #include "ble/Shots.h"
-#include "ble/Telemetry.h"
+#include "config/BuildIdentity.h"
 #include "config/SelectedMachine.h"
 #include <algorithm>
 #include <charconv>
@@ -235,7 +235,7 @@ std::string configJson(std::string_view id, std::string_view displayName, std::s
     json.append(R"(,"device":{"identifiers":[")").append(id).append(R"("],"name":)");
     quote(json, displayName);
     json += R"(,"manufacturer":"BrewPilot","model":)";
-    quote(json, telemetry::machine).append(R"(,"sw_version":)");
+    quote(json, build::machine).append(R"(,"sw_version":)");
     quote(json, BREWPILOT_FIRMWARE_VERSION).append(R"(,"hw_version":)");
     quote(json, BREWPILOT_PCB_REV).append("}");
     if (!stateTopic.empty())

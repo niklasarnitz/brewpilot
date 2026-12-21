@@ -143,7 +143,7 @@ uint8_t DoseControl::setMode(DoseMode value, bool confirmed, bool busy)
         return uint8_t(Result::Ok);
     if (!confirmed)
         return uint8_t(Result::Invalid);
-    if (busy || scale.activeGroup() || reservation.busy())
+    if (busy || scale.anyActive() || reservation.busy())
         return uint8_t(Result::Busy);
     auto next = doses;
     next.mode = value;
@@ -162,7 +162,7 @@ uint8_t DoseControl::repair(const DoseSettings &next, bool confirmed, bool busy)
     for (const auto &name : next.names)
         if (std::any_of(std::find(name.begin(), name.end(), '\0'), name.end(), [](char c) { return c != '\0'; }))
             return uint8_t(Result::Invalid);
-    if (busy || scale.activeGroup() || reservation.busy())
+    if (busy || scale.anyActive() || reservation.busy())
         return uint8_t(Result::Busy);
     if (settingsRead != Read::Unreadable)
         return uint8_t(Result::StorageError);
@@ -173,7 +173,7 @@ uint8_t DoseControl::setWeightTarget(unsigned index, uint16_t tenths, bool busy)
 {
     if (index >= doses.targets.size() || !validDoseWeight(tenths))
         return uint8_t(Result::Invalid);
-    if (busy || scale.activeGroup())
+    if (busy || scale.anyActive())
         return uint8_t(Result::Busy);
     auto values = doses.targets;
     values[index] = tenths;
@@ -195,7 +195,7 @@ uint8_t DoseControl::setName(unsigned index, std::string_view name, bool busy)
 {
     if (index >= doses.names.size() || name.size() > doses.names.front().size() || name.find('\0') != std::string_view::npos)
         return uint8_t(Result::Invalid);
-    if (busy || scale.activeGroup() || reservation.busy())
+    if (busy || scale.anyActive() || reservation.busy())
         return uint8_t(Result::Busy);
     if (!ready())
         return uint8_t(Result::StorageError);

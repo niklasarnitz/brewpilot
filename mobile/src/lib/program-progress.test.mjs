@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { machineCommands } from '../ble/machine-settings.ts';
-import { capabilities, decode, decodeScale, scale } from '../ble/protocol.ts';
+import { decode } from '../ble/protocol.ts';
 import { isBusy } from './activities.ts';
 import {
   canArmWeight, doneStep, endWeightLearning, learnedDose, learnedDuration, programFailure, programStep, programSteps,
@@ -59,22 +59,17 @@ test('Timed failures distinguish an aborted shot from an unconfirmed save', () =
 });
 
 test('Timed learning can arm without meters, but needs live writable Bluetooth and Settings', () => {
-  const characteristic = { uuid: scale, isReadable: true, isWritableWithResponse: true, isNotifiable: true };
-  const { program } = capabilities([characteristic], 4);
-  assert.equal(supportsWeightLearning(2, program, true), true);
-  assert.equal(supportsWeightLearning(2, capabilities([], 4).program, true), false);
-  assert.equal(supportsWeightLearning(2, capabilities([{ ...characteristic, isNotifiable: false }], 4).program, true), false);
-  assert.equal(supportsWeightLearning(2, program, false), false);
-  assert.equal(supportsWeightLearning(0, program, false), true);
-  assert.equal(supportsWeightLearning(0, capabilities([characteristic], 3).program, false), false);
-  assert.equal(supportsWeightLearning(0, capabilities([{ ...characteristic, isWritableWithResponse: false }], 4).program, false), false);
-  assert.equal(supportsWeightLearning(1, program, true), false);
+  assert.equal(supportsWeightLearning(2, true, true), true);
+  assert.equal(supportsWeightLearning(2, false, true), false);
+  assert.equal(supportsWeightLearning(2, true, false), false);
+  assert.equal(supportsWeightLearning(0, true, true), true);
+  assert.equal(supportsWeightLearning(1, true, true), false);
 
   const frame = Buffer.alloc(20);
   frame.set([2, 0, 7, 7, 0, 0, 0, 1]);
   const session = { snapshot: decode(frame) };
   assert.equal(session.snapshot.meters, false);
-  const opened = decodeScale(Uint8Array.of(2, 1, 0, 2, 3, 1, ...new Uint8Array(14)));
+  const opened = { link: 3, programState: 'open' };
   assert.equal(canArmWeight(opened, isBusy(session)), true);
   assert.equal(canArmWeight({ ...opened, programState: 'armed' }, isBusy(session)), true);
   assert.equal(canArmWeight({ ...opened, programState: 'running' }, isBusy(session)), false);

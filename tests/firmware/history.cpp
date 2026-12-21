@@ -8,8 +8,6 @@
 
 namespace
 {
-template <size_t N>
-uint16_t le16(const std::array<uint8_t, N> &status, unsigned offset) { return status[offset] | (status[offset + 1] << 8); }
 
 shots::Record stored(uint32_t seq)
 {
@@ -23,114 +21,6 @@ shots::Record stored(uint32_t seq)
 }
 } // namespace
 
-void doseSettings()
-{
-    StateMachineFixture m;
-    auto &v = m.volumes;
-    auto status = [&] { return v.doseStatus(); };
-    require(status() == doses::Status{1}, "a new machine reports no doses and no calibration");
-    v.configureDoses({1, 0, 10, 0}, false);
-    require(status()[1] == 0, "ID 0 is reserved and ignored");
-    for (auto [command, size] : {std::pair{1u, 10u}, {2u, 4u}, {3u, 18u}})
-        require(doses::requestSize(command) == size, "BLE write length matches the dose command");
-    v.configureDoses({1, 4}, false);
-    require(status()[2] == 3 && !testBlobs.count("DOSE_CFG"), "reject a completely blank dose set");
-
-    // Home Assistant sets one dose while the other three are still unset, and leaves the app's acknowledgement alone.
-    v.setDose(2, 250, false);
-    require(le16(status(), 9) == 250 && testStoredDose(2) == 250 && !testStoredDose(0) &&
-                status()[1] == 4 && status()[2] == 3,
-            "a Home Assistant dose is stored without the other doses and preserves the BLE acknowledgement");
-
-    v.configureDoses({1, 5, 0, 0, 0, 0, 0x10, 0x27, 0, 0}, false);
-    require(status()[2] == 0 && doses::statusSize(status()) == 17 && testStoredDose(2) == 10000 &&
-                !testStoredDose(0) && !testStoredDose(1) && !testStoredDose(3), "BLE can leave unused buttons blank");
-    v.configureDoses({1, 6, 0, 0, 0, 0, 250, 0, 0, 0}, false);
-
-    // Left single 10, left double 300, right single 9999, right double 0x1234.
-    const doses::Request set{1, 7, 10, 0, 44, 1, 15, 39, 0x34, 0x12};
-    const auto previous = testBlobs.at("DOSE_CFG");
-    const auto before = testBlobWrites;
-    v.configureDoses(set, true);
-    require(status()[1] == 7 && status()[2] == 1 && testBlobWrites == before, "a busy machine keeps its doses");
-    testFailWrite = true;
-    v.configureDoses(set, false);
-    testFailWrite = false;
-    require(status()[2] == 2 && !le16(status(), 5) && !le16(status(), 7) && le16(status(), 9) == 250 &&
-                !le16(status(), 11) && testBlobs.at("DOSE_CFG") == previous && testBlobWrites == before + 1,
-            "a failed write preserves all four doses in RAM and flash");
-    v.configureDoses(set, false);
-    require(status()[1] == 7 && status()[2] == 0 && le16(status(), 5) == 10 && le16(status(), 7) == 300 &&
-                le16(status(), 9) == 9999 && le16(status(), 11) == 0x1234,
-            "doses are reported little endian in button order");
-    require(testBlobWrites == before + 2 && testStoredDose(0) == 10 && testStoredDose(1) == 300 &&
-                testStoredDose(2) == 9999 && testStoredDose(3) == 0x1234,
-            "all four buttons commit in one write");
-    v.configureDoses({1, 8, 10, 0, 44, 1, 0, 0, 0x34, 0x12}, false);
-    require(status()[2] == 3 && le16(status(), 9) == 9999, "a blank cannot erase a saved dose");
-    testFailWrite = true;
-    v.configureDoses({1, 9, 10, 0, 44, 1, 15, 39, 0x34, 0x12}, false);
-    testFailWrite = false;
-    require(status()[2] == 0, "unchanged doses need no write");
-    for (const doses::Request bad : {doses::Request{4, 10}, doses::Request{2, 11, 2, 1}, doses::Request{2, 12, 1, 0},
-                                     doses::Request{2, 13, 1, 3}})
-    {
-        v.configureDoses(bad, false);
-        require(status()[1] == bad[1] && status()[2] == 3 && status()[3] == 0, "reject unknown versions, commands and groups");
-    }
-    v.configureDoses({2, 14, 1, 2}, false);
-    require(status()[2] == (machineConfig.groupTwoActive ? 0 : 3) &&
-                status()[4] == (machineConfig.groupTwoActive ? 2 : 0),
-            "only an installed group can be calibrated");
-    if constexpr (!machineConfig.groupTwoActive)
-    {
-        v.configureDoses({2, 14, 1, 1}, false);
-        require(status()[2] == 0 && status()[4] == 1, "arm the sole installed group before testing legacy cancel");
-    }
-    require(status()[3] == uint8_t(doses::Calibration::Armed) && v.scaleEnabled(), "calibration is armed before cancel");
-    v.configureDoses({2, 15, 0, 0}, true);
-    require(status()[2] == 0 && status()[3] == uint8_t(doses::Calibration::Idle) && status()[4] == 0 && !v.scaleEnabled(),
-            "legacy group-zero cancel disarms calibration and releases the scale even while busy");
-    v.configureDoses({2, 16, 1, 1}, true);
-    require(status()[2] == 1 && status()[3] == 0, "arming waits for an idle machine");
-
-    // Home Assistant changes one value; the request ID and result stay the app's.
-    v.setDose(2, 250, false);
-    require(status()[1] == 16 && le16(status(), 9) == 250 && le16(status(), 5) == 10 && testStoredDose(2) == 250,
-            "a Home Assistant dose changes only its button");
-    v.setDose(0, 20, true);
-    require(status()[1] == 16 && le16(status(), 5) == 10 && testStoredDose(0) == 10,
-            "Home Assistant cannot change doses on a busy machine");
-    require(v.setDose(0, 10000, false) == 0 && testStoredDose(0) == 10000, "accept five-digit doses");
-    testFailWrite = true;
-    require(v.setDose(4, 20, false) == 3 && v.setDose(0, 0, false) == 3 && v.setDose(2, 250, false) == 0,
-            "an unknown button or zero pulses are invalid; an unchanged dose needs no flash write");
-    require(v.setDose(2, 260, false) == 2 && le16(status(), 9) == 250 && testStoredDose(2) == 250,
-            "a failed flash write keeps the previous dose");
-    testFailWrite = false;
-    v.configureDoses({3, 17, 0xff, 0xff, 0xff, 0xff, 0, 0, 1, 0, 250, 0, 0, 0, 0x70, 0x11, 1, 0}, false);
-    require(status()[2] == 0 && doses::statusSize(status()) == 25 && doses::pulses(status(), 0) == UINT32_MAX &&
-                doses::pulses(status(), 1) == 65536 && doses::pulses(status(), 3) == 70000,
-            "extended doses preserve both words and button order");
-    PreferenceHelper rebootPreferences;
-    VolumetricsHelper reboot{rebootPreferences};
-    testStorage["FM_PPL_1"] = 70000;
-    testStorage["FM_PPL_2"] = 1990;
-    reboot.setup();
-    require(reboot.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 70000, "flash preserves 32-bit learned doses");
-    require(le16(reboot.doseStatus(), 9) == 250 && le16(reboot.doseStatus(), 13) == 0 && le16(reboot.doseStatus(), 15) == 1990,
-            "doses and calibrations survive a reboot; an impossible calibration loads as none");
-
-    require(v.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm the mode first");
-    require(v.dose.setWeightTarget(3, 425, false) == 0, "Home Assistant sets a target in the active mode");
-    const auto scale = v.scaleStatus();
-    require(scale[2] == 0 && scale[3] == 1 && le16(scale, 12) == 425 && scale[6] == 0,
-            "setting one target keeps the other buttons unset and leaves the BLE result alone");
-    require(v.dose.setWeightTarget(0, 200, true) == 1 && v.scaleStatus() == scale,
-            "a busy machine keeps its scale targets and BLE status");
-    require(v.dose.setWeightTarget(4, 200, false) == 3 && v.scaleStatus() == scale,
-            "an unknown target index changes nothing");
-}
 
 void closureOrder()
 {
@@ -141,14 +31,14 @@ void closureOrder()
         StateMachineFixture m;
         m.history.load(m.preferences);
         auto &s = m.volumes.scale;
-        m.volumes.configureScale({2, 1, 1}, false);
-        m.volumes.configureScale({2, 2, 2, 181}, false);
+        m.volumes.teach(scale::Program::Open, 0, false);
+        m.volumes.teach(scale::Program::Armed, 181, false);
         s.update({scale::Link::Ready, 50, millis()});
         const auto tick = [&](Event own, Event other) {
             m.tick(number == 1 ? own : other, number == 2 ? own : other, false, 0);
         };
         tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
-        const auto id = s.tareRequest();
+        const auto id = s.forGroup(number).tareRequest();
         const auto weigh = [&](int value, unsigned dt, Event other = Event::NONE) {
             testMillis += dt;
             s.update({scale::Link::Ready, value, millis(), id});
@@ -411,6 +301,11 @@ void shotEpochFailureAndRecovery()
     testStorage["SHOT_EPOCH"] = 2;
     for (const char *key : {"SHOT_EPOCH", "SHOT_EPOCH_SEEN"})
     {
+        testBlobs[key] = "wrong type";
+        ShotHistory wrongType;
+        wrongType.load(m.preferences);
+        require(!wrongType.startShot() && testBlobs.at(key) == "wrong type", "a wrong-type epoch or marker blocks reservation");
+        testBlobs.erase(key);
         testFailReadKey = key;
         ShotHistory unavailable;
         unavailable.load(m.preferences);
@@ -573,11 +468,6 @@ void liveShotWindows()
     const auto seq = GROUP_TWO_ACTIVE ? 2u : 1u;
     require(stored(seq).id == firstId && stored(seq).pulses == closing.pulses,
             "the summary retains the live ID and the final pulse count");
-    unsigned length = 0;
-    const auto page = shots::page(m.history.entries(), seq - 1, length);
-    const auto legacy = shots::encode(stored(seq));
-    require(length == 38 && page[0] == 1 && page[7] == 1 && std::equal(legacy.begin(), legacy.end(), page.begin() + 8),
-            "legacy BLE still sends exactly the v1 header and 30-byte summary");
 
     m.tick(Event::CONTINUOUS);
     const auto shortId = one.id();
@@ -597,11 +487,11 @@ void repeatedClosuresDuringProgramming()
     StateMachineFixture m;
     m.history.load(m.preferences);
     auto &control = m.volumes.scale;
-    m.volumes.configureScale({2, 50, 1}, false);
-    m.volumes.configureScale({2, 52, 2, 181}, false);
+    m.volumes.teach(scale::Program::Open, 0, false);
+    m.volumes.teach(scale::Program::Armed, 181, false);
     control.update({scale::Link::Ready, 50, millis()});
     m.tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
-    const auto tare = control.tareRequest();
+    const auto tare = control.forGroup(1).tareRequest();
     const auto weigh = [&](int value, unsigned elapsed, Event other = Event::NONE) {
         testMillis += elapsed;
         control.update({scale::Link::Ready, value, millis(), tare});
@@ -765,7 +655,7 @@ void shotHistory()
     repeatedClosuresDuringProgramming();
     StateMachineFixture m;
     auto &history = m.history;
-    m.volumes.writeFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO, 7);
+    m.volumes.setDose(unsigned(Event::LEFT_SINGLE_ESPRESSO), 7, false);
     m.volumes.setup();
     history.load(m.preferences);
     require(history.entries().boot == 1 && testStorage.at("BOOTS") == 1, "the first power-on is boot 1");
@@ -812,29 +702,6 @@ void shotHistory()
         m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
     }
     require(shots::newest(history.entries()) == 25 && stored(25).seq == 25 && stored(6).seq == 6, "the ring keeps 20 shots");
-    unsigned length = 0;
-    auto page = shots::page(history.entries(), 0, length);
-    require(length == 8 + 8 * 30 && page[0] == 1 && page[1] == 1 && page[2] == 0 && page[3] == 25 && page[7] == 8 &&
-                page[8] == 6 && page[8 + 7 * 30] == 13,
-            "a page holds the header and the eight oldest stored shots");
-    page = shots::page(history.entries(), 20, length);
-    require(length == 8 + 5 * 30 && page[7] == 5 && page[8] == 21, "the cursor skips shots the app already has");
-    page = shots::page(history.entries(), 25, length);
-    require(length == 8 && page[7] == 0, "nothing after the newest shot");
-    for (uint32_t beyond : {26u, 0xFFFFFFFFu})
-    {
-        page = shots::page(history.entries(), beyond, length);
-        require(length == 8 && page[3] == 25 && page[7] == 0, "a cursor past the newest shot gets the header alone");
-    }
-    shots::Log single{};
-    single.records[1].seq = 1;
-    page = shots::page(single, 0xFFFFFFFF, length);
-    require(length == 8 && page[7] == 0, "the highest cursor does not wrap around to the empty slot 0");
-    single.records[UINT32_MAX % shots::capacity].seq = UINT32_MAX;
-    page = shots::page(single, UINT32_MAX - 1, length);
-    require(length == 38 && page[7] == 1 && page[8] == 0xff, "a page including the highest sequence terminates");
-    page = shots::page(shots::Log{}, 0, length);
-    require(length == 8 && page[3] == 0 && page[7] == 0, "an empty log reports no shots");
 
     // A reboot keeps readable records and leaves damaged or misplaced slots alone.
     testBlobs["SHOT07"] = testBlobs.at("SHOT08");
@@ -855,12 +722,6 @@ void shotHistory()
                 !log.records[17].seq && !log.records[18].seq && !log.records[19].seq,
             "the log survives reboot without damaged slots, including invalid ID extensions");
     require(testBlobs == beforeReboot, "startup never rewrites damaged or valid history slots");
-    unsigned gapLength = 0;
-    const auto gapPage = shots::page(log, 5, gapLength);
-    require(gapLength == 8 + 8 * 30 && gapPage[7] == 8 && gapPage[8] == 6 && gapPage[8 + 30] == 8 &&
-                gapPage[8 + 60] == 11 && gapPage[8 + 7 * 30] == 16,
-            "a page skips the numbers whose slots did not survive");
-
     // A failed flash write keeps the shot in RAM.
     testFailWrite = true;
     m.tick(Event::CONTINUOUS);
@@ -934,7 +795,7 @@ void flashWritesWaitForClosedValves()
             "the shot is in the log and the competing tea result is rejected");
     m.tick(Event::CONTINUOUS);
     require(testStoredDose(1) == 33 && !testStorage.count("T_M") && testBlobs.count("SHOT01") &&
-                v.doseStatus()[1] == 0 && v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
+                v.getFlowMeterSetting(Event::LEFT_DOUBLE_ESPRESSO) == 33,
             "all of it is written as soon as no valve is open");
     const auto written = testBlobWrites;
     m.save();

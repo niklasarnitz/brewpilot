@@ -1,6 +1,7 @@
 import { use, useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { router, Stack } from 'expo-router';
+import { machineCommands } from '@/ble/machine-settings';
 import { buttons, errorText } from '@/ble/protocol';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
@@ -18,18 +19,17 @@ import { doseDrafts, doseUnit, parseDose, toMl } from '@/lib/doses';
 // unsaved edits are dropped, so Save never writes an old amount over a learned one.
 // A save changes the doses as well, so going back after it happens here, outside the form.
 export default function Doses() {
-  const { dosing, snapshot } = use(MachineContext)!;
-  const { calibrated } = doseUnit(
-    dosing!.perLitre,
-    snapshot!.groups.map((g) => g.enabled),
-  );
+  const { balance, dosing, snapshot } = use(MachineContext)!;
   const [saved, setSaved] = useState(false);
   useEffect(() => {
     if (saved) router.back();
   }, [saved]);
+  if (balance?.mode !== 0 || !dosing || !snapshot?.meters)
+    return <Text className="p-4">Volume editing requires Volumetric mode and a flow meter.</Text>;
+  const { calibrated } = doseUnit(dosing.perLitre, snapshot.groups.map((g) => g.enabled));
   return (
     <DoseForm
-      key={`${calibrated.join('/')} ${dosing!.pulses.join('/')}`}
+      key={`${calibrated.join('/')} ${dosing.pulses.join('/')}`}
       onSaved={() => setSaved(true)}
     />
   );
@@ -56,7 +56,11 @@ function DoseForm({ onSaved }: Readonly<{ onSaved: () => void }>) {
     setSaving(true);
     setError('');
     try {
-      await dosing.save(pulses);
+      const commands = machineCommands(session.request);
+      const current = await commands.settingsForEdit();
+      if (current.mode !== 0 || current.targets.some((value, i) => value !== dosing.pulses[i]))
+        throw new Error('Dose settings changed. Review the current values before saving.');
+      await commands.setTargets(current.revision, pulses);
       onSaved();
     } catch (e) {
       setError(errorText(e, 'Save not confirmed. Check Bluetooth pairing.'));

@@ -9,9 +9,7 @@
 namespace shots
 {
 constexpr unsigned capacity = 20;
-constexpr unsigned perRead = 8;
 constexpr unsigned recordSize = 30;
-constexpr unsigned headerSize = 8;
 // Shorter extractions are flushes, not shots.
 constexpr uint32_t minimumMs = 5000;
 constexpr int16_t unknownWeight = INT16_MIN;
@@ -43,7 +41,6 @@ struct Record
 
 using Bytes = std::array<uint8_t, recordSize>;
 using StoredBytes = std::array<uint8_t, recordSize + sizeof(Id)>;
-using Page = std::array<uint8_t, headerSize + perRead * recordSize>;
 
 // Slot seq % capacity holds each shot.
 struct Log
@@ -124,30 +121,4 @@ inline uint32_t newest(const Log &log)
     return seq;
 }
 
-// The header followed by the oldest records after cursor; length receives the used size.
-inline Page page(const Log &log, uint32_t cursor, unsigned &length)
-{
-    Page bytes{};
-    const uint32_t last = newest(log);
-    uint8_t *out = bytes.data();
-    put(out, uint8_t(1));
-    put(out, log.boot);
-    put(out, last);
-    uint8_t &count = *out++;
-    // Every stored seq lies within the last `capacity` numbers.
-    const uint32_t oldest = last > capacity ? last - capacity + 1 : 1;
-    // Widen the cursor and iterator so a page ending at UINT32_MAX can terminate.
-    const auto first = std::max<uint64_t>(uint64_t(cursor) + 1, oldest);
-    for (auto seq = first; seq <= last && count < perRead; ++seq)
-    {
-        const auto &record = log.records[seq % capacity];
-        if (record.seq != seq)
-            continue;
-        const auto encoded = encode(record);
-        out = std::copy(encoded.begin(), encoded.end(), out);
-        ++count;
-    }
-    length = unsigned(out - bytes.data());
-    return bytes;
-}
 } // namespace shots

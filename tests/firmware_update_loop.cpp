@@ -881,7 +881,8 @@ int main(int argc, char **argv)
         control.writeEvent(&invalid, 1, early);
         check(fake::notified.empty(), "no notifications during service registration");
     };
-    firmwareUpdate::start(&service);
+    for (auto *endpoint : firmwareUpdate::characteristics())
+        service.addCharacteristic(endpoint);
     TransferTests tests{signer, image, signature, service.characteristics.at(0).get(), service.characteristics.at(1).get()};
     tests.phone.encrypted = false;
     tests.control->subscribe(tests.phone, 1);

@@ -1,5 +1,5 @@
 #include "network/HomeAssistantUpdate.h"
-#include "ble/Telemetry.h"
+#include "config/BuildIdentity.h"
 
 #include <algorithm>
 
@@ -51,7 +51,7 @@ bool discovery(std::string_view id, std::string_view name, std::string_view avai
     quote(common, availability).append(R"(,"retain":false,"device":{"identifiers":[)");
     quote(common, id).append(R"(],"name":)");
     quote(common, name).append(R"(,"manufacturer":"BrewPilot","model":)");
-    quote(common, telemetry::machine).append(R"(,"sw_version":)");
+    quote(common, build::machine).append(R"(,"sw_version":)");
     quote(common, BREWPILOT_FIRMWARE_VERSION).append(R"(,"hw_version":)");
     quote(common, BREWPILOT_PCB_REV).append("}}");
 

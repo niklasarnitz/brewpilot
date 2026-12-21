@@ -13,19 +13,17 @@ void startBle();
 struct Published
 {
     telemetry::Snapshot machine;
-    scale::Status scale;
-    doses::Status doses;
-    DoseNames names{}; // For HA labels; legacy BLE packets keep their wire format.
+    DoseNames names{};
     uint32_t doseRevision = 0;
     uint8_t cleaningCycles = 0; // Zero means settings are not reliable.
+    scale::Activity activity{};
+    DoseMode mode = DoseMode::Volumetric;
+    DoseValues targets{};
 };
 bool latestSnapshot(Published &published);
-// The shot log, published at boot and after every new shot. Only the machine loop writes it; the BLE and
-// network tasks each read their own copy.
+// The machine loop publishes the shot log for MQTT at boot and after each new shot.
 void publishHistory(const shots::Log &log);
 bool latestHistory(shots::Log &log);
-bool takeScaleRequest(scale::Request &request);
-bool takeDoseRequest(doses::Request &request);
 uint32_t takeProtocolRequest(protocol::Request &request);
 void publishProtocolReply(const protocol::Reply &reply);
 void publishSnapshot(const Published &published);

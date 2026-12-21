@@ -6,7 +6,7 @@ import {
 } from '../lib/machine-commands.ts';
 import {
   decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
-  machineCommands, parseScaleAddress, formatScaleAddress, parseTarget, readEvents, readDiagnosticTotals,
+  machineCommands, parseScaleAddress, formatScaleAddress, parseTarget, readEvents, readDiagnosticTotals, decodeScaleActivity,
 } from './machine-settings.ts';
 import { eventTitle, settingsFaults } from '../lib/diagnostic-events.ts';
 import { reconcileDoseFields } from '../lib/doses.ts';
@@ -14,6 +14,34 @@ import { reconcileDoseFields } from '../lib/doses.ts';
 const hex = (value) => Buffer.from(value.replaceAll(' ', ''), 'hex');
 const text = (value) => [Buffer.byteLength(value), ...Buffer.from(value)];
 const settings = hex('78563412 0200 67452301 00000000 90010000 ffffffff 02c3a9 00 0178 00 00 10270000 00000000 ff000000 64000000 b0040000 01 563412efcdab 0102');
+
+test('the firmware activity stream keeps each group’s phase and signed weight', () => {
+  const fixture = new URL('../../../tests/scale-activity.hex', import.meta.url);
+  const golden = hex(JSON.parse(readFileSync(fixture, 'utf8')));
+  const activity = decodeScaleActivity(golden);
+  assert.deepEqual(activity, {
+    programState: 'saved', calibration: 'idle', group: 0, perLitre: [0x1234, 0x5678],
+    groups: [{ link: 3, phase: 'taring', grams: -2.3 }, { link: 3, phase: 'settling', grams: 1690906 },],
+  });
+  const withheld = Uint8Array.from(golden);
+  new DataView(withheld.buffer).setInt32(10, -0x80000000, true);
+  assert.equal(decodeScaleActivity(withheld).groups[0].grams, null);
+  assert.throws(() => decodeScaleActivity(golden.subarray(0, -1)));
+});
+
+test('workflow commands distinguish cancel from screen exit and encode the entire weight', async () => {
+  const calls = [];
+  const api = machineCommands(async (operation, bytes) => {
+    calls.push([operation, ...bytes]);
+    return new Uint8Array();
+  });
+  await api.teach('arm', 711);
+  await api.teach('cancel');
+  await api.teach('disarm');
+  await api.calibrate('disarm', 2);
+  await api.calibrate('cancel', 2);
+  assert.deepEqual(calls, [[19, 2, 199, 2], [19, 0, 0, 0], [19, 3, 0, 0], [20, 2, 2], [20, 0, 2]]);
+});
 
 test('settings decode named timed targets and one scale without losing zero or maximum targets', () => {
   assert.deepEqual(decodeSettings(settings), {

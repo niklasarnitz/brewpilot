@@ -2,7 +2,7 @@ import { use, useCallback, useState } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
-import { buttons, compatibility, type Snapshot } from '@/ble/protocol';
+import { buttons, type Snapshot } from '@/ble/protocol';
 import { LiveShot } from '@/components/machine/live-shot';
 import { Panel } from '@/components/machine/panel';
 import { ScaleCard } from '@/components/machine/scale-card';
@@ -47,7 +47,7 @@ function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: Ma
 
 export default function Dashboard() {
   const session = use(MachineContext)!;
-  const { snapshot, balance, reconnecting, live, board, transport, available, request, machineId } = session;
+  const { snapshot, balance, reconnecting, live, transport, available, request, machineId } = session;
   const modern = supportsCommands(session);
   const [loaded, setLoaded] = useState<{ machineId: string; settings: MachineSettings }>();
   useFocusEffect(useCallback(() => {
@@ -69,7 +69,6 @@ export default function Dashboard() {
   const { fontScale } = useWindowDimensions();
   const state = snapshot!;
   const { groups, tea, filling, programming, pump, meters, uptime } = state;
-  const appOutdated = !!board && compatibility(board.protocol) === 'app-older';
   const activities = activitiesFor(state);
   const dual = groups.every((g) => g.enabled);
   const rows = [
@@ -103,15 +102,6 @@ export default function Dashboard() {
           {activeLink} active
           {available.length > 1 ? ` · ${standbyLink} available` : ''}
         </Text>
-      )}
-      {appOutdated && (
-        <Card className="gap-2">
-          <Text variant="headline">Update the app</Text>
-          <Text variant="detail" tone="muted">
-            This machine speaks a newer version of the BrewPilot protocol than this app. Settings
-            stay off until you update the app.
-          </Text>
-        </Card>
       )}
       {!reconnecting && warnings.length > 0 && (
         <Card className="gap-2" accessibilityLiveRegion="polite">

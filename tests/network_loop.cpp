@@ -171,7 +171,8 @@ void submit(bool wifi, bool mqtt, uint8_t expected, bool sameEndpoint = false)
         next.wifiPassword[0] = '\xff';
     if (mqtt)
         next.password[0] = '\xff';
-    const auto packet = network::encode(next);
+    auto packet = network::encode(next);
+    packet.bytes[0] = network::plainPacket;
     submitPacket(packet.bytes, packet.length, expected);
 }
 
@@ -652,7 +653,11 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(wait == 250 && broker.host.empty() && WiFi.ssid.empty() && broker.states == 3);
         plainClients = broker.plainClients;
         network::pause(false);
-        const uint8_t wifiOnly[]{1, 0, 0, 'C', 'a', 'f', 'e', 0, 'w', 'i', 'f', 'i', 'p', 'a', 's', 's', 0, 0, 0, 0};
+        uint8_t wifiOnly[]{1, 0, 0, 'C', 'a', 'f', 'e', 0, 'w', 'i', 'f', 'i', 'p', 'a', 's', 's', 0, 0, 0, 0};
+        const auto priorWrites = writes;
+        submitPacket(wifiOnly, sizeof(wifiOnly), 3);
+        assert(writes == priorWrites);
+        wifiOnly[0] = network::plainPacket;
         submitPacket(wifiOnly, sizeof(wifiOnly), 0);
         *settings = saved;
         return true;
@@ -680,7 +685,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert((configReadback() == std::vector<uint8_t>{0x82, 3, 0xb3, 0x22, 'C', 'a', 'f', 'e', 0,
                                                         'b', 'r', 'o', 'k', 'e', 'r', '.', 'n', 'e', 't', 0, 'u', 0}));
         const auto before = writes;
-        submit(true, true, 3); // A legacy client cannot replace TLS with plain MQTT.
+        submit(true, true, 3); // An explicit plain write still cannot retain TLS credentials.
         assert(writes == before && saved.tls);
         *settings = saved;
         return true;
@@ -797,23 +802,21 @@ int main()
     network::Command command;
     network::processSettings(false);
     assert(!network::takeCommand(command));
-    const auto assertUnavailableNetwork = [] {
+    const auto start = [](NimBLEService &service) {
+        for (auto *endpoint : network::start("test", factoryId))
+            if (endpoint)
+                service.addCharacteristic(endpoint);
+    };
+    const auto assertUnavailableNetwork = [&] {
         NimBLEService failed;
-        network::start(&failed, "test", factoryId);
+        start(failed);
         assert(!networkTask && allocatedQueues.empty());
         network::Command pending;
         assert(!network::takeCommand(pending) && !network::maintenanceRequested());
         network::processSettings(false);
         network::publishMaintenance({});
         assert(!maintenanceSample);
-        const std::array expected{"6E40000A", "6E40000B", "6E400011", "6E400010"};
-        assert(failed.characteristics.size() == expected.size());
-        for (size_t i = 0; i < expected.size(); ++i)
-        {
-            const auto &slot = *failed.characteristics[i];
-            assert(slot.uuid == std::string(expected[i]) + "-B5A3-F393-E0A9-E50E24DCCA9E");
-            assert(slot.properties == 0);
-        }
+        assert(failed.characteristics.empty());
     };
     for (auto allocation : {QueueAllocation::Transfer, QueueAllocation::Settings, QueueAllocation::Commands, QueueAllocation::Maintenance})
     {
@@ -830,33 +833,33 @@ int main()
     NimBLEService inactive;
     unavailableRead = true;
     nameRead = PreferenceHelper::Read::Unavailable;
-    network::start(&inactive, "test", factoryId);
+    start(inactive);
     assert(networkTask && inactive.characteristics.size() == 4 && !saved.port && network::settingsUnreadable());
     unavailableRead = false;
     nameRead = PreferenceHelper::Read::Loaded;
     const auto enabled = stored;
     stored = {};
     NimBLEService unconfigured;
-    network::start(&unconfigured, "test", factoryId);
+    start(unconfigured);
     assert(!network::settingsUnreadable() && !saved.port);
     NimBLEConnInfo peer(1);
     assert((unconfigured.characteristics[1]->read(peer) == std::vector<uint8_t>{1, 0, 0, 0, 0, 0, 0}));
     stored = {{99}, 1};
     NimBLEService corrupt;
     nameRead = PreferenceHelper::Read::Unreadable;
-    network::start(&corrupt, "test", factoryId);
+    start(corrupt);
     assert(network::settingsUnreadable() && !saved.port && stored.bytes[0] == 99);
     nameRead = PreferenceHelper::Read::Loaded;
     stored = network::encode({});
     NimBLEService disabled;
-    network::start(&disabled, "test", factoryId);
+    start(disabled);
     assert(networkTask && disabled.characteristics.size() == 4 && !saved.port && !network::settingsUnreadable());
     stored = network::encode({0, "wifi-only", "password"});
     NimBLEService wifiOnly;
-    network::start(&wifiOnly, "test", factoryId);
+    start(wifiOnly);
     assert(networkTask && !saved.port && !strcmp(saved.ssid, "wifi-only") && !network::settingsUnreadable());
     stored = enabled;
-    network::start(&service, "test", factoryId);
+    start(service);
     assert(networkTask && service.characteristics.size() == 4 && saved.port == 1883);
     try { networkTask(nullptr); }
     catch (const Finished &)

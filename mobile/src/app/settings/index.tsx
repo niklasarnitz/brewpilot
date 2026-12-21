@@ -13,26 +13,14 @@ import { useColors } from '@/theme/colors';
 
 type Row = { title: string; value: string; href: Href; highlight?: boolean };
 
-function machineRows({ balance, dosing }: Session, modern: boolean): Row[] {
-  if (modern) {
-    return [
-      { title: 'Doses & hot water', value: balance ? doseModeLabels[balance.mode] : '', href: '/settings/machine-doses' },
-      { title: 'Scale assignment', value: '', href: '/settings/scale-assignment' },
-      { title: 'Cleaning settings', value: '', href: '/settings/cleaning' },
-      { title: 'Maintenance', value: '', href: '/settings/maintenance' },
-      { title: 'Diagnostics', value: '', href: '/settings/diagnostics' },
-    ];
-  }
-  const rows: Row[] = [];
-  if (balance)
-    rows.push({ title: 'Scale & doses', value: doseModeLabels[balance.mode], href: '/settings/scale' });
-  if (dosing)
-    rows.push({
-      title: 'Doses',
-      value: `${dosing.pulses.filter(Boolean).length} of 4 programmed`,
-      href: '/settings/doses',
-    });
-  return rows;
+function machineRows({ balance }: Session): Row[] {
+  return [
+    { title: 'Doses & hot water', value: balance ? doseModeLabels[balance.mode] : '', href: '/settings/machine-doses' },
+    { title: 'Scale assignment', value: '', href: '/settings/scale-assignment' },
+    { title: 'Cleaning settings', value: '', href: '/settings/cleaning' },
+    { title: 'Maintenance', value: '', href: '/settings/maintenance' },
+    { title: 'Diagnostics', value: '', href: '/settings/diagnostics' },
+  ];
 }
 
 export default function Settings() {
@@ -41,7 +29,7 @@ export default function Settings() {
   const c = useColors();
   const locked = !!updating;
   const modern = supportsCommands(session);
-  const rows = machineRows(session, modern);
+  const rows = modern ? machineRows(session) : [];
   if (mqtt)
     rows.push({
       title: 'Wi-Fi & MQTT',

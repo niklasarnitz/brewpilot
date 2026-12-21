@@ -1,7 +1,7 @@
 #include "network/ReleaseService.h"
 #include "network/HomeAssistantUpdate.h"
 #include "ble/FirmwareUpdate.h"
-#include "ble/Telemetry.h"
+#include "config/BuildIdentity.h"
 
 #include <algorithm>
 #include <atomic>
@@ -462,7 +462,7 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
         {
             if (!continuing)
             {
-                updates.work.scan.emplace(BREWPILOT_FIRMWARE_VERSION, telemetry::machine, BREWPILOT_PCB_REV, firmwareUpdate::slotCapacity());
+                updates.work.scan.emplace(BREWPILOT_FIRMWARE_VERSION, build::machine, BREWPILOT_PCB_REV, firmwareUpdate::slotCapacity());
                 updates.work.nextPage = 1;
                 updates.scanExpiresAt = seconds + maxScanSeconds;
             }

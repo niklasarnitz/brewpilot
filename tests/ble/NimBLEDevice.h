@@ -148,6 +148,7 @@ struct NimBLEDevice
     inline static NimBLEAdvertising advertising;
 
     static void init(const char *value) { name = value; }
+    static void setMTU(unsigned value) { assert(value == 517); }
     static void setSecurityAuth(bool bond, bool authenticate, bool secure)
     {
         bonding = bond;

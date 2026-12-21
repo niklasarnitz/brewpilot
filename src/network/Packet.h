@@ -13,9 +13,9 @@ struct Packet
     size_t length = 0;
 
     // 0 alone disables Wi-Fi. Otherwise: [type, portLE, five NUL-terminated fields].
-    // Type 1 is legacy plain MQTT; type 2 explicitly selects plain MQTT; type 0x82 selects TLS.
+    // Type 1 is stored plain/Wi-Fi only; type 2 requests plain/Wi-Fi only; type 0x82 selects TLS.
     // Port zero with a configured SSID means Wi-Fi only.
-    // A password field holding only 0xFF keeps the matching password from saved.
-    bool decode(Settings &settings, const Settings &saved, bool *missingSaved = nullptr) const;
+    // Supplying saved selects provisioning, where 0xFF may retain a matching password.
+    bool decode(Settings &settings, const Settings *saved = nullptr, bool *missingSaved = nullptr) const;
 };
 } // namespace network

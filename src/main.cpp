@@ -59,7 +59,7 @@ diagnostics::Health diagnostics::health()
         statsAvailable = nvs_get_stats(nullptr, &storage) == ESP_OK;
         sampledAt = now;
     }
-    Health snapshot{BREWPILOT_FIRMWARE_VERSION, BREWPILOT_PCB_REV, telemetry::machine,
+    Health snapshot{BREWPILOT_FIRMWARE_VERSION, BREWPILOT_PCB_REV, build::machine,
                     uint32_t(esp_timer_get_time() / 1000000), journal.entries().boot,
                     esp_get_free_heap_size(), esp_get_minimum_free_heap_size(), resetReason,
                     loopWorkUs, maxLoopWorkUs, rssi, statsAvailable, storage.used_entries,
@@ -145,18 +145,22 @@ void setup()
     machineReady = true;
 }
 
-static void processProtocolRequests(bool busy)
+static void processProtocolRequests(bool busy, bool wasProgramming)
 {
-    const protocol::Machine machine{volumetricsHelper, stateHandler, shotHistory, preferenceHelper, busy};
+    const auto machine = [&] {
+        const bool programming = wasProgramming || state.programming.busy();
+        return protocol::Machine{volumetricsHelper, stateHandler, shotHistory, preferenceHelper, busy || programming,
+                                 busy || (programming && !volumetricsHelper.scale.reservesProgramming())};
+    };
     static protocol::Session bleSession;
     protocol::Request request;
     if (const auto token = takeProtocolRequest(request))
     {
         if (bleSession.token != token)
             bleSession = {token, 0};
-        publishProtocolReply(protocol::execute(machine, bleSession, request));
+        publishProtocolReply(protocol::execute(machine(), bleSession, request));
     }
-    lan::processCommands(machine);
+    lan::processCommands(machine());
 }
 
 void loop()
@@ -252,14 +256,8 @@ void loop()
             }
             break;
         case Kind::CancelArm:
-            if (control.calibrationState() == doses::Calibration::Armed)
-                control.calibrate(0, control.calibrationTarget());
-            else
-            {
-                const auto program = control.reading(true).program;
-                if (program == scale::Program::Open || program == scale::Program::Armed)
-                    control.program(scale::Program::Idle, 0);
-            }
+            control.disarmCalibration(control.calibrationTarget());
+            control.disarmTeaching();
             break;
         case Kind::TimedDose:
         {
@@ -270,8 +268,8 @@ void loop()
             break;
         case Kind::ProgramWeight:
             if (dose.ready() && dose.settings().mode != DoseMode::BrewByWeight &&
-                control.program(scale::Program::Open, 0) == 0)
-                control.program(scale::Program::Armed, command.value);
+                volumetricsHelper.teach(scale::Program::Open, 0, false) == 0)
+                volumetricsHelper.teach(scale::Program::Armed, command.value, false);
             break;
         case Kind::Calibrate:
             control.calibrate(1, command.index);
@@ -298,14 +296,7 @@ void loop()
             break;
         }
     }
-    scale::Request request;
-    if (takeScaleRequest(request))
-        volumetricsHelper.configureScale(request, busy || programming(),
-                                         state.updatingFirmware || (programming() && !control.reservesProgramming()));
-    doses::Request doseRequest;
-    if (takeDoseRequest(doseRequest))
-        volumetricsHelper.configureDoses(doseRequest, busy || programming());
-    processProtocolRequests(busy || programming());
+    processProtocolRequests(busy, wasProgramming);
     network::setCommandBusy(state.backflushSettingBusy(), state.programming.busy());
     releaseService::setMachineReady(!busy && !programming() && stateHandler.readyForFirmwareUpdate(),
                                     firmwareUpdate::bootConfirmed());
@@ -317,11 +308,12 @@ void loop()
         journal.condition(Code::NoFlow, 1, snapshot.one.noFlow, snapshot.one.current);
     if constexpr (FLOWMETERS_ACTIVE && GROUP_TWO_ACTIVE)
         journal.condition(Code::NoFlow, 2, snapshot.two.noFlow, snapshot.two.current);
-    const auto scaleStatus = volumetricsHelper.scaleStatus();
     const auto cleaningStorage = volumetricsHelper.cleaningStorage();
-    publishSnapshot({snapshot, scaleStatus, volumetricsHelper.doseStatus(), dose.settings().names,
+    const auto activity = volumetricsHelper.activity(state.updatingFirmware);
+    publishSnapshot({snapshot, dose.settings().names,
                      protocol::doseRevision(dose),
-                     uint8_t(cleaningStorage == cleaning::Storage::Ready ? volumetricsHelper.cleaning().cycles : 0)});
+                     uint8_t(cleaningStorage == cleaning::Storage::Ready ? volumetricsHelper.cleaning().cycles : 0),
+                     activity, dose.settings().mode, dose.settings().targets});
     if (network::maintenanceRequested())
     {
         static homeAssistant::Maintenance maintenance;
@@ -333,15 +325,15 @@ void loop()
         maintenance.diagnostics = journal.entries();
         maintenance.doses = dose.settings();
         maintenance.scale = control.scaleIdentity();
-        maintenance.program = scale::Program(scaleStatus[5]);
+        maintenance.program = activity.teaching;
         maintenance.calibration = control.calibrationState();
         maintenance.teaMs = volumetricsHelper.getTeaWaterSetting();
         maintenance.secondaryScale = control.secondaryIdentity();
         maintenance.calibrationGroup = uint8_t(control.calibrationTarget());
         for (int group = firstGroup; group < int(firstGroup + groupCount); ++group)
         {
-            const auto reading = control.reading(volumetricsHelper.scaleEnabled() && !state.updatingFirmware, group);
-            maintenance.groupScales[group - 1] = {reading.link, control.forGroup(group).liveWeight(millis())};
+            const auto &reading = activity.groups[group - 1];
+            maintenance.groupScales[group - 1] = {reading.link, reading.tenths == INT32_MIN ? shots::unknownWeight : reading.tenths};
         }
         network::publishMaintenance(maintenance);
     }

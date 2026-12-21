@@ -78,8 +78,22 @@ constexpr uint16_t maxTarget = 1000;
 enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed };
 // An open or armed session of program by weight or calibration (ble/Doses.h) ends unused after two minutes.
 constexpr uint32_t sessionTimeoutMs = 120000;
-using Request = std::array<uint8_t, 11>;
-using Status = std::array<uint8_t, 18>;
 enum class Result : uint8_t { Ok = 0, Busy = 1, StorageError = 2, Invalid = 3 };
 enum class Phase : uint8_t { Idle, Taring, Running, Settling };
+
+struct Observation
+{
+    Link link = Link::Off;
+    Phase phase = Phase::Idle;
+    int32_t tenths = 0;
+};
+
+struct Activity
+{
+    Program teaching = Program::Idle;
+    uint8_t calibration = 0;
+    uint8_t calibrationGroup = 0;
+    std::array<uint16_t, 2> pulsesPerLitre{};
+    std::array<Observation, 2> groups{};
+};
 } // namespace scale

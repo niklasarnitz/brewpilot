@@ -32,7 +32,6 @@ export function ExportDiagnostics({ off }: Readonly<{ off?: boolean }>) {
         message: diagnosticReport({
           board, snapshot, dosing, balance, mqtt, settings, health, counters, events, totals,
           lines: hasLogs || lines.length ? lines : undefined,
-          legacy: !!board && board.protocol < 3 && !commands,
         }),
       });
     } catch {

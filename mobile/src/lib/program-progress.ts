@@ -1,5 +1,4 @@
-import type { programStates } from '@/ble/protocol';
-import type { MachineSettings } from '@/ble/machine-settings';
+import type { MachineSettings, programStates } from '@/ble/machine-settings';
 import type { Session } from '@/context/machine';
 
 // The steps of one program-by-weight shot as the page lists them.
@@ -11,8 +10,7 @@ type Phase = 'idle' | 'taring' | 'running' | 'settling' | undefined;
 
 // The step in progress, or the next one while the machine waits for the user (armed). After the
 // target the firmware reports saving both while it still weighs the drip (its scale phase is
-// settling) and while it writes the result (the group released the scale). Firmware without the
-// phase byte counts all of saving as the drip.
+// settling) and while it writes the result (the group released the scale).
 export function programStep(state: ProgramState, phase: Phase) {
   switch (state) {
     case 'armed':

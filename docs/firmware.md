@@ -138,7 +138,7 @@ beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
 
 `6E400005-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ als JSON, wofür die
 Firmware gebaut wurde, etwa
-`{"protocol":4,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0","id":"0001ABCDEF23","networkModes":true}`.
+`{"protocol":4,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0","id":"0001ABCDEF23"}`.
 `protocol` ist die Version der BLE-Schnittstelle, `pcb` die Platinenrevision
 aus `platformio.ini` und `firmware` die Version aus dem letzten Firmware-Tag
 `fw-vX.Y.Z` (ohne `fw-`), sonst der Commit. Tags wie `v0.3` bezeichnen
@@ -146,19 +146,12 @@ Platinenrevisionen und zählen nicht.
 
 `id` ist die unveränderliche Werks-ID: die sechs Bytes der eFuse-MAC in
 Werksreihenfolge, als zwölf große Hexzeichen ohne Trennzeichen und mit führenden
-Nullen. Sie bleibt bei einer Namensänderung gleich. Ältere Firmware kann das Feld auslassen.
+Nullen. Sie bleibt bei einer Namensänderung gleich.
 
-Protokoll 1 ist die erste Schnittstelle. Protokoll 2 umfasst den
-Programmiervorgang per App (Statusbyte 5 und Befehle mit Version 2 unter
-[Bezug mit Bluetooth-Waage](#bezug-mit-bluetooth-waage)), die Charakteristiken
-für [Dosen und Flowmeter-Kalibrierung](#dosen-und-flowmeter-kalibrierung) und den
-[Bezugsverlauf](#bezugsverlauf), die signierte Update-Anfrage (Befehl 3, siehe
-[Update-Protokoll](#update-protokoll)) und das Update-Ergebnis 11 „falsche
-Signatur“. Protokoll 3 ergänzt Maschinenbefehle und
-verlangt eine verschlüsselte Verbindung für alle Daten außer der Geräteinformation.
-[Protokoll 4](machine-protocol.md) verwendet ausschließlich Status v2 und die
-aktuelle Schnittstelle für Reinigungseinstellungen. Die App verlangt beim
-Verbinden eine übereinstimmende Protokollversion.
+[Protokoll 4](machine-protocol.md) nutzt den aktuellen Status und Aktivitätsfeed
+sowie die Maschinenbefehle. Die App lehnt eine nicht passende Schnittstelle ab.
+Status und Befehle erfordern eine verschlüsselte Verbindung.
+
 
 ### Reinigungseinstellungen ändern
 
@@ -254,89 +247,18 @@ wieder. Der ESP32 lernt nach einem Messausfall keine Nachlaufkorrektur.
 Gewichtsprogrammierung und Kalibrierung brechen dagegen bei Messausfall oder
 nach 90 Sekunden Wasserlauf ab und behalten die bisherigen Einstellungen.
 
-`6E400007-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ und NOTIFY (4 Hz)
-18 Bytes, mehrbyteige Werte in Little-Endian:
-
-| Offset | Typ | Inhalt |
-| --- | --- | --- |
-| 0–3 | je u8 | Version 2, Anfrage-ID, Ergebnis wie bei Rückspülzyklen, Modus (0 volumetrisch, 1 nach Gewicht, 2 zeitgesteuert) |
-| 4 | u8 | 0 aus, 1 Suche, 2 Verbindungsaufbau, 3 Messwert aktuell, 4 Messwert veraltet |
-| 5 | u8 | Programmiervorgang: 0 keiner, 1 Waage verbinden, 2 Ziel gesetzt, 3 Bezug läuft, 4 speichert, 5 gespeichert, 6 nicht gespeichert |
-| 6–13 | 4 × u16 | Ziele in 0,1 g in der Reihenfolge der Tastencodes 0–3; 0 wenn nicht gesetzt oder wenn der Modus nicht nach Gewicht dosiert |
-| 14–17 | i32 | Messwert der Waage in 0,1 g, nur bei Status 3 gültig |
-
-Die optionale Charakteristik `6E40000E-B5A3-F393-E0A9-E50E24DCCA9E` liefert
-per READ und NOTIFY (4 Hz) dieselben 18 Bytes mit zwei zusätzlichen Angaben
-aus demselben Messzeitpunkt (insgesamt 20 Bytes):
-
-| Offset | Typ | Inhalt |
-| --- | --- | --- |
-| 18 | u8 | Gruppe, die die Waage belegt: 0 keine, 1 oder 2 |
-| 19 | u8 | Phase: 0 frei, 1 tariert, 2 Bezug läuft, 3 wartet bei geschlossenem Ventil auf stabiles Gewicht |
-
-Gruppe und Phase sind nur gemeinsam 0. Die App zeichnet das Gewicht nur für
-die angegebene Gruppe in Phase 2 auf. Ohne diese Charakteristik liest sie
-weiterhin `6E400007-…` und lässt bei gleichzeitigen Bezügen nicht eindeutig
-zuordenbare Messwerte aus. Alle Schreibbefehle gehen an `6E400007-…`.
-
-Änderungen über Home Assistant lassen die BLE-Anfrage-ID unverändert, auch
-vor dem ersten BLE-Befehl (ID 0). Ändern sich ID, Modus oder Ziele in einer
-Benachrichtigung, bestätigt die App alle drei per READ, bevor sie den neuen
-Stand übernimmt. So überschreiben verspätete Pakete keine Einstellungen.
-
-Verschlüsseltes WRITE mit Antwort: `[1, neue ID (1–255), Modus, vier Ziele wie oben]`
-(11 Bytes, je Ziel 10–1000). Im Leerlauf außerhalb der Programmierung kann
-der Befehl Ziele im aktiven Gewichtsmodus ändern. Er wechselt den Modus nicht.
-Vor der nächsten Änderung auf die passende ID im Status warten und das Ergebnis
-prüfen. Die IDs müssen nicht fortlaufend sein. Die Firmware ignoriert Pakete mit
-falscher Länge oder ID 0. Sie überschreiben weder offene Anfragen noch die
-letzte Bestätigung.
-
-Den Programmiervorgang steuert dasselbe WRITE mit Version 2:
-`[2, neue ID, Befehl, Ziel low, Ziel high, 6 × 0]`. Befehl 0 bricht ab, 1
-verbindet die Waage, 2 setzt das Ziel in 0,1 g (10–1000, nur nach 1). Befehle
-gelten auch bei laufender Kesselfüllung oder einem normalen Impulsbezug.
-Während eines Gewichtsbezugs, einer anderen Programmierung oder eines Updates
-lehnt die Firmware das Öffnen und Setzen mit Ergebnis 1 ab. Hat der
-Bezug das Ziel erreicht, lehnt die Firmware auch den Abbruch mit Ergebnis 1 ab
-und speichert die neue Dosis.
+Die verschlüsselte Charakteristik `6E40000E-B5A3-F393-E0A9-E50E24DCCA9E`
+liefert die Aktivität beider Gruppen per READ und NOTIFY (4 Hz).
+Die App liest Modus und Ziele über Settings, ändert Ziele über Set Targets
+und steuert das Einlernen mit Teach. Das [Maschinenprotokoll](machine-protocol.md)
+beschreibt das Paket und die getrennten Befehle für Abbruch und Ende der Freigabe.
 
 ### Dosen und Flowmeter-Kalibrierung
 
-`6E40000C-B5A3-F393-E0A9-E50E24DCCA9E` im selben Service (READ, NOTIFY etwa alle
-250 ms, WRITE verschlüsselt mit Antwort) enthält die vier Impulsdosen und die
-Flowmeter-Kalibrierung. Die Dosen sind für beide Gruppen gemeinsam. Alle Zahlen
-sind Little-Endian.
-
-READ und NOTIFY liefern 17 Bytes, bei Dosen über 65535 Impulsen 25 Bytes:
-
-| Offset | Typ | Inhalt |
-| --- | --- | --- |
-| 0 | u8 | Version 1 (17 Bytes) oder 2 (25 Bytes) |
-| 1, 2 | je u8 | ID der letzten Anfrage (beim Start 0) und Ergebnis: 0 gespeichert, 1 belegt, 2 Speicherfehler, 3 ungültige Anfrage. Nur eine Anfrage der App ändert beide |
-| 3 | u8 | Kalibrierung: 0 aus, 1 bereit, 2 läuft, 3 wartet auf stabiles Gewicht, 4 gespeichert, 5 fehlgeschlagen |
-| 4 | u8 | Gruppe (1 oder 2), die kalibriert wird; 0 im Zustand „aus“ |
-| 5–12 | 4 × u16 | Untere 16 Bit der Dosen in Impulsen in der Reihenfolge der Tastencodes 0–3 (links einfach, links doppelt, rechts einfach, rechts doppelt) |
-| 13–16 | 2 × u16 | Impulse pro Liter von Gruppe 1 und Gruppe 2, 0 ohne Kalibrierung |
-| 17–24 | 4 × u16 | Nur Version 2: obere 16 Bit der Dosen in derselben Reihenfolge |
-
-WRITE mit Antwort, nur mit ID von 1 bis 255 (ID 0 und Pakete falscher Länge ignoriert die Firmware):
-
-* `[1, ID, 4 × u16]` (10 Bytes) oder `[3, ID, 4 × u32]` (18 Bytes) setzt die
-  Dosen als positive Impulszahlen. Eine 0 lässt eine unbelegte Taste frei.
-  Sie darf keine gespeicherte oder unlesbare Dosis ersetzen. Mindestens eine
-  Taste muss belegt sein.
-  Im aktiven Modus Volumetric speichert die Firmware alle vier Werte zusammen.
-  Ein Wert außerhalb des Bereichs ergibt Ergebnis 3, ohne etwas zu speichern.
-* `[2, ID, Befehl, Gruppe]` (4 Bytes): Befehl 0 bricht nur die Kalibrierung der
-  angegebenen Gruppe ab. Gruppe 0 kann nur eine Freigabe vor dem Start
-  aufheben. Befehl 1 bereitet die Kalibrierung für Gruppe 1 oder 2 vor. Andere
-  Befehle und das Vorbereiten einer Gruppe ohne Flowmeter ergeben Ergebnis 3.
-
-Änderungen und Kalibrierstart lehnt die Firmware mit Ergebnis 1 ab, solange der Kessel
-füllt, Tee oder ein Gruppenbezug läuft, gerade rückgespült, programmiert oder
-aktualisiert wird. Der Kalibrierstart zusätzlich, solange ein Gewichtsbezug oder die
-Programmierung nach Gewicht die Waage belegt.
+Die vier Dosen gelten für beide Gruppen. Die App liest und ändert die Ziele
+über Settings und Set Targets. Calibrate steuert die Kalibrierung; das
+Aktivitätsformat liefert den Zustand und die ermittelten Impulse pro Liter.
+Alle drei Befehle sind im [Maschinenprotokoll](machine-protocol.md) beschrieben.
 
 Kalibrieren: Waage verbinden, Tasse aufstellen, Befehl 1 senden und an der
 bereiten Gruppe **Continuous** neu drücken (die Waage tariert wie bei jedem Gewichtsbezug).
@@ -357,28 +279,11 @@ nach der Programmierung nach Gewicht.
 
 ### Bezugsverlauf
 
-`6E40000D-B5A3-F393-E0A9-E50E24DCCA9E` liefert die letzten 20 Bezüge beider
-Gruppen. Die Firmware speichert sie im Flash, sie überstehen also einen Neustart.
-READ, NOTIFY und WRITE erfordern ab Protokoll 3 eine verschlüsselte Verbindung.
-Die App synchronisiert über [Protokoll 3](machine-protocol.md) und behält Bezüge
-und erfasste Kurven auf dem Handy. Fehlende Messpunkte lassen sich aus einer
-Bezugszusammenfassung nicht nachträglich ergänzen. Der Verlauf enthält
-Gruppenbezüge ab fünf Sekunden. Rückspülen, Kalibrierung und Tee fehlen.
-Lernbezüge sind mit Bit 1 der Flags markiert.
-
-Für die ältere BLE-Schnittstelle zuerst WRITE `[1, Zähler u32]` (5 Bytes):
-der Zähler ist die Nummer des letzten bekannten Bezugs; beim Verbinden gilt 0.
-Danach READ:
-höchstens acht Bezüge mit einer Nummer über dem Zähler, vom ältesten zum neuesten
-(was die 20 Plätze schon überschrieben haben, fehlt). WRITE und READ wiederholen,
-bis `Anzahl` unter acht liegt. Das Paket besteht aus dem Kopf und `Anzahl` Datensätzen zu je 30 Bytes:
-
-| Kopf | Typ | Inhalt |
-| --- | --- | --- |
-| 0 | u8 | Version 1 |
-| 1 | u16 | Startzähler: Neustarts, die diese Maschine gezählt hat |
-| 3 | u32 | Nummer des neuesten Bezugs, 0 ohne Bezug |
-| 7 | u8 | Anzahl der Datensätze im Paket |
+Die Firmware speichert die letzten 20 Bezüge beider Gruppen im Flash. Die App
+synchronisiert Zusammenfassungen und Messpunkte über die
+[Maschinenbefehle](machine-protocol.md) und behält ihre bisherigen lokalen Bezüge
+und Kurven. Der Verlauf enthält Gruppenbezüge ab fünf Sekunden. Rückspülen,
+Kalibrierung und Tee fehlen. Lernbezüge sind mit Bit 1 der Flags markiert.
 
 | Datensatz | Typ | Inhalt |
 | --- | --- | --- |
@@ -393,16 +298,10 @@ bis `Anzahl` unter acht liegt. Das Paket besteht aus dem Kopf und `Anzahl` Daten
 | 26 | i16 | Endgewicht in 0,1 g, −32768 unbekannt (nur bei Bezug nach Gewicht) |
 | 28 | i16 | Nachlaufkorrektur in 0,1 g (nur nach Gewicht) |
 
-Bei NOTIFY sendet die Firmware nur den Kopf (8 Bytes), sobald sich die Nummer des
-neuesten Bezugs ändert; die Datensätze liest die App danach. Ein Bezug erscheint erst,
-wenn die Waage mit ihm fertig ist. Sobald alle Wasserventile geschlossen sind, schreibt
-die Firmware pro Schleifendurchlauf höchstens einen Bezug ins Flash. Bis dahin liegen
-die Bezüge nur im RAM. Kann die Firmware den Speicher beim Start nicht öffnen, puffert
-sie die letzten 20 Bezüge in Abschlussreihenfolge und vergibt erst nach erfolgreichem
-Einlesen neue Nummern. Nach einem Öffnungs- oder Schreibfehler
-versucht es die Firmware frühestens fünf Sekunden später erneut, solange der
-Eintrag noch zu den letzten 20 Bezügen gehört. Eine Nummer ohne Datensatz
-überspringt das Paket.
+Ein Bezug erscheint erst, wenn die Waage mit ihm fertig ist. Sobald alle
+Wasserventile geschlossen sind, schreibt die Firmware pro Schleifendurchlauf
+höchstens einen Bezug ins Flash. Bei vorübergehend nicht verfügbarem Speicher
+puffert sie die letzten 20 Bezüge und versucht es im Leerlauf erneut.
 
 ## WLAN und Home Assistant
 
@@ -584,8 +483,7 @@ angegebene Maschine auf und meldet „Installed“ erst, wenn die Maschine den N
 bestätigt. Fehlt die Signaturdatei oder sind es nicht 64 Bytes, verbindet es gar
 nicht erst. Meldet die Maschine ein Ergebnis wie „bad signature“ oder „image is for
 another machine or PCB revision“, zeigt es den Klartext und endet mit Fehler.
-Eine Maschine mit Protokoll 1 kennt nur die alte, unsignierte Anfrage und antwortet
-„bad request“. Das erste Update auf Protokoll 2 erledigt die App oder USB.
+Für ein Gerät mit älterer Schnittstelle das passende Firmware-Image per USB einspielen.
 
 ### Während des Updates und beim Neustart
 

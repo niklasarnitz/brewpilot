@@ -17,11 +17,6 @@ using diagnostics::journal;
 using Read = PreferenceHelper::Read;
 constexpr auto backflushContext = uint8_t(Setting::Backflush);
 
-uint16_t requestWeight(const scale::Request &request, unsigned index)
-{
-    return request[3 + index * 2] | (request[4 + index * 2] << 8);
-}
-
 bool validCleaning(const cleaning::Settings &settings)
 {
     return settings.pumpMs != 0 && settings.cycles != 0 && settings.cycles <= UINT8_MAX;
@@ -32,17 +27,6 @@ auto fields(const cleaning::Settings &settings)
     return std::tie(settings.pumpMs, settings.pauseMs, settings.cycles, settings.reminderEvery);
 }
 
-// Flow-meter calibration needs a flow meter on that group. Group 0 and groups above 2 do not exist.
-bool calibratable(unsigned group)
-{
-    if constexpr (FLOWMETERS_ACTIVE)
-    {
-        constexpr bool installed[] = {false, GROUP_ONE_ACTIVE, GROUP_TWO_ACTIVE, false};
-        return installed[std::min(group, 3u)];
-    }
-    else
-        return false;
-}
 } // namespace
 
 void VolumetricsHelper::logDoseSettings() const
@@ -256,7 +240,7 @@ void VolumetricsHelper::saveLearnedSettings()
         if (learned.group)
             scale.finishSession(saved);
     }
-    if (pendingTeaMs && !scale.activeGroup())
+    if (pendingTeaMs && !scale.anyActive())
     {
         const bool saved = writeTeaWaterSetting(pendingTeaMs);
         appLog("TEA", "Tea duration %ssaved; left programming", saved ? "" : "NOT ");
@@ -264,11 +248,6 @@ void VolumetricsHelper::saveLearnedSettings()
     }
     if (!pendingTeaMs)
         programming.release(ProgrammingTarget::PENDING);
-}
-
-bool VolumetricsHelper::writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value)
-{
-    return setDose(unsigned(event), value, false) == 0;
 }
 
 uint8_t VolumetricsHelper::commitPulseDoses(const DoseValues &values)
@@ -303,25 +282,6 @@ uint32_t VolumetricsHelper::getTeaWaterSetting() const
     return pendingTeaMs ? pendingTeaMs : teaWaterMilliseconds;
 }
 
-uint8_t VolumetricsHelper::saveDoses(const doses::Request &request, bool busy)
-{
-    DoseValues values{};
-    const unsigned width = request[0] == 3 ? 4 : 2;
-    for (unsigned i = 0; i < 4; ++i)
-    {
-        for (unsigned byte = 0; byte < width; ++byte)
-            values[i] |= uint32_t(request[2 + width * i + byte]) << (8 * byte);
-        // A blank slot may stay blank, but never clear a saved or unreadable dose.
-        if (!values[i] && getFlowMeterSetting(GroupHeadButtonEvent(i)))
-            return 3;
-    }
-    if (values == DoseValues{})
-        return 3;
-    if (busy)
-        return 1;
-    return commitPulseDoses(values);
-}
-
 uint8_t VolumetricsHelper::setDose(unsigned index, uint32_t pulses, bool busy)
 {
     if (index >= 4 || !pulses)
@@ -333,49 +293,10 @@ uint8_t VolumetricsHelper::setDose(unsigned index, uint32_t pulses, bool busy)
     return commitPulseDoses(values);
 }
 
-void VolumetricsHelper::configureScale(const scale::Request &request, bool busy, bool blockSession)
-{
-    if (!request[1])
-        return;
-    scaleRequestId = request[1];
-    scaleResult = request[0] == 2 ? programByWeight(request, blockSession) : saveScaleTargets(request, busy);
-}
-
-uint8_t VolumetricsHelper::saveScaleTargets(const scale::Request &request, bool busy)
-{
-    using scale::Result;
-    if (request[0] != 1 || request[2] > uint8_t(DoseMode::BrewByWeight))
-        return uint8_t(Result::Invalid);
-    DoseValues targets{};
-    for (unsigned i = 0; i < targets.size(); ++i)
-    {
-        targets[i] = requestWeight(request, i);
-        if (targets[i] && !validDoseWeight(targets[i]))
-            return uint8_t(Result::Invalid);
-    }
-    if (busy || scale.activeGroup())
-        return uint8_t(Result::Busy);
-    if (!dose.ready())
-        return uint8_t(Result::StorageError);
-    const auto mode = dose.settings().mode;
-    if (DoseMode(request[2]) != mode)
-        return uint8_t(Result::Invalid); // The legacy packet cannot confirm a destructive mode change.
-    if (mode == DoseMode::Volumetric)
-        return uint8_t(targets == DoseValues{} ? Result::Ok : Result::Invalid);
-    return dose.setTargets(DoseMode::BrewByWeight, targets);
-}
-
-uint8_t VolumetricsHelper::programByWeight(const scale::Request &request, bool blockSession)
+uint8_t VolumetricsHelper::teach(scale::Program program, uint16_t weight, bool blockSession)
 {
     using scale::Program;
     using scale::Result;
-    constexpr unsigned commandByte = 2;
-    constexpr Program commands[]{Program::Idle, Program::Open, Program::Armed};
-    const auto operation = request[commandByte];
-    if (operation >= std::size(commands))
-        return uint8_t(Result::Invalid);
-    const Program program = commands[operation];
-    const uint16_t weight = requestWeight(request, 0);
     const bool arm = program == Program::Armed;
     if (arm && !validDoseWeight(weight))
         return uint8_t(Result::Invalid);
@@ -393,61 +314,12 @@ bool VolumetricsHelper::scaleEnabled() const
     return dose.settings().mode == DoseMode::BrewByWeight || scale.enabled();
 }
 
-scale::Status VolumetricsHelper::scaleStatus() const
+scale::Activity VolumetricsHelper::activity(bool updatingFirmware) const
 {
-    const auto &settings = dose.settings();
-    const bool byWeight = settings.mode == DoseMode::BrewByWeight;
-    const auto reading = scale.reading(scaleEnabled());
-    const auto reportedResult = !scaleRequestId && !dose.ready() ? uint8_t(scale::Result::StorageError) : scaleResult;
-    scale::Status bytes{2, scaleRequestId, reportedResult, uint8_t(settings.mode), uint8_t(reading.link), uint8_t(reading.program)};
-    if (byWeight)
-    {
-        for (unsigned i = 0; i < settings.targets.size(); ++i)
-        {
-            bytes[6 + 2 * i] = uint8_t(settings.targets[i]);
-            bytes[7 + 2 * i] = uint8_t(settings.targets[i] >> 8);
-        }
-    }
-    if (reading.link == scale::Link::Ready)
-    {
-        const uint32_t weight = reading.tenths;
-        for (unsigned i = 0; i < 4; ++i)
-            bytes[14 + i] = uint8_t(weight >> (8 * i));
-    }
-    return bytes;
-}
-
-void VolumetricsHelper::configureDoses(const doses::Request &request, bool busy)
-{
-    if (!request[1])
-        return;
-    doseRequestId = request[1];
-    const int group = request[3];
-    if (request[0] == 1 || request[0] == 3)
-        doseResult = saveDoses(request, busy);
-    else if (request[0] != 2 || request[2] > 1 ||
-             (request[2] && !calibratable(group)))
-        doseResult = 3;
-    else if (request[2] && busy)
-        doseResult = 1;
-    else
-        doseResult = scale.calibrate(request[2], group);
-}
-
-doses::Status VolumetricsHelper::doseStatus() const
-{
-    doses::Status bytes{1, doseRequestId, doseResult, uint8_t(scale.calibrationState()), uint8_t(scale.calibrationTarget())};
-    for (unsigned i = 0; i < 6; ++i)
-    {
-        const uint32_t value = i < 4 ? getFlowMeterSetting(GroupHeadButtonEvent(i)) : pulsesPerLitre[i - 4];
-        bytes[5 + 2 * i] = uint8_t(value);
-        bytes[6 + 2 * i] = uint8_t(value >> 8);
-        if (i < 4 && value > UINT16_MAX)
-        {
-            bytes[0] = 2;
-            bytes[17 + 2 * i] = uint8_t(value >> 16);
-            bytes[18 + 2 * i] = uint8_t(value >> 24);
-        }
-    }
-    return bytes;
+    scale::Activity result{scale.teachingState(), uint8_t(scale.calibrationState()), uint8_t(scale.calibrationTarget()),
+                           {pulsesPerLitre[0], pulsesPerLitre[1]}, {}};
+    const uint32_t now = millis();
+    for (int group = firstGroup; group < int(firstGroup + groupCount); ++group)
+        result.groups[group - 1] = scale.observe(group, now, scaleEnabled() && !updatingFirmware);
+    return result;
 }
