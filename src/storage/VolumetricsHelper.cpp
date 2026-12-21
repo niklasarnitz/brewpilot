@@ -179,10 +179,16 @@ backflush::Result VolumetricsHelper::saveBackflushCycles(uint8_t count, bool bus
         return Result::Busy;
     if (!backflush::valid(count))
         return Result::Invalid;
+    return setCleaningField(&cleaning::Settings::cycles, count);
+}
+
+backflush::Result VolumetricsHelper::setCleaningField(uint32_t cleaning::Settings::*field, uint32_t value)
+{
+    using backflush::Result;
     if (cleaningRead == Read::Unavailable || cleaningRead == Read::Unreadable)
         return Result::StorageError;
     auto settings = cleaningSettings;
-    settings.cycles = count;
+    settings.*field = value;
     return saveCleaningSettings(settings, false);
 }
 

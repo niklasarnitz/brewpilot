@@ -8,6 +8,19 @@
 
 namespace protocol
 {
+uint32_t doseRevision(const DoseControl &dose)
+{
+    return (dose.intent().settingsRevision << 2) | uint8_t(dose.storageState());
+}
+
+Result setMode(Machine machine, uint8_t mode, uint32_t expectedRevision)
+{
+    auto &dose = machine.settings.dose;
+    if (expectedRevision != doseRevision(dose))
+        return Result::Stale;
+    return Result(dose.setMode(DoseMode(mode), true, machine.busy));
+}
+
 namespace
 {
 constexpr size_t replyHeader = headerSize + 1;
@@ -41,46 +54,10 @@ uint32_t word(const Request &request, size_t offset)
 
 bool installed(unsigned group) { return group >= unsigned(firstGroup) && group < firstGroup + groupCount; }
 
-bool consumeUtf8Tail(std::string_view name, size_t &i, uint8_t lead)
-{
-    if (lead < 0xc2 || lead > 0xf4)
-        return false;
-    size_t extra = 1;
-    if (lead >= 0xf0)
-        extra = 3;
-    else if (lead >= 0xe0)
-        extra = 2;
-    if (i + extra > name.size())
-        return false;
-    if (const auto first = uint8_t(name[i]);
-        (lead == 0xe0 && first < 0xa0) || (lead == 0xed && first >= 0xa0) ||
-        (lead == 0xf0 && first < 0x90) || (lead == 0xf4 && first >= 0x90))
-        return false;
-    for (size_t end = i + extra; i < end;)
-        if ((uint8_t(name[i++]) & 0xc0) != 0x80)
-            return false;
-    return true;
-}
-
-bool validName(std::string_view name)
-{
-    if (name.size() > DoseSettings{}.names.front().size())
-        return false;
-    for (size_t i = 0; i < name.size();)
-    {
-        const auto lead = uint8_t(name[i++]);
-        if (lead < 0x20 || lead == 0x7f)
-            return false;
-        if (lead >= 0x80 && !consumeUtf8Tail(name, i, lead))
-            return false;
-    }
-    return true;
-}
-
 uint32_t doseRevision(const DoseControl &dose, uint32_t sessionToken)
 {
     // An ingress session has a fresh token, even when a reboot repeats the RAM revision.
-    return sessionToken ^ ((dose.intent().settingsRevision << 2) | uint8_t(dose.storageState()));
+    return sessionToken ^ protocol::doseRevision(dose);
 }
 
 constexpr size_t identitySize = 8;
@@ -339,7 +316,7 @@ Result repairDoses(const Machine &machine, const uint8_t *in, size_t size, uint3
         if (end - in < length)
             return Result::Invalid;
         const std::string_view text(reinterpret_cast<const char *>(in), length);
-        if (!validName(text))
+        if (!DoseSettings::validName(text))
             return Result::Invalid;
         std::copy(text.begin(), text.end(), name.begin());
         in += length;
@@ -366,7 +343,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         if (!size)
             return Result::Invalid;
         const std::string_view name(reinterpret_cast<const char *>(data + 1), size - 1);
-        if (!validName(name))
+        if (!DoseSettings::validName(name))
             return Result::Invalid;
         return Result(dose.setName(data[0], name, machine.busy));
     }

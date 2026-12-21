@@ -5,6 +5,7 @@
 #include "ble/Ble.h"
 #include "network/Lan.h"
 #include "network/LanCommands.h"
+#include "network/Maintenance.h"
 #include "network/Network.h"
 #include "state/BoilerStateHandler.h"
 #include "storage/Diagnostics.h"
@@ -53,6 +54,11 @@ void network::setCommandBusy(bool busy, bool programming)
     dosesBusy = busy || programming;
 }
 void network::pause(bool paused) { networkPaused = paused; }
+static bool sampleMaintenance;
+static homeAssistant::Maintenance maintenance;
+bool network::maintenanceRequested() { return std::exchange(sampleMaintenance, false); }
+void network::publishMaintenance(const homeAssistant::Maintenance &snapshot) { maintenance = snapshot; }
+void network::setDisplayName(std::string_view name) { PreferenceHelper::writeMachineName(name); }
 bool network::takeCommand(network::Command &command)
 {
     busyAtDequeue = commandsBusy;
@@ -143,6 +149,177 @@ void sendCommands(std::initializer_list<network::Command> commands)
         networkCommand = command;
         loop();
     }
+}
+
+void homeAssistantMaintenance(PreferenceHelper &store)
+{
+    auto &counters = stateHandler.usageCounters();
+    auto &control = volumetricsHelper.scale;
+    using diagnostics::Code;
+    using diagnostics::journal;
+    const auto command = [](const char *key, const char *value = "PRESS") {
+        networkCommand = homeAssistant::maintenanceCommand(key, value);
+        require(networkCommand.kind != network::Command::Kind::None, "the HA adapter must parse the advertised command");
+        sampleMaintenance = true;
+        loop();
+        require(!state.groupValveOpen() && !state.outputs().pump(), "HA maintenance and arming commands must leave outputs off");
+    };
+    counters.backflush(1);
+    counters.extraction(1, 0, false, 5000);
+    counters.extraction(1, 1, true, 5000);
+    const auto fillTotal = counters.values().machine[size_t(usage::Machine::Fills)];
+    command("cleaning_reminder_every", "1");
+    require(maintenance.cleaning.reminder[0] && maintenance.cleaning.sinceCleaning[0] == 2,
+            "cleaning settings affect the live reminder, without clearing its independent count");
+    command("reset_usage_group1_left_single");
+    require(maintenance.usage.groups[0][0] == 0 && maintenance.usage.groups[0][1] != 0 &&
+            maintenance.usage.groups[0][size_t(usage::Group::Extractions)] >= 2,
+            "resetting one dose does not reset another dose or the parent extraction total");
+    command("reset_usage_group1");
+    require(maintenance.usage.groups[0] == decltype(maintenance.usage.groups)::value_type{} &&
+            maintenance.usage.machine[size_t(usage::Machine::Fills)] == fillTotal && maintenance.cleaning.reminder[0],
+            "a group usage reset leaves machine totals and cleaning alone");
+    command("reset_usage_uptime_ms");
+    require(!maintenance.usage.machine[size_t(usage::Machine::UptimeMs)], "machine counters can be reset separately");
+    command("reset_usage");
+    require(maintenance.usage.machine == decltype(maintenance.usage.machine){} && maintenance.cleaning.sinceCleaning[0] == 2,
+            "reset all usage preserves the cleaning reminder");
+    command("reset_group1_cleaning");
+    loop();
+    usage::Counters reloaded;
+    reloaded.load(store);
+    require(!maintenance.cleaning.reminder[0] && !reloaded.values().sinceCleaning[0], "cleaning reset persists on the next idle pass");
+
+    journal.condition(Code::BoilerFill, 0, true);
+    command("clear_diagnostics");
+    require(!maintenance.diagnostics.size && !maintenance.diagnostics.totals[unsigned(Code::NoFlow)].count,
+            "diagnostic clear removes the event ring and aggregates");
+
+    auto &dose = volumetricsHelper.dose;
+    const auto oldTargets = dose.settings().targets;
+    command("tea_ms", "731");
+    require(maintenance.teaMs == 731 && testStorage.at("T_M") == 731, "HA stores a duration without opening the water valve");
+    std::string storedName;
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName.empty(), "missing machine name leaves the factory label alone");
+    testStorage["MACHINE_NAME"] = 33;
+    testBlobs["MACHINE_NAME"] = std::string(33, 'a');
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName.empty(), "unterminated machine name is rejected");
+    testBlobs["MACHINE_NAME"].back() = '\0';
+    testBlobs["MACHINE_NAME"].front() = '\n';
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName.empty() && !PreferenceHelper::writeMachineName("bad\nname"), "invalid machine names are rejected on read and write");
+    testFailOpen = true;
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName.empty() && !PreferenceHelper::writeMachineName("Unavailable"), "machine names fail safely when NVS cannot open");
+    testFailOpen = false;
+    command("machine_name", "Bar Café");
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName == "Bar Café", "renaming persists through a fresh NVS handle");
+    testFailWriteKey = "MACHINE_NAME";
+    command("machine_name", "Not saved");
+    testFailWriteKey.clear();
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName == "Bar Café", "a failed rename leaves the persisted name alone");
+    command("machine_name", "");
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName.empty(), "empty input restores the factory display name on reboot");
+    command("timed_right_double", "27435");
+    require(maintenance.doses.targets == oldTargets, "an inactive Timed entity cannot change volumetric targets");
+    command("name_right_double", "Café");
+    require(std::string_view(maintenance.doses.names[3].data()) == "Café" && maintenance.doses.targets == oldTargets,
+            "naming a dose must not rescale its target");
+    command("scale_assignment", "F6:05:04:03:02:01/1/2");
+    constexpr scale::Identity expected{{1, 2, 3, 4, 5, 0xf6}, 1, scale::Driver::Felicita};
+    require(matches(maintenance.scale, expected), "HA assigns the exact address, type, and driver");
+    if constexpr (groupCount == 2)
+    {
+        command("secondary_scale_assignment", "15:14:13:12:11:10/0/1");
+        constexpr scale::Identity second{{0x10, 0x11, 0x12, 0x13, 0x14, 0x15}, 0, scale::Driver::Bookoo};
+        require(matches(maintenance.scale, expected) && matches(maintenance.secondaryScale, second),
+                "assigning group two preserves group one's peer");
+        command("scale_assignment", "16:05:04:03:02:01/1/2");
+        auto replacement = expected;
+        replacement.address.back() = 0x16;
+        command("secondary_scale_assignment", "16:05:04:03:02:01/1/1");
+        scale::Identity saved{};
+        std::optional<scale::Identity> savedSecond;
+        require(store.readScaleIdentity(saved, savedSecond) == PreferenceHelper::Read::Loaded && saved == replacement &&
+                matches(savedSecond, second), "primary edits preserve the secondary and the same peer cannot occupy both slots");
+    }
+    command("program_weight", "26.4");
+    require(maintenance.program == scale::Program::Armed, "HA arms pulse learning without starting water");
+    scaleSample = {scale::Link::Ready, -13, millis()};
+    secondScaleSample = {scale::Link::Ready, 387, millis(), 0, 387, 387, &scale::Sample::secondaryValidity};
+    sampleMaintenance = true;
+    loop();
+    require(maintenance.groupScales[0].link == scale::Link::Ready && maintenance.groupScales[0].tenths == -13,
+            "group one reads its scale");
+    if constexpr (groupCount == 2)
+        require(maintenance.groupScales[1].link == scale::Link::Ready && maintenance.groupScales[1].tenths == 387,
+                "group two reads its distinct scale");
+    command("cancel_arm");
+    require(maintenance.program == scale::Program::Idle, "HA can cancel an armed weight program");
+    if constexpr (groupCount == 2)
+        command("calibrate_group2");
+    else
+        command("calibrate_group1");
+    require(maintenance.calibration == doses::Calibration::Armed && maintenance.calibrationGroup == activeGroups.back(),
+            "calibration reports its physical group and still waits for a physical press");
+    command("program_weight", "26.4");
+    require(control.calibrationState() == doses::Calibration::Armed, "arming cannot take over calibration");
+    command("cancel_arm");
+    require(maintenance.calibration == doses::Calibration::Idle, "HA can cancel armed calibration");
+    doseRequest = {2, 72, 0, uint8_t(activeGroups.back())};
+    loop();
+    if constexpr (groupCount == 2)
+    {
+        command("secondary_scale_assignment", "");
+        require(maintenance.scale && maintenance.scale->address.back() == 0x16 && !maintenance.secondaryScale,
+                "clearing the second assignment keeps the current primary");
+    }
+    const auto stale = std::to_string(protocol::doseRevision(dose));
+    require(volumetricsHelper.setDose(0, 849, false) == 0, "a keypad edit changes the dose revision");
+    command("confirm_mode_timed", stale.c_str());
+    require(maintenance.doses.mode == DoseMode::Volumetric && maintenance.doses.targets[0] == 849,
+            "a stale HA confirmation cannot clear the changed targets");
+    const auto current = std::to_string(protocol::doseRevision(dose));
+    command("confirm_mode_timed", current.c_str());
+    require(maintenance.doses.mode == DoseMode::Timed && maintenance.doses.targets == DoseValues{} &&
+            std::string_view(maintenance.doses.names[3].data()) == "Café", "fresh confirmation clears only targets");
+    command("timed_right_double", "27435");
+    require(maintenance.doses.targets == DoseValues{0, 0, 0, 27435}, "HA edits only the selected duration in Timed mode");
+    command("clear_target_right_double", current.c_str());
+    require(maintenance.doses.targets[3] == 27435, "an old revision cannot clear a newly edited target");
+    command("timed_left_single", "6312");
+    const auto edited = std::to_string(protocol::doseRevision(dose));
+    command("clear_target_right_double", edited.c_str());
+    require(maintenance.doses.targets == DoseValues{6312, 0, 0, 0}, "fresh confirmation clears only the selected slot");
+    command("cancel_arm");
+    require(control.program(scale::Program::Open, 0) == 0, "the local user can open the weight program");
+    command("cancel_arm");
+    require(maintenance.program == scale::Program::Idle, "HA can cancel an open program before it arms");
+    command("program_weight", "26.4");
+    require(maintenance.program == scale::Program::Armed, "HA arms Timed learning without starting water");
+    scaleRequest = {2, 73, 0};
+    loop();
+    const auto timedRevision = std::to_string(protocol::doseRevision(dose));
+    command("confirm_mode_weight", timedRevision.c_str());
+    command("program_weight", "26.4");
+    require(maintenance.doses.mode == DoseMode::BrewByWeight && maintenance.program == scale::Program::Idle,
+            "HA cannot arm weight learning in Brew by Weight mode");
+    updating = true;
+    sampleMaintenance = true;
+    loop();
+    require(maintenance.groupScales[0].link == scale::Link::Off, "maintenance treats the scale radio as unavailable during OTA");
+    updating = false;
+    loop();
+    const auto weightRevision = std::to_string(protocol::doseRevision(dose));
+    command("confirm_mode_timed", weightRevision.c_str());
+    dose.storageUnavailable();
+    command("program_weight", "26.4");
+    require(maintenance.program == scale::Program::Idle, "unavailable settings block arming");
 }
 
 // At scan zero the keypad first sees the disarm. BLE writes run after a scan,
@@ -1095,7 +1272,7 @@ void testFirmwareBoot()
     require(published.doses[1] == 20 && published.doses[2] == 1 && storedDoses(3, 4, 5, 6),
             "an active dose must reject a BLE dose change as busy");
     using Kind = network::Command::Kind;
-    sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
+    sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
     require(publishedScale[1] == 7 && publishedScale[3] == 0 && publishedScale[6] == 0 &&
                 storedDoses(3, 4, 5, 6) && !testStorage.count("SCALE"),
             "an active dose must reject Home Assistant settings");
@@ -1153,7 +1330,7 @@ void testFirmwareBoot()
         scaleRequest = settings;
         loop();
         require(publishedScale[2] == 1 && !testStorage.count("SCALE"), "selection must block scale changes");
-        sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
+        sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
         require(storedDoses(3, 4, 5, 6) && publishedScale[3] == 0 && publishedScale[6] == 0 &&
                     !testStorage.count("SCALE"),
                 "Home Assistant settings must wait while programming is selected");
@@ -1276,9 +1453,9 @@ void testFirmwareBoot()
         require(storedDoses(10, 20, 30, 77) &&
                     (published.doses[11] | (published.doses[12] << 8)) == 77,
                 "the idle loop must apply a Home Assistant dose change");
-        sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 1, 150}});
+        sendCommands({{Kind::Target, 1, 150}});
         require(publishedScale[1] == 7 && publishedScale[2] == 0 && publishedScale[3] == 0 && storedDoses(10, 20, 30, 77),
-                "the idle Home Assistant dropdown cannot clear doses, and its weight edit cannot select a mode");
+                "the idle Home Assistant weight edit cannot select a mode or change pulse targets");
 
         const scale::Request byWeight{1, 10, 1, 100, 0, 110, 0, 120, 0, 130, 0};
         scaleRequest = byWeight;
@@ -1356,9 +1533,11 @@ void testFirmwareBoot()
         for (uint32_t elapsed : {0u, 9990u, 10000u, 12000u})
         {
             testMillis = handoffAt + elapsed;
+            sampleMaintenance = true;
             loop();
             require(!scaleWanted && matches(radioIdentity, original) && publishedScale[4] != uint8_t(scale::Link::Ready),
                     "the old peer stays disabled while its connection closes");
+            require(maintenance.groupScales[0].link == scale::Link::Off, "HA hides the outgoing peer during handoff");
             require(handoffErrors() == (elapsed >= 10000 ? beforeHandoff + 1 : beforeHandoff),
                     "diagnose a stuck handoff once at ten seconds");
         }
@@ -1584,6 +1763,8 @@ void testFirmwareBoot()
                 (connected.flow[1].count >= 3) == bool(GROUP_TWO_ACTIVE), "health reports radio strength and installed meters");
 
     testFailOpen = true;
+    require(diagnostics::health().storageStatsAvailable, "health keeps cached partition statistics between idle samples");
+    testMillis += 60000;
     require(!diagnostics::health().storageStatsAvailable, "unavailable NVS statistics are distinct from an empty partition");
     testFailOpen = false;
     releasePanel();
@@ -1649,4 +1830,13 @@ void testFirmwareBoot()
         require(machineReply.size > 11 && machineReply.bytes[2] == session && !machineReply.bytes[10],
                 "the loop services health queries while busy and starts request IDs over on reconnect");
     }
+    testProbe = 0;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        testMillis += 2100;
+        loop();
+        testMillis += 50;
+        loop();
+    }
+    homeAssistantMaintenance(bootStore);
 }

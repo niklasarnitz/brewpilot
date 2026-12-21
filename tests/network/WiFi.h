@@ -5,6 +5,7 @@
 #include <deque>
 #include <string>
 #include "network/Command.h"
+#include "network/Maintenance.h"
 #include "network/Settings.h"
 
 constexpr int WIFI_OFF = 0;
@@ -31,8 +32,9 @@ using QueueHandle_t = const size_t *;
 constexpr int pdPASS = 1;
 constexpr TickType_t pdMS_TO_TICKS(uint32_t ms) { return ms; }
 inline size_t commandSize, capacity;
-enum class QueueAllocation { None, Settings, Transfer, Commands };
+enum class QueueAllocation { None, Settings, Transfer, Commands, Maintenance };
 inline QueueAllocation failQueue;
+inline constexpr size_t maintenanceSize = sizeof(homeAssistant::Maintenance);
 inline QueueHandle_t xQueueCreate(int count, size_t size)
 {
     static constexpr size_t settings = sizeof(network::Settings), transfer = sizeof(network::Transfer);
@@ -41,8 +43,12 @@ inline QueueHandle_t xQueueCreate(int count, size_t size)
         kind = QueueAllocation::Settings;
     else if (size == transfer)
         kind = QueueAllocation::Transfer;
+    else if (size == maintenanceSize)
+        kind = QueueAllocation::Maintenance;
     if (failQueue == kind)
         return nullptr;
+    if (size == maintenanceSize)
+        return &maintenanceSize;
     if (size == settings || size == transfer)
         return size == settings ? &settings : &transfer;
     commandSize = size;
@@ -61,6 +67,21 @@ inline int xTaskCreatePinnedToCore(void (*task)(void *), const char *, int, void
 
 bool xQueueReceive(QueueHandle_t, network::Settings *, TickType_t);
 void xQueueOverwrite(QueueHandle_t, const network::Settings *);
+inline std::optional<homeAssistant::Maintenance> maintenanceSample;
+inline void xQueueOverwrite(QueueHandle_t queue, const homeAssistant::Maintenance *snapshot)
+{
+    assert(queue == &maintenanceSize);
+    maintenanceSample = *snapshot;
+}
+inline bool xQueueReceive(QueueHandle_t queue, homeAssistant::Maintenance *out, TickType_t wait)
+{
+    assert(queue == &maintenanceSize && !wait);
+    if (!maintenanceSample)
+        return false;
+    *out = *maintenanceSample;
+    maintenanceSample.reset();
+    return true;
+}
 inline network::Transfer request;
 inline bool xQueueReceive(QueueHandle_t, network::Transfer *out, TickType_t)
 {

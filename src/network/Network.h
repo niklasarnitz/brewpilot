@@ -2,11 +2,16 @@
 
 #include "Command.h"
 #include <stdint.h>
+#include <string_view>
 
 class NimBLEService;
+namespace homeAssistant { struct Maintenance; }
 namespace network
 {
 void start(NimBLEService *service, const char *name, const char *factoryId);
+bool maintenanceRequested();
+void publishMaintenance(const homeAssistant::Maintenance &snapshot);
+void setDisplayName(std::string_view name);
 void disconnected();
 void processSettings(bool busy);
 bool settingsUnreadable();

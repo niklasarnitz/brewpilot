@@ -147,13 +147,12 @@ Das Handy darf danach offline gehen.
   Zahl von Flowmeter-Impulsen. Die Waage bleibt außer beim Programmieren nach
   Gewicht oder bei der Kalibrierung getrennt.
 * **Timed:** Die Dosistaste stoppt nach der gespeicherten Ventilöffnungszeit.
-  Dafür sind keine Flowmeter-Impulse nötig. Die bisherige App und Home Assistant
-  können Timed noch nicht auswählen und zeigen den Modus als Volumetric ohne
-  Impulsziele an.
+  Dafür sind keine Flowmeter-Impulse nötig. In Home Assistant Timed über
+  **Confirm Timed** auswählen und die Ziele in Millisekunden einstellen.
 * **Brew by weight (1):** Tasse aufstellen,
   Verbindung abwarten und Dosistaste drücken. Ohne Waage sind alle Bezüge
   gesperrt, auch Dauerbezug. Bei Dauerbezug selbst mit STOP beenden.
-* **Program by weight:** In Volumetric oder Timed das Ziel in der App einstellen,
+* **Program by weight:** In Volumetric oder Timed das Ziel in der App oder Home Assistant einstellen,
   Tasse aufstellen und eine Dosistaste drücken. Continuous übernimmt das Ziel
   nicht. STOP oder Abbrechen in der App vor Erreichen des Ziels beendet den
   Lernbezug, ohne die Dosis zu ändern. Nach dem Schließen die Tasse bis zur
@@ -381,26 +380,72 @@ vertrauenswürdigen lokalen Netz verwenden. Beim Wechsel von TLS zu unverschlüs
 MQTT muss ein benötigtes MQTT-Passwort neu eingegeben werden. Die Bedientasten
 funktionieren auch ohne WLAN und Broker.
 In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
-mit dem Standardpräfix `homeassistant` aktivieren. Unter dem Bluetooth-Gerätenamen
-erscheinen die Maschinen- und Gruppenzustände, Waage, Zielgewichte, Dosen,
-Impulse pro Liter, der letzte Bezug (Gruppe, Taste, Dauer, Impulse, Gewicht), die Zahl
-der Bezüge, Laufzeit und Rückspülzyklen. Einstellbar sind die Rückspülzyklen,
-die vier Dosen, die vier Zielgewichte und der Waagenmodus. Die Maschine verwirft jede
-Änderung, solange der Kessel füllt, Tee oder ein Gruppenbezug läuft, gerade rückgespült
-oder aktualisiert wird. Dosen, Zielgewichte und Waagenmodus verwirft sie
-zusätzlich während des Programmierens. Sobald die Maschine neue Netzwerkeinstellungen
-bestätigt, verwirft sie auch ausstehende Befehle der alten Verbindung. Ein Fernstart ist nicht möglich.
+mit dem Standardpräfix `homeassistant` aktivieren. **Machine display name** ändert
+den HA-Anzeigenamen dauerhaft; ein leeres Feld stellt den Werksnamen wieder her.
+MQTT-ID, Themen und Entitäts-IDs leiten sich weiter von der Hardware ab. Home Assistant
+zeigt Maschinenzustand, den letzten Bezug, Dosennamen, Nutzung und Reinigungswarnungen.
+Uptime und Betriebszeit werden in ganzen Minuten angezeigt. **Last boot** bleibt
+nach der ersten Zeitsynchronisierung fest und ist davor unbekannt.
+Nutzungszähler und Reinigung lassen sich getrennt zurücksetzen. Die Reset-Tasten
+und die optionalen Diagnose-Entitäten sind ab Werk deaktiviert. Die Entität
+**Diagnostic history** enthält die letzten Ereignisse und die Summen je Fehlercode
+in ihren Attributen. Unbekannte Zeitstempel und nicht verfügbare Messwerte sind `null`.
 
-Unter `brewpilot/<Gerätename>/` veröffentlicht die Maschine `state` als JSON jede
-Sekunde und `availability` als `online` oder `offline` (Retain und Last Will).
-Befehle gehen an `brewpilot/<Gerätename>/<Schlüssel>/set`, ohne Retain:
+**Active dose mode** zeigt den gespeicherten Modus. Die drei deaktivierten
+**Confirm**-Tasten ersetzen den alten Wahlschalter. Einen Moduswechsel an der
+passenden Taste ausdrücklich bestätigen: Er löscht die vier Ziele und laufende
+Korrekturen, aber keine Namen oder Zähler. Hat sich die Dosis-Konfiguration
+seit der angezeigten Bestätigung geändert, wird der Tastendruck verworfen.
+**Clear active … target** löscht nur das gewählte Ziel im aktuellen Modus und
+prüft dieselbe Dosis-Revision.
+
+Home Assistant zeigt Verbindung und Gewicht je vorhandener Gruppe an. Ohne zweite
+Zuweisung teilen sich beide Gruppen die primäre Waage. Bei zwei Waagen verwendet
+Gruppe 2 die sekundäre Waage; Änderungen an einer Zuweisung lassen die andere stehen.
+Home Assistant kann eine Kalibrierung oder Program by Weight für Impuls- und Zeitdosen
+vorbereiten. Erst ein Tastendruck an der Maschine startet den Vorgang.
+**Program by Weight status** und **Calibration status** zeigen, ob die Maschine bereit
+ist. **Cancel armed program or calibration** beendet nur die Vorbereitung.
+**Hot water duration** ändert die Zeit für spätere manuelle Betätigung. Weder
+Bezug, Heißwasser noch Rückspülen lassen sich aus der Ferne starten oder stoppen.
+Beschäftigte Maschinen verwerfen Befehle; die gespeicherten Werte bleiben sichtbar.
+
+Unter `brewpilot/<Hardware-ID>/` veröffentlicht die Maschine `state`, `maintenance`
+und den getrennten Diagnoseverlauf `diagnostics` als JSON sowie `availability` als
+`online` oder `offline` (Retain und Last Will). Unveränderte Wartungs- und
+Diagnosedaten werden einmal pro Minute für neu verbundene Abonnenten wiederholt.
+Befehle gehen an `brewpilot/<Hardware-ID>/<Schlüssel>/set`, **ohne Retain**.
+Die Maschine ignoriert als retained zugestellte Nachrichten. Sie verwendet eine
+Clean Session mit Befehls-QoS 0 und verwirft ausstehende Befehle der alten Verbindung.
+Reset, Diagnose-Löschen, Ziellöschen und Moduswechsel brauchen ein Einmal-Ticket aus der aktuellen
+Discovery-Konfiguration. Nach einem Versuch oder einer neuen Verbindung gilt das
+alte Ticket nicht mehr. Für aufeinanderfolgende Aktionen auf die neue Discovery warten.
+MQTT 3.1.1 entfernt das Retain-Kennzeichen bei Live-Zustellung an bestehende Abonnenten.
+Ein solcher erstmaliger Befehl mit gültigem Ticket kann einmal ausgeführt werden;
+spätere retained Zustellungen und Wiederholungen desselben Tickets bleiben wirkungslos.
+Auch eigene Automationen dürfen daher Befehle nie mit Retain senden. Wenn bereits
+der erste Retain-gesendete Befehl verhindert werden muss, muss der Broker Retain
+gezielt auf `brewpilot/+/+/set` ablehnen. Retain bleibt für Discovery und
+Verfügbarkeit erforderlich. Die mitgelieferte MQTT-Bibliothek unterstützt MQTT 5
+Retain As Published nicht.
 
 | Schlüssel | Inhalt |
 | --- | --- |
 | `backflush` | Rückspülzyklen, ganze Zahl 1–10 |
 | `dose_left_single`, `dose_left_double`, `dose_right_single`, `dose_right_double` | Dosis in Impulsen, positive ganze Zahl (u32) |
 | `scale_left_single`, `scale_left_double`, `scale_right_single`, `scale_right_double` | Zielgewicht in g, 1–100, ganze Zahl oder eine Nachkommastelle wie `36.5` |
-| `scale_mode` | Text `Volumetric` oder `Brew by weight` |
+| `machine_name` | Anzeigename, bis zu 32 UTF-8-Bytes ohne ASCII-Steuerzeichen; leer für den Werksnamen |
+| `confirm_mode_volumetric`, `confirm_mode_weight`, `confirm_mode_timed` | Das veröffentlichte `payload_press` mit Einmal-Ticket und Dosis-Revision |
+| `name_<Taste>` | Bis zu 32 UTF-8-Bytes ohne ASCII-Steuerzeichen, leer für die Tastenbeschriftung |
+| `timed_<Taste>` | Positive ganze Millisekunden, nur im bereits aktiven Timed-Modus |
+| `clear_target_<Taste>` | Das veröffentlichte `payload_press` mit Einmal-Ticket und Dosis-Revision; löscht nur dieses aktive Ziel |
+| `tea_ms` | Dauer in positiven ganzen Millisekunden; startet keinen Bezug |
+| `scale_assignment` | BLE-Adresse im Format `06:05:04:03:02:01/1/1` (Adresse/Adresstyp/Treiber). Treiber: 0 Acaia, 1 Bookoo, 2 Felicita |
+| `secondary_scale_assignment` | Auf Zweigruppenmaschinen dasselbe Format für die zweite Waage; leer für gemeinsame Nutzung der primären Waage |
+| `program_weight`, `calibrate_group1`, `calibrate_group2` | Zielgewicht in g bzw. `PRESS` zur Vorbereitung an einer vorhandenen Gruppe |
+| `cancel_arm` | `PRESS` beendet nur eine noch nicht laufende Vorbereitung |
+| `cleaning_pump_ms`, `cleaning_pause_ms`, `cleaning_cycles`, `cleaning_reminder_every` | Reinigungsparameter; Intervall `0` schaltet die Erinnerung ab |
+| `reset_*`, `clear_diagnostics` | Das veröffentlichte `payload_press` mit Einmal-Ticket |
 
 Alles andere ignoriert die Maschine. Der nächste Status zeigt den
 tatsächlich gespeicherten Wert. Bei Verbindungsaufbau sendet die Maschine die

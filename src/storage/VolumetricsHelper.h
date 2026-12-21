@@ -49,6 +49,7 @@ public:
 
     const cleaning::Settings &cleaning() const;
     backflush::Result saveCleaningSettings(const cleaning::Settings &settings, bool busy);
+    backflush::Result setCleaningField(uint32_t cleaning::Settings::*field, uint32_t value);
     void recoverCleaningSettings(); // Call only when idle.
     uint8_t backflushCycles() const; // Legacy readback, capped to the old client's range.
     backflush::Reply backflushReadback() const;

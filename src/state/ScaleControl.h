@@ -136,7 +136,7 @@ public:
     scale::Phase phase() const;
     uint8_t program(scale::Program command, uint16_t weight);
     struct Reading { scale::Link link; scale::Program program; int32_t tenths; };
-    Reading reading(bool enabled) const;
+    Reading reading(bool enabled, int group = 0) const;
     void update(scale::Sample reading);
     bool enabled() const;
     uint32_t tareRequest() const;

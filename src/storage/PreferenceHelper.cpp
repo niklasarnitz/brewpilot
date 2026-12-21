@@ -74,6 +74,33 @@ bool PreferenceHelper::writeNetwork(const network::Packet &packet)
     return saved;
 }
 
+void PreferenceHelper::readMachineName(std::string &name)
+{
+    name.clear();
+    CheckedPreferences store;
+    std::array<char, 33> stored{};
+    if (!store.begin("brewpilot", true))
+        return;
+    const auto result = store.readBytes("MACHINE_NAME", reinterpret_cast<uint8_t *>(stored.data()), stored.size());
+    store.end();
+    if (result == Read::Loaded && stored.back() == '\0' && DoseSettings::validName(stored.data()))
+        name = stored.data();
+}
+
+bool PreferenceHelper::writeMachineName(std::string_view name)
+{
+    if (!DoseSettings::validName(name))
+        return false;
+    Preferences store;
+    if (!store.begin("brewpilot", false))
+        return false;
+    std::array<char, 33> stored{};
+    std::copy(name.begin(), name.end(), stored.begin());
+    const bool saved = store.putBytes("MACHINE_NAME", stored.data(), stored.size()) == stored.size();
+    store.end();
+    return saved;
+}
+
 PreferenceHelper::Read PreferenceHelper::readDiagnostics(diagnostics::Log &log, size_t &length)
 {
     if (!open())
@@ -141,11 +168,6 @@ bool PreferenceHelper::writeCleaning(const cleaning::Settings &settings)
     const bool saved = preferences.putBytes(cleaningKey, &record, sizeof(record)) == sizeof(record);
     close();
     return saved;
-}
-
-bool DoseSettings::operator==(const DoseSettings &other) const
-{
-    return mode == other.mode && targets == other.targets && names == other.names;
 }
 
 namespace
