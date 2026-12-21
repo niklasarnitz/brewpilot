@@ -281,6 +281,9 @@ int main()
     SCENARIO(bleTelemetry);
     SCENARIO(settingsKeyMapping);
     SCENARIO(settingsInvalidAndLoadFailure);
+    SCENARIO(persistencePowerCuts);
+    SCENARIO(doseMarkerFaults);
+    SCENARIO(corruptStorageIsIsolated);
     SCENARIO(backflushSetting);
     SCENARIO(standaloneDeviceDrivers);
     if constexpr (GROUP_TWO_ACTIVE) // Interaction between two groups.

@@ -13,8 +13,29 @@ inline std::map<std::string, std::string> testBlobs;
 inline std::string testNetworkBytes;
 inline bool testFailOpen = false;
 inline bool testFailWrite = false;
+inline std::string testFailWriteKey, testFailAckKey;
 inline std::string testFailReadKey;
 inline unsigned testBlobWrites = 0;
+inline std::map<unsigned, bool> testNvsHandles; // True for the network namespace.
+inline unsigned testNextNvsHandle = 0;
+
+// Interrupt a Preferences put before NVS publishes its replacement or after
+// publication but before the application can acknowledge it. Only flash survives.
+enum class PowerCut { None, BeforeCommit, AfterCommit };
+inline PowerCut testPowerCut = PowerCut::None;
+inline std::string testPowerCutKey;
+template <typename Write> bool commitToFlash(const char *key, Write write)
+{
+    const auto cut = testPowerCutKey.empty() || testPowerCutKey == key ? testPowerCut : PowerCut::None;
+    if (cut != PowerCut::None)
+        testPowerCut = PowerCut::None;
+    if (cut == PowerCut::BeforeCommit)
+        throw cut;
+    write();
+    if (cut == PowerCut::AfterCommit)
+        throw cut;
+    return testFailAckKey != key; // A durable value does not guarantee a successful return.
+}
 
 inline uint32_t testStoredDose(unsigned index)
 {
@@ -26,71 +47,93 @@ inline uint32_t testStoredDose(unsigned index)
 }
 
 inline constexpr int ESP_ERR_NVS_NOT_FOUND = 1;
-inline int nvs_find_key(bool handle, const char *key, void *)
+inline int nvs_find_key(unsigned handle, const char *key, void *)
 {
-    if (!handle || testFailReadKey == key)
+    const auto ns = testNvsHandles.find(handle);
+    if (ns == testNvsHandles.end() || testFailReadKey == key)
         return -1;
-    return testStorage.count(key) ? 0 : ESP_ERR_NVS_NOT_FOUND;
+    const bool exists = ns->second ? std::string(key) == "config" && !testNetworkBytes.empty() : testStorage.count(key);
+    return exists ? 0 : ESP_ERR_NVS_NOT_FOUND;
 }
 
-inline int nvs_get_u32(bool handle, const char *key, uint32_t *out)
+inline int nvs_get_u32(unsigned handle, const char *key, uint32_t *out)
 {
     const auto result = nvs_find_key(handle, key, nullptr);
     if (result == 0)
+    {
+        if (testNvsHandles.at(handle) || testBlobs.count(key) || (std::string(key) == "SCALE" && !testScaleBytes.empty()))
+            return -1; // NVS type mismatch.
         *out = testStorage.at(key);
+    }
     return result;
 }
 
 class Preferences
 {
 protected:
-    bool _handle = false;
+    unsigned _handle = 0;
 
 private:
+    bool started = false;
     bool network = false;
     bool readOnly = true;
 
 public:
+    ~Preferences() { end(); }
     bool begin(const char *name, bool readOnlyMode)
     {
+        if (started || testFailOpen)
+            return false;
         network = std::string(name) == "network";
-        _handle = !testFailOpen && (network || std::string(name) == "brewpilot");
+        if (!network && std::string(name) != "brewpilot")
+            return false;
+        _handle = ++testNextNvsHandle;
+        testNvsHandles.emplace(_handle, network);
+        started = true;
         readOnly = readOnlyMode;
-        return _handle;
+        return true;
     }
-    void end() { _handle = false; }
+    void end()
+    {
+        if (started)
+            testNvsHandles.erase(_handle);
+        started = false; // Arduino retains the numeric handle, but NVS has closed it.
+    }
     size_t getBytes(const char *key, void *data, size_t size) const
     {
-        const auto &bytes = network ? testNetworkBytes : std::string(key) == "SCALE" ? testScaleBytes : testBlobs[key];
-        if (!_handle || testFailReadKey == key || (network ? std::string(key) != "config" : !testStorage.count(key)) || bytes.size() > size)
+        if (!started || nvs_find_key(_handle, key, nullptr) != 0)
             return 0;
-        std::memcpy(data, bytes.data(), bytes.size());
-        return bytes.size();
+        const auto blob = testBlobs.find(key);
+        const auto *bytes = network ? &testNetworkBytes : std::string(key) == "SCALE" ? &testScaleBytes :
+                            blob != testBlobs.end() ? &blob->second : nullptr;
+        if (!bytes || bytes->size() > size)
+            return 0;
+        std::memcpy(data, bytes->data(), bytes->size());
+        return bytes->size();
     }
     size_t putBytes(const char *key, const void *data, size_t size)
     {
         if (network)
         {
-            if (!_handle || readOnly || testFailWrite || std::string(key) != "config")
+            if (!started || readOnly || testFailWrite || testFailWriteKey == key || std::string(key) != "config")
                 return 0;
-            testNetworkBytes.assign(static_cast<const char *>(data), size);
-            return size;
+            return commitToFlash(key, [&] { testNetworkBytes.assign(static_cast<const char *>(data), size); }) ? size : 0;
         }
         ++testBlobWrites;
-        if (!putULong(key, size))
+        if (!started || readOnly || testFailWrite || testFailWriteKey == key)
             return 0;
-        (std::string(key) == "SCALE" ? testScaleBytes : testBlobs[key]).assign(static_cast<const char *>(data), size);
-        return size;
-    }
-    uint32_t getULong(const char *key, uint32_t fallback) const
-    {
-        return _handle && testStorage.count(key) ? testStorage.at(key) : fallback;
+        return commitToFlash(key, [&] {
+            testStorage[key] = size;
+            (std::string(key) == "SCALE" ? testScaleBytes : testBlobs[key]).assign(static_cast<const char *>(data), size);
+        }) ? size : 0;
     }
     size_t putULong(const char *key, uint32_t value) const
     {
-        if (!_handle || readOnly || testFailWrite)
+        if (!started || readOnly || testFailWrite || testFailWriteKey == key)
             return 0;
-        testStorage[key] = value;
-        return sizeof(uint32_t);
+        return commitToFlash(key, [&] {
+            testStorage[key] = value;
+            testBlobs.erase(key);
+        }) ? sizeof(uint32_t) : 0;
     }
 };

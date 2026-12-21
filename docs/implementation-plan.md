@@ -40,6 +40,33 @@ After the last slice, obtain a fresh independent **GPT-6.3 Astra, medium effort*
 | 20 | Native HA updates | Check compatible stable version discovery, install from HA Settings, progress, failure and post-reboot reporting without a phone. |
 | 21 | Integration and documentation | Verify migration through the full stack, concurrent traffic, offline controls, actual firmware coverage and both builds. Update the operating guide. Complete the independent integration review. |
 
+## Slice 01 fits the field partition without moving it
+
+Both images use `min_spiffs`: 20 KiB NVS shared with Wi-Fi, PHY and NimBLE bonds, two 1,920 KiB OTA slots, and 128 KiB unused SPIFFS. NVS has five 4 KiB pages, each with 126 usable 32-byte entries. Budget at most 504 entries before allowing for platform data and fragmentation, leaving one page for collection. A scalar uses one entry; a blob fitting in one page uses two bookkeeping entries plus one per 32 payload bytes. A blob that spans pages can use more.
+
+| Live data | Payload budget | NVS entries, before page splits |
+| --- | --- | ---: |
+| Current pulse doses, weight settings, legacy pulse keys and migration marker | 17 B and 11 B packed blobs; four legacy `u32` keys and one `u32` marker | 11 |
+| Current tea, backflush, two calibrations and boot counter | Five `u32` keys | 5 |
+| Current shot summaries | Twenty 30 B slots | 60 |
+| Current network configuration and namespaces | Up to 423 B, saved at actual encoded length; two namespaces | 18 |
+| **Current application estimate at max payload lengths** | Retains both dose sets and the legacy rollback keys | **94** |
+| 02: diagnostic ring and aggregates | Budget 64 B per occurrence and 512 B for per-code counts and first/last metadata | 98 |
+| 03–04: usage and cleaning | Budget 256 B for counters, including 27 × 8 B for the two-group scope | 10 |
+| 05–11: shared doses, names, scale identity, cleaning settings and correction | Reserve two 256 B records. The basis includes four names at 32 B each and 80 B for two groups × four rolling corrections × five 16-bit samples. These are budgeting assumptions, not field limits. | 20 |
+| 12–19: identity, network/TLS, API, OTA and larger summaries | Reserve 64 more entries, including 20 if shot records each grow past 32 B. Revisit before storing large trust material or changing record widths. | 64 |
+| **Projected application budget** | Includes current data even where later slices might replace it | **286** |
+
+The projected 218-entry difference is shared with platform data, temporary old/new records and fragmentation. It is not measured free space. Before depending on it, check NVS occupancy on field images with populated bonds, credentials and both rings, then exercise replacement and garbage collection near capacity. Current records already fit their minimum count for these formats: each compact dose, scale and shot blob fits one payload entry, and network packets have no fixed trailing padding. Repacking those blobs without eliminating a key would save no entries and could break rollback.
+
+Slice 01 leaves the partition and existing key formats unchanged. It preserves the four legacy pulse keys, the separate `SCALE` weight configuration, calibration, network configuration and shot slots. The migration writes `DOSES` from legacy only when both `DOSES` and `DOSES_SEEN` are missing. It writes the one-entry marker after a confirmed record write or backfills it from a valid record on load. A missing blob with a surviving marker, including a blob NVS dropped after a CRC failure, is a fault. A failed marker write does not acknowledge a new save; the next load retries from the intact blob. If NVS loses both keys before a later boot, that image is indistinguishable from an unmigrated device. Firmware predating `DOSES` sees its original pulse values; edits to either copy do not merge across rollback and re-upgrade.
+
+An unreadable history slot leaves readable history available, but blocks new sequence allocation and history writes until a complete scan succeeds. If a suspect slot subsequently disappears, this boot continues to treat it as unreadable. The current format cannot distinguish a history slot already absent at cold boot from a slot that was never used; durable shot IDs are later work. Continuous and unrelated settings remain usable. Dose and history faults are accessible to the firmware. Slice 02 records the app-facing fault, slice 12 exposes it over the protocol, and slice 16 presents it in the app.
+
+Both host variants simulate cuts before publication and after publication but before acknowledgement, including cuts during marker backfill. The test double also models a durable replacement whose put returns failure, and closed NVS handles that retain their numeric IDs. These are application-boundary tests. They check complete old or new values and rollback-key readability; they do not run flash drivers, emulate physical page writes or CRC recovery, flash an older binary, or exercise NimBLE bond storage. The pinned Arduino startup can erase the whole NVS partition on `ESP_ERR_NVS_NO_FREE_PAGES` or `ESP_ERR_NVS_NEW_VERSION_FOUND`, before the application reads any records.
+
+No irreversible storage choice is needed for slice 01. If later measurements show that additional space is needed, consider using the existing unused data partition before considering a repartition. Changing its type or moving existing storage requires a separate migration and rollback decision; an ordinary application OTA does not install a new partition table.
+
 ## Recovery matrix for branch 08 (Q17–27)
 
 Check valve, pump, history and learning outcomes, not just reported status. Include a second group or boiler legitimately holding the shared pump on.

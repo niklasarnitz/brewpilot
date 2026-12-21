@@ -6,14 +6,44 @@
 #include <nvs.h>
 #endif
 
+// A save replaces one key. Preferences calls nvs_commit after the single NVS
+// write; NVS recovers the old or new value after power loss. Never erase first.
+PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readBytes(
+    const char *key, void *bytes, size_t capacity, size_t *length)
+{
+    const size_t size = getBytes(key, bytes, capacity);
+    if (size && (length || size == capacity))
+    {
+        if (length)
+            *length = size;
+        return Read::Loaded;
+    }
+    // Preferences returns zero both for missing records and for read errors.
+    if (nvs_find_key(_handle, key, nullptr) == ESP_ERR_NVS_NOT_FOUND)
+        return Read::Missing;
+    appLog("NVS", "Unreadable record: %s", key);
+    return Read::Unreadable;
+}
+
+PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readULong(const char *key, uint32_t &value)
+{
+    const auto error = nvs_get_u32(_handle, key, &value);
+    if (error == ESP_OK)
+        return Read::Loaded;
+    if (error == ESP_ERR_NVS_NOT_FOUND)
+        return Read::Missing;
+    appLog("NVS", "Unreadable setting: %s", key);
+    return Read::Unreadable;
+}
+
 // Keep the existing NVS record across OTA. BLE startup and the loop use independent handles.
 network::Packet PreferenceHelper::readNetwork()
 {
-    Preferences store;
+    CheckedPreferences store;
     network::Packet packet;
     if (store.begin("network", true))
     {
-        packet.length = store.getBytes("config", packet.bytes, sizeof(packet.bytes));
+        store.readBytes("config", packet.bytes, sizeof(packet.bytes), &packet.length);
         store.end();
     }
     return packet;
@@ -22,7 +52,7 @@ network::Packet PreferenceHelper::readNetwork()
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
 {
     Preferences store;
-    if (!store.begin("network", false))
+    if (!packet.length || packet.length > sizeof(packet.bytes) || !store.begin("network", false))
         return false;
     const bool saved = store.putBytes("config", packet.bytes, packet.length) == packet.length;
     store.end();
@@ -31,6 +61,7 @@ bool PreferenceHelper::writeNetwork(const network::Packet &packet)
 
 namespace
 {
+constexpr char doseMarker[] = "DOSES_SEEN";
 // Version 1: four little-endian u32 targets in button order, including unset (zero) doses.
 using DoseRecord = std::array<uint8_t, 1 + 4 * sizeof(uint32_t)>;
 
@@ -42,27 +73,57 @@ bool storeDoses(Preferences &store, const DoseValues &values)
 }
 } // namespace
 
+bool PreferenceHelper::CheckedPreferences::markDoses()
+{
+    uint32_t marker = 0;
+    const auto status = readULong(doseMarker, marker);
+    if (status == Read::Loaded)
+        return true;
+    if (status == Read::Missing && putULong(doseMarker, 1) == sizeof(marker))
+        return true;
+    appLog("NVS", "Dose migration marker not confirmed");
+    return false;
+}
+
 bool PreferenceHelper::readDoses(DoseValues &values)
 {
-    const auto result = nvs_find_key(preferences._handle, "DOSES", nullptr);
-    if (result == ESP_ERR_NVS_NOT_FOUND)
+    DoseRecord bytes{};
+    const auto result = preferences.readBytes("DOSES", bytes.data(), bytes.size());
+    if (result == Read::Missing)
     {
+        uint32_t marker = 0;
+        if (preferences.readULong(doseMarker, marker) != Read::Missing)
+        {
+            appLog("NVS", "Dose record missing after migration or marker unreadable");
+            return false;
+        }
         constexpr const char *keys[] = {"FM_P_L_S", "FM_P_L_D", "FM_P_R_S", "FM_P_R_D"};
         DoseValues legacy{};
         for (unsigned i = 0; i < legacy.size(); ++i)
         {
-            const auto error = nvs_get_u32(preferences._handle, keys[i], &legacy[i]);
-            if (error != ESP_OK && error != ESP_ERR_NVS_NOT_FOUND)
+            if (preferences.readULong(keys[i], legacy[i]) == Read::Unreadable)
+                return false;
+        }
+        // Never remove the OTA source. A failed migration can be retried at next boot.
+        if (legacy != DoseValues{})
+        {
+            if (!storeDoses(preferences, legacy))
+                appLog("NVS", "Dose migration deferred");
+            else if (!preferences.markDoses())
                 return false;
         }
         values = legacy;
-        // Never remove the OTA source. A failed migration can be retried at next boot.
-        if (legacy != DoseValues{} && !storeDoses(preferences, legacy))
-            appLog("NVS", "Dose migration deferred");
         return true;
     }
-    DoseRecord bytes{};
-    if (result != ESP_OK || preferences.getBytes("DOSES", bytes.data(), bytes.size()) != bytes.size() || bytes[0] != 1)
+    if (result == Read::Unreadable)
+        return false;
+    if (bytes[0] != 1)
+    {
+        appLog("NVS", "Unsupported dose record version");
+        return false;
+    }
+    // Backfill records saved by older firmware or just before a power cut.
+    if (!preferences.markDoses())
         return false;
     std::memcpy(values.data(), bytes.data() + 1, bytes.size() - 1);
     return true;
@@ -72,19 +133,15 @@ bool PreferenceHelper::writeDoses(const DoseValues &values)
 {
     if (!open())
         return false;
-    const bool saved = storeDoses(preferences, values);
+    // Never publish the marker before a complete record has reached NVS.
+    const bool saved = storeDoses(preferences, values) && preferences.markDoses();
     close();
     return saved;
 }
 
-bool PreferenceHelper::scaleMissing() const
+PreferenceHelper::Read PreferenceHelper::readScale(scale::Request &settings)
 {
-    return nvs_find_key(preferences._handle, "SCALE", nullptr) == ESP_ERR_NVS_NOT_FOUND;
-}
-
-bool PreferenceHelper::readScale(scale::Request &settings)
-{
-    return preferences.getBytes("SCALE", settings.data(), settings.size()) == settings.size();
+    return preferences.readBytes("SCALE", settings.data(), settings.size());
 }
 
 bool PreferenceHelper::writeScale(const scale::Request &settings)
@@ -105,9 +162,9 @@ std::array<char, 8> shotKey(unsigned slot)
 }
 } // namespace
 
-bool PreferenceHelper::readShot(unsigned slot, shots::Bytes &bytes)
+PreferenceHelper::Read PreferenceHelper::readShot(unsigned slot, shots::Bytes &bytes)
 {
-    return preferences.getBytes(shotKey(slot).data(), bytes.data(), bytes.size()) == bytes.size();
+    return preferences.readBytes(shotKey(slot).data(), bytes.data(), bytes.size());
 }
 
 bool PreferenceHelper::writeShot(unsigned slot, const shots::Bytes &bytes)
@@ -155,20 +212,20 @@ bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
     bool saved = preferences.putULong(name, value) == sizeof(uint32_t);
     close();
     if (!saved)
-        appLog("NVS", "Write failed; previous setting retained");
+        appLog("NVS", "Write not confirmed: %s", name);
     return saved;
 }
 
-uint32_t PreferenceHelper::getULong(PreferenceKey key, uint32_t defaultValue)
+PreferenceHelper::Read PreferenceHelper::readULong(PreferenceKey key, uint32_t &value)
 {
     const char *name = toString(key);
     if (name == nullptr)
     {
         appLog("NVS", "Invalid read key");
-        return defaultValue;
+        return Read::Unreadable;
     }
 
-    return preferences.getULong(name, defaultValue);
+    return preferences.readULong(name, value);
 }
 
 bool PreferenceHelper::open()

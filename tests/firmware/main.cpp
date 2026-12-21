@@ -41,6 +41,13 @@ void failedStoragePreservesSettings()
     require(rebootVolumes.getFlowMeterSetting(Event::LEFT_SINGLE_ESPRESSO) == 19,
             "successful dose must survive reboot");
     require(rebootVolumes.getTeaWaterSetting() == 7000, "successful tea duration must survive reboot");
+
+    testFailAckKey = "T_M";
+    require(!machine.volumes.writeTeaWaterSetting(4500) && machine.volumes.getTeaWaterSetting() == 7000,
+            "an unacknowledged write reports failure without applying the value in RAM");
+    testFailAckKey.clear();
+    rebootVolumes.setup();
+    require(rebootVolumes.getTeaWaterSetting() == 4500, "an unacknowledged write can still survive reboot");
 }
 
 void programmingDoesNotCaptureOtherDrinks()

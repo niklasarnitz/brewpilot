@@ -47,14 +47,21 @@ void VolumetricsHelper::setup()
 
     scale.load(preferenceHelper);
     volumetricSettings.dosesReadable = preferenceHelper.readDoses(volumetricSettings.pulses);
-    volumetricSettings.teaWaterMilliseconds = preferenceHelper.getULong(PreferenceKey::TeaWaterMilliseconds);
-    const auto stored = preferenceHelper.getULong(PreferenceKey::BackflushCycles);
-    cyclesStored = backflush::valid(stored);
-    cycles = cyclesStored ? uint8_t(stored) : backflush::defaultCount;
+    using Read = PreferenceHelper::Read;
+    uint32_t stored = 0;
+    if (preferenceHelper.readULong(PreferenceKey::TeaWaterMilliseconds, stored) != Read::Unreadable)
+        volumetricSettings.teaWaterMilliseconds = stored;
+    stored = 0;
+    if (preferenceHelper.readULong(PreferenceKey::BackflushCycles, stored) != Read::Unreadable)
+    {
+        cyclesStored = backflush::valid(stored);
+        cycles = cyclesStored ? uint8_t(stored) : backflush::defaultCount;
+    }
     for (unsigned i = 0; i < 2; ++i)
     {
-        const auto perLitre = preferenceHelper.getULong(perLitreKeys[i]);
-        pulsesPerLitre[i] = perLitre <= UINT16_MAX ? uint16_t(perLitre) : 0;
+        uint32_t perLitre = 0;
+        if (preferenceHelper.readULong(perLitreKeys[i], perLitre) != Read::Unreadable)
+            pulsesPerLitre[i] = perLitre <= UINT16_MAX ? uint16_t(perLitre) : 0;
     }
 
     preferenceHelper.close();
@@ -151,6 +158,7 @@ bool VolumetricsHelper::writeFlowMeterSetting(GroupHeadButtonEvent event, uint32
 }
 
 uint32_t VolumetricsHelper::pulseDoseRevision() const { return doseRevision; }
+bool VolumetricsHelper::doseStorageFault() const { return !volumetricSettings.dosesReadable; }
 
 bool VolumetricsHelper::commitDoses(const DoseValues &values)
 {

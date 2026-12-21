@@ -247,6 +247,30 @@ void startupHistoryRecovery()
     outage.save(m.preferences);
     require(testBlobWrites == before + 21 && stored(26).seq == 26 && stored(43).weight == 220 && stored(44).weight == 221,
             "only the failed shot is retried and the final weight survives the backlog");
+
+    const auto beforeUnreadable = testBlobs;
+    const unsigned bootBefore = testStorage.at("BOOTS");
+    ShotHistory missingNewest;
+    testFailReadKey = "SHOT04";
+    missingNewest.load(m.preferences);
+    missingNewest.submit(shot);
+    require(missingNewest.storageFault() && shots::newest(missingNewest.entries()) == 43 && !missingNewest.commit(310),
+            "keep readable history but never reuse the hidden seq 44");
+    testMillis += 5000;
+    require(!missingNewest.save(m.preferences) && testBlobs == beforeUnreadable && testStorage.at("BOOTS") == bootBefore,
+            "a scan that still cannot read the newest slot does not write flash");
+    testFailReadKey.clear();
+    testStorage.erase("SHOT04");
+    testBlobs.erase("SHOT04");
+    testMillis += 5000;
+    require(!missingNewest.save(m.preferences) && missingNewest.storageFault() && !testBlobs.count("SHOT04"),
+            "a previously unreadable slot becoming absent does not authorize reuse");
+    testStorage["SHOT04"] = shots::recordSize;
+    testBlobs["SHOT04"] = beforeUnreadable.at("SHOT04");
+    testMillis += 5000;
+    require(missingNewest.save(m.preferences) && !missingNewest.storageFault() && stored(44).weight == 221 &&
+                stored(45).weight == 310 && testStorage.at("BOOTS") == bootBefore + 1,
+            "only the complete scan releases history, and the queued shot gets seq 45");
 }
 
 void repeatedClosuresDuringProgramming()
@@ -362,17 +386,20 @@ void shotHistory()
     page = shots::page(shots::Log{}, 0, length);
     require(length == 8 && page[3] == 0 && page[7] == 0, "an empty log reports no shots");
 
-    // A reboot keeps the log and counts the boot; damaged or misplaced slots are dropped.
+    // A reboot keeps readable records and leaves damaged or misplaced slots alone.
     testBlobs["SHOT07"] = testBlobs.at("SHOT08");
     testBlobs["SHOT09"].resize(12);
     testBlobs["SHOT10"] = std::string(shots::recordSize, '\0'); // An empty slot is not a shot.
+    const auto beforeReboot = testBlobs;
     PreferenceHelper rebootPreferences;
     ShotHistory reboot;
     reboot.load(rebootPreferences);
     const auto &log = reboot.entries();
-    require(log.boot == 2 && testStorage.at("BOOTS") == 2 && shots::newest(log) == 25 && log.records[8].seq == 8 &&
+    require(reboot.storageFault() && log.boot == 2 && testStorage.at("BOOTS") == 1 &&
+                shots::newest(log) == 25 && log.records[8].seq == 8 &&
                 !log.records[7].seq && !log.records[9].seq && !log.records[10].seq,
             "the log survives a reboot without damaged slots");
+    require(testBlobs == beforeReboot, "startup never rewrites damaged or valid history slots");
     unsigned gapLength = 0;
     const auto gapPage = shots::page(log, 5, gapLength);
     require(gapLength == 8 + 8 * 30 && gapPage[7] == 8 && gapPage[8] == 6 && gapPage[8 + 30] == 8 &&
