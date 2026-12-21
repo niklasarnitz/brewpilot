@@ -316,6 +316,7 @@ int main()
     SCENARIO(doseSettings);
     SCENARIO(shotHistory);
     SCENARIO(flashWritesWaitForClosedValves);
+    SCENARIO(rollingCorrection);
     SCENARIO(calibration);
     SCENARIO(weightShotRecords);
     SCENARIO(confirmedDoseChanges);
