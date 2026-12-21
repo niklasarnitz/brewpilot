@@ -2,6 +2,8 @@
 
 Each numbered slice delivers part of the [specification](specification.md). The [decision record](decisions.md) lists exclusions and superseded proposals. Keep these three repository documents together as the reference (Q140). These are planned changes, not completed work.
 
+The migration and rollback notes below are historical and superseded. See [Upgrade, repair, and rollback](machine-protocol.md#upgrade-repair-and-rollback) for current firmware and app behavior.
+
 ## Each branch builds on the previous one (Q129–139)
 
 Start from current `origin/master`. Open a stacked PR as each slice is ready, targeting its immediate predecessor. Keep every branch buildable. Split a slice if necessary, keeping preparatory refactors separate and behavior-preserving. Prefer deleting complexity over introducing new layers. Keep existing clients functional until their replacements land, but target the latest app and firmware together.
