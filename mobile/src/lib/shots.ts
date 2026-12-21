@@ -1,7 +1,8 @@
 import type { ShotRecord } from '@/ble/protocol';
 
 // One sample of a shot the app watched: ms since the valve opened, scale grams, flow meter pulses.
-export type Sample = { t: number; grams: number | null; pulses: number };
+// Protocol 3 samples also carry their lossless position in the firmware ring.
+export type Sample = { t: number; grams: number | null; pulses: number; index?: string };
 
 // Weights and durations keep the firmware units: tenths of a gram and of a second.
 export type Shot = {
@@ -11,6 +12,8 @@ export type Shot = {
   uptime: number | null;
   // Unix ms at shot end, null when unknown.
   time: number | null;
+  estimatedTime?: boolean;
+  incomplete?: boolean;
   group: number;
   button: number;
   outcome: number | null;
@@ -47,8 +50,7 @@ export function fromRecord(
   now: { ms: number; boot: number; uptime: number },
 ): Shot {
   const { seq, boot, uptime, unix, ...fields } = record;
-  void unix;
-  return { ...fields, key: shotKey(record), seq, boot, uptime, time: resolveTime(record, now) };
+  return { ...fields, key: shotKey(record), seq, boot, uptime, time: resolveTime({ unix, boot, uptime }, now) };
 }
 
 // A firmware record never changes, so two copies agree on uptime and duration as well.

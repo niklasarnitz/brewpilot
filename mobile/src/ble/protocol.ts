@@ -412,42 +412,44 @@ export function calibrationPacket(id: number, command: 'cancel' | 'arm', group: 
 
 export const outcomes = ['Finished', 'Stopped', 'Aborted'];
 
+export function decodeShotRecord(view: DataView, at: number) {
+  const u16 = (offset: number) => view.getUint16(at + offset, true);
+  const group = view.getUint8(at + 14);
+  const button = view.getUint8(at + 15);
+  const outcome = view.getUint8(at + 16);
+  const flags = view.getUint8(at + 17);
+  if ((group !== 1 && group !== 2) || button > 4 || outcome > 2)
+    throw new Error('Invalid shot record');
+  const weight = view.getInt16(at + 26, true);
+  return {
+    seq: view.getUint32(at, true),
+    unix: view.getUint32(at + 4, true),
+    boot: u16(8),
+    uptime: view.getUint32(at + 10, true),
+    group,
+    button,
+    outcome,
+    byWeight: !!(flags & 1),
+    programming: !!(flags & 2),
+    duration: u16(18),
+    pulses: u16(20),
+    targetPulses: u16(22),
+    targetWeight: u16(24),
+    weight: weight === -32768 ? null : weight,
+    correction: view.getInt16(at + 28, true),
+  };
+}
+
 export function decodeHistory(bytes: Uint8Array) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const n = bytes[7];
   if (bytes.length < 8 || bytes[0] !== 1 || n > 8 || bytes.length !== 8 + n * 30)
     throw new Error('Invalid shot history');
-  const records = Array.from({ length: n }, (_, i) => {
-    const at = 8 + i * 30;
-    const u16 = (offset: number) => view.getUint16(at + offset, true);
-    const group = bytes[at + 14];
-    const button = bytes[at + 15];
-    const outcome = bytes[at + 16];
-    if ((group !== 1 && group !== 2) || button > 4 || outcome > 2)
-      throw new Error('Invalid shot record');
-    const weight = view.getInt16(at + 26, true);
-    return {
-      seq: view.getUint32(at, true),
-      unix: view.getUint32(at + 4, true),
-      boot: u16(8),
-      uptime: view.getUint32(at + 10, true),
-      group,
-      button,
-      outcome,
-      byWeight: !!(bytes[at + 17] & 1),
-      programming: !!(bytes[at + 17] & 2),
-      duration: u16(18),
-      pulses: u16(20),
-      targetPulses: u16(22),
-      targetWeight: u16(24),
-      weight: weight === -32768 ? null : weight,
-      correction: view.getInt16(at + 28, true),
-    };
-  });
+  const records = Array.from({ length: n }, (_, i) => decodeShotRecord(view, 8 + i * 30));
   return { boot: view.getUint16(1, true), newest: view.getUint32(3, true), records };
 }
 
-export type ShotRecord = ReturnType<typeof decodeHistory>['records'][number];
+export type ShotRecord = ReturnType<typeof decodeShotRecord>;
 
 export function historyCursor(cursor: number) {
   if (!Number.isInteger(cursor) || cursor < 0 || cursor > 0xffffffff)

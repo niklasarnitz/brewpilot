@@ -1,65 +1,49 @@
 import { use } from 'react';
-import { Platform, Pressable, ScrollView, View } from 'react-native';
-import { Host, Icon } from '@expo/ui';
-import { router } from 'expo-router';
+import { FlatList, Pressable, View } from 'react-native';
+import { Link } from 'expo-router';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
-import { shotAmount, shotOutcome, shotTime, shotTitle, tenths } from '@/lib/shot-format';
-import { useColors } from '@/theme/colors';
+import { shotTitle } from '@/lib/shot-format';
+import { ShotRow } from '@/components/shot-row';
 
 export default function History() {
-  const { shots } = use(MachineContext)!;
-  const c = useColors();
+  const { shots, machineId, historyIssue } = use(MachineContext)!;
   return (
-    <ScrollView
+    <FlatList
       className="bg-page"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-4 px-4 pb-5 ios:px-5"
-    >
-      <TabHeader title="History" />
-      {shots.length ? (
-        <Card className="py-0">
-          {shots.map((shot, index) => (
-            <Pressable
-              key={shot.key}
-              accessibilityRole="button"
-              onPress={() => router.push({ pathname: '/history/[key]', params: { key: shot.key } })}
-              className={`flex-row items-center gap-3 border-line py-3 active:opacity-60 ${index ? 'ios:border-t-hairline' : ''}`}
-            >
-              <View className="flex-1 gap-0.5">
-                <Text variant="detail" tone="muted">
-                  {shotTime(shot)}
-                </Text>
-                <Text>{shotTitle(shot)}</Text>
-                <Text variant="detail" tone={shot.outcome === 2 ? 'error' : 'muted'}>
-                  {shotOutcome(shot)}
-                </Text>
-              </View>
-              <View className="items-end gap-0.5">
-                <Text className="tabular-nums">{tenths(shot.duration)} s</Text>
-                <Text variant="detail" tone="muted">
-                  {shotAmount(shot)}
-                </Text>
-              </View>
-              {Platform.OS === 'ios' && (
-                <Host matchContents>
-                  <Icon name="chevron.right" size={13} color={c.muted} />
-                </Host>
-              )}
+      contentContainerClassName="gap-3 px-4 pb-5 ios:px-5"
+      data={shots}
+      keyExtractor={(shot) => shot.key}
+      ListHeaderComponent={(
+        <View className="gap-3">
+          <TabHeader title="History" />
+          {historyIssue ? <Text tone="muted" accessibilityRole="alert">{historyIssue}</Text> : null}
+          <Link href="/history/archive" asChild>
+            <Pressable accessibilityRole="link" className="self-start py-2 active:opacity-60">
+              <Text tone="accent">Earlier app history</Text>
             </Pressable>
-          ))}
-        </Card>
-      ) : (
+          </Link>
+        </View>
+      )}
+      renderItem={({ item }) => (
+        <Link href={{ pathname: '/history/[key]', params: { key: item.key, machineId } }} asChild>
+          <Pressable accessibilityRole="link" className="active:opacity-60">
+            <ShotRow shot={item} title={shotTitle(item)} />
+          </Pressable>
+        </Link>
+      )}
+      ListEmptyComponent={(
         <Card className="gap-2">
           <Text className="font-medium">No shots yet</Text>
           <Text variant="detail" tone="muted">
-            Shots of at least 5 seconds appear here. The machine keeps its last 20; this phone keeps
-            every shot it has seen, with the weight curve when it watched the shot live.
+            Shots of at least 5 seconds appear here. This phone keeps synced shots, including any
+            samples it received, after they roll off the machine’s last 20.
           </Text>
         </Card>
       )}
-    </ScrollView>
+    />
   );
 }

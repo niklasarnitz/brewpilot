@@ -49,9 +49,10 @@ import {
   lanIPv4, updateLanEnrollment, type LanCredential,
 } from '@/lib/machine-identity';
 import { allowLan, discoverLan, lanConnection, loadEnrollment, saveEnrollment } from '@/lib/machine-lan';
-import { loadShots, saveShots } from '@/lib/shot-store';
+import { loadShots, removeArchivedShot, saveShots } from '@/lib/shot-store';
 import { shotRecorder, type LiveShot } from '@/lib/shot-recorder';
 import { fromRecord, mergeShots, type Shot } from '@/lib/shots';
+import { useShotHistory } from '@/hooks/use-shot-history';
 
 type Machine = { id: string; name?: string };
 type Request = { scan: true } | (Machine & { ip?: string; attempt?: number; renewLan?: true });
@@ -90,6 +91,7 @@ export function useMachine() {
   const [request, changeRequest] = useState<Request>();
   const [nearby, setNearby] = useState<ReturnType<Discovery['list']>>([]);
   const [transport, setTransport] = useState<Transport>();
+  const [commandReady, setCommandReady] = useState(false);
   const [available, setAvailable] = useState<Transport[]>([]);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [hasLogs, setHasLogs] = useState(false);
@@ -133,7 +135,7 @@ export function useMachine() {
       end: (group: number) => Promise<void>;
     }
   >();
-  const [shots, setShots] = useState<Shot[]>([]);
+  const [legacyHistory, setLegacyHistory] = useState<{ name: string; shots: Shot[] }>();
   const [live, setLive] = useState<LiveShot[]>([]);
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
@@ -143,11 +145,14 @@ export function useMachine() {
     if (active && active.selection === request) return active.router.request(operation, payload);
     return Promise.reject(new Error('No command connection to the selected machine'));
   }, [request]);
+  const machineId = request && 'id' in request ? request.id : undefined;
+  const shotHistory = useShotHistory(machineId, commandReady && !updating ? send : undefined, snapshot);
 
   function setRequest(next?: Request) {
     commands.current?.router.close();
     shotSession.current = undefined;
     setTransport(undefined);
+    setCommandReady(false);
     setAvailable([]);
     setNotice('');
     setNearby([]);
@@ -159,7 +164,7 @@ export function useMachine() {
     setMqtt(undefined);
     setBalance(undefined);
     setDosing(undefined);
-    setShots([]);
+    setLegacyHistory(undefined);
     setLive([]);
     setSnapshot(undefined);
     setReconnecting(false);
@@ -200,6 +205,8 @@ export function useMachine() {
     const open = () => !lifetime.signal.aborted;
     let bleReady = false;
     let lanReady = false;
+    let bleCommandReady = false;
+    let legacyShots = false;
     let connectedOnce = false;
     let bleError = '';
     let credential: LanCredential | undefined;
@@ -238,6 +245,7 @@ export function useMachine() {
     function publishTransports() {
       setAvailable([...(lanReady ? ['lan' as const] : []), ...(bleReady ? ['ble' as const] : [])]);
       setTransport(lanReady ? 'lan' : bleReady ? 'ble' : undefined);
+      setCommandReady(lanReady || (bleReady && bleCommandReady));
     }
 
     function retrySelection(message: string) {
@@ -289,7 +297,7 @@ export function useMachine() {
       clearTimeout(outageTimer);
       outageTimer = undefined;
       setReconnecting(false);
-      if (!machine) {
+      if (source === 'ble' && legacyShots && !lanReady && !machine) {
         // Keep pre-slice-17 history visible under its original, factory-derived key.
         const historyKey = `BrewPilot-${state.model === 'Rancilio S27' ? 'S27' : 'M29'}-${selection.id}`;
         machine = historyKey;
@@ -297,14 +305,14 @@ export function useMachine() {
           if (!open()) return;
           persist = true;
           list = mergeShots(saved, list);
-          setShots(list);
+          setLegacyHistory({ name: historyKey, shots: list });
         }, () => {
           if (open()) setNotice('Could not load the shot history on this phone.');
         });
       }
       if (source === 'lan' || !lanReady) {
         setSnapshot(state);
-        track(state);
+        if (source === 'ble' && legacyShots) track(state);
       }
     }
 
@@ -401,12 +409,14 @@ export function useMachine() {
 
     function store(incoming: Shot[]) {
       list = mergeShots(list, incoming);
-      setShots(list);
       const name = machine;
-      if (name)
-        stored = stored.then(() => (persist ? saveShots(name, list) : undefined)).catch(() => {
-          if (open()) setNotice('Could not save the shot history on this phone.');
-        });
+      if (!name) return;
+      stored = stored.then(async () => {
+        const shots = persist ? await saveShots(name, list) : list;
+        if (open()) setLegacyHistory({ name, shots });
+      }).catch(() => {
+        if (open()) setNotice('Could not save the shot history on this phone.');
+      });
     }
 
     function track(state: Snapshot) {
@@ -462,6 +472,7 @@ export function useMachine() {
         subscriptions.splice(0).forEach((sub) => sub.remove());
         void connecting?.cancelConnection().catch(() => {});
         detachBle();
+        bleCommandReady = false;
       }, { once: true });
 
       function fail(message: string, retry = false) {
@@ -724,6 +735,7 @@ export function useMachine() {
       }
 
       function sample(status: ReturnType<typeof decodeScale>) {
+        if (!legacyShots || lanReady) return;
         const shots = recorder.sample(status, Date.now());
         if (shots) setLive(shots);
       }
@@ -854,6 +866,13 @@ export function useMachine() {
           }),
         );
         await pull();
+      }
+
+      function watchLegacyHistory(device: Device, supported: boolean) {
+        if (!legacyShots || !supported) return;
+        void watchHistory(device).catch(() => {
+          if (active) setNotice('Shot history unavailable. Reconnect to retry.');
+        });
       }
 
       function install(device: Device, info: Board, release: Release) {
@@ -989,6 +1008,7 @@ export function useMachine() {
           const observedAt = performance.now();
           registry.observe({ id, name, transport: 'ble', address: device.id, observedAt, expiresAt: observedAt + 30000 });
           const features = capabilities(characteristics, info?.protocol);
+          legacyShots = !info || info.protocol < 3;
           setHasLogs(features.logs);
           const read = logReader();
           let first = true;
@@ -1061,10 +1081,7 @@ export function useMachine() {
             void watchDoses(device).catch(() => {
               if (active) setNotice('Dose settings unavailable. Reconnect to retry.');
             });
-          if (features.history)
-            void watchHistory(device).catch(() => {
-              if (active) setNotice('Shot history unavailable. Reconnect to retry.');
-            });
+          watchLegacyHistory(device, features.history);
           if (info?.protocol === 3 && manager && router) {
             const ble = manager;
             const has = (uuid: string) => characteristics.some((item) => item.uuid.toLowerCase() === uuid && item.isReadable);
@@ -1074,6 +1091,8 @@ export function useMachine() {
                 detachBle = router.attach('ble', peerId, { request: (op, bytes) => enqueue(() => send(op, bytes)), failed: () => {
                   fail('Bluetooth command connection stopped. Reconnecting…', true);
                 } });
+                bleCommandReady = true;
+                if (bleReady) setCommandReady(true);
               }).catch(() => {
                 if (active && !lanReady) setNotice('Bluetooth commands unavailable. Reconnect to retry.');
               });
@@ -1142,13 +1161,20 @@ export function useMachine() {
     };
   }, [request]);
 
+  const legacyConnection = transport === 'ble' && (!board || board.protocol < 3);
+  const shownLegacy = legacyConnection || !transport ? legacyHistory : undefined;
+  async function removeLegacyShot(name: string, key: string) {
+    await removeArchivedShot(name, key);
+    setLegacyHistory((old) => old?.name === name ? { ...old, shots: old.shots.filter((shot) => shot.key !== key) } : old);
+  }
+
   return {
     saved,
     remembered,
     restored,
     nearby,
     // Consumers key their data to this factory ID, even while the transports reconnect.
-    machineId: request && 'id' in request ? request.id : undefined,
+    machineId,
     transport,
     available,
     snapshot: snapshot && withScalePhase(snapshot, balance?.monitorLost ? undefined : balance, dosing),
@@ -1159,8 +1185,11 @@ export function useMachine() {
     balance,
     wash,
     dosing,
-    shots,
-    live,
+    shots: shownLegacy?.shots ?? shotHistory.shots,
+    historyIssue: shotHistory.issue,
+    removeShot: shownLegacy ? (key: string) => removeLegacyShot(shownLegacy.name, key) : shotHistory.remove,
+    removeLegacyShot,
+    live: legacyConnection ? live : shotHistory.live,
     notice,
     reconnecting,
     dismiss: () => setNotice(''),

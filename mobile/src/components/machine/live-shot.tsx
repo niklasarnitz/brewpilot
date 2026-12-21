@@ -39,7 +39,7 @@ export function LiveShot({ shot, meters, doseName }: Readonly<{ shot: Shot; mete
           </Text>
         </View>
       </View>
-      {shot.curve.some((s) => s.grams !== null) ? (
+      {shot.curve.length > 0 ? (
         <ShotChart curve={shot.curve} seconds={seconds} />
       ) : (
         <Text variant="detail" tone="muted">
