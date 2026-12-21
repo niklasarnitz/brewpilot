@@ -31,7 +31,7 @@ struct GroupFixture : StateMachineFixture
 
     explicit GroupFixture(int number = 1)
         : observed(number == 1 ? state.groupOne : state.groupTwo),
-          group(number == 1 ? state.groupOne : state.groupTwo, event, volumes, history, number),
+          group(number == 1 ? state.groupOne : state.groupTwo, event, volumes, history, handler.usageCounters(), number),
           own(number == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO) {}
 
     void step(Event next = Event::NONE, uint32_t elapsed = 0)
@@ -1480,6 +1480,10 @@ void calibrationOf(int number)
     require(state() == Calibration::Saved && perLitre() == 1990 &&
                 testStorage.at(perLitreKey) == 1990 && !shots::newest(f.history.entries()),
             "save pulses per litre, rounded, without recording a shot");
+    const auto &usage = f.handler.usageCounters().values().groups[number - 1];
+    require(usage[size_t(usage::Group::Pulses)] == 400 && usage[size_t(usage::Group::ValveMs)] == 200 &&
+                usage[size_t(usage::Group::Continuous)] == 0 && usage[size_t(usage::Group::Extractions)] == 0,
+            "calibration counts valve time and pulses before closure, but never counts as a drink");
 
     start();
     for (unsigned elapsed = 500; elapsed < noPulseLimit; elapsed += 500)

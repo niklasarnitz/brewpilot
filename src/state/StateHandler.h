@@ -6,6 +6,7 @@
 #include "state/GroupHeadStateHandler.h"
 #include "state/State.h"
 #include "state/TeaStateHandler.h"
+#include "storage/UsageCounters.h"
 #include "storage/VolumetricsHelper.h"
 
 class StateActor;
@@ -16,6 +17,7 @@ private:
     State &state;
     VolumetricsHelper &volumes;
     ShotHistory &history;
+    usage::Counters counters;
     BoilerStateHandler boilerStateHandler;
     GroupHeadStateHandler groups[groupCount];
     TeaStateHandler teaStateHandler;
@@ -32,6 +34,7 @@ public:
     bool persist(PreferenceHelper &preferences);
     telemetry::Snapshot snapshot() const;
     diagnostics::Probe probe() const;
+    usage::Counters &usageCounters();
 
     // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.
     bool readyForFirmwareUpdate() const;

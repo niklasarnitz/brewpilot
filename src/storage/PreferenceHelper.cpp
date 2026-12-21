@@ -2,6 +2,7 @@
 
 #include "Log.h"
 #include "storage/Diagnostics.h"
+#include "storage/UsageCounters.h"
 #include <cstring>
 #ifdef ESP_PLATFORM
 #include <nvs.h>
@@ -83,6 +84,24 @@ bool PreferenceHelper::writeDiagnostics(const void *bytes, size_t size)
     if (!open())
         return false;
     const bool saved = preferences.putBytes("DIAG", bytes, size) == size;
+    close();
+    return saved;
+}
+
+PreferenceHelper::Read PreferenceHelper::readUsage(usage::Record &record)
+{
+    if (!open())
+        return Read::Unavailable;
+    const auto result = preferences.readBytes("USAGE", &record, sizeof(record));
+    close();
+    return result;
+}
+
+bool PreferenceHelper::writeUsage(const usage::Record &record)
+{
+    if (!open())
+        return false;
+    const bool saved = preferences.putBytes("USAGE", &record, sizeof(record)) == sizeof(record);
     close();
     return saved;
 }

@@ -77,6 +77,16 @@ Diagnostic boot numbers count from the last committed `DIAG` snapshot, independe
 
 An unreadable or unsupported `DIAG` record blocks automatic replacement for that boot. RAM diagnostics still work, and an explicit clear can replace the record once idle. Clearing history does not disarm active conditions. Network settings distinguish missing keys from a wrong type or invalid payload when the namespace opens; a failed read-only namespace open remains indistinguishable from one that has never been created. No app, BLE or HA payloads change in this slice.
 
+## Slice 03 counts short pours separately from shot history
+
+Count a group beverage when its valve closes, even if the pour is too short for history. Stopping a preset early or aborting an open scale pour counts as an interruption. Stopping manual Continuous or deliberately ending keypad learning does not. Tare cancellations, programming-entry flushes, calibration and backflush are not beverages. Tea counts valve openings, including learning. Backflush counts only completed programs; the separate qualifying-pour counter and its cleaning reset belong to slice 04.
+
+Time counters use milliseconds. Group wear includes valve-open time and pulses for all operations, including calibration, programming flushes and wash cycles; it excludes pause and closed-valve pulses. Group valve time follows the applied loop frame, so an asynchronous scale cutoff registers at the next loop pass. Pump time follows the shared relay, including asynchronous cutoffs, and does not add overlapping group or boiler demand. Uptime itself triggers a save every five minutes when idle, even if nobody dispenses water.
+
+`USAGE` v1 stores 25 unsigned 64-bit counters, two reserved 64-bit cleaning counters, and a version in one 224-byte blob. Both images keep slots for both physical groups. That uses nine live NVS entries before page splits. Slice 04 can use the reserved slots without changing the record size; ordinary usage resets leave them alone.
+
+Save after ten closed beverages or five minutes since the last save, at the next pass with no active operation, programming or update. If opening storage at boot fails, retry after five seconds when idle and add the stored totals to the usage collected in RAM. Failed saves also retry after five seconds when idle. A missing record starts from zero; an unreadable record blocks automatic replacement until an explicit full usage reset. Refuse scoped resets while awaiting the baseline or if the record is unreadable. Accepted resets affect RAM immediately and queue a save; acceptance does not acknowledge a flash commit. Abrupt power loss before a save can discard pending usage or resets. Simulated power cuts and exhausted writes do not measure hardware flash occupancy or page recovery.
+
 ## Recovery matrix for branch 08 (Q17–27)
 
 Check valve, pump, history and learning outcomes, not just reported status. Include a second group or boiler legitimately holding the shared pump on.

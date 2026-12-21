@@ -14,11 +14,13 @@ class StateActor
 {
 private:
     friend class StateHandler;
-    int applyWater(const State &state, const ScaleControl &scale);
+    int applyWater(const State &state, const ScaleControl &scale, uint32_t &pumpMs);
     void updatePump(const DigitalOutput::Permit *permit);
     void closeWeighedValve();
     std::mutex waterLock;
     Solenoid *weighedValve = nullptr;
+    uint32_t pumpSampledAt = 0;
+    uint32_t pendingPumpMs = 0;
 
     Relay pumpRelay;
 

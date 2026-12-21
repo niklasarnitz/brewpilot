@@ -6,8 +6,10 @@
 #include <inttypes.h>
 
 GroupHeadStateHandler::GroupHeadStateHandler(GroupState &group, const GroupHeadButtonEvent &event,
-                                             VolumetricsHelper &volumetricsHelper, ShotHistory &history, int groupNumber)
-    : volumetricsHelper(volumetricsHelper), history(history), event(event), group(group), programming(volumetricsHelper.programming),
+                                             VolumetricsHelper &volumetricsHelper, ShotHistory &history,
+                                             usage::Counters &counters, int groupNumber)
+    : volumetricsHelper(volumetricsHelper), history(history), counters(counters), event(event), group(group),
+      programming(volumetricsHelper.programming),
       ownTarget(groupNumber == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO),
       groupNumber(groupNumber) {}
 
@@ -20,12 +22,21 @@ GroupHeadStateHandler::Input GroupHeadStateHandler::sample() const
 void GroupHeadStateHandler::outputsApplied()
 {
     auto &scale = volumetricsHelper.scale;
+    if (shot.group)
+    {
+        const auto flow = meter.sample();
+        counters.groupWear(groupNumber, flow.at - wearSample.at, flow.count - wearSample.count);
+        wearSample = flow;
+    }
     if (group.open() && !shot.group)
     {
         // Exclude interrupts during tare and while the opening frame was pending.
         baseline = meter.sample();
+        wearSample = baseline;
         // A weight dose that aborted during tare opened no record and left its outcome behind.
         outcome = shots::Outcome::Stopped;
+        programmingEntry = false;
+        interrupted = false;
         // A calibration or program shot on the other group says nothing about this one.
         const bool ownsScale = scale.owns(groupNumber);
         recording = group.active != GroupHeadButtonEvent::AUTO_BACKFLUSH && !(ownsScale && scale.calibrating());
@@ -38,7 +49,7 @@ void GroupHeadStateHandler::outputsApplied()
     }
     else if (!group.open() && shot.group)
     {
-        const auto flow = meter.sample();
+        const auto flow = wearSample;
         // Only count pulses from the applied valve-open interval.
         if (group.phase == Phase::ClosingDose)
         {
@@ -55,6 +66,8 @@ void GroupHeadStateHandler::outputsApplied()
 void GroupHeadStateHandler::closeShot(FlowMeter::Sample flow)
 {
     const auto elapsed = flow.at - baseline.at;
+    if (recording && !programmingEntry)
+        counters.extraction(groupNumber, shot.button, interrupted);
     if (recording && elapsed >= shots::minimumMs)
     {
         shot.durationTenths = uint16_t(std::min<uint32_t>(elapsed / 100, UINT16_MAX));
@@ -122,6 +135,7 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     if (const auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now);
         progress == Progress::Abort)
     {
+        interrupted = !cancel || group.active != GroupHeadButtonEvent::CONTINUOUS;
         if (!cancel)
             outcome = shots::Outcome::Aborted;
         if (group.phase == Phase::Settling)
@@ -154,6 +168,7 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
     const bool learning = programming.keypad() == ownTarget;
     if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programming.keypad() == ProgrammingTarget::NONE)
     {
+        programmingEntry = true;
         stop();
         if (!programming.claim(ownTarget))
             return;
@@ -174,7 +189,10 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
         else if (isContinuous)
             appLog("BREW", "Group %d: stopped continuous extraction at %" PRIu32 " pulses", groupNumber, currentPulses);
         else
+        {
+            interrupted = true;
             appLog("BREW", "Group %d: canceled extraction at %" PRIu32 " of %" PRIu32 " pulses", groupNumber, currentPulses, targetPulses);
+        }
 
         stop();
     }
@@ -206,6 +224,7 @@ telemetry::Group GroupHeadStateHandler::snapshot() const
 
 void GroupHeadStateHandler::abort()
 {
+    interrupted = true;
     outcome = shots::Outcome::Aborted;
     stop();
 }
@@ -278,6 +297,7 @@ void GroupHeadStateHandler::handleAutoBackflush(uint32_t now)
             if (currentCycle >= volumetricsHelper.backflushCycles())
             {
                 appLog("BACKFLUSH", "Group %d: complete after %d cycles", groupNumber, currentCycle);
+                counters.backflush(groupNumber);
                 stopAutoBackflush();
             }
             else

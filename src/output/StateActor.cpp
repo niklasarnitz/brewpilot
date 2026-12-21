@@ -1,5 +1,7 @@
 #include "output/StateActor.h"
 
+#include <Arduino.h>
+
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
 #include "state/ScaleControl.h"
@@ -32,6 +34,10 @@ void StateActor::setup()
 
 void StateActor::updatePump(const DigitalOutput::Permit *permit)
 {
+    // Both the control loop and an asynchronous scale cutoff use this path under waterLock.
+    const uint32_t now = millis();
+    pendingPumpMs += pumpRelay.isEnabled() ? now - pumpSampledAt : 0;
+    pumpSampledAt = now;
     bool independent = boilerFillSolenoid.isOpen();
     for (const auto &valve : groupValves)
         independent |= valve.isOpen() && weighedValve != &valve;
@@ -60,7 +66,7 @@ void StateActor::scaleLost()
     --scale::Sample::pendingLosses;
 }
 
-int StateActor::applyWater(const State &state, const ScaleControl &scale)
+int StateActor::applyWater(const State &state, const ScaleControl &scale, uint32_t &pumpMs)
 {
     const auto frame = state.outputs();
     teaWaterSolenoid.setOpen(frame.tea);
@@ -100,5 +106,7 @@ int StateActor::applyWater(const State &state, const ScaleControl &scale)
         updatePump(&permit);
         veto();
     }
+    pumpMs = pendingPumpMs;
+    pendingPumpMs = 0;
     return denied;
 }

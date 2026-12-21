@@ -9,10 +9,10 @@ StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, Volumet
     : state(state), volumes(volumetricsHelper), history(history), boilerStateHandler(state),
       groups{
 #if GROUP_ONE_ACTIVE
-          {state.groupOne, buttonEvent.groupOne, volumetricsHelper, history, 1},
+          {state.groupOne, buttonEvent.groupOne, volumetricsHelper, history, counters, 1},
 #endif
 #if GROUP_TWO_ACTIVE
-          {state.groupTwo, buttonEvent.groupTwo, volumetricsHelper, history, 2},
+          {state.groupTwo, buttonEvent.groupTwo, volumetricsHelper, history, counters, 2},
 #endif
       },
       teaStateHandler(buttonEvent.tea, state, volumetricsHelper) {}
@@ -48,7 +48,8 @@ void StateHandler::handleState()
 
 void StateHandler::applyOutputs(StateActor &actor)
 {
-    if (const int denied = actor.applyWater(state, volumes.scale))
+    uint32_t pumpMs;
+    if (const int denied = actor.applyWater(state, volumes.scale, pumpMs))
     {
         groups[denied - firstGroup].abort();
         diagnostics::journal.record(diagnostics::Code::ScaleAborted, uint8_t(denied),
@@ -57,6 +58,8 @@ void StateHandler::applyOutputs(StateActor &actor)
     }
     for (auto &group : groups)
         group.outputsApplied();
+    const auto frame = state.outputs();
+    counters.sample(millis(), frame.fill, frame.tea, pumpMs);
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
     actor.ledActor.loop(state);
 #endif
@@ -75,6 +78,7 @@ bool StateHandler::persist(PreferenceHelper &preferences)
     }
     const bool committed = volumes.scale.settled() && history.commit(volumes.scale.lastShotWeight());
     const bool restored = idle && history.save(preferences);
+    counters.persist(preferences, !state.backflushSettingBusy() && !state.programming.busy());
     return committed || restored;
 }
 
@@ -107,3 +111,5 @@ FlowMeter &StateHandler::flowMeter(int group)
 }
 
 diagnostics::Probe StateHandler::probe() const { return boilerStateHandler.probe(); }
+
+usage::Counters &StateHandler::usageCounters() { return counters; }
