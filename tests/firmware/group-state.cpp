@@ -632,126 +632,223 @@ void weightProgramming()
     command(cancelProgram, 0);
 }
 
+namespace
+{
+using scale::Program;
+
+struct TimedWeightFixture : GroupFixture
+{
+    static constexpr int number = activeGroups.back();
+    static constexpr auto dose = doseKeys[1];
+    static constexpr const char *doseKey = "DOSE_CFG";
+
+    ScaleControl &control = volumes.scale;
+    DoseSettings previous;
+    std::string persisted;
+    uint32_t tareId;
+
+    TimedWeightFixture() : GroupFixture(number)
+    {
+        journal.clear();
+        require(control.setMode(scale::Mode::Timed, true, false, preferences) == 0 &&
+                    control.setKeypadTargets({123, 97, 0, 456}, true, preferences) == 0 &&
+                    control.setDoseName(1, "House", false, preferences) == 0,
+                "seed a distinct Timed dose and its siblings");
+        previous = control.doseSettings();
+        persisted = testBlobs.at(doseKey);
+        testMillis = UINT32_MAX - 8000;
+        control.configure(openProgram, false, preferences);
+        require(session() == Program::Open, "Timed accepts the existing Program by Weight open command");
+        control.configure(armProgram(360), false, preferences);
+        require(session() == Program::Armed && control.status()[3] == 0, "Timed arms without changing legacy mode readback");
+        control.update({scale::Link::Ready, 500, millis()});
+        step(dose);
+        tareId = tare();
+    }
+
+    Program session() const { return Program(control.status()[5]); }
+
+    void report(int weight, uint32_t elapsed, Event key = Event::NONE)
+    {
+        testMillis += elapsed;
+        control.update({scale::Link::Ready, weight, millis(), tareId});
+        step(key);
+    }
+
+    void expectReboot(const DoseSettings &expected)
+    {
+        VolumetricsHelper reboot(preferences);
+        reboot.setup();
+        require(reboot.scale.doseSettings() == expected, "reboot restores the complete Timed snapshot");
+    }
+
+    void expectPreset(uint32_t duration)
+    {
+        control.update({scale::Link::Off, 0, millis()});
+        step(dose);
+        step(Event::NONE, duration - 1);
+        require(observed.open(), "learned preset works offline and pours until its time cutoff");
+        step(Event::NONE, 1);
+        require(!observed.open(), "learned preset closes on its exact deadline");
+    }
+};
+
+enum class TimedCase { NoPulses, Pulses, Zero, Overflow, PourLoss, SettleLoss, InvalidWeight, WriteFailure };
+
+uint32_t closeTimedProgram(TimedWeightFixture &f, TimedCase scenario)
+{
+    if (scenario == TimedCase::NoPulses)
+    {
+        testMillis = 7150;
+        testTimerEpochMs = int64_t(UINT32_MAX) + 1;
+        f.report(359, 0);
+        require(f.observed.open() && !f.group.snapshot().noFlow, "Timed learning ignores a 15-second pulse gap");
+        testMillis += 11;
+        f.control.update({scale::Link::Ready, 360, millis(), f.tareId});
+        f.group.handleState(f.group.sample(), millis());
+        testMillis += 7; // The valve's applied closure, not the decision time, ends learning.
+        f.group.outputsApplied();
+        return 15069;
+    }
+    if (scenario == TimedCase::PourLoss)
+    {
+        testMillis += 500;
+        f.control.update({scale::Link::Scanning, 0, millis()});
+        f.step();
+        return 0;
+    }
+    if (scenario == TimedCase::Pulses)
+        f.flow(250); // Neither the old target nor the pulse count determines the new target.
+    if (scenario == TimedCase::Overflow)
+        testTimerEpochMs = int64_t(UINT32_MAX) + 1; // Valid low word, unrepresentable duration.
+    const uint32_t duration = scenario == TimedCase::Zero ? 0 : 1;
+    f.report(360, duration);
+    return duration;
+}
+
+void settleTimedProgram(TimedWeightFixture &f, TimedCase scenario)
+{
+    if (scenario == TimedCase::SettleLoss)
+    {
+        // Even a plausible ready reading cannot hide a gap during settlement.
+        testMillis += 1500;
+        scale::Sample recovered{scale::Link::Ready, 361, millis(), f.tareId};
+        recovered.interrupted = true;
+        f.control.update(recovered);
+        f.step();
+    }
+    else if (scenario == TimedCase::NoPulses)
+    {
+        // Fresh but moving readings delay settlement. At five seconds the
+        // final reading validates the shot without changing its duration.
+        for (int i = 0; i < 5; ++i)
+            f.report(i % 2 ? 370 : 361, 900);
+        f.report(375, 499);
+        require(f.control.owns(f.number), "a moving weight is still settling at 4999 ms");
+        f.report(365, 1);
+    }
+    else if (f.session() == Program::Saving)
+        f.report(scenario == TimedCase::InvalidWeight ? 415 : 361, 1500);
+}
+} // namespace
+
 void timedWeightProgramming()
 {
-    using scale::Mode;
-    using scale::Program;
-    enum class Case { NoPulses, Pulses, Zero, Overflow, PourLoss, SettleLoss, InvalidWeight, WriteFailure };
-    constexpr int number = activeGroups.back();
-    constexpr auto dose = doseKeys[1];
+    using Case = TimedCase;
     for (auto scenario : {Case::NoPulses, Case::Pulses, Case::Zero, Case::Overflow, Case::PourLoss,
                           Case::SettleLoss, Case::InvalidWeight, Case::WriteFailure})
     {
-        journal.clear();
-        GroupFixture f(number);
-        auto &control = f.volumes.scale;
-        const auto session = [&] { return Program(control.status()[5]); };
-        const DoseValues original{123, 97, 0, 456};
-        require(control.setMode(Mode::Timed, true, false, f.preferences) == 0 &&
-                    control.setKeypadTargets(original, true, f.preferences) == 0 &&
-                    control.setDoseName(1, "House", false, f.preferences) == 0,
-                "seed a distinct Timed dose and its siblings");
-        const auto names = control.doseSettings().names;
-        const auto persisted = testBlobs.at("DOSE_CFG");
-        // Leave time for tare, then cross the millis() rollover during the no-pulse pour.
-        testMillis = UINT32_MAX - 8000;
-        control.configure(openProgram, false, f.preferences);
-        require(session() == Program::Open, "Timed accepts the existing Program by Weight open command");
-        control.configure(armProgram(360), false, f.preferences);
-        require(session() == Program::Armed && control.status()[3] == 0, "Timed arms without changing legacy mode readback");
-
-        control.update({scale::Link::Ready, 500, millis()});
-        f.step(dose);
-        const auto id = f.tare();
-        const auto report = [&](int weight, uint32_t elapsed) {
-            testMillis += elapsed;
-            control.update({scale::Link::Ready, weight, millis(), id});
-            f.step();
-        };
-
-        uint32_t duration = 1;
-        if (scenario == Case::NoPulses)
-        {
-            testMillis = 7150;
-            testTimerEpochMs = int64_t(UINT32_MAX) + 1;
-            report(359, 0);
-            require(f.observed.open() && !f.group.snapshot().noFlow, "Timed learning ignores a 15-second pulse gap");
-            testMillis += 11;
-            control.update({scale::Link::Ready, 360, millis(), id});
-            f.event = Event::NONE;
-            f.group.handleState(f.group.sample(), millis());
-            testMillis += 7; // The valve's applied closure, not the decision time, ends learning.
-            f.group.outputsApplied();
-            duration = 15069;
-        }
-        else if (scenario == Case::PourLoss)
-        {
-            testMillis += 500;
-            control.update({scale::Link::Scanning, 0, millis()});
-            f.step();
-        }
-        else
-        {
-            if (scenario == Case::Pulses)
-                f.flow(250); // Neither the old 97 ms target nor the pulse count determines the new target.
-            if (scenario == Case::Overflow)
-                testTimerEpochMs = int64_t(UINT32_MAX) + 1; // Valid low word, unrepresentable duration.
-            report(360, scenario == Case::Zero ? 0 : duration);
-        }
-
+        TimedWeightFixture f;
+        const auto duration = closeTimedProgram(f, scenario);
         f.save();
-        require(!f.observed.open() && control.doseSettings().targets == original && testBlobs.at("DOSE_CFG") == persisted,
+        require(!f.observed.open() && f.control.doseSettings() == f.previous && testBlobs.at(f.doseKey) == f.persisted,
                 "closure alone never replaces the old dose");
-        if (scenario == Case::SettleLoss)
-        {
-            // Even a plausible ready reading cannot hide a gap during settlement.
-            testMillis += 1500;
-            scale::Sample recovered{scale::Link::Ready, 361, millis(), id};
-            recovered.interrupted = true;
-            control.update(recovered);
-            f.step();
-        }
-        else if (session() == Program::Saving)
-            report(scenario == Case::InvalidWeight ? 415 : 361, 1500);
-
+        settleTimedProgram(f, scenario);
         if (scenario == Case::WriteFailure)
-            testFailWriteKey = "DOSE_CFG";
+            testFailWriteKey = f.doseKey;
         f.save();
         testFailWriteKey.clear();
         testTimerEpochMs = 0;
 
         const bool saved = scenario == Case::NoPulses || scenario == Case::Pulses;
-        auto expected = original;
+        auto expected = f.previous;
         if (saved)
-            expected[unsigned(dose)] = duration;
-        require(session() == (saved ? Program::Saved : Program::Failed) && !f.state.programming.busy() &&
-                    control.doseSettings().targets == expected && !f.volumes.getFlowMeterSetting(dose),
+            expected.targets[unsigned(f.dose)] = duration;
+        require(f.session() == (saved ? Program::Saved : Program::Failed) && !f.state.programming.busy() &&
+                    f.control.doseSettings() == expected && !f.volumes.getFlowMeterSetting(f.dose),
                 "only a validated timed result replaces the target and never reads back as pulses");
-        for (const auto &group : control.doseSettings().corrections)
+        for (const auto &group : f.control.doseSettings().corrections)
             for (const auto &correction : group)
                 require(correction.empty(), "Timed programming never learns a weight correction");
         if (!saved)
-            require(testBlobs.at("DOSE_CFG") == persisted, "failure preserves the exact prior snapshot");
+            require(testBlobs.at(f.doseKey) == f.persisted, "failure preserves the exact prior snapshot");
         if (scenario == Case::PourLoss)
-            expectDiagnostic(Code::ScaleAborted, number, int32_t(ScaleAbort::LinkLost));
+            expectDiagnostic(Code::ScaleAborted, f.number, int32_t(ScaleAbort::LinkLost));
         else if (scenario == Case::SettleLoss || scenario == Case::InvalidWeight)
-            expectDiagnostic(Code::ScaleAborted, number, int32_t(ScaleAbort::InvalidSettlement));
+            expectDiagnostic(Code::ScaleAborted, f.number, int32_t(ScaleAbort::InvalidSettlement));
         else if (scenario == Case::Zero || scenario == Case::Overflow)
-            expectDiagnostic(Code::ScaleAborted, number, int32_t(ScaleAbort::InvalidDuration));
+            expectDiagnostic(Code::ScaleAborted, f.number, int32_t(ScaleAbort::InvalidDuration));
 
-        VolumetricsHelper reboot(f.preferences);
-        reboot.setup();
-        require(reboot.scale.doseSettings() == DoseSettings{Mode::Timed, expected, names},
-                "reboot restores the learned duration or intact prior snapshot with all names");
+        f.expectReboot(expected);
         if (saved)
+            f.expectPreset(duration);
+    }
+    journal.clear();
+}
+
+void timedWeightCancel()
+{
+    for (const bool stopKey : {true, false})
+    {
+        TimedWeightFixture f;
+        f.report(359, 250);
+        require(f.observed.open(), "the program is still pouring below its weight target");
+        if (!stopKey)
         {
-            control.update({scale::Link::Off, 0, millis()});
-            f.step(dose);
-            f.step(Event::NONE, duration - 1);
-            require(f.observed.open(), "learned preset works offline and pours until its time cutoff");
-            f.step(Event::NONE, 1);
-            require(!f.observed.open(), "learned preset closes on its exact deadline");
+            f.control.configure(cancelProgram, true, f.preferences);
+            require(f.control.status()[2] == 0, "app cancel is accepted during the pour");
         }
+        f.report(360, 7, stopKey ? Event::CONTINUOUS : Event::NONE);
+        require(!f.observed.open() && f.session() == Program::Failed && !f.state.programming.busy(),
+                "STOP or cancel takes precedence over a target arriving on that pass");
+        f.report(361, 1500);
+        f.save();
+        require(f.control.doseSettings() == f.previous && testBlobs.at(f.doseKey) == f.persisted,
+                "later weight reports cannot save a canceled program");
+        require(!journal.entries().size, "operator cancellation does not emit a scale error");
+    }
+}
+
+void timedWeightAmbiguousWrite()
+{
+    for (const bool durable : {false, true})
+    {
+        TimedWeightFixture f;
+        constexpr uint32_t learnedMs = 617;
+        f.report(360, learnedMs);
+        f.report(361, 1500);
+        require(f.session() == Program::Saving, "the settled result is ready for flash");
+        testFailReadKey = f.doseKey;
+        (durable ? testFailAckKey : testFailWriteKey) = f.doseKey;
+        f.save();
+        testFailReadKey.clear();
+        testFailAckKey.clear();
+        testFailWriteKey.clear();
+
+        auto expected = f.previous;
+        if (durable)
+            expected.targets[unsigned(f.dose)] = learnedMs;
+        require(f.session() == Program::Failed && !f.state.programming.busy() && f.volumes.doseStorageFault() &&
+                    f.control.doseSettings() == f.previous && testStoredDose(unsigned(f.dose)) == expected.targets[unsigned(f.dose)],
+                "the durable outcome is independent of the failed acknowledgement and live readback stays unchanged");
+        f.step(f.dose, 4999);
+        f.save();
+        require(!f.observed.open() && f.volumes.doseStorageFault(), "presets stay blocked before the idle reload deadline");
+        f.step(Event::NONE, 1);
+        f.save();
+        require(!f.volumes.doseStorageFault() && f.control.doseSettings() == expected && f.session() == Program::Failed,
+                "the idle reload restores the complete durable snapshot without retroactively acknowledging the save");
+        f.expectReboot(expected);
     }
     journal.clear();
 }

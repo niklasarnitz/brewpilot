@@ -69,6 +69,8 @@ void scaleSettings();
 void weightDoses();
 void weightProgramming();
 void timedWeightProgramming();
+void timedWeightCancel();
+void timedWeightAmbiguousWrite();
 void programResultBlocksItsGroup();
 void doseContracts();
 void continuousAndOwnership();

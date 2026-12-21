@@ -262,29 +262,7 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
         return;
     if (input.requiresScale)
     {
-        if (!isContinuous && scale.unset(event))
-        {
-            appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
-            return;
-        }
-        if constexpr (GROUP_ONE_ACTIVE && GROUP_TWO_ACTIVE)
-        {
-            if (const auto owner = scale.activeGroup(); owner != 0)
-            {
-                appLog("NOTICE", "Group %d: scale in use by group %u", groupNumber, unsigned(owner));
-                return;
-            }
-        }
-        if (!scale.begin(groupNumber, event, now))
-        {
-            diagnostics::journal.record(diagnostics::Code::ScaleUnavailable, uint8_t(groupNumber), int32_t(event));
-            appLog("SCALE", "Group %d: weight dose unavailable: scale not ready or saving a result", groupNumber);
-            return;
-        }
-        timed = scale.programming() && scale.doseSettings().mode == scale::Mode::Timed;
-        group.active = event;
-        group.phase = Phase::Taring;
-        // Reserve the button during physical tare. Keep pump and valve off.
+        startScaleDose(isContinuous, now);
         return;
     }
     const auto &settings = scale.doseSettings();
@@ -304,6 +282,34 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
     }
     else
         appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
+}
+
+void GroupHeadStateHandler::startScaleDose(bool isContinuous, uint32_t now)
+{
+    auto &scale = volumetricsHelper.scale;
+    if (!isContinuous && scale.unset(event))
+    {
+        appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
+        return;
+    }
+    if constexpr (GROUP_ONE_ACTIVE && GROUP_TWO_ACTIVE)
+    {
+        if (const auto owner = scale.activeGroup(); owner != 0)
+        {
+            appLog("NOTICE", "Group %d: scale in use by group %u", groupNumber, unsigned(owner));
+            return;
+        }
+    }
+    if (!scale.begin(groupNumber, event, now))
+    {
+        diagnostics::journal.record(diagnostics::Code::ScaleUnavailable, uint8_t(groupNumber), int32_t(event));
+        appLog("SCALE", "Group %d: weight dose unavailable: scale not ready or saving a result", groupNumber);
+        return;
+    }
+    timed = scale.programming() && scale.doseSettings().mode == scale::Mode::Timed;
+    group.active = event;
+    // Reserve the button during physical tare. Keep pump and valve off.
+    group.phase = Phase::Taring;
 }
 
 void GroupHeadStateHandler::startAutoBackflush(uint32_t now)
