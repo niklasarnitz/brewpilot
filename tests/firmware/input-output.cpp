@@ -1178,12 +1178,6 @@ void timedDoseFromPanel()
     scaleSettings[2] = 0;
     control.configure(scaleSettings, false, m.preferences);
     require(control.status()[2] == 3 && control.status()[3] == 0, "legacy scale settings cannot change Timed");
-    for (auto request : {scale::Request{2, 3, 1}, scale::Request{2, 4, 2, 180}})
-    {
-        control.configure(request, false, m.preferences);
-        require(control.status()[2] == 3 && !control.enabled() && !m.state.programming.busy(),
-                "Program by Weight cannot open or arm in Timed");
-    }
     m.volumes.configureDoses({1, 1, 22}, false);
     require(m.volumes.doseStatus()[2] == 3 && m.volumes.doseStatus()[5] == 0 && m.volumes.doseStatus()[7] == 0 &&
                 m.volumes.setDose(1, 22, false) == 3 && control.setTarget(1, 180, false, m.preferences) == 3 &&

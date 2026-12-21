@@ -32,6 +32,7 @@ private:
     uint8_t commitPulseDoses(const DoseValues &values);
     uint8_t saveDoses(const doses::Request &request, bool busy);
     void saveLearnedKeypadDose();
+    bool saveLearnedDose(GroupHeadButtonEvent dose, uint32_t value);
     void readCleaningSettings();
 
     void logDoseSettings() const;

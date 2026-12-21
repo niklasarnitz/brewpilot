@@ -230,35 +230,35 @@ void VolumetricsHelper::saveLearnedKeypadDose()
         appLog("NOTICE", "Learned dose is zero or out of range; previous dose kept");
         return;
     }
+    saveLearnedDose(learned.button, uint32_t(learned.value));
+}
 
+bool VolumetricsHelper::saveLearnedDose(GroupHeadButtonEvent dose, uint32_t value)
+{
     // The pending result owns programming, so mode changes cannot invalidate its unit.
     const auto &settings = scale.doseSettings();
     auto values = settings.targets;
-    const auto value = uint32_t(learned.value);
-    values[unsigned(learned.button)] = value;
+    values[unsigned(dose)] = value;
     const bool timed = settings.mode == scale::Mode::Timed;
     const auto result = timed ? scale.setKeypadTargets(values, true, preferenceHelper) : commitPulseDoses(values);
-    appLog("BREW", "Dose %u: %" PRIu32 " %s; %s", unsigned(learned.button) + 1, value,
+    appLog("BREW", "Dose %u: %" PRIu32 " %s; %s", unsigned(dose) + 1, value,
            timed ? "ms" : "pulses", result == 0 ? "saved" : "save not confirmed");
+    return result == 0;
 }
 
 void VolumetricsHelper::saveLearnedSettings()
 {
-    if (const auto learned = scale.learned(); learned.pulses && learned.dose == GroupHeadButtonEvent::CONTINUOUS)
+    if (const auto learned = scale.learned(); learned.value && learned.dose == GroupHeadButtonEvent::CONTINUOUS)
     {
         const int group = learned.group;
-        const bool saved = preferenceHelper.setULong(perLitreKeys[group - 1], learned.pulses);
+        const bool saved = preferenceHelper.setULong(perLitreKeys[group - 1], learned.value);
         if (saved)
-            pulsesPerLitre[group - 1] = uint16_t(learned.pulses);
-        appLog("BREW", "Group %d: %" PRIu32 " pulses per litre %s", group, learned.pulses, saved ? "saved" : "NOT saved");
+            pulsesPerLitre[group - 1] = uint16_t(learned.value);
+        appLog("BREW", "Group %d: %" PRIu32 " pulses per litre %s", group, learned.value, saved ? "saved" : "NOT saved");
         scale.finishSession(saved);
     }
-    else if (learned.pulses)
-    {
-        const bool saved = writeFlowMeterSetting(learned.dose, learned.pulses);
-        appLog("BREW", "%s", saved ? "Dose saved" : "Dose save not confirmed");
-        scale.finishSession(saved);
-    }
+    else if (learned.value)
+        scale.finishSession(saveLearnedDose(learned.dose, learned.value));
     if (pendingTeaMs && !scale.activeGroup())
     {
         const bool saved = writeTeaWaterSetting(pendingTeaMs);

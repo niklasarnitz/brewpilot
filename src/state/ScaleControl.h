@@ -13,9 +13,8 @@ namespace diagnostics { enum class ScaleAbort : int32_t; }
 class ScaleControl
 {
 public:
-    // A finished session's result until finishSession(): the dose key's pulses, or with dose CONTINUOUS
-    // the group's pulses per litre.
-    struct Learned { GroupHeadButtonEvent dose; int group; uint32_t pulses; };
+    // Until finishSession(): pulses or milliseconds in the reserved mode, or pulses per litre for CONTINUOUS.
+    struct Learned { GroupHeadButtonEvent dose; int group; uint32_t value; };
     enum class Progress { Taring, Running, Settling, Reached, Abort };
 
 private:
@@ -43,6 +42,7 @@ private:
     int cutoff = 0, stableWeight = 0;
     uint32_t closedAt = 0, stableAt = 0;
     uint32_t closedPulses = 0;
+    uint64_t closedDurationMs = 0;
     struct Point { int weight; uint32_t pulses; };
     // One point per rising tenth of a gram covers the full 5 g correction window.
     std::array<Point, 52> history{};
@@ -131,6 +131,6 @@ public:
     bool requiresLiveScale() const;
     bool permitsWater() const;
     uint32_t sampleTime() const;
-    void confirmClosure(uint32_t now, uint32_t pulses);
+    void confirmClosure(uint32_t now, uint32_t pulses, uint64_t durationMs = 0);
     Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now);
 };

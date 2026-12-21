@@ -318,10 +318,7 @@ uint8_t ScaleControl::command(const scale::Request &request, bool blockSession)
         return 1;
     if (arm && !dosingAllowed())
         return 2;
-    // Keep Program by Weight pulse-only until it can learn a timed target.
-    if (request[2] && doses.mode == scale::Mode::Timed)
-        return 3;
-    if (arm && doses.mode != scale::Mode::Off)
+    if (arm && doses.mode == scale::Mode::Brew)
         return 3;
     return change(false, commands[request[2]], weight);
 }
@@ -594,7 +591,7 @@ void ScaleControl::release(int group)
         // A weight that settles after the valve closed replaces this one.
         if (settled())
             shotWeight = link(millis()) == scale::Link::Ready ? sample.tenths : shots::unknownWeight;
-        if (sessionShot && !sessionResult.pulses)
+        if (sessionShot && !sessionResult.value)
             finishSession(false);
         journal.condition(Code::ScaleReadingLost, uint8_t(group), false);
         sessionShot = false;
@@ -603,9 +600,10 @@ void ScaleControl::release(int group)
     }
 }
 
-void ScaleControl::confirmClosure(uint32_t now, uint32_t pulses)
+void ScaleControl::confirmClosure(uint32_t now, uint32_t pulses, uint64_t durationMs)
 {
     closedPulses = pulses;
+    closedDurationMs = durationMs;
     closedAt = now;
     stableAt = now;
     stableWeight = sample.tenths;
@@ -625,10 +623,19 @@ ScaleControl::Progress ScaleControl::settleSession(GroupHeadButtonEvent dose, ui
     if (state == Plateau::Invalid)
         return abortShot(ScaleAbort::InvalidSettlement);
     shotWeight = sample.tenths;
-    const auto learned = calibration ? perLitre(closedPulses, sample.tenths) : estimatePulses();
-    if (learned < 2)
-        return abortShot(ScaleAbort::NoLearnableFlow);
-    sessionResult = {dose, owner, learned};
+    if (programming() && doses.mode == scale::Mode::Timed)
+    {
+        if (!closedDurationMs || closedDurationMs > UINT32_MAX)
+            return abortShot(ScaleAbort::InvalidDuration);
+        sessionResult = {dose, owner, uint32_t(closedDurationMs)};
+    }
+    else
+    {
+        const auto pulses = calibration ? perLitre(closedPulses, sample.tenths) : estimatePulses();
+        if (pulses < 2)
+            return abortShot(ScaleAbort::NoLearnableFlow);
+        sessionResult = {dose, owner, pulses};
+    }
     return Progress::Reached;
 }
 
@@ -708,7 +715,7 @@ ScaleControl::Progress ScaleControl::progressPour(GroupHeadButtonEvent dose, uin
     }
     // A batch whose peak crossed the target ends at that peak: the pulses of this pass are the closest match.
     if (const int weight = sessionShot && sample.high >= cutoff ? sample.high : sample.tenths;
-        sessionShot && weight > 1 && (!points || weight > history[points - 1].weight))
+        sessionShot && doses.mode == scale::Mode::Off && weight > 1 && (!points || weight > history[points - 1].weight))
     {
         if (points == history.size())
         {

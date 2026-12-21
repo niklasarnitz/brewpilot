@@ -68,6 +68,7 @@ void weightSessionsAreGroupScoped();
 void scaleSettings();
 void weightDoses();
 void weightProgramming();
+void timedWeightProgramming();
 void programResultBlocksItsGroup();
 void doseContracts();
 void continuousAndOwnership();
