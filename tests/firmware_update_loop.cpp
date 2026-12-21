@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <esp_http_client.h>
 #include <esp_ota_ops.h>
 #include <string_view>
 #include <utility>
@@ -34,12 +35,22 @@ void check(bool condition, const char *message)
 constexpr uint8_t idle = 0;
 constexpr uint8_t waiting = 1;
 constexpr uint8_t restarting = 3;
-constexpr uint8_t busy = 1, timeout = 4, installed = 10, badSignature = 11;
+constexpr uint8_t busy = 1;
+constexpr uint8_t timeout = 4;
+constexpr uint8_t installed = 10;
+constexpr uint8_t badSignature = 11;
 constexpr uint8_t tooLarge = 3;
 constexpr uint8_t disconnected = 5;
 constexpr uint8_t flashError = 7;
 constexpr uint8_t wrongImage = 8;
 constexpr uint32_t imageSize = 0x200;
+
+ota::Progress progress()
+{
+    ota::Progress snapshot{};
+    check(firmwareUpdate::tryProgress(snapshot), "the session is available to read");
+    return snapshot;
+}
 
 void checkVerifier(const TestSigner &signer, const uint8_t (&image)[imageSize], const uint8_t (&signature)[64])
 {
@@ -76,87 +87,189 @@ void checkVerifier(const TestSigner &signer, const uint8_t (&image)[imageSize], 
     }
 #endif
 }
-} // namespace
 
-int main(int argc, char **argv)
+struct TransferTests
 {
-    // Probation and update-slot capacity are initialized once per boot. Each mode runs in a fresh process.
-    check(argc <= 2, "pass at most one boot scenario");
-    const std::string_view boot = argc == 2 ? argv[1] : "pending";
-    check(boot == "pending" || boot == "usb" || boot == "factory" || boot == "valid" || boot == "read-error" ||
-              boot == "mark-error" || boot == "no-slot", "unknown boot scenario");
-    fake::haveUpdateSlot = boot != "no-slot";
-    check(verifyRollbackLater(), "Arduino must leave rollback confirmation to the loop");
+    TestSigner &signer;
+    uint8_t (&image)[imageSize];
+    const std::array<uint8_t, 64> &signature;
+    NimBLECharacteristic *control;
+    NimBLECharacteristic *data;
+    NimBLEConnInfo phone{7};
 
-    // The real mbedTLS verifier checks signatures from a key pair made here; the firmware's own key is not needed.
-    TestSigner signer;
-    std::memcpy(ota::signingKey, signer.publicKey, sizeof(ota::signingKey));
-    uint8_t image[imageSize]{};
-    std::memcpy(image + ota::targetOffset, brewpilotImageTarget, ota::targetSize);
-    const auto signature = signer.sign(image, sizeof(image));
-    if (boot == "pending")
+    static constexpr auto url = "https://releases.example/firmware.bin";
+    static uint8_t lastResult() { return fake::notified.back()[2]; }
+
+    void request(const std::array<uint8_t, 64> &sent = {})
     {
-        uint8_t rawSignature[64];
-        std::memcpy(rawSignature, signature.data(), sizeof(rawSignature));
-        checkVerifier(signer, image, rawSignature);
-    }
-
-    NimBLEService service;
-    // Inject an early callback before the service is ready to send status.
-    service.onControlAdded = [](NimBLECharacteristic &control) {
-        NimBLEConnInfo early(1);
-        const uint8_t invalid = 0xff;
-        control.writeEvent(&invalid, 1, early);
-        check(fake::notified.empty(), "no notifications during service registration");
-    };
-    firmwareUpdate::start(&service);
-    auto *control = service.characteristics.at(0).get();
-    auto *data = service.characteristics.at(1).get();
-    NimBLEConnInfo phone(7);
-    phone.encrypted = false;
-    control->subscribe(phone, 1);
-    const uint8_t invalid = 0xff;
-    fake::linkEncrypted = false;
-    const uint8_t oversizedEnter[ota::enterSize]{ota::enterCommand, 0xff, 0xff, 0xff, 0xff};
-    control->writeEvent(oversizedEnter, sizeof(oversizedEnter), phone);
-    check(fake::notified.empty(), "an early subscriber receives nothing before encryption");
-    fake::linkEncrypted = true;
-    phone.encrypted = true;
-    NimBLEConnInfo bystander(8);
-    bystander.encrypted = false;
-    control->subscribe(bystander, 1);
-    bystander.encrypted = true;
-    control->subscribe(bystander, 0);
-    control->writeEvent(&invalid, 1, phone);
-    check(fake::notified.size() == 1, "the early subscription works once encrypted and another peer cannot steal it unencrypted");
-    control->subscribe(phone, 0);
-    bystander.encrypted = false;
-    control->subscribe(bystander, 1);
-    control->subscribe(phone, 1);
-    control->writeEvent(&invalid, 1, phone);
-    check(fake::notified.size() == 2, "an encrypted peer can take the stream from an early subscriber");
-    auto request = [&](std::array<uint8_t, 64> sent = {}) {
         uint8_t enter[ota::enterSize]{ota::enterCommand, uint8_t(imageSize), uint8_t(imageSize >> 8)};
         std::memcpy(enter + 5, sent.data(), sent.size());
-        control->writeEvent(enter, sizeof(enter), phone);
-    };
-    auto sendImage = [&] {
+        control->write(phone, enter, sizeof(enter));
+    }
+
+    void sendImage()
+    {
         for (uint32_t offset = 0; offset < imageSize; offset += 128)
         {
             uint8_t packet[4 + 128]{uint8_t(offset), uint8_t(offset >> 8)};
             std::memcpy(packet + 4, image + offset, 128);
             data->writeEvent(packet, sizeof(packet), phone);
         }
-    };
-    auto lastResult = [] { return fake::notified.back()[2]; };
+    }
 
-    if (boot != "pending")
+    ota::Result download() const { return firmwareUpdate::download(url, imageSize, signature); }
+
+    int readChunk(char *buffer, int capacity, uint32_t &offset) const
+    {
+        const int count = std::min(capacity, 173);
+        std::memcpy(buffer, image + offset, count);
+        offset += count; // Split the target field across two reads.
+        return count;
+    }
+
+    void checkDownloadAdmission()
+    {
+        using ota::Phase;
+        using ota::Result;
+        bool settled = true;
+        fake::onDelay = [&] { firmwareUpdate::loop(settled, false); };
+        fake::now = 30000;
+        fake::imageState = ESP_OTA_IMG_PENDING_VERIFY;
+        check(download() == Result::Busy && fake::imageState == ESP_OTA_IMG_PENDING_VERIFY &&
+                  fake::confirmations == 0 && fake::updateBegun == 0,
+              "without BLE a pending image remains eligible for rollback and cannot be replaced via HTTPS");
+        firmwareUpdate::advertising();
+        settled = false;
+        check(download() == Result::Busy && fake::httpClients == 0, "a busy machine does not start an HTTPS request");
+        settled = true;
+        firmwareUpdate::loop(true, false);
+        check(fake::confirmations == 1 && fake::httpClients == 0, "offline boot confirmation needs no download or Wi-Fi");
+
+        check(firmwareUpdate::download("http://releases.example/fw", imageSize, signature) == Result::BadRequest &&
+                  firmwareUpdate::download(url, 1, signature) == Result::BadRequest &&
+                  firmwareUpdate::download(url, 0x1E0001, signature) == Result::TooLarge && fake::httpClients == 0,
+              "an insecure URL or invalid image size never reaches the HTTP client");
+        request(signature);
+        check(download() == Result::Busy && progress().phase == Phase::Waiting && !progress().direct,
+              "a direct request cannot take over a pending BLE transfer");
+        firmwareUpdate::disconnected(7);
+
+        fake::onDelay = nullptr;
+        check(download() == Result::Timeout && fake::httpClients == 0 && fake::updateBegun == 0,
+              "without a loop decision a download times out without starting");
+        fake::onDelay = [] { firmwareUpdate::loop(true, false); };
+
+        fake::httpInitFails = true;
+        check(download() == Result::Disconnected && fake::httpOpens == 0 && fake::httpCleanups == 0,
+              "failed allocation does not start a request");
+        fake::httpInitFails = false;
+        fake::httpOpenResult = ESP_FAIL;
+        check(download() == Result::Disconnected && fake::httpCleanups == 1,
+              "a connection failure aborts and closes the initialized client");
+        fake::httpOpenResult = ESP_OK;
+        fake::httpLength = -ESP_ERR_HTTP_EAGAIN;
+        check(download() == Result::Timeout, "a header stall aborts");
+        fake::httpLength = -1;
+        check(download() == Result::Disconnected, "a broken header response aborts");
+        fake::httpLength = imageSize - 1;
+        check(download() == Result::BadRequest, "the response must promise the requested size");
+        fake::httpLength = imageSize;
+        fake::httpStatus = 302;
+        check(download() == Result::BadRequest, "the engine does not follow redirects");
+        fake::httpStatus = 200;
+    }
+
+    void checkDownloadTransfer()
+    {
+        using ota::Phase;
+        using ota::Result;
+        uint32_t offset = 0;
+        fake::httpRead = [&](char *buffer, int capacity) {
+            if (offset == 0)
+                return readChunk(buffer, capacity, offset);
+            const auto snapshot = progress();
+            check(snapshot.direct && snapshot.received == 173, "another task can distinguish direct progress from BLE");
+            return 0;
+        };
+        int aborts = fake::updateAborted;
+        int opens = fake::httpOpens;
+        check(download() == Result::Disconnected && fake::updateAborted == aborts + 1 && fake::httpOpens == opens + 1 &&
+                  fake::updateEndAttempts == 0, "EOF after partial data aborts without retrying or selecting an image");
+        fake::now += ota::stallTimeoutMs + 1;
+        check(!firmwareUpdate::loop(true, false) && fake::httpOpens == opens + 1 && !fake::restarted,
+              "after interruption the machine resumes service with no automatic request or reboot");
+
+        fake::httpRead = [](char *, int) { return -ESP_ERR_HTTP_EAGAIN; };
+        check(download() == Result::Timeout, "the HTTP client's read timeout ends the transfer");
+        offset = 0;
+        fake::httpRead = [&](char *buffer, int capacity) {
+            check(firmwareUpdate::loop(true, false) && !firmwareUpdate::needsBleRadio(),
+                  "the direct transfer locks brewing without pausing Wi-Fi and MQTT");
+            check(download() == Result::Busy, "a competing direct request is rejected without being queued");
+            request(signature);
+            control->readEvent(phone);
+            check(control->getValue()[1] == idle && control->getValue()[2] == busy,
+                  "the BLE client sees busy rather than the direct download's offset");
+            firmwareUpdate::disconnected(7);
+            check(progress().phase == Phase::Receiving, "BLE traffic cannot cancel a direct transfer");
+            if (offset == 0)
+            {
+                fake::now += 5000;
+                return readChunk(buffer, capacity, offset);
+            }
+            fake::now += ota::stallTimeoutMs;
+            check(firmwareUpdate::loop(true, false), "the shared stall deadline allows exactly 30 seconds");
+            ++fake::now;
+            check(!firmwareUpdate::loop(true, false), "the machine loop expires a stalled worker without waiting");
+            return readChunk(buffer, capacity, offset); // Late data must be discarded.
+        };
+        fake::httpCleanup = [&] {
+            request(signature);
+            check(download() == Result::Busy && progress().result == Result::Timeout,
+                  "late requests cannot replace the terminal result before the HTTP worker closes");
+        };
+        check(download() == Result::Timeout && progress().received == 173 &&
+                  fake::updateEndAttempts == 0, "late data does not resurrect or restart an expired transfer");
+        fake::httpCleanup = nullptr;
+        fake::httpRead = nullptr;
+    }
+
+    void checkDownloadInstall()
+    {
+        using ota::Result;
+        uint32_t offset = 0;
+        fake::httpRead = [&](char *buffer, int capacity) { return readChunk(buffer, capacity, offset); };
+
+        image[ota::targetOffset + 63] ^= 1;
+        check(firmwareUpdate::download(url, imageSize, signer.sign(image, sizeof(image))) == Result::WrongImage &&
+                  fake::updateEndAttempts == 0, "even validly signed bytes for another target cannot select a boot slot");
+        image[ota::targetOffset + 63] ^= 1;
+        offset = 0;
+        auto wrong = signature;
+        wrong[10] ^= 1;
+        check(firmwareUpdate::download(url, imageSize, wrong) == Result::BadSignature && fake::updateEndAttempts == 0,
+              "a direct download with an invalid signature cannot select a boot slot");
+        offset = 0;
+        check(download() == Result::Installed && progress().received == imageSize &&
+                  fake::updateEnded == 1 && fake::httpCleanups == fake::httpOpens,
+              "only the complete matching signed download selects a boot slot, and every opened client is cleaned up");
+        check(std::string_view(fake::httpConfig.url) == url && fake::httpConfig.crt_bundle_attach == esp_crt_bundle_attach &&
+                  fake::httpConfig.timeout_ms == int(ota::stallTimeoutMs), "HTTPS uses the SDK's trust bundle and timeout");
+        control->readEvent(phone);
+        check(control->getValue()[2] == busy, "BLE must not mistake direct boot selection for its own success");
+        check(firmwareUpdate::loop(true, false) && !firmwareUpdate::needsBleRadio() && !fake::restarted,
+              "direct progress can still publish during the restart grace period");
+        fake::now += ota::restartDelayMs;
+        check(firmwareUpdate::loop(false, true) && !fake::restarted, "the boiler safety fill delays direct restart too");
+        check(firmwareUpdate::loop(true, false) && fake::restarted, "direct install restarts only when settled");
+        fake::httpRead = nullptr;
+    }
+
+    void checkBoot(std::string_view boot)
     {
         fake::readImageState = ESP_OK;
         if (boot == "usb")
             fake::readImageState = ESP_ERR_NOT_FOUND;
-        else if (boot == "factory")
-            fake::readImageState = ESP_ERR_NOT_SUPPORTED;
         else if (boot == "read-error")
             fake::readImageState = ESP_FAIL;
         const bool failedProbation = boot == "read-error" || boot == "mark-error";
@@ -166,14 +279,10 @@ int main(int argc, char **argv)
             fake::markImageValid = ESP_FAIL;
         firmwareUpdate::advertising();
         fake::now = 29999;
-        check(!firmwareUpdate::loop(true, false) && fake::stateReads == 1 && fake::confirmations == 0,
-              "read state before the first history write without short-circuiting admission probation");
-        check(firmwareUpdate::canWriteNewShotSlots() == !failedProbation,
-              "USB, factory and confirmed boots need not defer shot writes");
+        check(!firmwareUpdate::loop(true, false) && fake::stateReads == 0, "probation waits a full 30 seconds");
         ++fake::now;
-        check(!firmwareUpdate::loop(true, true) && fake::confirmations == 0, "probation waits for safety fill");
-        check(!firmwareUpdate::loop(true, false), "confirmation alone does not start a transfer");
-        check(firmwareUpdate::canWriteNewShotSlots() == !failedProbation, "unknown or failed confirmation keeps the write fence");
+        check(!firmwareUpdate::loop(true, true) && fake::stateReads == 0, "probation waits for safety fill");
+        check(!firmwareUpdate::loop(true, false) && fake::stateReads == 1, "probation reads the running image state");
         request(signature);
         if (boot == "no-slot")
             check(lastResult() == tooLarge && !firmwareUpdate::loop(true, false) && fake::updateBegun == 0,
@@ -190,17 +299,27 @@ int main(int argc, char **argv)
             check(firmwareUpdate::loop(true, false) && fake::updateBegun == 1,
                   "USB-flashed and already valid images permit updates without rewriting metadata");
         firmwareUpdate::loop(true, false);
-        check(fake::stateReads == (boot == "read-error" ? 2 : 1) && fake::confirmations == (boot == "mark-error" ? 1 : 0),
-              "probation only retries unreadable state and only marks a pending image");
-        return 0;
+        check(fake::stateReads == 1 && fake::confirmations == (boot == "mark-error" ? 1 : 0),
+              "each boot checks image state once and only tries marking a pending image");
     }
+
+    void checkBleTransfer();
+    void checkBleInstall();
+};
+
+void TransferTests::checkBleTransfer()
+{
+    phone.encrypted = false;
+    request(signature);
+    check(control->read(phone).empty() && progress().phase == ota::Phase::Idle,
+          "an unencrypted peer cannot read OTA status or reserve an update");
+    phone.encrypted = true;
 
     // A freshly installed image is on probation for 30 s and refuses the next update.
     fake::imageState = ESP_OTA_IMG_PENDING_VERIFY;
     request();
     check(!firmwareUpdate::loop(true, false) && lastResult() != busy,
           "the busy status waits for the BLE task");
-    check(!firmwareUpdate::canWriteNewShotSlots(), "a pending image cannot write incompatible slots");
     firmwareUpdate::publishPending();
     check(lastResult() == busy && fake::confirmations == 0, "an image on probation refuses updates");
     fake::now = 30000;
@@ -213,7 +332,6 @@ int main(int argc, char **argv)
     firmwareUpdate::advertising();
     check(!firmwareUpdate::loop(true, false) && fake::confirmations == 1 && fake::imageState == ESP_OTA_IMG_VALID,
           "the loop confirms the image after 30 s once it advertises");
-    check(firmwareUpdate::canWriteNewShotSlots(), "successful confirmation releases the shot write fence");
 
     request();
     control->readEvent(phone);
@@ -239,7 +357,10 @@ int main(int argc, char **argv)
     fake::linkEncrypted = true;
     fake::bleHostBlocked = true;
     check(firmwareUpdate::loop(true, false), "a settled machine enters update mode while the BLE host is blocked");
+    check(firmwareUpdate::needsBleRadio(), "BLE OTA retains its exclusive radio mode");
     fake::lockHeldByBle = true;
+    ota::Progress snapshot{};
+    check(!firmwareUpdate::tryProgress(snapshot), "a status poll skips a flash operation instead of blocking");
     check(firmwareUpdate::loop(true, false), "while BLE holds the update lock the loop keeps update mode without waiting");
     fake::lockHeldByBle = false;
     fake::now += 30001;
@@ -257,6 +378,14 @@ int main(int argc, char **argv)
     int aborts = fake::updateAborted;
     request();
     check(firmwareUpdate::loop(true, false), "a transfer starts before testing disconnects");
+    phone.encrypted = false;
+    const uint8_t cancel = ota::abortCommand;
+    control->write(phone, &cancel, sizeof(cancel));
+    data->write(phone, first, sizeof(first));
+    const auto receiving = progress();
+    check(receiving.phase == ota::Phase::Receiving && !receiving.received,
+          "an unencrypted link cannot cancel a transfer or feed image bytes");
+    phone.encrypted = true;
     notifications = fake::notified.size();
     NimBLEConnInfo other(8);
     data->writeEvent(first, sizeof(first), other);
@@ -301,7 +430,11 @@ int main(int argc, char **argv)
     check(lastResult() == flashError && fake::updateAborted == aborts && fake::updateEndAttempts == 0,
           "a short write aborts the transfer without selecting an image");
     fake::shortWrite = false;
+}
 
+void TransferTests::checkBleInstall()
+{
+    int aborts = fake::updateAborted;
     image[ota::targetOffset] ^= 1;
     request(signer.sign(image, sizeof(image)));
     check(firmwareUpdate::loop(true, false), "a signed transfer starts before receiving the target field");
@@ -353,4 +486,58 @@ int main(int argc, char **argv)
     check(firmwareUpdate::loop(true, false) && fake::restarted, "the board restarts once the fill has finished");
 
     std::puts("PASS: firmware update loop never waits on BLE, honours probation, verifies signatures and restarts after a fill");
+}
+} // namespace
+
+int main(int argc, char **argv)
+{
+    // Probation and update-slot capacity are initialized once per boot. Each mode runs in a fresh process.
+    check(argc <= 2, "pass at most one boot scenario");
+    const std::string_view boot = argc == 2 ? argv[1] : "pending";
+    check(boot == "pending" || boot == "download" || boot == "usb" || boot == "valid" || boot == "read-error" ||
+              boot == "mark-error" || boot == "no-slot", "unknown boot scenario");
+    fake::haveUpdateSlot = boot != "no-slot";
+    check(verifyRollbackLater(), "Arduino must leave rollback confirmation to the loop");
+
+    // The real mbedTLS verifier checks signatures from a key pair made here; the firmware's own key is not needed.
+    TestSigner signer;
+    std::memcpy(ota::signingKey, signer.publicKey, sizeof(ota::signingKey));
+    uint8_t image[imageSize]{};
+    std::memcpy(image + ota::targetOffset, brewpilotImageTarget, ota::targetSize);
+    const auto signature = signer.sign(image, sizeof(image));
+
+    NimBLEService service;
+    // Inject an early callback before the service is ready to send status.
+    service.onControlAdded = [](NimBLECharacteristic &control) {
+        NimBLEConnInfo early(1);
+        const uint8_t invalid = 0xff;
+        control.writeEvent(&invalid, 1, early);
+        check(fake::notified.empty(), "no notifications during service registration");
+    };
+    firmwareUpdate::start(&service);
+    TransferTests tests{signer, image, signature, service.characteristics.at(0).get(), service.characteristics.at(1).get()};
+    tests.control->subscribe(tests.phone, 1);
+    NimBLEConnInfo bystander(8);
+    bystander.encrypted = false;
+    tests.control->subscribe(bystander, 1);
+    bystander.encrypted = true;
+    tests.control->subscribe(bystander, 0);
+    tests.control->subscribe(tests.phone, 0);
+    tests.control->subscribe(tests.phone, 1);
+    if (boot == "download")
+    {
+        tests.checkDownloadAdmission();
+        tests.checkDownloadTransfer();
+        tests.checkDownloadInstall();
+    }
+    else if (boot == "pending")
+    {
+        uint8_t rawSignature[64];
+        std::memcpy(rawSignature, signature.data(), sizeof(rawSignature));
+        checkVerifier(signer, image, rawSignature);
+        tests.checkBleTransfer();
+        tests.checkBleInstall();
+    }
+    else
+        tests.checkBoot(boot);
 }

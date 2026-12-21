@@ -59,7 +59,7 @@ public:
 
     void write(NimBLEConnInfo &peer, const uint8_t *data, uint16_t size)
     {
-        assert(properties & NIMBLE_PROPERTY::WRITE);
+        assert(properties & (NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR));
         if (!(properties & NIMBLE_PROPERTY::WRITE_ENC) || peer.isEncrypted())
             writeEvent(data, size, peer);
     }

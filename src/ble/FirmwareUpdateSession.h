@@ -6,8 +6,7 @@
 #include <cstdint>
 #include <cstring>
 
-// One firmware update over BLE, from the app's request to the restart. The caller serialises
-// every call (BLE host task and Arduino loop share one lock); this class does no locking itself.
+// One firmware update, from admission to restart. The caller serialises every call.
 namespace ota
 {
 enum class Phase : uint8_t
@@ -32,6 +31,18 @@ enum class Result : uint8_t
     Installed = 10, // 9 was ChecksumMismatch in protocol 1.
     BadSignature,   // The image is not signed by the BrewPilot firmware key; nothing was selected for boot.
 };
+
+struct Progress
+{
+    Phase phase;
+    Result result;
+    uint32_t received;
+    uint32_t size;
+    bool direct; // Transfer source while the phase is not Idle.
+};
+
+// Outside the range of BLE connection handles.
+constexpr uint32_t downloadOwner = 0x10000;
 
 // Writes the image; FirmwareUpdate.cpp backs it with the Arduino Update library.
 class Flash
@@ -120,15 +131,20 @@ public:
             return false; // One update at a time; nobody else can take it over.
         if (length != enterSize || data[0] != enterCommand)
             return report(Result::BadRequest);
-        const uint32_t requested = le32(data + 1);
+        return request(le32(data + 1), data + 5, connection);
+    }
+
+    // Requires an idle session and a complete detached signature.
+    bool request(uint32_t requested, const uint8_t *signedImage, uint32_t source)
+    {
         if (requested < targetOffset + targetSize)
             return report(Result::BadRequest); // Too small to be a BrewPilot image.
         if (requested > capacity)
             return report(Result::TooLarge);
-        std::memcpy(signature, data + 5, sizeof(signature));
+        std::memcpy(signature, signedImage, sizeof(signature));
         size = requested;
         received = 0;
-        owner = connection;
+        owner = source;
         phase = Phase::Waiting;
         result = Result::None;
         return true;
@@ -141,15 +157,21 @@ public:
         const size_t payload = length - offsetSize;
         if (le32(data) != received || payload > maxPayload || payload > size - received)
             return true; // Ignored; the status tells the app which offset comes next.
+        return append(data + offsetSize, payload, now);
+    }
+
+    // The adapter checks ownership and the remaining size under the session lock.
+    template <typename Clock> bool append(const uint8_t *chunk, size_t length, Clock now)
+    {
         // Refuse a wrong image as soon as its target field is complete, before writing more of it.
-        capture(data + offsetSize, payload);
-        if (received + payload >= targetOffset + targetSize && std::memcmp(seen, target, targetSize) != 0)
+        capture(chunk, length);
+        if (received + length >= targetOffset + targetSize && std::memcmp(seen, target, targetSize) != 0)
             return stop(Result::WrongImage);
-        if (!flash.write(data + offsetSize, payload))
+        if (!flash.write(chunk, length))
             return stop(Result::FlashError);
-        verifier.update(data + offsetSize, payload);
+        verifier.update(chunk, length);
         const uint32_t before = received;
-        received += payload;
+        received += length;
         lastProgress = now();
         if (received < size)
             return received / progressStep != before / progressStep;
@@ -194,7 +216,14 @@ public:
     }
 
     bool active() const { return phase == Phase::Receiving || phase == Phase::Restarting; }
+    bool isDownload() const { return owner == downloadOwner; }
     bool restartDue(uint32_t now) const { return phase == Phase::Restarting && int32_t(now - restartAt) >= 0; }
+    Progress progress() const { return {phase, result, received, size, isDownload()}; }
+    void stopDownload(Result outcome)
+    {
+        if (phase == Phase::Waiting || phase == Phase::Receiving)
+            stop(outcome);
+    }
 
     Status status() const
     {
@@ -240,7 +269,7 @@ private:
 
     Phase phase = Phase::Idle;
     Result result = Result::None;
-    uint16_t owner = 0;
+    uint32_t owner = 0;
     uint32_t size = 0;
     uint32_t received = 0;
     uint32_t lastProgress = 0;

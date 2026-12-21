@@ -5,10 +5,14 @@
 #include "NimBLE.h"
 #include <Update.h>
 #include <atomic>
+#include <esp_crt_bundle.h>
+#include <esp_http_client.h>
 #include <esp_ota_ops.h>
+#include <memory>
+#include <string_view>
+#include <type_traits>
 
 #include "FirmwareSignature.h"
-#include "FirmwareUpdateSession.h"
 #include "Telemetry.h"
 #include <ble/FirmwareSigningKey.h>
 
@@ -59,12 +63,14 @@ uint32_t updateCapacity()
     return next ? next->size : 0;
 }
 
-// The BLE host task and the loop both use the session, always under this lock.
+// Both transports and the machine loop use the same session under this lock.
 struct Shared
 {
     SemaphoreHandle_t lock = xSemaphoreCreateMutex();
     ota::SignatureVerifier verifier{ota::signingKey};
     ota::Session session{flash, verifier, brewpilotImageTarget, updateCapacity()};
+    // Keep the terminal status stable until the download worker has closed its client and read it.
+    bool downloadInProgress = false;
 };
 
 // Created on first use at runtime, not during static initialisation.
@@ -77,8 +83,9 @@ Shared &shared()
 std::atomic<NimBLECharacteristic *> control{nullptr};
 constexpr uint16_t noPeer = UINT16_MAX;
 std::atomic statusPeer{noPeer};
-std::atomic<bool> statusPending{false}; // The loop changed the status; the BLE task sends it.
+std::atomic<bool> statusPending{false}; // The loop or download worker changed the status.
 bool updateMode = false;                // Only the loop uses it.
+bool bleRadioNeeded = false;            // Only the loop uses it.
 std::atomic<bool> reachable{false};     // BLE advertises; an image without that must not be kept.
 
 // Only BLE tasks send, one at a time. Created on first use, like the session.
@@ -90,10 +97,14 @@ SemaphoreHandle_t publishing()
 
 ota::Status currentStatus()
 {
-    [[maybe_unused]] const auto &[lock, verifier, session] = shared();
-    xSemaphoreTake(lock, portMAX_DELAY);
-    const auto status = session.status();
-    xSemaphoreGive(lock);
+    const auto &update = shared();
+    xSemaphoreTake(update.lock, portMAX_DELAY);
+    // A legacy BLE client must not mistake the HTTPS offset or success for its own.
+    const bool direct = update.downloadInProgress ||
+                        (update.session.progress().phase == ota::Phase::Restarting && update.session.isDownload());
+    const auto status = direct ? ota::Status{1, uint8_t(ota::Phase::Idle), uint8_t(ota::Result::Busy)}
+                               : update.session.status();
+    xSemaphoreGive(update.lock);
     return status;
 }
 
@@ -117,10 +128,10 @@ void publish()
 // Runs fn under the lock, then sends the status when fn reports a change. BLE tasks only.
 template <typename Fn> void changeSession(Fn fn)
 {
-    [[maybe_unused]] auto &[lock, verifier, session] = shared();
-    xSemaphoreTake(lock, portMAX_DELAY);
-    const bool changed = fn(session);
-    xSemaphoreGive(lock);
+    auto &update = shared();
+    xSemaphoreTake(update.lock, portMAX_DELAY);
+    const bool changed = !update.downloadInProgress && fn(update.session);
+    xSemaphoreGive(update.lock);
     if (changed)
         publish();
 }
@@ -173,6 +184,76 @@ class Data : public NimBLECharacteristic
 public:
     Data() : NimBLECharacteristic(dataId, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC) {}
 };
+
+ota::Result reserveDownload(uint32_t size, const uint8_t *signature)
+{
+    auto &update = shared();
+    xSemaphoreTake(update.lock, portMAX_DELAY);
+    auto result = ota::Result::Busy;
+    if (!update.downloadInProgress && update.session.progress().phase == ota::Phase::Idle)
+    {
+        update.session.request(size, signature, ota::downloadOwner);
+        result = update.session.progress().result;
+        update.downloadInProgress = result == ota::Result::None;
+        statusPending = true;
+    }
+    xSemaphoreGive(update.lock);
+    return result;
+}
+
+void writeDownload(const uint8_t *data, size_t length)
+{
+    auto &update = shared();
+    xSemaphoreTake(update.lock, portMAX_DELAY);
+    // The loop can expire the transfer while the HTTP worker is blocked in read().
+    if (update.session.progress().phase == ota::Phase::Receiving)
+        update.session.append(data, length, millis);
+    xSemaphoreGive(update.lock);
+}
+
+ota::Progress progress()
+{
+    const auto &update = shared();
+    xSemaphoreTake(update.lock, portMAX_DELAY);
+    const auto snapshot = update.session.progress();
+    xSemaphoreGive(update.lock);
+    return snapshot;
+}
+
+ota::Result streamDownload(const char *url, uint32_t size)
+{
+    esp_http_client_config_t config{};
+    config.url = url;
+    config.timeout_ms = ota::stallTimeoutMs;
+    config.crt_bundle_attach = esp_crt_bundle_attach;
+    // Use the streaming API, which never follows a redirect or retries a request.
+    std::unique_ptr<std::remove_pointer_t<esp_http_client_handle_t>, decltype(&esp_http_client_cleanup)>
+        client(esp_http_client_init(&config), esp_http_client_cleanup);
+    if (!client || esp_http_client_open(client.get(), 0) != ESP_OK)
+        return ota::Result::Disconnected;
+    const auto length = esp_http_client_fetch_headers(client.get());
+    if (length == -ESP_ERR_HTTP_EAGAIN)
+        return ota::Result::Timeout;
+    if (length < 0)
+        return ota::Result::Disconnected;
+    if (length != size || esp_http_client_get_status_code(client.get()) != 200)
+        return ota::Result::BadRequest;
+
+    uint8_t chunk[1024];
+    for (;;)
+    {
+        const auto status = progress();
+        if (status.phase != ota::Phase::Receiving)
+            return status.result;
+        const int bytes = esp_http_client_read(client.get(), reinterpret_cast<char *>(chunk),
+                                              std::min<size_t>(sizeof(chunk), size - status.received));
+        if (bytes == -ESP_ERR_HTTP_EAGAIN)
+            return ota::Result::Timeout;
+        if (bytes <= 0)
+            return ota::Result::Disconnected;
+        writeDownload(chunk, bytes);
+    }
+}
 
 enum class BootImage { Unchecked, Unreadable, Pending, Confirmed };
 BootImage bootImage = BootImage::Unchecked; // Machine task only.
@@ -232,6 +313,44 @@ void publishPending()
         publish();
 }
 
+bool tryProgress(ota::Progress &snapshot)
+{
+    const auto &update = shared();
+    if (xSemaphoreTake(update.lock, 0) != pdTRUE)
+        return false;
+    snapshot = update.session.progress();
+    xSemaphoreGive(update.lock);
+    return true;
+}
+
+ota::Result download(const char *url, uint32_t size,
+                     const std::array<uint8_t, ota::Verifier::signatureSize> &signature)
+{
+    if (std::string_view(url).substr(0, 8) != "https://")
+        return ota::Result::BadRequest;
+    auto result = reserveDownload(size, signature.data());
+    if (result != ota::Result::None)
+        return result;
+
+    const uint32_t requestedAt = millis();
+    auto status = progress();
+    while (status.phase == ota::Phase::Waiting && uint32_t(millis() - requestedAt) < ota::stallTimeoutMs)
+    {
+        vTaskDelay(1);
+        status = progress();
+    }
+    result = status.phase == ota::Phase::Receiving ? streamDownload(url, size) : ota::Result::Timeout;
+
+    auto &update = shared();
+    xSemaphoreTake(update.lock, portMAX_DELAY);
+    update.session.stopDownload(result); // Does not overwrite an existing terminal result.
+    result = update.session.progress().result;
+    update.downloadInProgress = false;
+    statusPending = true;
+    xSemaphoreGive(update.lock);
+    return result;
+}
+
 bool canWriteNewShotSlots() { return bootImage == BootImage::Confirmed; }
 
 bool loop(bool settled, bool boilerFilling)
@@ -241,22 +360,24 @@ bool loop(bool settled, bool boilerFilling)
     static ota::Probation probation;
     const bool confirmed = probation.poll(settled && !boilerFilling, reachable, millis(), confirmRunningImage);
 
-    // The loop never waits on BLE: it only tries this lock, which the BLE side may hold while a flash
-    // sector is erased, and leaves notifications, which wait for the NimBLE host, to the BLE task.
-    [[maybe_unused]] auto &[lock, verifier, session] = shared();
-    if (xSemaphoreTake(lock, 0) != pdTRUE)
+    // Never wait on flash writes or TLS I/O. Only the BLE task sends notifications.
+    auto &update = shared();
+    if (xSemaphoreTake(update.lock, 0) != pdTRUE)
         return updateMode;
     // Read the clock under the lock, so it is never older than the latest write's progress time.
     const uint32_t now = millis();
     // An image still on probation must not be replaced; the next request is refused as busy.
-    if (session.poll(settled && confirmed, now))
+    if (update.session.poll(settled && confirmed, now))
         statusPending = true;
-    updateMode = session.active();
+    updateMode = update.session.active();
+    bleRadioNeeded = updateMode && !update.session.isDownload();
     // A dry overfill reading or ADC error can close the valve without confirming fullness.
-    const bool restart = session.restartDue(now) && settled && !boilerFilling;
-    xSemaphoreGive(lock);
+    const bool restart = update.session.restartDue(now) && settled && !boilerFilling;
+    xSemaphoreGive(update.lock);
     if (restart)
         ESP.restart();
     return updateMode;
 }
+
+bool needsBleRadio() { return bleRadioNeeded; }
 } // namespace firmwareUpdate

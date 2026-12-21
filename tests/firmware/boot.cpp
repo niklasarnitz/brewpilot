@@ -31,7 +31,10 @@ uint32_t takeProtocolRequest(protocol::Request &request)
     return protocol::token(request);
 }
 void publishProtocolReply(const protocol::Reply &reply) { machineReply = reply; }
-static bool updating = false, networkPaused = false, scaleWanted = false;
+static bool updating = false;
+static bool bleUpdate = true;
+static bool networkPaused = false;
+static bool scaleWanted = false;
 static bool updatePolled = false, updateReady = false;
 static uint32_t updateWorkMs = 0;
 bool firmwareUpdate::loop(bool settled, bool)
@@ -42,6 +45,7 @@ bool firmwareUpdate::loop(bool settled, bool)
     return updating;
 }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
+bool firmwareUpdate::needsBleRadio() { return updating && bleUpdate; }
 void network::processSettings(bool) {}
 static bool networkFault;
 bool network::settingsUnreadable() { return networkFault; }
@@ -1466,8 +1470,25 @@ void testFirmwareBoot()
         scaleRequest = {2, 41, 1};
         loop();
         require(publishedScale[2] == 1 && !state.programming.busy(), "OTA rejects a new program");
-        require(!scaleWanted && networkPaused, "a firmware update takes the radio from the scale and the network");
+        require(!scaleWanted && networkPaused, "BLE OTA takes the radio from the scale and the network");
+        bleUpdate = false;
+        lan::enableCommands(true);
+        machineRequest = {{1, uint8_t(protocol::Operation::SetTea), 29, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
+        require(lan::submit(29, machineRequest), "LAN can deliver a command during direct OTA");
+        loop();
+        require(commandsBusy && !scaleWanted && !networkPaused, "direct OTA locks operations and settings without pausing the network");
+        require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Busy) &&
+                    lanReply.bytes == machineReply.bytes,
+                "the same write returns Busy over authorized LAN and BLE sessions during direct OTA");
+        machineRequest = {{1, uint8_t(protocol::Operation::Health), 29, 0, 0, 0, 2}, 10};
+        require(lan::submit(29, machineRequest), "LAN can submit a health read during direct OTA");
+        loop();
+        require(lan::receive(lanReply) && lanReply.size > 11 && lanReply.bytes[10] == uint8_t(protocol::Result::Ok) &&
+                    lanReply.bytes == machineReply.bytes,
+                "read-only protocol 3 health remains available over both transports during direct OTA");
+        lan::enableCommands(false);
         updating = false;
+        bleUpdate = true;
         scaleRequest = {2, 42, 1};
         doseRequest = {1, 53, 51, 0, 52, 0, 53, 0, 54, 0};
         loop();
