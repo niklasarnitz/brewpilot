@@ -97,6 +97,11 @@ void firmwareUpdateEntry();
 void firmwareUpdateTransfer();
 void firmwareUpdateRejections();
 
+// firmware-releases.cpp
+void firmwareReleaseSelection();
+void firmwareReleaseAssetPair();
+void firmwareReleaseInstalledVersion();
+
 // button-events.cpp
 void runButtonEventTests();
 
