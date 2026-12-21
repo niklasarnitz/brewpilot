@@ -196,14 +196,14 @@ test('settings read back the current revision after rejection and the applied va
     },
   });
 
-  const before = await commands.settings();
+  const before = await commands.settingsForEdit();
   await assert.rejects(commands.setMode(before.revision, 0), { name: 'MachineCommandRejected', result: 4 });
-  const fresh = await commands.settings();
+  const fresh = await commands.settingsForEdit();
   assert.equal(fresh.revision, 0x12345679);
   assert.equal(fresh.mode, 2);
 
   await assert.rejects(commands.setMode(fresh.revision, 0), UncertainMachineWrite);
-  const recovered = await commands.settings();
+  const recovered = await commands.settingsForEdit();
   assert.equal(recovered.revision, 0x1234567a);
   assert.equal(recovered.mode, 0);
   assert.deepEqual(recovered.targets, [0, 0, 0, 0]);
@@ -214,7 +214,7 @@ test('settings read back the current revision after rejection and the applied va
   ]);
 });
 
-test('a payload-free LAN duplicate rejects the write and leaves the same session available for read-back', async () => {
+test('a payload-free LAN duplicate leaves a write uncertain and keeps its session for read-back', async () => {
   const router = commandRouter('A0123456789B');
   const commands = machineCommands(router.request);
   const frames = [];
@@ -226,10 +226,11 @@ test('a payload-free LAN duplicate rejects the write and leaves the same session
     return frame[1] === 7 ? Uint8Array.of(...frame.slice(0, 10), 5)
       : Uint8Array.of(...frame.slice(0, 10), 0, ...settings.with(0, 0x79));
   });
-  router.attach('lan', router.machineId, { request: await link.commands(), failed: () => assert.fail('LAN was detached') });
+  router.attach('lan', router.machineId, { request: link.commands, failed: () => assert.fail('LAN was detached') });
+  router.attach('ble', router.machineId, { request: () => assert.fail('replayed over BLE'), failed: () => {} });
 
-  await assert.rejects(commands.setMode(0x12345678, 0), { name: 'MachineCommandRejected', result: 5 });
-  const current = await commands.settings();
+  await assert.rejects(commands.setMode(0x12345678, 0), UncertainMachineWrite);
+  const current = await commands.settingsForEdit();
   assert.equal(current.revision, 0x12345679);
   assert.equal(current.mode, 2);
   assert.deepEqual(routes, ['session', 'command', 'command']);

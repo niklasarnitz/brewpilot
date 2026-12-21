@@ -242,6 +242,7 @@ export function machineCommands(request: MachineRequest) {
   };
   return {
     settings: async () => decodeSettings(await read(1)),
+    settingsForEdit: async () => decodeSettings(await request(1, new Uint8Array(0), true)),
     health: async () => decodeHealth(await read(2)),
     counters: async () => decodeCounters(await read(3)),
     event: async (index: number) => decodeEvent(await read(4, [0, ordinal(index, 0, 19)]), index),

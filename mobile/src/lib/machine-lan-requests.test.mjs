@@ -5,7 +5,7 @@ import { machineCommands, machineLanRequests, UncertainMachineWrite } from './ma
 
 const bytes = (...values) => Uint8Array.of(...values);
 const hello = (token) => bytes(2, 0, token, 0, 0, 0, 0, 0, 0, 0, 0);
-const reply = (frame, result) => bytes(...frame.slice(0, 10), result);
+const reply = (frame, result, ...payload) => bytes(...frame.slice(0, 10), result, ...payload);
 
 test('reconnecting at a new address waits for old HTTPS I/O before status, session and commands', async () => {
   const open = machineLanRequests();
@@ -24,8 +24,7 @@ test('reconnecting at a new address waits for old HTTPS I/O before status, sessi
     await finishWrite.promise;
     return reply(frame, 0);
   });
-  const write = await old.commands();
-  const abandonedWrite = assert.rejects(write(9, bytes(2, 65)), /connection ended/);
+  const abandonedWrite = assert.rejects(old.commands(9, bytes(2, 65)), /connection ended/);
   await startedWrite.promise;
   const abandonedPoll = assert.rejects(old.status(), /connection ended/);
   oldLink.abort();
@@ -44,7 +43,7 @@ test('reconnecting at a new address waits for old HTTPS I/O before status, sessi
     return status;
   });
   const poll = replacement.status();
-  const commands = replacement.commands();
+  const edit = replacement.commands(1, bytes(), true);
   const anotherMachine = open('000000000002', live, async (route) => {
     calls.push(`other ${route}`);
     return bytes(21);
@@ -60,8 +59,7 @@ test('reconnecting at a new address waits for old HTTPS I/O before status, sessi
   assert.equal(dashboard.uptime, 0x02436587);
   assert.equal(dashboard.groups[0].pulses, 0x1234);
   assert.equal(dashboard.groups[1].cycle, 255);
-  const read = await commands;
-  assert.deepEqual(await read(1, bytes()), bytes());
+  assert.deepEqual(await edit, bytes());
   await Promise.all([abandonedWrite, abandonedPoll]);
   assert.deepEqual(calls.slice(3), ['new status', 'new session', 'new command']);
 });
@@ -76,13 +74,88 @@ test('503 leaves a write uncertain without a LAN or BLE replay', async () => {
     if (route === 'session') return hello(1);
     throw new Error('HTTP 503');
   });
-  router.attach('lan', 'A', { request: await link.commands(), failed: () => {} });
+  router.attach('lan', 'A', { request: link.commands, failed: () => {} });
   router.attach('ble', 'A', { request: async (op) => { ble.push(op); return bytes(11); }, failed: () => {} });
   await assert.rejects(router.request(9, bytes(2, 65)), UncertainMachineWrite);
   assert.deepEqual(lan, ['session', 'command']);
   assert.deepEqual(ble, []);
   assert.deepEqual(await router.request(1, bytes()), bytes(11));
   assert.deepEqual(ble, [1]);
+});
+
+test('status, dashboard settings, diagnostic and shot reads on a second phone preserve the editing session', async () => {
+  let activeToken = 0;
+  const calls = [];
+  function phone(name) {
+    return machineLanRequests()('machine', new AbortController().signal, async (route, frame) => {
+      if (route === 'status') {
+        calls.push([name, route]);
+        return bytes();
+      }
+      if (route === 'session') {
+        calls.push([name, route]);
+        return hello(++activeToken);
+      }
+      assert.equal(route, 'command');
+      const op = frame[1];
+      const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+      const token = view.getUint32(2, true);
+      calls.push([name, op, token, view.getUint32(6, true)]);
+      return reply(frame, token && token !== activeToken ? 4 : 0, ...(op === 1 ? [token, 22] : []));
+    });
+  }
+  const editor = phone('editor');
+  const observer = phone('observer');
+  const revision = await editor.commands(1, bytes(), true);
+  await observer.status();
+  assert.deepEqual(await observer.commands(1, bytes()), bytes(0, 22));
+  for (const op of [4, 5, 6, 16]) await observer.commands(op, bytes());
+  await editor.commands(8, revision);
+  assert.deepEqual(calls, [
+    ['editor', 'session'], ['editor', 1, 1, 1], ['observer', 'status'],
+    ...[1, 4, 5, 6, 16].map((op) => ['observer', op, 0, 1]), ['editor', 8, 1, 2],
+  ]);
+});
+
+test('LAN renews a stale edit read once, never replaying a stale write or live cursor', async () => {
+  let opens = 0;
+  const frames = [];
+  const link = machineLanRequests()('machine', new AbortController().signal, async (route, frame) => {
+    if (route === 'session') return hello(++opens);
+    assert.equal(route, 'command');
+    frames.push(frame);
+    const result = frame[1] === 1 && frame[2] >= 2 ? 0 : 4;
+    return reply(frame, result);
+  });
+  await assert.rejects(link.commands(6, bytes()), { result: 4 });
+  await link.commands(1, bytes(), true);
+  await assert.rejects(link.commands(8, bytes()), { result: 4 });
+  assert.equal(opens, 2);
+  assert.deepEqual(frames, [
+    bytes(2, 6, 0, 0, 0, 0, 1, 0, 0, 0),
+    bytes(2, 1, 1, 0, 0, 0, 1, 0, 0, 0),
+    bytes(2, 1, 2, 0, 0, 0, 1, 0, 0, 0),
+    bytes(2, 8, 2, 0, 0, 0, 2, 0, 0, 0),
+  ]);
+});
+
+test('LAN surfaces repeated stale edit reads and never acquires a session for a passive rejection', async () => {
+  for (const [op, forEdit, result, tokens] of [
+    [1, true, 4, [1, 2]], [16, false, 4, [0]], [6, false, 4, [0]],
+    [7, false, 4, [1]], [11, false, 4, [1]], [15, false, 4, [1]], [4, false, 1, [0]],
+  ]) {
+    let opens = 0;
+    const frames = [];
+    const link = machineLanRequests()('machine', new AbortController().signal, async (route, frame) => {
+      if (route === 'session') return hello(++opens);
+      assert.equal(route, 'command');
+      frames.push(frame);
+      return reply(frame, result);
+    });
+    await assert.rejects(link.commands(op, bytes(1), forEdit), { result });
+    assert.equal(opens, Math.max(...tokens));
+    assert.deepEqual(frames, tokens.map((token) => bytes(2, op, token, 0, 0, 0, 1, 0, 0, 0, 1)));
+  }
 });
 
 test('a lost firmware POST holds the HTTPS queue through reconnect, then only GET runs', async () => {
@@ -107,22 +180,21 @@ test('a lost firmware POST holds the HTTPS queue through reconnect, then only GE
   previous.abort();
   const next = open('machine', new AbortController().signal, async (route, frame) => {
     calls.push(`new ${route}`);
-    if (route === 'session') return hello(2);
     if (route === 'command') return reply(frame, 0);
     assert.equal(frame.length, 0);
     return bytes(route === 'firmware' ? 31 : 41);
   });
   const read = next.firmware();
   const status = next.status();
-  const commands = next.commands();
+  const settings = next.commands(1, bytes());
   await Promise.resolve();
   assert.deepEqual(calls, ['old firmwareInstall']);
   loseReply.resolve();
   assert.deepEqual(await read, bytes(31));
   assert.deepEqual(await status, bytes(41));
-  assert.deepEqual(await (await commands)(1, bytes()), bytes());
+  assert.deepEqual(await settings, bytes());
   await Promise.all([lost, abandoned]);
-  assert.deepEqual(calls, ['old firmwareInstall', 'new firmware', 'new status', 'new session', 'new command']);
+  assert.deepEqual(calls, ['old firmwareInstall', 'new firmware', 'new status', 'new command']);
 });
 
 test('manual Wi-Fi discovery sends one empty check request without a command session or install', async () => {

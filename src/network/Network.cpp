@@ -629,6 +629,11 @@ void start(NimBLEService *service, const char *name, const char *factoryId)
     if (!queue || !configurations || !commands || !maintenance ||
         xTaskCreatePinnedToCore(run, "network", 8192, nullptr, 1, nullptr, 0) != pdPASS)
     {
+        for (auto allocated : {queue, configurations, commands, maintenance})
+            if (allocated)
+                vQueueDelete(allocated);
+        configurations = commands = maintenance = nullptr;
+        appLog("Network", "Could not start network task");
         // Keep later GATT handles stable without advertising network operations or installing handlers.
         for (const auto *id : {networkSettingId, networkConfigId, networkTlsIssueId, lanEnrollmentId})
             service->addCharacteristic(new NimBLECharacteristic(id, 0));
@@ -645,7 +650,11 @@ void start(NimBLEService *service, const char *name, const char *factoryId)
 }
 
 bool maintenanceRequested() { return sampleMaintenance.exchange(false); }
-void publishMaintenance(const homeAssistant::Maintenance &snapshot) { xQueueOverwrite(maintenance, &snapshot); }
+void publishMaintenance(const homeAssistant::Maintenance &snapshot)
+{
+    if (requests.load())
+        xQueueOverwrite(maintenance, &snapshot);
+}
 
 void setDisplayName(std::string_view name)
 {

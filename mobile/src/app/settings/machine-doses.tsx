@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { router } from 'expo-router';
 import { buttons, doseModeLabels } from '@/ble/protocol';
-import { type MachineSettings, parseTarget, parseUnsigned, validDoseName } from '@/ble/machine-settings';
-import { Choice, CommandPage, type CommandForm, confirmChange, loadSettings, NumberField } from '@/components/machine/command-page';
+import { type MachineCommands, type MachineSettings, parseTarget, parseUnsigned, validDoseName } from '@/ble/machine-settings';
+import { Choice, CommandPage, type CommandForm, confirmChange, NumberField } from '@/components/machine/command-page';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
@@ -11,6 +11,7 @@ import { reconcileDoseFields } from '@/lib/doses';
 
 const unit = ['pulses', 'g', 'ms'];
 const labels = buttons.slice(0, 4);
+const loadSettings = (commands: MachineCommands) => commands.settingsForEdit();
 
 function targetDraft(value: number, mode: number) {
   if (!value) return '';

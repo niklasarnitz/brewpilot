@@ -88,13 +88,15 @@ Discover `_brewpilot._tcp` or enter the machine's IP. Port is 443. TXT `id` matc
 
 Send `Authorization: Bearer <64 ASCII hex bytes>` on every route. Success responses use `Content-Type: application/octet-stream` and `Cache-Control: no-store`.
 
-Use **one HTTPS connection per machine and serialize all routes**, including status polls, session creation and commands. The firmware supports one socket and one LAN command session across all enrolled phones. A second phone opening a session replaces the first phone’s LAN token; a new connection can also evict an idle socket. Use BLE as a fallback when LAN is contended or unavailable.
+Use **one HTTPS connection per machine and serialize all routes**, including status polls, session creation and commands. The firmware supports one socket and one LAN editing session across all enrolled phones. Status and passive reads leave the editing session alone. Open a session only for a write or to read the dose revision before an edit. A second phone opening an editing session replaces the first phone’s LAN token; a new connection can also evict an idle socket. Use BLE as a fallback when LAN is contended or unavailable.
 
 | Route | Body | HTTP 200 response |
 | --- | --- | --- |
 | `POST /v3/session` | Empty | The same 11-byte `Hello` reply as BLE, with a new nonzero LAN session token and request ID zero. Opens a session that survives HTTP connections and replaces any previous LAN session. It does not replace a BLE session. |
 | `POST /v3/command` | One 10–172 byte v2 request envelope, with `Content-Length` | One complete v2 reply envelope (11–244 bytes), including the dispatcher result. |
 | `GET /v3/status` | Empty | The same 20-byte v2 snapshot as BLE. No envelope, session token, or version-negotiation header. |
+
+On LAN, a command envelope with token zero and a nonzero request ID can use the read operations. The reply echoes the zero token and request ID. These reads never consume IDs from the editing session and may reuse request ID 1. A passive Settings read returns zero in the revision field; fetch Settings with the editing token before using a dose revision. A token-zero write is invalid.
 
 HTTP 401 means the bearer is missing or incorrect; 400 means the body was too short or the route requires an empty body; 408 means the body read failed or timed out; 413 means the request exceeds the size limit. A command with a body in range gets its validation result in the HTTP 200 protocol reply. HTTP 503 means no snapshot, a busy command slot, or no command reply within 500 ms. Non-200 responses are not protocol envelopes.
 

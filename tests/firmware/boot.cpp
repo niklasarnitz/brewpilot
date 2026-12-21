@@ -1537,13 +1537,38 @@ void testFirmwareBoot()
                 "the same session can read settings after programming");
         require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes,
                 "LAN and BLE return the same real settings envelope");
+        const auto editSettings = lanReply;
+        auto observerSettings = readSettings;
+        observerSettings.bytes[2] = 0;
+        observerSettings.bytes[6] = 42;
+        require(lan::submit(17, observerSettings), "a second phone can read settings without a session");
+        loop();
+        require(lan::receive(lanReply) && lanReply.size == editSettings.size && lanReply.bytes[6] == 42 &&
+                    !lanReply.bytes[10] && std::all_of(lanReply.bytes.begin() + 11, lanReply.bytes.begin() + 15,
+                                                      [](uint8_t byte) { return byte == 0; }) &&
+                    std::equal(lanReply.bytes.begin() + 15, lanReply.bytes.begin() + lanReply.size, editSettings.bytes.begin() + 15),
+                "passive settings match the edit read without exposing its revision");
         require(lan::submit(17, readSettings), "duplicate admission reaches the common dispatcher");
         loop();
         require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Duplicate),
-                "LAN retains the dispatcher replay guard");
+                "the observer cannot consume or reset the editing phone's request IDs");
 
-        const protocol::Request writeTea{{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 6, 0, 0, 0, 12, 3}, 14};
+        protocol::Request keepMode{{protocol::version, uint8_t(protocol::Operation::SetMode), 17, 0, 0, 0, 6}, 16};
+        std::copy_n(editSettings.bytes.begin() + 11, 5, keepMode.bytes.begin() + 10);
+        keepMode.bytes[15] = 1;
+        require(lan::submit(17, keepMode), "the first phone can submit the revision it read before the second phone polled");
+        loop();
+        require(lan::receive(lanReply) && !lanReply.bytes[10], "passive reads do not invalidate a pending revision-bound edit");
+
+        const protocol::Request writeTea{{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 7, 0, 0, 0, 12, 3}, 14};
         const auto oldTea = volumetricsHelper.getTeaWaterSetting();
+        auto observerWrite = writeTea;
+        observerWrite.bytes[2] = 0;
+        require(lan::submit(17, observerWrite), "the machine loop checks authorization to write from the request token");
+        loop();
+        require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Invalid) &&
+                    volumetricsHelper.getTeaWaterSetting() == oldTea,
+                "a token-zero write cannot change a setting even with an editing session open");
         require(lan::submit(17, writeTea), "the authenticated LAN write enters the machine handoff");
         lan::enableCommands(false);
         loop();

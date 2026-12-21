@@ -786,7 +786,12 @@ int main()
     const auto assertUnavailableNetwork = [] {
         NimBLEService failed;
         network::start(&failed, "test", factoryId);
-        assert(!networkTask);
+        assert(!networkTask && allocatedQueues.empty());
+        network::Command pending;
+        assert(!network::takeCommand(pending) && !network::maintenanceRequested());
+        network::processSettings(false);
+        network::publishMaintenance({});
+        assert(!maintenanceSample);
         const std::array expected{"6E40000A", "6E40000B", "6E400011", "6E400010"};
         assert(failed.characteristics.size() == expected.size());
         for (size_t i = 0; i < expected.size(); ++i)

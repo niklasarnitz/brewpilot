@@ -60,4 +60,6 @@ uint32_t doseRevision(const DoseControl &dose);
 Result setMode(Machine machine, uint8_t mode, uint32_t expectedRevision);
 // The adapter authenticates before enqueueing. Execute only on the machine task.
 Reply execute(const Machine &machine, Session &session, const Request &request);
+// Authenticated LAN reads with token zero never access or replace the editing session.
+Reply observe(const Machine &machine, const Request &request);
 } // namespace protocol

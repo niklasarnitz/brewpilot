@@ -140,9 +140,9 @@ export function useMachine() {
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
-  const send = useCallback<MachineRequest>((operation, payload) => {
+  const send = useCallback<MachineRequest>((operation, payload, forEdit) => {
     const active = commands.current;
-    if (active && active.selection === request) return active.router.request(operation, payload);
+    if (active && active.selection === request) return active.router.request(operation, payload, forEdit);
     return Promise.reject(new Error('No command connection to the selected machine'));
   }, [request]);
   const machineId = request && 'id' in request ? request.id : undefined;
@@ -376,9 +376,7 @@ export function useMachine() {
         try {
           const state = decode(await link.status());
           if (!open()) return;
-          const send = await link.commands();
-          if (!open()) return;
-          detachLan = commandRouter.attach('lan', target.id, { request: send, failed: dropLan });
+          detachLan = commandRouter.attach('lan', target.id, { request: link.commands, failed: dropLan });
           lanReady = true;
           setWifiFirmware({
             id: target.id, selection: current,

@@ -391,7 +391,7 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
     {
     case Operation::Settings:
         if (size) return Result::Invalid;
-        settings(machine.settings, revision, out);
+        settings(machine.settings, sessionToken ? revision : 0, out);
         return Result::Ok;
     case Operation::Health:
         if (size) return Result::Invalid;
@@ -418,23 +418,36 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
         putIdentity(out, machine.settings.scale.secondaryIdentity());
         return Result::Ok;
     default:
-        return write(machine, operation, data, size, revision);
+        return sessionToken ? write(machine, operation, data, size, revision) : Result::Invalid;
     }
+}
+
+Reply executeRequest(const Machine &machine, Session *session, const Request &request)
+{
+    const auto id = word(request, 6);
+    if (request.size < headerSize || request.size > request.bytes.size() || request.bytes[0] != version || !id)
+        return replyTo(request, Result::Invalid);
+    if (session)
+    {
+        if (!session->token || token(request) != session->token || id < session->last)
+            return replyTo(request, Result::Stale);
+        if (id == session->last)
+            return replyTo(request, Result::Duplicate);
+        session->last = id;
+    }
+    auto reply = replyTo(request, Result::Ok);
+    reply.bytes[headerSize] = uint8_t(dispatch(machine, request, session ? session->token : 0, Writer{reply}));
+    return reply;
 }
 } // namespace
 
 Reply execute(const Machine &machine, Session &session, const Request &request)
 {
-    const auto id = word(request, 6);
-    if (request.size < headerSize || request.size > request.bytes.size() || request.bytes[0] != version || !id)
-        return replyTo(request, Result::Invalid);
-    if (!session.token || token(request) != session.token || id < session.last)
-        return replyTo(request, Result::Stale);
-    if (id == session.last)
-        return replyTo(request, Result::Duplicate);
-    session.last = id;
-    auto reply = replyTo(request, Result::Ok);
-    reply.bytes[headerSize] = uint8_t(dispatch(machine, request, session.token, Writer{reply}));
-    return reply;
+    return executeRequest(machine, &session, request);
+}
+
+Reply observe(const Machine &machine, const Request &request)
+{
+    return executeRequest(machine, nullptr, request);
 }
 } // namespace protocol

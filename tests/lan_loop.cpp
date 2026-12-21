@@ -394,6 +394,8 @@ void testRoutes(const std::string &auth, const std::string &wrong)
     httpd_req_t session{auth};
     assert(routes[0].handler(&session) == ESP_OK);
     assert((session.reply == std::vector<uint8_t>{2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0}));
+    httpd_req_t observingPhone{auth};
+    assert(routes[2].handler(&observingPhone) == ESP_OK && !submitted);
     const std::vector<uint8_t> payload{2, 15, 1, 0, 0, 0, 7, 0, 0, 0, 0x11, 0x22, 0x33, 0x44};
     for (auto fault : {Failure::BodyRead, Failure::SlowBody})
     {
