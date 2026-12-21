@@ -5,14 +5,16 @@
 #include "ble/Scale.h"
 #include "ble/Shots.h"
 #include "ble/Telemetry.h"
+#include "config/SelectedMachine.h"
 #include "network/Maintenance.h"
+#include <ctime>
 #include <iterator>
 #include <string>
 #include <string_view>
 
 namespace homeAssistant
 {
-enum class EntityKind { Sensor, Binary, Problem, Weight, Duration, Pulses, Cycles, Target, Dose };
+enum class EntityKind { Sensor, Binary, Problem, Weight, Duration, Uptime, Timestamp, Pulses, Cycles, Target, Dose };
 
 inline const char *component(EntityKind kind)
 {
@@ -35,8 +37,14 @@ inline void legacyProperties(std::string &json, EntityKind kind, std::string_vie
     }
     if (kind == Kind::Weight || kind == Kind::Target)
         json += R"(,"device_class":"weight","unit_of_measurement":"g")";
-    if (kind == Kind::Duration)
+    if (kind == Kind::Duration || kind == Kind::Uptime)
         json += R"(,"device_class":"duration","unit_of_measurement":"s")";
+    if (kind == Kind::Uptime)
+        json += R"(,"state_class":"total_increasing")";
+    if (kind == Kind::Timestamp)
+        json += R"(,"device_class":"timestamp")";
+    if (kind == Kind::Uptime || kind == Kind::Timestamp)
+        json += R"(,"entity_category":"diagnostic")";
     if (kind == Kind::Problem)
         json += R"(,"device_class":"problem")";
     if (kind == Kind::Pulses || kind == Kind::Dose)
@@ -105,7 +113,8 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"last_shot_duration", "Last shot duration", Kind::Duration},
         {"last_shot_pulses", "Last shot pulses", Kind::Pulses},
         {"last_shot_weight", "Last shot weight", Kind::Weight},
-        {"uptime", "Uptime", Kind::Duration},
+        {"uptime", "Uptime", Kind::Uptime},
+        {"last_boot", "Last boot", Kind::Timestamp},
         {"backflush_cycles", "Backflush cycles", Kind::Cycles},
     };
 
@@ -122,6 +131,9 @@ inline bool discovery(const char *device, const char *displayName, const Publish
     }
     for (const auto &entity : entities)
     {
+        if constexpr (!GROUP_TWO_ACTIVE)
+            if (std::string_view(entity.key).substr(0, 7) == "group2_")
+                continue;
         topic = "homeassistant/";
         topic.append(component(entity.kind)).append("/").append(device).append("/").append(entity.key).append("/config");
         // Firmware 0.1 announced targets as sensors; an empty retained config removes those.
@@ -156,12 +168,6 @@ inline network::Command command(std::string_view key, const char *data, size_t l
     using Kind = network::Command::Kind;
     static constexpr const char *suffixes[] = {"left_single", "left_double", "right_single", "right_double"};
     const std::string_view value(data, length);
-    if (key == "scale_mode")
-    {
-        if (value == "Volumetric" || value == "Brew by weight")
-            return {Kind::Mode, 0, uint16_t(value != "Volumetric")};
-        return {};
-    }
     if (key == "backflush")
     {
         const auto count = number(value, backflush::minCount, backflush::maxCount);
@@ -197,6 +203,21 @@ struct StateWriter
 
     void binary(const char *key, bool on) { field(key) += on ? "\"ON\"" : "\"OFF\""; }
 
+    void timestamp(const char *key, time_t when)
+    {
+        auto &value = field(key);
+        if (!when)
+        {
+            value += "null";
+            return;
+        }
+        std::tm utc{};
+        char text[32]{};
+        gmtime_r(&when, &utc);
+        std::strftime(text, sizeof(text), "\"%Y-%m-%dT%H:%M:%S+00:00\"", &utc);
+        value += text;
+    }
+
     template <typename Labels>
     void label(const char *key, const Labels &labels, unsigned index)
     {
@@ -210,16 +231,21 @@ struct StateWriter
 
     void writeGroup(const telemetry::Group &group, uint8_t flags, unsigned i, uint16_t calibration)
     {
+        static constexpr const char *keys[][8]{
+            {"group1_enabled", "group1_extracting", "group1_taring", "group1_button", "group1_cycle", "group1_pulses", "group1_target", "group1_calibration"},
+            {"group2_enabled", "group2_extracting", "group2_taring", "group2_button", "group2_cycle", "group2_pulses", "group2_target", "group2_calibration"},
+        };
+        const auto &key = keys[i];
         const bool enabled = flags & (32 << i);
         const bool extracting = flags & (8 << i);
-        binary(i ? "group2_enabled" : "group1_enabled", enabled);
-        binary(i ? "group2_extracting" : "group1_extracting", extracting);
-        binary(i ? "group2_taring" : "group1_taring", enabled && !extracting && !group.cycle && group.button <= 4);
-        quote(field(i ? "group2_button" : "group1_button"), doseLabel(names, group.button));
-        field(i ? "group2_cycle" : "group1_cycle") += std::to_string(group.cycle);
-        field(i ? "group2_pulses" : "group1_pulses") += std::to_string(group.current);
-        field(i ? "group2_target" : "group1_target") += std::to_string(group.target);
-        field(i ? "group2_calibration" : "group1_calibration") += std::to_string(calibration);
+        binary(key[0], enabled);
+        binary(key[1], extracting);
+        binary(key[2], enabled && !extracting && !group.cycle && group.button <= 4);
+        quote(field(key[3]), doseLabel(names, group.button));
+        field(key[4]) += std::to_string(group.cycle);
+        field(key[5]) += std::to_string(group.current);
+        field(key[6]) += std::to_string(group.target);
+        field(key[7]) += std::to_string(calibration);
     }
 
     // Scale status packs four little-endian targets and a signed weight in tenths of a gram.
@@ -270,9 +296,14 @@ struct StateWriter
     }
 };
 
+inline time_t bootTime(int64_t nowUs, int64_t uptimeUs)
+{
+    return nowUs > 1700000000LL * 1000000 ? time_t((nowUs - uptimeUs + 500000) / 1000000) : 0;
+}
+
 inline std::string state(const telemetry::Snapshot &machine, const scale::Status &scaleStatus,
                          const doses::Status &doseStatus, const shots::Log &history, uint32_t uptime, uint8_t cycles,
-                         const DoseNames &names = {})
+                         const DoseNames &names = {}, time_t boot = 0)
 {
     static constexpr const char *programming[] = {"Off", "Group 1", "Group 2", "Hot water"};
     std::string json;
@@ -282,18 +313,21 @@ inline std::string state(const telemetry::Snapshot &machine, const scale::Status
     writer.binary("filling", machine.flags & 1);
     writer.binary("boiler_fill_warning", machine.boilerFillWarning);
     writer.binary("group1_no_flow", machine.one.noFlow);
-    writer.binary("group2_no_flow", machine.two.noFlow);
+    if constexpr (GROUP_TWO_ACTIVE)
+        writer.binary("group2_no_flow", machine.two.noFlow);
     writer.binary("pump", machine.flags & 2);
     writer.binary("tea", machine.flags & 4);
     writer.binary("meters", machine.flags & 128);
     writer.binary("updating", machine.updatingFirmware);
     writer.label("programming", programming, machine.programming);
     writer.writeGroup(machine.one, machine.flags, 0, doseStatus[13] | (doseStatus[14] << 8));
-    writer.writeGroup(machine.two, machine.flags, 1, doseStatus[15] | (doseStatus[16] << 8));
+    if constexpr (GROUP_TWO_ACTIVE)
+        writer.writeGroup(machine.two, machine.flags, 1, doseStatus[15] | (doseStatus[16] << 8));
     writer.writeScale(scaleStatus);
     writer.writeDoses(doseStatus);
     writer.writeShots(history);
-    writer.field("uptime") += std::to_string(uptime);
+    writer.field("uptime") += std::to_string(uptime / 60 * 60);
+    writer.timestamp("last_boot", boot);
     writer.field("backflush_cycles") += std::to_string(cycles);
     json += '}';
     return json;

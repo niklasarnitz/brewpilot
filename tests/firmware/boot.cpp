@@ -197,7 +197,23 @@ void homeAssistantMaintenance(PreferenceHelper &store)
 
     auto &dose = volumetricsHelper.dose;
     const auto oldTargets = dose.settings().targets;
+    command("tea_ms", "731");
+    require(maintenance.teaMs == 731 && testStorage.at("T_M") == 731, "HA stores a duration without opening the water valve");
     std::string storedName;
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName.empty(), "missing machine name leaves the factory label alone");
+    testStorage["MACHINE_NAME"] = 33;
+    testBlobs["MACHINE_NAME"] = std::string(33, 'a');
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName.empty(), "unterminated machine name is rejected");
+    testBlobs["MACHINE_NAME"].back() = '\0';
+    testBlobs["MACHINE_NAME"].front() = '\n';
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName.empty() && !PreferenceHelper::writeMachineName("bad\nname"), "invalid machine names are rejected on read and write");
+    testFailOpen = true;
+    PreferenceHelper::readMachineName(storedName);
+    require(storedName.empty() && !PreferenceHelper::writeMachineName("Unavailable"), "machine names fail safely when NVS cannot open");
+    testFailOpen = false;
     command("machine_name", "Bar Café");
     PreferenceHelper::readMachineName(storedName);
     require(storedName == "Bar Café", "renaming persists through a fresh NVS handle");
@@ -243,8 +259,8 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     if constexpr (groupCount == 2)
         require(maintenance.groupScales[1].link == scale::Link::Ready && maintenance.groupScales[1].tenths == 387,
                 "group two reads its distinct scale");
-    scaleRequest = {2, 71, 0};
-    loop();
+    command("cancel_arm");
+    require(maintenance.program == scale::Program::Idle, "HA can cancel an armed weight program");
     if constexpr (groupCount == 2)
         command("calibrate_group2");
     else
@@ -253,6 +269,8 @@ void homeAssistantMaintenance(PreferenceHelper &store)
             "calibration reports its physical group and still waits for a physical press");
     command("program_weight", "26.4");
     require(control.calibrationState() == doses::Calibration::Armed, "arming cannot take over calibration");
+    command("cancel_arm");
+    require(maintenance.calibration == doses::Calibration::Idle, "HA can cancel armed calibration");
     doseRequest = {2, 72, 0, uint8_t(activeGroups.back())};
     loop();
     if constexpr (groupCount == 2)
@@ -272,6 +290,16 @@ void homeAssistantMaintenance(PreferenceHelper &store)
             std::string_view(maintenance.doses.names[3].data()) == "Café", "fresh confirmation clears only targets");
     command("timed_right_double", "27435");
     require(maintenance.doses.targets == DoseValues{0, 0, 0, 27435}, "HA edits only the selected duration in Timed mode");
+    command("clear_target_right_double", current.c_str());
+    require(maintenance.doses.targets[3] == 27435, "an old revision cannot clear a newly edited target");
+    command("timed_left_single", "6312");
+    const auto edited = std::to_string(protocol::doseRevision(dose));
+    command("clear_target_right_double", edited.c_str());
+    require(maintenance.doses.targets == DoseValues{6312, 0, 0, 0}, "fresh confirmation clears only the selected slot");
+    command("cancel_arm");
+    require(control.program(scale::Program::Open, 0) == 0, "the local user can open the weight program");
+    command("cancel_arm");
+    require(maintenance.program == scale::Program::Idle, "HA can cancel an open program before it arms");
     command("program_weight", "26.4");
     require(maintenance.program == scale::Program::Armed, "HA arms Timed learning without starting water");
     scaleRequest = {2, 73, 0};
@@ -281,6 +309,12 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     command("program_weight", "26.4");
     require(maintenance.doses.mode == DoseMode::BrewByWeight && maintenance.program == scale::Program::Idle,
             "HA cannot arm weight learning in Brew by Weight mode");
+    updating = true;
+    sampleMaintenance = true;
+    loop();
+    require(maintenance.groupScales[0].link == scale::Link::Off, "maintenance treats the scale radio as unavailable during OTA");
+    updating = false;
+    loop();
     const auto weightRevision = std::to_string(protocol::doseRevision(dose));
     command("confirm_mode_timed", weightRevision.c_str());
     dose.storageUnavailable();
@@ -1238,7 +1272,7 @@ void testFirmwareBoot()
     require(published.doses[1] == 20 && published.doses[2] == 1 && storedDoses(3, 4, 5, 6),
             "an active dose must reject a BLE dose change as busy");
     using Kind = network::Command::Kind;
-    sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
+    sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
     require(publishedScale[1] == 7 && publishedScale[3] == 0 && publishedScale[6] == 0 &&
                 storedDoses(3, 4, 5, 6) && !testStorage.count("SCALE"),
             "an active dose must reject Home Assistant settings");
@@ -1296,7 +1330,7 @@ void testFirmwareBoot()
         scaleRequest = settings;
         loop();
         require(publishedScale[2] == 1 && !testStorage.count("SCALE"), "selection must block scale changes");
-        sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
+        sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
         require(storedDoses(3, 4, 5, 6) && publishedScale[3] == 0 && publishedScale[6] == 0 &&
                     !testStorage.count("SCALE"),
                 "Home Assistant settings must wait while programming is selected");
@@ -1419,9 +1453,9 @@ void testFirmwareBoot()
         require(storedDoses(10, 20, 30, 77) &&
                     (published.doses[11] | (published.doses[12] << 8)) == 77,
                 "the idle loop must apply a Home Assistant dose change");
-        sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 1, 150}});
+        sendCommands({{Kind::Target, 1, 150}});
         require(publishedScale[1] == 7 && publishedScale[2] == 0 && publishedScale[3] == 0 && storedDoses(10, 20, 30, 77),
-                "the idle Home Assistant dropdown cannot clear doses, and its weight edit cannot select a mode");
+                "the idle Home Assistant weight edit cannot select a mode or change pulse targets");
 
         const scale::Request byWeight{1, 10, 1, 100, 0, 110, 0, 120, 0, 130, 0};
         scaleRequest = byWeight;
@@ -1499,9 +1533,11 @@ void testFirmwareBoot()
         for (uint32_t elapsed : {0u, 9990u, 10000u, 12000u})
         {
             testMillis = handoffAt + elapsed;
+            sampleMaintenance = true;
             loop();
             require(!scaleWanted && matches(radioIdentity, original) && publishedScale[4] != uint8_t(scale::Link::Ready),
                     "the old peer stays disabled while its connection closes");
+            require(maintenance.groupScales[0].link == scale::Link::Off, "HA hides the outgoing peer during handoff");
             require(handoffErrors() == (elapsed >= 10000 ? beforeHandoff + 1 : beforeHandoff),
                     "diagnose a stuck handoff once at ten seconds");
         }
@@ -1727,6 +1763,8 @@ void testFirmwareBoot()
                 (connected.flow[1].count >= 3) == bool(GROUP_TWO_ACTIVE), "health reports radio strength and installed meters");
 
     testFailOpen = true;
+    require(diagnostics::health().storageStatsAvailable, "health keeps cached partition statistics between idle samples");
+    testMillis += 60000;
     require(!diagnostics::health().storageStatsAvailable, "unavailable NVS statistics are distinct from an empty partition");
     testFailOpen = false;
     releasePanel();

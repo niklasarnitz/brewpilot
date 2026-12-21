@@ -57,7 +57,7 @@ bool installed(unsigned group) { return group >= unsigned(firstGroup) && group <
 uint32_t doseRevision(const DoseControl &dose, uint32_t sessionToken)
 {
     // An ingress session has a fresh token, even when a reboot repeats the RAM revision.
-    return sessionToken ^ doseRevision(dose);
+    return sessionToken ^ protocol::doseRevision(dose);
 }
 
 constexpr size_t identitySize = 8;

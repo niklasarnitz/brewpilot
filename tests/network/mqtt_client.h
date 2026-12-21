@@ -34,7 +34,8 @@ struct FakeBroker
     enum class Failure { None, Init, Register, Start, Subscribe };
     Failure failure = Failure::None;
     unsigned subscriptions = 0, destroys = 0, states = 0;
-    std::string failedTopic, lastState, lastMaintenance, availability;
+    unsigned configs = 0, maintenance = 0, diagnostics = 0;
+    std::string failedTopic, reconnectAfterTopic, lastState, lastMaintenance, availability;
     std::map<std::string, std::string> discovery;
     std::string host;
     unsigned plainClients = 0, tlsClients = 0;
@@ -116,7 +117,13 @@ inline int esp_mqtt_client_publish(FakeBroker *client, const char *topic, const 
     else if (std::string(topic) == "brewpilot/test/maintenance")
     {
         assert(!retained && length > 0);
+        ++client->maintenance;
         client->lastMaintenance.assign(payload, length);
+    }
+    else if (std::string(topic) == "brewpilot/test/diagnostics")
+    {
+        assert(!retained && length > 0 && std::string_view(payload, length).find("diagnostic_history") != std::string_view::npos);
+        ++client->diagnostics;
     }
     else
     {
@@ -124,7 +131,16 @@ inline int esp_mqtt_client_publish(FakeBroker *client, const char *topic, const 
         if (std::string(topic) == "brewpilot/test/availability")
             client->availability = payload;
         else
+        {
+            ++client->configs;
             client->discovery[topic] = payload;
+            if (client->reconnectAfterTopic == topic)
+            {
+                client->reconnectAfterTopic.clear();
+                client->event(nullptr, nullptr, MQTT_EVENT_DISCONNECTED, nullptr);
+                client->connect();
+            }
+        }
     }
     return 0;
 }

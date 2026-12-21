@@ -49,8 +49,15 @@ diagnostics::Health diagnostics::health()
 {
     wifi_ap_record_t accessPoint{};
     const int16_t rssi = esp_wifi_sta_get_ap_info(&accessPoint) == ESP_OK ? accessPoint.rssi : 0;
-    nvs_stats_t storage{};
-    const bool statsAvailable = nvs_get_stats(nullptr, &storage) == ESP_OK;
+    static nvs_stats_t storage{};
+    static bool statsAvailable = false;
+    static uint32_t sampledAt = millis() - 60000;
+    const auto now = millis();
+    if (!state.backflushSettingBusy() && !state.programming.busy() && now - sampledAt >= 60000)
+    {
+        statsAvailable = nvs_get_stats(nullptr, &storage) == ESP_OK;
+        sampledAt = now;
+    }
     Health snapshot{BREWPILOT_FIRMWARE_VERSION, BREWPILOT_PCB_REV, telemetry::machine,
                     uint32_t(esp_timer_get_time() / 1000000), journal.entries().boot,
                     esp_get_free_heap_size(), esp_get_minimum_free_heap_size(), resetReason,
@@ -192,9 +199,6 @@ void loop()
         case Kind::Cycles:
             volumetricsHelper.saveBackflushCycles(uint8_t(command.value), busy);
             break;
-        case Kind::Mode:
-            volumetricsHelper.dose.setMode(DoseMode(command.value), false, busy || programming());
-            break;
         case Kind::Target:
             volumetricsHelper.dose.setWeightTarget(command.index, command.value, busy || programming());
             break;
@@ -232,8 +236,29 @@ void loop()
         }
             break;
         case Kind::ConfirmMode:
-            protocol::setMode({volumetricsHelper, stateHandler, shotHistory, preferenceHelper, busy || programming()},
+            protocol::setMode({volumetricsHelper, stateHandler, shotHistory, preferenceHelper, false},
                               command.index, command.value);
+            break;
+        case Kind::TeaTime:
+            volumetricsHelper.writeTeaWaterSetting(command.value);
+            break;
+        case Kind::ClearTarget:
+            if (command.value == protocol::doseRevision(dose))
+            {
+                auto targets = dose.settings().targets;
+                targets[command.index] = 0;
+                dose.setTargets(dose.settings().mode, targets);
+            }
+            break;
+        case Kind::CancelArm:
+            if (control.calibrationState() == doses::Calibration::Armed)
+                control.calibrate(0, control.calibrationTarget());
+            else
+            {
+                const auto program = control.reading(true).program;
+                if (program == scale::Program::Open || program == scale::Program::Armed)
+                    control.program(scale::Program::Idle, 0);
+            }
             break;
         case Kind::TimedDose:
         {
@@ -252,20 +277,21 @@ void loop()
             break;
         case Kind::AssignScale:
         {
-            scale::Identity next{{}, uint8_t(command.text[6]), scale::Driver(command.text[7])};
-            std::copy_n(command.text.begin(), next.address.size(), next.address.begin());
+            scale::Identity primary{{}, uint8_t(command.text[6]), scale::Driver(command.text[7])};
+            std::copy_n(command.text.begin(), primary.address.size(), primary.address.begin());
+            auto secondary = control.secondaryIdentity();
             if constexpr (groupCount == 2)
             {
                 if (command.index == 1)
                 {
-                    if (const auto &primary = control.scaleIdentity())
-                        control.setScaleAssignments(*primary, command.value ? std::optional(next) : std::nullopt, false, preferenceHelper);
-                    break;
+                    secondary = command.value ? std::optional(primary) : std::nullopt;
+                    // The shared setter rejects an empty primary before touching either assignment.
+                    primary = control.scaleIdentity().value_or(scale::Identity{});
                 }
             }
-            control.setScaleAssignments(next, control.secondaryIdentity(), false, preferenceHelper);
-        }
+            control.setScaleAssignments(primary, secondary, false, preferenceHelper);
             break;
+        }
         default: // The network task queues only valid settings, never Kind::None.
             volumetricsHelper.setDose(command.index, command.value, busy || programming());
             break;
@@ -294,15 +320,23 @@ void loop()
                      protocol::doseRevision(dose)});
     if (network::maintenanceRequested())
     {
-        homeAssistant::Maintenance maintenance{volumetricsHelper.cleaning(), stateHandler.cleaningStatus(), stateHandler.usageCounters().values(),
-                                               diagnostics::health(), journal.entries(), dose.settings(), control.scaleIdentity(),
-                                               scale::Program(scaleStatus[5]), control.calibrationState()};
+        static homeAssistant::Maintenance maintenance;
+        maintenance.settings = volumetricsHelper.cleaning();
+        maintenance.cleaning = stateHandler.cleaningStatus();
+        maintenance.usage = stateHandler.usageCounters().values();
+        maintenance.health = diagnostics::health();
+        maintenance.diagnostics = journal.entries();
+        maintenance.doses = dose.settings();
+        maintenance.scale = control.scaleIdentity();
+        maintenance.program = scale::Program(scaleStatus[5]);
+        maintenance.calibration = control.calibrationState();
+        maintenance.teaMs = volumetricsHelper.getTeaWaterSetting();
         maintenance.secondaryScale = control.secondaryIdentity();
         maintenance.calibrationGroup = uint8_t(control.calibrationTarget());
         for (int group = firstGroup; group < int(firstGroup + groupCount); ++group)
         {
             const auto reading = control.reading(volumetricsHelper.scaleEnabled() && !state.updatingFirmware, group);
-            maintenance.groupScales[group - 1] = {reading.link, reading.tenths};
+            maintenance.groupScales[group - 1] = {reading.link, control.forGroup(group).liveWeight(millis())};
         }
         network::publishMaintenance(maintenance);
     }

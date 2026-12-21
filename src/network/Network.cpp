@@ -16,6 +16,7 @@
 #include <esp_timer.h>
 #include <mqtt_client.h>
 #include <mutex>
+#include <sys/time.h>
 
 // The pinned ESP-IDF bundle exports its chain verifier, but its prebuilt mbedTLS
 // omits validity-date checks. Wrap that verifier rather than replacing trust checks.
@@ -195,7 +196,8 @@ auto actionTicket(uint32_t connection, uint32_t serial)
 
 bool destructiveKey(std::string_view key)
 {
-    return key.substr(0, 6) == "reset_" || key == "clear_diagnostics" || key.substr(0, 13) == "confirm_mode_";
+    return key.substr(0, 6) == "reset_" || key == "clear_diagnostics" ||
+           key.substr(0, 13) == "confirm_mode_" || key.substr(0, 13) == "clear_target_";
 }
 
 void queueSetting(const esp_mqtt_event_handle_t message)
@@ -221,14 +223,18 @@ void queueSetting(const esp_mqtt_event_handle_t message)
         value.remove_prefix(size + 1);
     }
     const auto setting = homeAssistant::command(key, value.data(), value.size());
-    const QueuedCommand queued{setting, setting.kind == Command::Kind::Cycles ? cycles : settings, generation, connection};
+    const QueuedCommand queued{setting, setting.kind == Command::Kind::Cycles || setting.kind == Command::Kind::CancelArm ?
+                               cycles : settings, generation, connection};
     if (setting.kind == Command::Kind::None)
         return;
     // MQTT invokes these callbacks serially. A valid press spends the ticket even if busy or the queue is full.
     if (destructive)
         ++actionSerial;
     if (queued.epoch & 1)
+    {
+        appLog("MQTT", "Setting %s ignored; machine busy", key.c_str());
         return;
+    }
     if (!xQueueSend(commands, &queued, 0))
         appLog("MQTT", "Setting %s dropped; machine busy", key.c_str());
 }
@@ -335,8 +341,14 @@ struct Connection
     uint32_t announcedConnection = 0;
     uint32_t announcedSerial = 0;
     uint32_t announcedRevision = 0;
-    bool retryDiscovery = false;
+    bool fullDiscoveryPending = false;
+    time_t boot = 0;
     std::string name;
+    struct Sample
+    {
+        std::string last;
+        uint32_t sentAt = 0;
+    } maintenanceState, diagnosticState;
     std::array<uint8_t, 10> previous{};
 
     bool publishRetained(const char *topic, const char *payload) const
@@ -414,13 +426,14 @@ struct Connection
             return false;
         }
         const bool reconnect = connection != announcedConnection;
-        const bool renamed = nameChanged.exchange(false);
+        fullDiscoveryPending |= nameChanged.exchange(false);
         const auto serial = actionSerial.load();
         Published latest;
         const auto revision = latestSnapshot(latest) ? latest.doseRevision : announcedRevision;
-        if (reconnect || renamed || retryDiscovery || serial != announcedSerial || revision != announcedRevision)
+        if (reconnect || fullDiscoveryPending || serial != announcedSerial || revision != announcedRevision)
         {
-            if (reconnect || renamed)
+            const bool full = reconnect || fullDiscoveryPending;
+            if (full)
             {
                 std::lock_guard guard(nameLock);
                 name = displayName;
@@ -429,19 +442,23 @@ struct Connection
             const auto publish = [this, connection](const char *topic, const char *payload) {
                 return connection == connectionEpoch.load() && publishRetained(topic, payload);
             };
-            if ((reconnect && esp_mqtt_client_subscribe(client, subscription.c_str(), 0) < 0) ||
-                !homeAssistant::discovery(device.c_str(), name.c_str(), publish, ticket.data(), revision) ||
-                (reconnect && !publish(availability.c_str(), "online")))
-            {
-                retryDiscovery = true;
+            if (reconnect && esp_mqtt_client_subscribe(client, subscription.c_str(), 0) < 0)
                 return false;
-            }
-            retryDiscovery = false;
+            const auto scope = serial != announcedSerial ? homeAssistant::Discovery::Ticket : homeAssistant::Discovery::Revision;
+            const bool discovered = full ? homeAssistant::discovery(device.c_str(), name.c_str(), publish, ticket.data(), revision)
+                                         : homeAssistant::discoverMaintenance(device, name, publish, ticket.data(), revision, scope);
+            if (!discovered || (reconnect && !publish(availability.c_str(), "online")))
+                return false;
+            fullDiscoveryPending = false;
             announcedConnection = connection;
             announcedSerial = serial;
             announcedRevision = revision;
             if (reconnect)
+            {
                 lastPublish = millis() - 1000;
+                maintenanceState.last.clear();
+                diagnosticState.last.clear();
+            }
         }
         link = Link::Online;
         return true;
@@ -464,19 +481,39 @@ struct Connection
             return;
         previous = current;
         lastPublish = millis();
+        const auto uptimeUs = esp_timer_get_time();
+        if (!boot)
+        {
+            timeval now{};
+            gettimeofday(&now, nullptr);
+            boot = homeAssistant::bootTime(int64_t(now.tv_sec) * 1000000 + now.tv_usec, uptimeUs);
+        }
         const auto payload = homeAssistant::state(machine, scaleStatus, latest.doses, history,
-                                                  esp_timer_get_time() / 1000000, count, latest.names);
+                                                  uptimeUs / 1000000, count, latest.names, boot);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
     }
 
-    void publishMaintenance(const char *topic) const
+    void publishSample(const char *topic, std::string &payload, Sample &sample) const
+    {
+        const auto now = millis();
+        if ((payload != sample.last || now - sample.sentAt >= 60000) &&
+            esp_mqtt_client_publish(client, topic, payload.c_str(), int(payload.size()), 0, false) >= 0)
+        {
+            payload.swap(sample.last);
+            sample.sentAt = now;
+        }
+    }
+
+    void publishMaintenance(const char *topic, const char *diagnosticTopic)
     {
         static homeAssistant::Maintenance snapshot; // Keep the journal off the network task stack.
         if (xQueueReceive(maintenance, &snapshot, 0))
         {
             static std::string payload; // Reuse the JSON buffer when diagnostic history is large.
             homeAssistant::maintenanceState(snapshot, payload, name);
-            esp_mqtt_client_publish(client, topic, payload.c_str(), int(payload.size()), 0, false);
+            publishSample(topic, payload, maintenanceState);
+            homeAssistant::diagnosticState(snapshot.diagnostics, payload);
+            publishSample(diagnosticTopic, payload, diagnosticState);
         }
     }
 };
@@ -491,6 +528,7 @@ struct Connection
     const auto subscription = base + "/+/set";
     const auto stateTopic = base + "/state";
     const auto maintenanceTopic = base + "/maintenance";
+    const auto diagnosticTopic = base + "/diagnostics";
     Connection connection;
     uint32_t lastSample = millis() - 1000;
     TickType_t wait = pdMS_TO_TICKS(250);
@@ -519,7 +557,7 @@ struct Connection
             continue;
         }
         connection.publishState(stateTopic.c_str());
-        connection.publishMaintenance(maintenanceTopic.c_str());
+        connection.publishMaintenance(maintenanceTopic.c_str(), diagnosticTopic.c_str());
         const auto now = millis();
         if (now - lastSample >= 1000)
         {
@@ -595,7 +633,8 @@ bool takeCommand(Command &command)
     QueuedCommand queued;
     for (int i = 0; i < commandDepth && xQueueReceive(commands, &queued, 0) == pdTRUE; ++i)
     {
-        const auto &epoch = queued.command.kind == Command::Kind::Cycles ? cycleEpoch : settingEpoch;
+        const auto kind = queued.command.kind;
+        const auto &epoch = kind == Command::Kind::Cycles || kind == Command::Kind::CancelArm ? cycleEpoch : settingEpoch;
         if (!paused.load() && queued.connection == connectionEpoch.load() &&
             queued.generation == savedGeneration.load() && queued.epoch == epoch.load())
         {

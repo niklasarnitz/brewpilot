@@ -384,6 +384,8 @@ mit dem Standardpräfix `homeassistant` aktivieren. **Machine display name** än
 den HA-Anzeigenamen dauerhaft; ein leeres Feld stellt den Werksnamen wieder her.
 MQTT-ID, Themen und Entitäts-IDs leiten sich weiter von der Hardware ab. Home Assistant
 zeigt Maschinenzustand, den letzten Bezug, Dosennamen, Nutzung und Reinigungswarnungen.
+Uptime und Betriebszeit werden in ganzen Minuten angezeigt. **Last boot** bleibt
+nach der ersten Zeitsynchronisierung fest und ist davor unbekannt.
 Nutzungszähler und Reinigung lassen sich getrennt zurücksetzen. Die Reset-Tasten
 und die optionalen Diagnose-Entitäten sind ab Werk deaktiviert. Die Entität
 **Diagnostic history** enthält die letzten Ereignisse und die Summen je Fehlercode
@@ -394,6 +396,8 @@ in ihren Attributen. Unbekannte Zeitstempel und nicht verfügbare Messwerte sind
 passenden Taste ausdrücklich bestätigen: Er löscht die vier Ziele und laufende
 Korrekturen, aber keine Namen oder Zähler. Hat sich die Dosis-Konfiguration
 seit der angezeigten Bestätigung geändert, wird der Tastendruck verworfen.
+**Clear active … target** löscht nur das gewählte Ziel im aktuellen Modus und
+prüft dieselbe Dosis-Revision.
 
 Home Assistant zeigt Verbindung und Gewicht je vorhandener Gruppe an. Ohne zweite
 Zuweisung teilen sich beide Gruppen die primäre Waage. Bei zwei Waagen verwendet
@@ -401,22 +405,29 @@ Gruppe 2 die sekundäre Waage; Änderungen an einer Zuweisung lassen die andere 
 Home Assistant kann eine Kalibrierung oder Program by Weight für Impuls- und Zeitdosen
 vorbereiten. Erst ein Tastendruck an der Maschine startet den Vorgang.
 **Program by Weight status** und **Calibration status** zeigen, ob die Maschine bereit
-ist. Änderungen brauchen eine inaktive Maschine und, außer beim alten Rückspülbefehl,
-keine laufende Programmierung. Weder Bezug noch Rückspülen lassen sich aus der Ferne starten oder stoppen.
+ist. **Cancel armed program or calibration** beendet nur die Vorbereitung.
+**Hot water duration** ändert die Zeit für spätere manuelle Betätigung. Weder
+Bezug, Heißwasser noch Rückspülen lassen sich aus der Ferne starten oder stoppen.
+Beschäftigte Maschinen verwerfen Befehle; die gespeicherten Werte bleiben sichtbar.
 
-Unter `brewpilot/<Hardware-ID>/` veröffentlicht die Maschine `state` und `maintenance`
-als JSON sowie `availability` als `online` oder `offline` (Retain und Last Will).
+Unter `brewpilot/<Hardware-ID>/` veröffentlicht die Maschine `state`, `maintenance`
+und den getrennten Diagnoseverlauf `diagnostics` als JSON sowie `availability` als
+`online` oder `offline` (Retain und Last Will). Unveränderte Wartungs- und
+Diagnosedaten werden einmal pro Minute für neu verbundene Abonnenten wiederholt.
 Befehle gehen an `brewpilot/<Hardware-ID>/<Schlüssel>/set`, **ohne Retain**.
 Die Maschine ignoriert als retained zugestellte Nachrichten. Sie verwendet eine
 Clean Session mit Befehls-QoS 0 und verwirft ausstehende Befehle der alten Verbindung.
-Reset, Diagnose-Löschen und Moduswechsel brauchen ein Einmal-Ticket aus der aktuellen
+Reset, Diagnose-Löschen, Ziellöschen und Moduswechsel brauchen ein Einmal-Ticket aus der aktuellen
 Discovery-Konfiguration. Nach einem Versuch oder einer neuen Verbindung gilt das
 alte Ticket nicht mehr. Für aufeinanderfolgende Aktionen auf die neue Discovery warten.
 MQTT 3.1.1 entfernt das Retain-Kennzeichen bei Live-Zustellung an bestehende Abonnenten.
 Ein solcher erstmaliger Befehl mit gültigem Ticket kann einmal ausgeführt werden;
 spätere retained Zustellungen und Wiederholungen desselben Tickets bleiben wirkungslos.
 Auch eigene Automationen dürfen daher Befehle nie mit Retain senden. Wenn bereits
-der erste Retain-gesendete Befehl verhindert werden muss, muss der Broker ihn ablehnen.
+der erste Retain-gesendete Befehl verhindert werden muss, muss der Broker Retain
+gezielt auf `brewpilot/+/+/set` ablehnen. Retain bleibt für Discovery und
+Verfügbarkeit erforderlich. Die mitgelieferte MQTT-Bibliothek unterstützt MQTT 5
+Retain As Published nicht.
 
 | Schlüssel | Inhalt |
 | --- | --- |
@@ -427,9 +438,12 @@ der erste Retain-gesendete Befehl verhindert werden muss, muss der Broker ihn ab
 | `confirm_mode_volumetric`, `confirm_mode_weight`, `confirm_mode_timed` | Das veröffentlichte `payload_press` mit Einmal-Ticket und Dosis-Revision |
 | `name_<Taste>` | Bis zu 32 UTF-8-Bytes ohne ASCII-Steuerzeichen, leer für die Tastenbeschriftung |
 | `timed_<Taste>` | Positive ganze Millisekunden, nur im bereits aktiven Timed-Modus |
+| `clear_target_<Taste>` | Das veröffentlichte `payload_press` mit Einmal-Ticket und Dosis-Revision; löscht nur dieses aktive Ziel |
+| `tea_ms` | Dauer in positiven ganzen Millisekunden; startet keinen Bezug |
 | `scale_assignment` | BLE-Adresse im Format `06:05:04:03:02:01/1/1` (Adresse/Adresstyp/Treiber). Treiber: 0 Acaia, 1 Bookoo, 2 Felicita |
 | `secondary_scale_assignment` | Auf Zweigruppenmaschinen dasselbe Format für die zweite Waage; leer für gemeinsame Nutzung der primären Waage |
 | `program_weight`, `calibrate_group1`, `calibrate_group2` | Zielgewicht in g bzw. `PRESS` zur Vorbereitung an einer vorhandenen Gruppe |
+| `cancel_arm` | `PRESS` beendet nur eine noch nicht laufende Vorbereitung |
 | `cleaning_pump_ms`, `cleaning_pause_ms`, `cleaning_cycles`, `cleaning_reminder_every` | Reinigungsparameter; Intervall `0` schaltet die Erinnerung ab |
 | `reset_*`, `clear_diagnostics` | Das veröffentlichte `payload_press` mit Einmal-Ticket |
 

@@ -50,24 +50,28 @@ static std::string testState()
                           R"("boiler_fill_warning":"ON")", R"("group1_no_flow":"OFF")", R"("group2_no_flow":"ON")",
                           R"("group1_button":"Right double")", R"("group2_cycle":10)", R"("group1_pulses":70000)",
                           R"("group1_target":4294967295)", R"("programming":"Group 2")", R"("scale_weight":-0.1)",
-                          R"("scale_left_double":36.0)", R"("scale_right_double":100.0)", R"("uptime":4294967295)",
+                          R"("scale_left_double":36.0)", R"("scale_right_double":100.0)", R"("uptime":4294967280)",
                           R"("updating":"ON")", R"("backflush_cycles":10)", R"("dose_left_single":65537)",
                           R"("dose_left_double":300)", R"("dose_right_single":9999)", R"("dose_right_double":4660)",
                           R"("group1_calibration":0)", R"("group2_calibration":43981)", R"("shots":21)",
                           R"("last_shot_group":2)", R"("last_shot_button":"Right double")",
                           R"("last_shot_duration":28.7)", R"("last_shot_pulses":140)", R"("last_shot_weight":-3.5)"})
-        assert(state.find(expected) != std::string::npos);
+        assert((state.find(expected) != std::string::npos) == (GROUP_TWO_ACTIVE || std::string_view(expected).substr(0, 8) != "\"group2_"));
     puts(state.c_str());
     DoseNames names{};
     constexpr char custom[] = "Café \"Nord\"";
     memcpy(names[3].data(), custom, sizeof(custom));
-    const auto named = homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 10, names);
+    const auto named = homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 10, names, 1767225600);
     assert(named.find(R"("group1_button":"Café \"Nord\"")") != std::string::npos);
     assert(named.find(R"("last_shot_button":"Café \"Nord\"")") != std::string::npos);
+    assert(named.find(R"("last_boot":"2026-01-01T00:00:00+00:00")") != std::string::npos);
+    status[3] = 2;
+    assert(homeAssistant::state(machine, status, doseStatus, history, 0, 1).find(R"("scale_mode":"Volumetric")") != std::string::npos);
+    status[3] = 1;
     status[0] = status[1] = status[2] = 0;
     assert(homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 10) == state);
     status[3] = 2;
-    assert(homeAssistant::state(machine, status, doseStatus, history, 0, 1).find(R"("scale_mode":"Volumetric")") != std::string::npos);
+    assert(homeAssistant::state(machine, status, doseStatus, history, 0, 1).find(R"("scale_mode":"Timed")") != std::string::npos);
     status[3] = 1;
     status[4] = uint8_t(scale::Link::Stale);
     history.records[21 % shots::capacity] = {};
@@ -90,10 +94,16 @@ static std::string testState()
                                  R"("scale_link":"Unknown")", R"("last_shot_button":"Unknown")",
                                  R"("group2_button":"Unknown")", R"("group2_enabled":"OFF")",
                                  R"("group1_taring":"OFF")", R"("group2_taring":"OFF")"})
-        assert(unknown.find(expected) != std::string::npos);
+        assert((unknown.find(expected) != std::string::npos) == (GROUP_TWO_ACTIVE || std::string_view(expected).substr(0, 8) != "\"group2_"));
     machine.one.cycle = 0;
     machine.one.button = 5; // Continuous held is not taring.
     assert(homeAssistant::state(machine, status, doseStatus, history, 0, 1).find(R"("group1_taring":"OFF")") != std::string::npos);
+    machine.one.button = 0;
+    for (const auto flags : {0, 32 | 8})
+    {
+        machine.flags = flags;
+        assert(homeAssistant::state(machine, status, doseStatus, history, 0, 1).find(R"("group1_taring":"OFF")") != std::string::npos);
+    }
     return state;
 }
 
@@ -136,7 +146,7 @@ static void testDiscovery(const std::string &device, const std::string &state)
             assert(cleared.insert(std::string(topic)).second);
             return true;
         }
-        if (json.find(base + "/maintenance") != std::string_view::npos || json.find("state_topic") == std::string_view::npos)
+        if (json.find(base + "/state\"") == std::string_view::npos)
             return true;
         const auto key = checkConfig(topic, json, device, base, state);
         assert(keys.insert(key).second);
@@ -145,7 +155,7 @@ static void testDiscovery(const std::string &device, const std::string &state)
         return true;
     };
     assert(homeAssistant::discovery(device.c_str(), device.c_str(), publish));
-    assert(keys.size() == 43 && numbers == 9 && selects == 0);
+    assert(keys.size() == (GROUP_TWO_ACTIVE ? 44 : 35) && numbers == 9 && selects == 0);
     std::set<std::string, std::less<>> retired;
     for (auto key : {"scale_mode", "scale_left_single", "scale_left_double", "scale_right_single", "scale_right_double"})
         retired.insert("homeassistant/sensor/" + device + "/" + key + "/config");
@@ -173,6 +183,8 @@ static void testMaintenance(const char *device)
 {
     homeAssistant::Maintenance snapshot{};
     snapshot.usage.machine[size_t(usage::Machine::PumpMs)] = UINT64_MAX;
+    snapshot.usage.machine[size_t(usage::Machine::UptimeMs)] = 119999;
+    snapshot.teaMs = 731;
     snapshot.usage.groups[firstGroup - 1][size_t(usage::Group::Interrupted)] = 19;
     snapshot.settings.pauseMs = 0;
     snapshot.settings.cycles = 255;
@@ -199,13 +211,12 @@ static void testMaintenance(const char *device)
     std::string state;
     homeAssistant::maintenanceState(snapshot, state);
     for (auto expected : {R"("usage_pump_ms":18446744073709551615)", R"("usage_group1_interrupted":19)",
+                          R"("usage_uptime_ms":60000)", R"("tea_ms":731)",
                           R"("group1_since_cleaning":101)", R"("group1_cleaning_due":"ON")", R"("cleaning_concurrent":"ON")",
                           R"("cleaning_cycles":255)", R"("cleaning_pause_ms":0)", R"("wifi_rssi":-72)", R"("nvs_free":24)",
                           R"("probe_raw":274)", R"("scale_assignment":"06:05:04:03:02:01/1/1")", R"("dose_mode":"Timed")",
                           R"("timed_left_single":null)", R"("timed_left_double":23456)", R"("name_left_single":"Left single")",
-                          R"("name_left_double":"Café \"Nord\"\\\u000a")", R"("code":"ScaleAborted","severity":"error")",
-                          R"("measurement":-31)", R"("unix_s":null)", R"("unix_s":1800012345)",
-                          R"("totals":{"ScaleAborted":{"count":25,"first":{"boot":3)"})
+                          R"("name_left_double":"Café \"Nord\"\\\u000a")"})
         assert(state.find(expected) != std::string::npos);
     assert(state.find(R"("group1_scale_weight":-0.9)") != std::string::npos);
     assert(state.find(R"("group1_scale_link":"Connected")") != std::string::npos);
@@ -219,12 +230,22 @@ static void testMaintenance(const char *device)
     else
         assert(state.find("group2_scale_") == std::string::npos && state.find("secondary_scale_assignment") == std::string::npos);
     puts(state.c_str());
+    std::string history;
+    homeAssistant::diagnosticState(snapshot.diagnostics, history);
+    for (auto expected : {R"("code":"ScaleAborted","severity":"error")", R"("measurement":-31)", R"("unix_s":null)",
+                          R"("unix_s":1800012345)", R"("totals":{"ScaleAborted":{"count":25,"first":{"boot":3)"})
+        assert(history.find(expected) != std::string::npos);
+    puts(history.c_str());
     snapshot.diagnostics.events[0].code = Code(255);
     std::string empty;
-    homeAssistant::maintenanceState(snapshot, empty);
-    assert(empty.find(R"("code":"Unknown")") != std::string::npos);
+    homeAssistant::diagnosticState(snapshot.diagnostics, history);
+    assert(history.find(R"("code":"Unknown")") != std::string::npos);
+    homeAssistant::diagnosticState({}, history);
+    assert(history.find(R"("diagnostic_history":{"events":[],"totals":{}})") != std::string::npos);
     homeAssistant::maintenanceState({}, empty);
-    assert(empty.find(R"("diagnostic_history":{"events":[],"totals":{}})") != std::string::npos);
+    snapshot.groupScales[0].tenths = shots::unknownWeight;
+    homeAssistant::maintenanceState(snapshot, state);
+    assert(state.find(R"("group1_scale_weight":null)") != std::string::npos);
     assert(empty.find(R"("scale_assignment":"Unassigned")") != std::string::npos);
     assert(empty.find(R"("wifi_rssi":null)") != std::string::npos && empty.find(R"("probe_raw":null)") != std::string::npos);
     puts(empty.c_str());
@@ -293,7 +314,14 @@ int main()
         return c.kind == kind && c.index == index && c.value == value;
     };
     assert(is(parse("backflush", "1"), Kind::Cycles, 0, 1) && is(parse("backflush", "10"), Kind::Cycles, 0, 10));
-    assert(is(parse("scale_mode", "Brew by weight"), Kind::Mode, 0, 1) && is(parse("scale_mode", "Volumetric"), Kind::Mode, 0, 0));
+    assert(parse("scale_mode", "Brew by weight").kind == Kind::None);
+    assert(is(parse("tea_ms", "731"), Kind::TeaTime, 0, 731) && parse("tea_ms", "0").kind == Kind::None);
+    assert(is(parse("cancel_arm", "PRESS"), Kind::CancelArm, 0, 0));
+    assert(is(parse("clear_target_right_single", "1234"), Kind::ClearTarget, 2, 1234));
+    assert(parse("clear_target_right_single", "PRESS").kind == Kind::None);
+    assert(parse("confirm_mode_timed", "PRESS").kind == Kind::None);
+    assert(homeAssistant::bootTime(8000000, 7500000) == 0);
+    assert(homeAssistant::bootTime(1767225607499999LL, 7500000) == 1767225600);
     assert(is(parse("scale_right_single", "36.5"), Kind::Target, 2, 365) && is(parse("scale_left_single", "1"), Kind::Target, 0, 10));
     assert(is(parse("scale_left_double", "100.0"), Kind::Target, 1, 1000) && is(parse("scale_right_double", "18.2"), Kind::Target, 3, 182));
     assert(is(parse("dose_right_double", "4294967295"), Kind::Dose, 3, UINT32_MAX) && is(parse("dose_left_double", "10000"), Kind::Dose, 1, 10000));

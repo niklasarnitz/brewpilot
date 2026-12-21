@@ -1,4 +1,5 @@
 #include "Maintenance.h"
+#include "ble/Shots.h"
 #include "ble/Telemetry.h"
 #include "config/SelectedMachine.h"
 #include <algorithm>
@@ -249,10 +250,12 @@ std::string configJson(std::string_view id, std::string_view displayName, std::s
 }
 
 bool discoverMaintenance(std::string_view id, std::string_view displayName, const PublishConfig &publish,
-                         std::string_view ticket, uint32_t revision)
+                         std::string_view ticket, uint32_t revision, Discovery scope)
 {
     const auto config = [&](std::string_view component, const std::string &key, std::string_view name,
-                            std::string_view properties, bool command = false, bool state = true) {
+                            std::string_view properties, bool command = false, bool state = true, bool action = false) {
+        if (scope == Discovery::Ticket && !action)
+            return true;
         const auto topic = join({"homeassistant/", component, "/", id, "/", key, "/config"});
         auto json = configJson(id, displayName, name, key, state ? "maintenance" : "");
         if (command)
@@ -263,7 +266,7 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
     const auto action = [&](const std::string &key, std::string_view name, std::string_view payload = press) {
         const auto props = join({R"(,"payload_press":")", ticket, ":", payload,
                                  R"(","entity_category":"config","enabled_by_default":false)"});
-        return config("button", key, name, props, true, false);
+        return config("button", key, name, props, true, false, true);
     };
     const auto setting = [&](const Range &r) {
         std::string props = R"(,"entity_category":"config","mode":"box","step":1,"min":)";
@@ -272,9 +275,22 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
         props += R"(","command_template":"{{ value | int }}")";
         return config("number", r.label.key, r.label.name, props, true);
     };
+    std::string revisionText;
+    appendNumber(revisionText, revision);
+    for (const auto &mode : modeActions)
+        if (!action(mode.key, mode.name, revisionText))
+            return false;
+    for (size_t i = 0; i < 4; ++i)
+        if (!action(join({"clear_target_", groupCounters[i].key}),
+                    join({"Clear active ", groupCounters[i].name, " target"}), revisionText))
+            return false;
+    if (scope == Discovery::Revision)
+        return true;
     for (const auto &r : cleaningControls)
         if (!setting(r))
             return false;
+    if (!setting({{"tea_ms", "Hot water duration"}, 1, UINT32_MAX, "ms"}))
+        return false;
     for (const auto &counter : machineCounters)
     {
         const auto key = join({"usage_", counter.key});
@@ -325,11 +341,6 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
     for (const auto &field : healthFields)
         if (!config("sensor", field.key, field.name, diagnostic))
             return false;
-    std::string revisionText;
-    appendNumber(revisionText, revision);
-    for (const auto &mode : modeActions)
-        if (!action(mode.key, mode.name, revisionText))
-            return false;
     if constexpr (groupCount == 2)
         if (!config("text", "secondary_scale_assignment", "Group 2 scale (empty shares primary)",
                     R"(,"entity_category":"config","min":0,"max":21)", true))
@@ -344,11 +355,19 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
            config("sensor", "calibration_status", "Calibration status", "") &&
            config("sensor", "calibration_group", "Calibration group", "") &&
            config("sensor", "program_status", "Program by Weight status", "") &&
+           config("button", "cancel_arm", "Cancel armed program or calibration",
+                  R"(,"payload_press":"PRESS","entity_category":"config")", true, false) &&
            config("number", "program_weight", "Arm Program by Weight",
                   R"(,"min":1,"max":100,"step":0.1,"mode":"box","unit_of_measurement":"g")", true, false) &&
-           config("sensor", "diagnostic_events", "Diagnostic history",
-                  join({diagnostic, R"(,"json_attributes_topic":"brewpilot/)", id,
-                        R"(/maintenance","json_attributes_template":"{{ value_json.diagnostic_history | to_json }}")"})) &&
+           [&] {
+               if (scope != Discovery::Full)
+                   return true;
+               auto json = configJson(id, displayName, "Diagnostic history", "diagnostic_events", "diagnostics");
+               json.append(diagnostic).append(R"(,"json_attributes_topic":"brewpilot/)").append(id)
+                   .append(R"(/diagnostics","json_attributes_template":"{{ value_json.diagnostic_history | to_json }}"})");
+               const auto topic = join({"homeassistant/sensor/", id, "/diagnostic_events/config"});
+               return publish(topic.c_str(), json.c_str());
+           }() &&
            action("reset_usage", "Reset all usage") && action("clear_diagnostics", "Clear diagnostic history");
 }
 
@@ -370,6 +389,11 @@ network::Command maintenanceCommand(std::string_view key, std::string_view value
     }
     if (key == "scale_assignment")
         return assignScale(value, 0);
+    if (key == "tea_ms")
+    {
+        const auto duration = number(value, 1, UINT32_MAX);
+        return duration ? network::Command{Kind::TeaTime, 0, *duration} : network::Command{};
+    }
     if constexpr (groupCount == 2)
         if (key == "secondary_scale_assignment")
             return value.empty() ? network::Command{Kind::AssignScale, 1} : assignScale(value, 1);
@@ -399,6 +423,11 @@ network::Command maintenanceCommand(std::string_view key, std::string_view value
             const auto parsed = number(value, 1, UINT32_MAX);
             return parsed ? network::Command{Kind::TimedDose, i, *parsed} : network::Command{};
         }
+        if (key == join({"clear_target_", suffix}))
+        {
+            const auto revision = number(value, 0, UINT32_MAX);
+            return revision ? network::Command{Kind::ClearTarget, i, *revision} : network::Command{};
+        }
     }
     if (key == "program_weight")
     {
@@ -407,6 +436,8 @@ network::Command maintenanceCommand(std::string_view key, std::string_view value
     }
     if (value != press)
         return {};
+    if (key == "cancel_arm")
+        return {Kind::CancelArm};
     if (key == "clear_diagnostics")
         return {Kind::ClearDiagnostics};
     if (key == "reset_usage")
@@ -445,10 +476,14 @@ void maintenanceState(const Maintenance &snapshot, std::string &json, std::strin
     json = '{';
     Json fields{json};
     fields.text("machine_name", displayName);
+    fields.available("tea_ms", snapshot.teaMs != 0, snapshot.teaMs);
     for (size_t i = 0; i < std::size(cleaningControls); ++i)
         fields.number(cleaningControls[i].label.key, snapshot.settings.*cleaningFields[i]);
     for (size_t i = 0; i < std::size(machineCounters); ++i)
-        fields.number(join({"usage_", machineCounters[i].key}), snapshot.usage.machine[i]);
+    {
+        const auto value = snapshot.usage.machine[i];
+        fields.number(join({"usage_", machineCounters[i].key}), i == size_t(usage::Machine::UptimeMs) ? value / 60000 * 60000 : value);
+    }
     for (unsigned group = firstGroup; group < firstGroup + groupCount; ++group)
     {
         const auto prefix = groupKey(group);
@@ -462,7 +497,7 @@ void maintenanceState(const Maintenance &snapshot, std::string &json, std::strin
         const auto &reading = snapshot.groupScales[group - 1];
         fields.text(join({prefix, "_scale_link"}), scaleLinks[unsigned(reading.link)]);
         auto &weight = fields.key(join({prefix, "_scale_weight"}));
-        if (reading.link == scale::Link::Ready)
+        if (reading.link == scale::Link::Ready && reading.tenths != shots::unknownWeight)
             appendGrams(weight, reading.tenths);
         else
             weight += "null";
@@ -511,7 +546,14 @@ void maintenanceState(const Maintenance &snapshot, std::string &json, std::strin
     fields.available("nvs_total", health.storageStatsAvailable, health.nvsTotal);
     fields.available("probe_status", health.probe.sampled, health.probe.status);
     fields.available("probe_raw", health.probe.sampled, health.probe.raw);
-    history(fields, snapshot.diagnostics);
+    json += '}';
+}
+
+void diagnosticState(const diagnostics::Log &log, std::string &json)
+{
+    json = '{';
+    Json fields{json};
+    history(fields, log);
     json += '}';
 }
 } // namespace homeAssistant

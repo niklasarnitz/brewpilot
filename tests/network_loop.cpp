@@ -199,6 +199,9 @@ void testCommandBurst()
     sendSetting("group1_backflush", "PRESS");
     assert(!takeCommand(command));
     const auto reset = actionPayload("reset_usage_group1_pulses");
+    auto malformed = reset;
+    malformed[32] = '/';
+    sendSetting("reset_usage_group1_pulses", malformed.c_str());
     sendCommandTopic("brewpilot/test/reset_usage_group1_pulses/set", reset, true);
     assert(!takeCommand(command));
     sendSetting("reset_usage_group1_pulses", reset.c_str());
@@ -251,7 +254,11 @@ void testCommandBurst()
     sendSetting("reset_usage", "PRESS"); // The old un-ticketed payload is no longer a command.
     assert(!takeCommand(command));
     sendSetting("scale_mode", "Volumetric");
-    assert(takeCommand(command) && command.kind == Command::Kind::Mode);
+    assert(!takeCommand(command));
+    setCommandBusy(false, true);
+    sendSetting("cancel_arm", "PRESS");
+    assert(takeCommand(command) && command.kind == Command::Kind::CancelArm);
+    setCommandBusy(false, false);
 }
 
 void testBleSettings()
@@ -350,6 +357,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     assert(*queue == sizeof(saved));
     static unsigned step = 0;
     static unsigned plainClients = 0;
+    static unsigned configsBefore = 0;
     network::Command command;
     switch (step++)
     {
@@ -396,7 +404,11 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 3:
         assert(broker.host == "ha");
         testCommandBurst();
+        sendSetting("backflush", "7");
         network::pause(true);
+        assert(!network::takeCommand(command));
+        sendSetting("backflush", "8");
+        assert(pending.empty());
         break;
     case 4:
     case 5:
@@ -462,7 +474,8 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         break;
     case 17:
         assert(wait == 1000 && broker.availability == "offline");
-        broker.failedTopic = "homeassistant/sensor/test/scale_mode/config";
+        broker.failedTopic.clear();
+        broker.reconnectAfterTopic = "homeassistant/select/test/scale_mode/config";
         break;
     case 18:
         assert(wait == 1000 && broker.availability == "offline");
@@ -484,6 +497,10 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         failNameWrite = false;
         network::setDisplayName(command.text.data());
         assert(savedName == "New Café");
+        network::setDisplayName("");
+        assert(savedName.empty());
+        network::setDisplayName("");
+        network::setDisplayName("New Café");
         snapshot.doseRevision = 1234;
         assert(network::maintenanceRequested() && !network::maintenanceRequested());
         {
@@ -498,7 +515,14 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
         assert(broker.lastMaintenance.find(R"("usage_pump_ms":9876543210)") != std::string::npos);
         assert(broker.lastMaintenance.find(R"("machine_name":"New Café")") != std::string::npos);
+        assert(broker.maintenance == 1 && broker.diagnostics == 1);
         assert(broker.discovery.at("homeassistant/text/test/machine_name/config").find(R"("unique_id":"test_machine_name")") != std::string::npos);
+        configsBefore = broker.configs;
+        {
+            homeAssistant::Maintenance repeated{};
+            repeated.usage.machine[size_t(usage::Machine::PumpMs)] = 9876543210;
+            network::publishMaintenance(repeated);
+        }
         {
             const auto payload = actionPayload("confirm_mode_timed");
             sendSetting("confirm_mode_timed", payload.c_str());
@@ -508,37 +532,64 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
             assert(!network::takeCommand(command));
         }
         sendSetting("scale_mode", "Brew by weight");
-        assert(network::takeCommand(command) && command.kind == network::Command::Kind::Mode && command.value == 1);
-        // The firmware loop refuses legacy mode changes, so its committed snapshot does not change.
+        assert(!network::takeCommand(command));
         fake::now += 999;
         break;
     case 22:
     {
         assert(wait == 100 && broker.states == 1);
+        assert(broker.configs - configsBefore == 14 + 12 * groupCount);
+        assert(broker.maintenance == 1 && broker.diagnostics == 1);
         const auto clear = actionPayload("clear_diagnostics");
         network::setCommandBusy(false, true);
         sendSetting("clear_diagnostics", clear.c_str());
         network::setCommandBusy(false, false);
         sendSetting("clear_diagnostics", clear.c_str());
         assert(!network::takeCommand(command));
+        homeAssistant::Maintenance changed{};
+        changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
+        network::publishMaintenance(changed);
+        broker.failedTopic = "brewpilot/test/maintenance";
         ++fake::now;
         break;
     }
     case 23:
+    {
         assert(wait == 100 && broker.states == 2 && broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
+        assert(broker.maintenance == 1 && broker.diagnostics == 1);
+        broker.failedTopic.clear();
+        configsBefore = broker.configs;
+        snapshot.doseRevision = 4321;
+        homeAssistant::Maintenance changed{};
+        changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
+        network::publishMaintenance(changed);
         snapshot.machine.flags = 2;
         break;
+    }
     case 24:
         assert(wait == 100 && broker.states == 3 && broker.lastState.find(R"("pump":"ON")") != std::string::npos);
+        assert(broker.configs - configsBefore == 7);
+        assert(broker.maintenance == 2 && broker.diagnostics == 1);
+        assert(broker.lastMaintenance.find(R"("usage_pump_ms":43)") != std::string::npos);
+        {
+            const auto clear = actionPayload("clear_target_left_single");
+            sendCommandTopic("brewpilot/test/clear_target_left_single/set", clear, true);
+            assert(!network::takeCommand(command));
+            sendSetting("clear_target_left_single", clear.c_str());
+            assert(network::takeCommand(command) && command.kind == network::Command::Kind::ClearTarget && command.value == 4321);
+        }
         WiFi.available = false;
         break;
     case 25:
+    {
         assert(wait == 1000 && broker.states == 3 && !lanOnline);
         WiFi.available = true;
         const auto oldUnusedReset = actionPayload("reset_usage");
         sendSetting("backflush", "9");
         assert(pending.size() == 1);
         broker.event(nullptr, nullptr, MQTT_EVENT_DISCONNECTED, nullptr);
+        sendSetting("backflush", "9");
+        assert(pending.size() == 1);
         broker.connect();
         assert(!network::takeCommand(command));
         sendSetting("reset_usage", oldUnusedReset.c_str());
@@ -642,9 +693,18 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         return true;
     }
     default:
-        assert(wait == 100 && linkStatus() == 3 && broker.states == 5 && broker.subscriptions == 7);
+        assert(wait == 100 && linkStatus() == 3 && broker.states >= 5 && broker.subscriptions == 7);
         assert(broker.plainClients == plainClients + 1 && broker.host == "broker.net" && broker.availability == "online");
         assert(!saved.tls && configReadback().front() == 1);
+        if (step <= 41)
+        {
+            homeAssistant::Maintenance unchanged{};
+            network::publishMaintenance(unchanged);
+            if (step == 41)
+                fake::now += 60000;
+            break;
+        }
+        assert(broker.maintenance == 4 && broker.diagnostics == 3);
         throw Finished{};
     }
     return false;
@@ -663,8 +723,10 @@ int main()
     }
     failQueue = QueueAllocation::None;
     failNetworkTask = true;
+    savedName.clear();
     network::start(&service, "test", factoryId);
     assert(!networkTask && service.characteristics.empty());
+    savedName = "Saved Café";
     failNetworkTask = false;
 
     NimBLEService inactive;

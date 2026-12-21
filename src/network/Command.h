@@ -9,9 +9,9 @@ namespace network
 struct Command
 {
     enum class Kind : uint8_t {
-        None, Cycles, Mode, Target, Dose, Cleaning, ResetAll, ResetGroup, ResetGroupCounter,
+        None, Cycles, Target, Dose, Cleaning, ResetAll, ResetGroup, ResetGroupCounter,
         ResetMachineCounter, ResetCleaning, ClearDiagnostics, DoseName, TimedDose, ProgramWeight, Calibrate, AssignScale,
-        ConfirmMode, MachineName
+        ConfirmMode, MachineName, TeaTime, ClearTarget, CancelArm
     };
     Kind kind = Kind::None;
     uint8_t index = 0;
