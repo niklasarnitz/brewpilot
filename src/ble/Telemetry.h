@@ -33,7 +33,7 @@ inline auto info(const uint8_t mac[6])
     std::array<char, 192> text{};
     snprintf(text.data(), text.size(),
              R"({"protocol":%u,"machine":"%s","pcb":"%s","firmware":"%s","id":"%s"})",
-             protocol, build::machine, BREWPILOT_PCB_REV, BREWPILOT_FIRMWARE_VERSION, factoryId(mac).data());
+             protocol, build::machine, BREWPILOT_PCB_REV, build::version, factoryId(mac).data());
     return text;
 }
 

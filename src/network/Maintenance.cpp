@@ -236,7 +236,7 @@ std::string configJson(std::string_view id, std::string_view displayName, std::s
     quote(json, displayName);
     json += R"(,"manufacturer":"BrewPilot","model":)";
     quote(json, build::machine).append(R"(,"sw_version":)");
-    quote(json, BREWPILOT_FIRMWARE_VERSION).append(R"(,"hw_version":)");
+    quote(json, build::version).append(R"(,"hw_version":)");
     quote(json, BREWPILOT_PCB_REV).append("}");
     if (!stateTopic.empty())
     {

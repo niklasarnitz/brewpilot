@@ -52,7 +52,7 @@ bool discovery(std::string_view id, std::string_view name, std::string_view avai
     quote(common, id).append(R"(],"name":)");
     quote(common, name).append(R"(,"manufacturer":"BrewPilot","model":)");
     quote(common, build::machine).append(R"(,"sw_version":)");
-    quote(common, BREWPILOT_FIRMWARE_VERSION).append(R"(,"hw_version":)");
+    quote(common, build::version).append(R"(,"hw_version":)");
     quote(common, BREWPILOT_PCB_REV).append("}}");
 
     const auto topic = std::string("homeassistant/update/").append(id).append("/firmware/config");

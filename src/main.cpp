@@ -32,6 +32,11 @@
 #include "storage/ShotHistory.h"
 #include "storage/VolumetricsHelper.h"
 
+#if defined(ARDUINO_ARCH_ESP32) && !defined(BREWPILOT_FIRMWARE_VERSION)
+#include <BrewPilotFirmwareVersion.h>
+const char build::version[] = BREWPILOT_FIRMWARE_VERSION;
+#endif
+
 PreferenceHelper preferenceHelper;
 VolumetricsHelper volumetricsHelper(preferenceHelper);
 ShotHistory shotHistory;
@@ -72,7 +77,7 @@ diagnostics::Health diagnostics::health()
         statsAvailable = nvs_get_stats(nullptr, &storage) == ESP_OK;
         sampledAt = now;
     }
-    Health snapshot{BREWPILOT_FIRMWARE_VERSION, BREWPILOT_PCB_REV, build::machine,
+    Health snapshot{build::version, BREWPILOT_PCB_REV, build::machine,
                     uint32_t(esp_timer_get_time() / 1000000), journal.entries().boot,
                     esp_get_free_heap_size(), esp_get_minimum_free_heap_size(), resetReason,
                     loopWorkUs, maxLoopWorkUs, rssi, statsAvailable, storage.used_entries,
@@ -125,7 +130,7 @@ void setup()
     Serial.begin(115200);
     resetReason = esp_reset_reason();
     diagnostics::watchClock();
-    journal.begin(preferenceHelper, resetReason, BREWPILOT_FIRMWARE_VERSION);
+    journal.begin(preferenceHelper, resetReason, build::version);
 
     // Arduino's void helper can silently leave loopTask unsubscribed. Verify the
     // current task before starting interrupts, BLE or any machine operation.

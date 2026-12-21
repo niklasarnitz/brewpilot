@@ -66,7 +66,7 @@ struct Attempt
     {
         if (outcome != BootOutcome::Prepared && outcome != BootOutcome::Selected)
             return;
-        if (std::string_view(version.data()) != BREWPILOT_FIRMWARE_VERSION)
+        if (std::string_view(version.data()) != build::version)
             outcome = BootOutcome::Failed;
         else
             outcome = outcome == BootOutcome::Selected ? BootOutcome::Confirmed : BootOutcome::Unconfirmed;
@@ -189,7 +189,7 @@ std::string freshTicket()
 struct Service
 {
     std::mutex lock;
-    Controller controller{BREWPILOT_FIRMWARE_VERSION};
+    Controller controller{build::version};
     Work work;
     bool working = false;
     bool wifi = false;
@@ -514,7 +514,7 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
         {
             if (!continuing)
             {
-                updates.work.scan.emplace(BREWPILOT_FIRMWARE_VERSION, build::machine, BREWPILOT_PCB_REV, firmwareUpdate::slotCapacity());
+                updates.work.scan.emplace(build::version, build::machine, BREWPILOT_PCB_REV, firmwareUpdate::slotCapacity());
                 updates.work.nextPage = 1;
                 updates.scanExpiresAt = seconds + maxScanSeconds;
             }

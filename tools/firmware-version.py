@@ -15,7 +15,7 @@ try:
 except (OSError, subprocess.CalledProcessError):
     version = "unknown"
 
-# Only translation units which include BuildIdentity depend on the version.
+# Only main.cpp includes this header so a new stamp recompiles one object.
 build_dir = Path(env.subst("$BUILD_DIR"))  # noqa: F821
 build_dir.mkdir(parents=True, exist_ok=True)
 header = build_dir / "BrewPilotFirmwareVersion.h"
