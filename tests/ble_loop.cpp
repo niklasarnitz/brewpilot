@@ -286,7 +286,12 @@ void liveConnection()
     for (uint32_t seq : {0x81020304U, 0x81020305U})
         log.records[seq % log.records.size()].seq = seq;
 
-    fake::at(5, [&log] { publishHistory(log); });
+    fake::at(5, [&log] {
+        shots::Log readBack;
+        assert(!latestHistory(readBack));
+        publishHistory(log);
+        assert(latestHistory(readBack) && readBack.boot == log.boot);
+    });
     fake::at(10, [&first] {
         assert(!NimBLEDevice::advertising.started && started.empty());
         publishSnapshot(first);
