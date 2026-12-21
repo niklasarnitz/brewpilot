@@ -426,6 +426,9 @@ void doseRecoveryAndRepair()
     invalid = replacement;
     invalid.names[3][7] = 'x';
     require(m.volumes.dose.repair(invalid, true, false) == 3, "repair rejects hidden bytes after a name terminator");
+    invalid.names[3] = {'\n'};
+    require(m.volumes.dose.repair(invalid, true, false) == DoseControl::Invalid && testBlobs.at("DOSE_CFG") == "truncated",
+            "repair rejects a nonprintable name without replacing the corrupt snapshot");
     testFailOpen = true;
     require(m.volumes.dose.repair(replacement, true, false) == 2 && !m.volumes.dose.ready() &&
                 m.volumes.dose.settings().targets == DoseValues{219, 57, 0, 0}, "failed repair preserves last readable settings");
@@ -442,6 +445,12 @@ void doseRecoveryAndRepair()
 
     const auto writes = testBlobWrites;
     require(m.volumes.dose.setTarget(Preset(4), DoseMode::BrewByWeight, 183, false) == 3, "a nonexistent dose slot cannot be set");
+    require(m.volumes.dose.setTarget(Preset::LeftDouble, DoseMode::BrewByWeight, 0, false) == DoseControl::Invalid &&
+                m.volumes.dose.setTarget(Preset::LeftDouble, DoseMode::BrewByWeight, 1001, false) == DoseControl::Invalid &&
+                m.volumes.dose.setTarget(Preset::LeftDouble, DoseMode::Timed, 183, false) == DoseControl::Invalid &&
+                m.volumes.dose.setTarget(Preset::LeftDouble, DoseMode::BrewByWeight, 185, true) == DoseControl::Busy &&
+                testBlobWrites == writes && m.volumes.dose.settings() == replacement,
+            "zero, out-of-range, wrong-unit and busy edits preserve the saved target");
     require(m.volumes.dose.clearTarget(Preset::None, false) == DoseControl::Invalid &&
                 m.volumes.dose.clearTarget(Preset::LeftDouble, true) == DoseControl::Busy,
             "clear rejects both a non-preset and an edit during a water operation");

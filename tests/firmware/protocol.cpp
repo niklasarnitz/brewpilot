@@ -243,6 +243,12 @@ void wireSettings(Client &client)
     partial[24] = 0;
     client.call(Op::RepairDoses, partial, Result::Invalid);
     partial = repair;
+    partial.resize(22);
+    partial.push_back(33);
+    partial.insert(partial.end(), 33, 'X');
+    partial.insert(partial.end(), 3, 0);
+    client.call(Op::RepairDoses, partial, Result::Invalid);
+    partial = repair;
     partial.push_back(0);
     client.call(Op::RepairDoses, partial, Result::Invalid);
     client.call(Op::RepairDoses, repair);
