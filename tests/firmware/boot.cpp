@@ -1017,6 +1017,42 @@ void DualScaleRig::timedLearning()
             "secondary learning saves the valve-open interval without counting tare, settlement, or pulses");
 }
 
+void timedLiveWeights()
+{
+    auto &dose = volumetricsHelper.dose;
+    auto &control = volumetricsHelper.scale;
+    require(dose.setTargets(DoseMode::Timed, {4000, 0, 0, 0}) == 0, "set a normal Timed dose for live sampling");
+    // Open keeps the scale connected without arming it to take over the next dose.
+    require(control.program(scale::Program::Open, 0) == 0, "connect the scale without arming a weight dose");
+    const auto weigh = [](int tenths, uint32_t age = 0) {
+        scaleSample = {scale::Link::Ready, tenths, millis() - age};
+        loop();
+    };
+    panelKeys[0][0] = true;
+    for (int i = 0; i < 20; ++i) weigh(42);
+    releasePanel();
+    for (int i = 0; i < 3; ++i) weigh(42);
+    const auto &live = stateHandler.liveShot(1);
+    require(live.active() && live.at(0).weight == 42 && !control.owns(1),
+            "the Timed dose samples a fresh scale without claiming it or taring");
+
+    const auto expectWeight = [&](int reading, int16_t expected, uint32_t age = 0) {
+        const auto next = live.nextIndex();
+        testMillis += shots::LiveShot::intervalMs;
+        weigh(reading, age);
+        require(live.active() && live.nextIndex() == next + 1 && live.at(next).weight == expected,
+                "the Timed dose appends the expected live sample without stopping water");
+    };
+    expectWeight(INT16_MIN - 1, shots::unknownWeight);
+    expectWeight(INT16_MIN + 1, INT16_MIN + 1);
+    expectWeight(INT16_MAX + 1, shots::unknownWeight);
+    expectWeight(INT16_MAX, INT16_MAX);
+    expectWeight(42, shots::unknownWeight, scale::staleAfterMs);
+    ScaleRig{1}.key(stopKey, true);
+    ScaleRig{1}.key(stopKey, false);
+    require(control.program(scale::Program::Idle, 0) == 0 && !live.active(), "stop the Timed dose and close the session");
+}
+
 void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const scale::Identity &right)
 {
     auto &control = volumetricsHelper.scale;
@@ -1036,18 +1072,9 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     rig.primaryOpeningVeto();
     rig.calibrationCutoff();
 
-    for (const int invalid : {-32769, 32768})
-    {
-        rig.weigh(invalid, invalid);
-        require(control.forGroup(1).liveWeight(millis()) == shots::unknownWeight &&
-                    control.forGroup(2).liveWeight(millis()) == shots::unknownWeight,
-                "out-of-range readings cannot wrap into a live weight");
-    }
     rig.weigh(143, 257);
     require(control.forGroup(1).liveWeight(millis()) == 143 && control.forGroup(2).liveWeight(millis()) == 257,
             "both channels have distinct fresh readings immediately before the swap");
-    require(control.forGroup(1).liveWeight(millis() + scale::staleAfterMs) == shots::unknownWeight,
-            "an expired reading cannot extend a live curve");
     scaleClosingPolls = 1;
     require(control.setScaleAssignments(right, left, false, store) == 0, "swap assignments as a pair");
     require(control.forGroup(1).liveWeight(millis()) == shots::unknownWeight &&
@@ -1060,6 +1087,7 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     require(!scaleWanted && !secondScaleWanted && matches(radioIdentity, right) && matches(secondRadioIdentity, left),
             "the radio sees a complete swapped pair before resuming");
     rig.timedLearning();
+    timedLiveWeights();
 
     require(volumetricsHelper.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "return to Brew for the shared radio check");
     require(control.setScaleIdentity(right, false, store) == 0, "restore the shared assignment");
@@ -1720,6 +1748,11 @@ void testFirmwareBoot()
         weightRecovery();
         dualWeightShots(rebootStore, original, replacement);
         sharedScaleLiveWeights();
+        if constexpr (groupCount == 1)
+        {
+            require(volumetricsHelper.dose.setMode(DoseMode::Timed, true, false) == 0, "switch to Timed for live weight boundaries");
+            timedLiveWeights();
+        }
         require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm return to volumetric mode");
         require(volumetricsHelper.setDose(0, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
         learningRecovery();
