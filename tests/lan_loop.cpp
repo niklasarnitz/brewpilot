@@ -387,6 +387,12 @@ void testRoutes(const std::string &auth, const std::string &wrong)
     assert(std::equal(bleBytes.begin(), bleBytes.end(), dashboard.reply.begin()));
     assert(dashboard.reply[0] == 1 && dashboard.reply[1] == 0x1d && dashboard.reply[4] == 0xa4 &&
            dashboard.reply[5] == 10 && dashboard.reply[6] == 10);
+    for (const auto *unsupported : {"3", "20"})
+    {
+        httpd_req_t fallback{auth};
+        fallback.statusVersion = unsupported;
+        assert(routes[2].handler(&fallback) == ESP_OK && fallback.reply == dashboard.reply);
+    }
     httpd_req_t fullDashboard{auth};
     fullDashboard.statusVersion = "2";
     assert(routes[2].handler(&fullDashboard) == ESP_OK);

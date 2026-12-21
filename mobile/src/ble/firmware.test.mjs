@@ -13,6 +13,7 @@ import {
   networkConfig,
   networkTlsIssue,
   scale,
+  telemetry,
 } from './protocol.ts';
 
 const board = { protocol: 1, machine: 'rancilio-s27', pcb: '0.3', firmware: 'v1.9.0' };
@@ -52,6 +53,7 @@ test('show only controls available on the connected board and protocol', () => {
     data,
   ];
   assert.deepEqual(capabilities(services, 1), {
+    statusFeed: telemetry,
     backflush: true,
     scale: false,
     scaleFeed: scale,
