@@ -1,11 +1,11 @@
 import { use, useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
-import { Host, TextInput } from '@expo/ui';
 import { router, Stack } from 'expo-router';
 import { buttons, errorText } from '@/ble/protocol';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
@@ -102,21 +102,18 @@ function DoseForm({ onSaved }: Readonly<{ onSaved: () => void }>) {
                       .join(' · ') || ' '}
               </Text>
             </View>
-            <View className="min-h-12 w-32 justify-center rounded-xl bg-page">
-              <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
-                <TextInput
-                  textAlign="center"
-                  accessibilityLabel={`${label} in ${perLitre ? 'millilitres' : 'pulses'}`}
-                  keyboardType={perLitre ? 'decimal-pad' : 'number-pad'}
-                  editable={!saving && !busy}
-                  selectTextOnFocus
-                  defaultValue={values[i]}
-                  onChangeText={(text) =>
-                    setValues((old) => old.map((item, j) => (j === i ? text : item)))
-                  }
-                />
-              </Host>
-            </View>
+            <Field
+              className="w-32"
+              textAlign="center"
+              accessibilityLabel={`${label} in ${perLitre ? 'millilitres' : 'pulses'}`}
+              keyboardType={perLitre ? 'decimal-pad' : 'number-pad'}
+              editable={!saving && !busy}
+              selectTextOnFocus
+              defaultValue={values[i]}
+              onChangeText={(text) =>
+                setValues((old) => old.map((item, j) => (j === i ? text : item)))
+              }
+            />
           </View>
         ))}
         <Text variant="detail" tone={invalid ? 'error' : 'muted'}>
