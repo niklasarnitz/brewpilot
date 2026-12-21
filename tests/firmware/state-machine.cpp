@@ -291,6 +291,8 @@ int main()
     SCENARIO(settingsInvalidAndLoadFailure);
     SCENARIO(persistencePowerCuts);
     SCENARIO(doseMarkerFaults);
+    SCENARIO(legacyDoseMigration);
+    SCENARIO(unconfirmedModeCommit);
     SCENARIO(corruptStorageIsIsolated);
     SCENARIO(backflushSetting);
     SCENARIO(cleaningSettings);
@@ -315,6 +317,7 @@ int main()
     SCENARIO(flashWritesWaitForClosedValves);
     SCENARIO(calibration);
     SCENARIO(weightShotRecords);
+    SCENARIO(confirmedDoseChanges);
     if constexpr (GROUP_TWO_ACTIVE) // Interaction between two groups.
         SCENARIO(weightSessionsAreGroupScoped);
     SCENARIO(scaleSettings);

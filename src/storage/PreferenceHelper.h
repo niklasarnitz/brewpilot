@@ -6,7 +6,7 @@
 #include "ble/Scale.h"
 #include "ble/Shots.h"
 #include "network/Packet.h"
-#include "storage/VolumetricSettings.h"
+#include "storage/DoseSettings.h"
 
 namespace diagnostics { struct Log; }
 namespace usage { struct Record; }
@@ -32,10 +32,12 @@ private:
     {
         Read readBytes(const char *key, uint8_t *bytes, size_t capacity, size_t *length = nullptr);
         Read readULong(const char *key, uint32_t &value);
-        bool markDoses();
+        bool markDoseSettings();
     } preferences;
 
     const char *toString(PreferenceKey key) const;
+    Read readDoseSnapshot(DoseSettings &settings);
+    bool readLegacyDoses(DoseValues &values);
 
 public:
     static network::Packet readNetwork(Read *result = nullptr);
@@ -50,11 +52,9 @@ public:
     Read readCleaning(cleaning::Settings &settings);
     bool writeCleaning(const cleaning::Settings &settings);
 
-    bool readDoses(DoseValues &values);
-    bool writeDoses(const DoseValues &values);
-
+    Read readDoseSettings(DoseSettings &settings);
+    bool writeDoseSettings(const DoseSettings &settings);
     Read readScale(scale::Request &settings);
-    bool writeScale(const scale::Request &settings);
 
     // Reads need an open handle; the write opens its own.
     Read readShot(unsigned slot, shots::Bytes &bytes);

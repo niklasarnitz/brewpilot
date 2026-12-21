@@ -49,6 +49,7 @@ struct StateMachineFixture
     {
         testStorage.clear();
         testBlobs.clear();
+        testScaleBytes.clear();
         testFailOpen = testFailWrite = false;
         testMillis = 1;
         testProbe = 0;
@@ -69,6 +70,14 @@ struct StateMachineFixture
     void save()
     {
         handler.persist(preferences);
+    }
+
+    void enableWeight(const scale::Request &request)
+    {
+        auto &scale = volumes.scale;
+        require(scale.setMode(scale::Mode::Brew, true, false, preferences) == 0, "confirm weight dosing");
+        scale.configure(request, false, preferences);
+        require(scale.status()[2] == 0, "program the active weight targets");
     }
 
     void pulses(int group, unsigned count)

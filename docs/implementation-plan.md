@@ -95,6 +95,16 @@ Reuse the two physical-group slots in `USAGE` v1. A completed wash or explicit c
 
 Each wash uses the pump time, pause and cycle limit active when it starts. Pump and pause times accept up to 4,294,967,295 ms; pumping requires a positive time, and a zero pause still applies a closed-valve frame. The firmware supports 1–255 cycles. Legacy BLE reads show at most 10 without modifying the stored count. An explicit legacy write of 10 really replaces a larger count and leaves the other settings alone. The concurrent-brewing warning requires water flowing on the other group and stays on during a wash pause if that group is still pouring. Full settings and warnings reach clients in the protocol and UI slices.
 
+## Slice 05 stores one active dose set
+
+`DOSE_CFG` v1 stores the mode, four targets and four optional names in one 152-byte snapshot. Names hold up to 32 bytes; empty names leave clients free to use the physical button label. The snapshot and `DOSE_CFG_SEEN` marker use eight live NVS entries before page splits. The marker prevents a missing snapshot from reviving older settings. NVS losing both keys before boot is indistinguishable from a machine that has not migrated.
+
+Migration reads the active weight targets from `SCALE`, or reads the active pulse targets from `DOSES` or the four legacy pulse keys. Retired scale mode 2 maps to volumetric. Zero targets stay unset. Migration leaves all rollback keys unchanged; older firmware sees its original values, and changes made on rollback do not merge into a migrated snapshot. An unreadable snapshot blocks automatic dosing and dose writes while Continuous remains available.
+
+The machine task's confirmed mode operation writes the new mode with all four targets cleared, then clears both groups' runtime corrections before the next input scan. No other settings or counters change. Cancel and same-mode selection write nothing. If the write may have landed without acknowledgement, automatic dosing and edits stay disabled until reboot resolves which snapshot is durable. Unset buttons open no valve and log a transient Notice.
+
+Legacy BLE settings and the HA dropdown cannot confirm a destructive change. They cannot switch modes or edit inactive targets; active target edits and existing calibration remain available. Legacy volumetric readback still carries the old protocol's required weight placeholders. The app's decoder cannot represent unset weights in Brew by Weight, so the confirmed operation and names stay internal until the replacement protocol and UI can present unset targets honestly and send a deliberate confirmation. That protocol should bind confirmation to the current mode or revision and reject replay and retained commands. Timed dosing and persistent corrections remain in their own slices.
+
 ## Recovery matrix for branch 08 (Q17–27)
 
 Check valve, pump, history and learning outcomes, not just reported status. Include a second group or boiler legitimately holding the shared pump on.

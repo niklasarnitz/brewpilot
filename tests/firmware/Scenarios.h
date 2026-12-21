@@ -31,6 +31,8 @@ void settingsKeyMapping();
 void settingsInvalidAndLoadFailure();
 void persistencePowerCuts();
 void doseMarkerFaults();
+void legacyDoseMigration();
+void unconfirmedModeCommit();
 void corruptStorageIsIsolated();
 void backflushSetting();
 void standaloneDeviceDrivers();
@@ -52,6 +54,7 @@ void flashWritesWaitForClosedValves();
 // group-state.cpp
 void calibration();
 void weightShotRecords();
+void confirmedDoseChanges();
 void weightSessionsAreGroupScoped();
 void scaleSettings();
 void weightDoses();

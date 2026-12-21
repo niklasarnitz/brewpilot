@@ -401,7 +401,7 @@ void testFirmwareBoot()
     require(state.groupTwo.open() == machineConfig.groupTwoActive,
             "a physical group two dose must start through the firmware loop exactly when group two exists");
     releasePanel();
-    const scale::Request settings{1, 7, 0, 100, 0, 110, 0, 120, 0, 130, 0};
+    const scale::Request settings{1, 7, 0, 180, 0, 104, 1, 240, 0, 224, 1};
     networkCommand = {network::Command::Kind::Cycles, 0, 8};
     scaleRequest = settings;
     doseRequest = doses::Request{1, 20, 10, 0, 20, 0, 30, 0, 40, 0};
@@ -486,8 +486,8 @@ void testFirmwareBoot()
         reboot.setup();
         require(backflushMailbox.read().count == 8 && reboot.backflushCycles() == 8,
                 "network changes must reach BLE and flash when idle");
-        require(publishedScale[2] == 0 && publishedScale[6] == 100 && testStorage.count("SCALE"),
-                "the idle loop must save and publish BLE scale changes");
+        require(publishedScale[2] == 0 && publishedScale[6] == 180 && !testStorage.count("SCALE"),
+                "legacy BLE can reselect the active mode without writing inactive presets");
         doseRequest = doses::Request{1, 22, 10, 0, 20, 0, 30, 0, 40, 0};
         loop();
         require(published.doses[1] == 22 && published.doses[2] == 0 && storedDoses(10, 20, 30, 40) &&
@@ -499,25 +499,20 @@ void testFirmwareBoot()
                     (published.doses[11] | (published.doses[12] << 8)) == 77,
                 "the idle loop must apply a Home Assistant dose change");
         sendCommands({{Kind::Mode, 0, 1}, {Kind::Target, 1, 150}});
-        require(publishedScale[1] == 7 && publishedScale[2] == 0 && publishedScale[3] == 1 &&
-                    publishedScale[6] == 100 && (publishedScale[8] | (publishedScale[9] << 8)) == 150,
-                "the idle loop must apply the Home Assistant scale mode and one target, keeping the app's request");
+        require(publishedScale[1] == 7 && publishedScale[2] == 0 && publishedScale[3] == 0 && storedDoses(10, 20, 30, 77),
+                "the idle Home Assistant dropdown cannot clear doses, and its weight edit cannot select a mode");
 
-        auto byWeight = settings;
-        byWeight[1] = 8;
-        byWeight[2] = 1;
+        const scale::Request byWeight{1, 10, 1, 100, 0, 110, 0, 120, 0, 130, 0};
         scaleRequest = byWeight;
         loop();
-        loop();
-        require(scaleWanted && !networkPaused, "brew by weight keeps the scale client and the network running");
+        require(publishedScale[2] == 3 && publishedScale[3] == 0 && storedDoses(10, 20, 30, 77),
+                "the idle legacy BLE request cannot confirm a mode change either");
         updating = true;
         scaleRequest = {2, 41, 1};
         loop();
         require(publishedScale[2] == 1 && !state.programming.busy(), "OTA rejects a new program");
         require(!scaleWanted && networkPaused, "a firmware update takes the radio from the scale and the network");
         updating = false;
-        loop();
-        require(scaleWanted && !networkPaused, "both resume when the update ends");
         scaleRequest = {2, 42, 1};
         doseRequest = {1, 53, 51, 0, 52, 0, 53, 0, 54, 0};
         loop();
@@ -525,19 +520,25 @@ void testFirmwareBoot()
                 "an Open in the same pass immediately blocks the four-dose write");
         scaleRequest = {2, 43, 2, 180};
         loop();
-        require(publishedScale[5] == uint8_t(scale::Program::Armed), "an open session may arm after OTA");
+        require(scaleWanted && !networkPaused && publishedScale[5] == uint8_t(scale::Program::Armed),
+                "an open session starts the scale, and the network resumes after OTA");
         scaleRequest = {2, 44, 0};
         loop();
-        auto volumetric = settings;
-        volumetric[1] = 9;
-        scaleRequest = volumetric;
         loop();
-        loop();
-        require(!scaleWanted && publishedScale[1] == 9 && publishedScale[2] == 0, "volumetric mode releases the scale");
+        require(!scaleWanted, "volumetric mode releases the scale after the session is canceled");
 
         // A weight shot enters the history only after the weight in the cup has settled.
-        byWeight[1] = 10;
+        auto &control = volumetricsHelper.scale;
+        require(control.setMode(scale::Mode::Brew, true, false, rebootStore) == 0, "invoke the internal confirmed mode operation");
         scaleRequest = byWeight;
+        loop();
+        require(scaleWanted && !networkPaused, "a migrated or confirmed weight mode keeps the scale available");
+        updating = true;
+        loop();
+        require(!scaleWanted && networkPaused, "OTA takes the radio from an enabled scale");
+        updating = false;
+        for (int i = 0; i < 3; ++i)
+            loop(); // The panel needs a debounced release after OTA.
         const auto weigh = [](int tenths, uint32_t tare = 0) {
             scaleSample = {scale::Link::Ready, tenths, testMillis, tare};
             loop();
@@ -569,7 +570,8 @@ void testFirmwareBoot()
 
         calibrationTransitions();
         tareTransitions();
-        scaleRequest = volumetric;
+        require(control.setMode(scale::Mode::Off, true, false, rebootStore) == 0, "confirm return to volumetric mode");
+        require(volumetricsHelper.setDose(0, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
         weigh(1250);
         for (uint32_t beforeExpiry : {10u, 0u, 50u})
         {
