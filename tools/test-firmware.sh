@@ -143,6 +143,9 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     "$out/release_update_loop" 8 v1.0.0 none
     "$out/release_update_loop" 9 v1.0.0 none
     "$out/release_update_loop" closed
+    for catalog in terminal retained better invalid disconnect timed; do
+        "$out/release_update_loop" pagination "$catalog"
+    done
     adapter network_settings
     adapter home_assistant "$project_dir/src/network/Maintenance.cpp" "$project_dir/src/storage/DoseSettings.cpp"
     python3 -c 'import json, sys; [json.loads(line) for line in sys.stdin]' < "$build_dir/$variant/home_assistant.jsonl"

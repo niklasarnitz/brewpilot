@@ -53,8 +53,8 @@ void testGitHub(const char *fixture)
     const auto second = std::string(api) + "2";
     auto scan = [&] {
         Selector selector("v1.0.0", telemetry::machine, "0.3");
-        unsigned requests;
-        const auto complete = scanGitHub(selector, trust, requests, [] { return true; });
+        unsigned requests, nextPage = 1;
+        const auto complete = scanGitHub(selector, nextPage, trust, requests, [] { return true; });
         assert(replies.empty() && !selector.latest());
         return complete;
     };
@@ -139,11 +139,6 @@ void testGitHub(const char *fixture)
     assert(scan() == ScanResult::Incomplete);
     fake::httpRead = std::move(read);
 
-    Selector expired("v1.0.0", telemetry::machine, "0.3");
-    unsigned requests = 0;
-    assert(scanGitHub(expired, trust, requests, [] { fake::now += 30001; return true; }) == ScanResult::Incomplete);
-    assert(requests == 0);
-
     // Captured GitHub page, replayed both as fixed-length and as decoded chunked data (IDF returns 0).
     std::ifstream file(fixture, std::ios::binary);
     const std::string captured((std::istreambuf_iterator<char>(file)), {});
@@ -151,10 +146,10 @@ void testGitHub(const char *fixture)
     for (const int64_t length : {int64_t(captured.size()), int64_t(0)})
     {
         Selector selector("v0.1.3", telemetry::machine, "0.3");
-        unsigned requests = 0;
+        unsigned requests = 0, nextPage = 1;
         replies.push_back({first, 200, length, captured, {}, nextLink});
         replies.push_back({second, 200, 0, "[null]", {}, R"(<https://api.github.com/repositories/885340920/releases?per_page=1&page=1>; rel="prev")"});
-        assert(scanGitHub(selector, trust, requests, [] { return true; }) == ScanResult::Complete);
+        assert(scanGitHub(selector, nextPage, trust, requests, [] { return true; }) == ScanResult::Complete);
         assert(replies.empty() && requests == 2 && selector.latest() && selector.latest()->tag == "fw-v0.1.4");
     }
 
@@ -293,7 +288,9 @@ ota::Result firmwareUpdate::download(const char *url, uint32_t size,
 
 int main(int argc, char **argv)
 {
-    if (argc > 1)
+    const std::string_view scenario = argc > 1 ? argv[1] : "";
+    const bool pagination = scenario == "pagination";
+    if (argc > 1 && !pagination)
     {
         bool recorded = false;
         if (argc == 4)
@@ -378,6 +375,75 @@ int main(int argc, char **argv)
         }
         replies.pop_front();
     };
+    const auto compatible = R"([{"tag_name":"fw-v1.1.0","draft":false,"prerelease":false,"body":"Release notes","assets":[{"name":")" + image +
+                            R"(","size":1024,"state":"uploaded"},{"name":")" + image + R"(.sig","size":64,"state":"uploaded"}]}])";
+
+    if (pagination)
+    {
+        const std::string_view last = argv[2];
+        auto newer = compatible;
+        for (size_t at = newer.find("1.1.0"); at != std::string::npos; at = newer.find("1.1.0", at + 5))
+            newer.replace(at, 5, "1.2.0");
+
+        releaseService::setMachineReady(true, true);
+        poll();
+        const unsigned batch = last == "timed" ? 3 : 40;
+        if (last == "timed")
+        {
+            auto read = fake::httpRead;
+            fake::httpRead = [read](char *out, int count) {
+                const int bytes = read(out, count);
+                if (bytes > 0)
+                    fake::now += 10001;
+                return bytes;
+            };
+        }
+        for (unsigned i = 1; i <= batch; ++i)
+            page(i, i == 1 ? compatible : "[null]", i < batch || last != "terminal");
+        runWorker();
+        if (last == "terminal")
+        {
+            assert(statusContains(R"("latest_version":"v1.1.0")") && !ticket().empty());
+            poll(false, 2);
+            assert(statusContains(R"("ticket":null)"));
+            return 0;
+        }
+        assert(haContains(R"("check_status":"incomplete")") && statusContains(R"("phase":"checking")"));
+        assert(statusContains(R"("latest_version":"v1.0.0")") && statusContains(R"("ticket":null)") && releaseService::mqttStatus().ticket.empty());
+        releaseService::mqttCommand("firmware_check", "check");
+        assert(haContains(R"("command_status":"busy")"));
+        const unsigned cooldown = batch * 90;
+        poll(true, cooldown);
+        assert(!task);
+        if (last == "disconnect")
+        {
+            poll(false, 3600);
+            assert(haContains(R"("check_status":"transport")"));
+            poll(true, 3720);
+            page(1, "[]"); // Reconnect starts a new scan and cannot publish the old partial candidate.
+            runWorker(true, 3720);
+            assert(statusContains(R"("latest_version":"v1.0.0")") && statusContains(R"("ticket":null)"));
+            return 0;
+        }
+        releaseService::setMachineReady(false, true);
+        poll(true, cooldown + 1);
+        assert(!task);
+        releaseService::setMachineReady(true, true);
+        poll(true, cooldown + 2);
+        page(batch + 1, last == "better" ? newer : last == "invalid" ? "not JSON" : "[null]");
+        runWorker(true, cooldown + 2);
+        if (last == "invalid")
+        {
+            assert(haContains(R"("check_status":"format")") && statusContains(R"("check_failed":true)"));
+            assert(statusContains(R"("latest_version":"v1.0.0")") && statusContains(R"("ticket":null)") && releaseService::mqttStatus().ticket.empty());
+        }
+        else
+        {
+            assert(haContains(R"("check_status":"complete")") && !ticket().empty() && !releaseService::mqttStatus().ticket.empty());
+            assert(statusContains(last == "better" ? R"("latest_version":"v1.2.0")" : R"("latest_version":"v1.1.0")"));
+        }
+        return 0;
+    }
     testGitHub(BREWPILOT_RELEASE_FIXTURE);
 
     poll(false);
@@ -404,8 +470,6 @@ int main(int argc, char **argv)
     // Ignore a PCB entry and an Android-only newer release; select the signed pair on page 3.
     page(1, R"([{"tag_name":"v0.3","draft":false,"prerelease":false,"assets":[]}])", true);
     page(2, R"([{"tag_name":"fw-v9.0.0","draft":false,"prerelease":false,"assets":[{"name":"app.apk","size":1024,"state":"uploaded"}]}])", true);
-    const auto compatible = R"([{"tag_name":"fw-v1.1.0","draft":false,"prerelease":false,"body":"Release notes","assets":[{"name":")" + image +
-                            R"(","size":1024,"state":"uploaded"},{"name":")" + image + R"(.sig","size":64,"state":"uploaded"}]}])";
     page(3, compatible);
     runWorker();
     assert(statusContains(R"("latest_version":"v1.1.0")") && statusContains(R"("ready":true)"));

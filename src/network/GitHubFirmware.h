@@ -10,8 +10,9 @@ namespace firmware_releases
 using AttachTrust = int (*)(void *); // ESP-IDF certificate-bundle attach callback (esp_err_t).
 enum class ScanResult { Complete, Transport, Format, Incomplete };
 
-// Dedicated worker only. A failed/incomplete scan must not replace the last complete offer.
-ScanResult scanGitHub(Selector &selector, AttachTrust trust, unsigned &requests, const std::function<bool()> &canContinue);
+// Incomplete means resume with the same selector and next page after the batch cooldown.
+ScanResult scanGitHub(Selector &selector, unsigned &nextPage, AttachTrust trust, unsigned &requests,
+                     const std::function<bool()> &canContinue);
 
 struct Download
 {

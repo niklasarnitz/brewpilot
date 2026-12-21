@@ -228,24 +228,21 @@ std::optional<Response> asset(std::string url, uint32_t size, bool read, AttachT
 }
 } // namespace
 
-ScanResult scanGitHub(Selector &selector, AttachTrust trust, unsigned &requests, const std::function<bool()> &canContinue)
+ScanResult scanGitHub(Selector &selector, unsigned &nextPage, AttachTrust trust, unsigned &requests,
+                     const std::function<bool()> &canContinue)
 {
     requests = 0;
     const auto started = esp_timer_get_time();
-    for (unsigned i = 1; i <= maxPages; ++i)
+    while (requests < maxPages)
     {
         if (!canContinue())
             return ScanResult::Transport;
-        if (esp_timer_get_time() - started >= scanTimeoutUs)
-            return ScanResult::Incomplete;
         ++requests;
         Headers headers;
         std::string body;
-        const auto result = page(i, trust, headers, body);
+        const auto result = page(nextPage, trust, headers, body);
         if (result != ScanResult::Complete)
             return result;
-        if (esp_timer_get_time() - started >= scanTimeoutUs)
-            return ScanResult::Incomplete;
         if (!withinJsonBudget(body))
             return ScanResult::Format;
         const Json releases(cJSON_ParseWithOpts(body.c_str(), nullptr, true), cJSON_Delete);
@@ -255,6 +252,9 @@ ScanResult scanGitHub(Selector &selector, AttachTrust trust, unsigned &requests,
             consider(selector, releases->child);
         if (!headers.next)
             return ScanResult::Complete;
+        ++nextPage;
+        if (esp_timer_get_time() - started >= scanTimeoutUs)
+            break;
     }
     return ScanResult::Incomplete;
 }

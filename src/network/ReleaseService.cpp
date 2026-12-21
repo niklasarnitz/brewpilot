@@ -100,6 +100,7 @@ struct Work
     Admission admission{};
     firmware_releases::AttachTrust trust = nullptr;
     std::optional<Selector> scan;
+    unsigned nextPage = 1;
     unsigned requests = 0;
     ScanResult scanResult = ScanResult::Transport;
     ota::Result outcome = ota::Result::None;
@@ -144,14 +145,9 @@ void run(void *argument)
     if (work.install)
         work.outcome = install(work);
     else
-    {
-        work.scan.emplace(BREWPILOT_FIRMWARE_VERSION, telemetry::machine, BREWPILOT_PCB_REV, firmwareUpdate::slotCapacity());
-        work.scanResult = firmware_releases::scanGitHub(*work.scan, work.trust, work.requests, [&work] {
+        work.scanResult = firmware_releases::scanGitHub(*work.scan, work.nextPage, work.trust, work.requests, [&work] {
             return work.admission.refusal() == ota::Result::None;
         });
-        if (work.scanResult != ScanResult::Complete)
-            work.scan.reset();
-    }
     work.done = true;
     vTaskDelete(nullptr);
 }
@@ -246,6 +242,27 @@ struct Service
         }
     }
 
+    void collectScan(uint64_t now, ScanResult result)
+    {
+        catalog = result;
+        const auto requestDelay = secondsPerGitHubRequest * std::max(1u, work.requests);
+        checkAfter = std::max(checkAfter, now + requestDelay);
+        if (result == ScanResult::Incomplete)
+            return;
+
+        internet = result == ScanResult::Complete;
+        controller.finishCheck(internet ? &*work.scan : nullptr);
+        work.scan.reset();
+        if (internet)
+            failedChecks = 0;
+        else
+        {
+            const unsigned base = result == ScanResult::Transport ? 120 : 900;
+            checkAfter = std::max(checkAfter, now + std::min(3600u, base << failedChecks));
+            failedChecks = std::min(failedChecks + 1, 5u);
+        }
+    }
+
     void collect(uint64_t now)
     {
         if (work.done)
@@ -258,23 +275,7 @@ struct Service
                 work.install.reset();
             }
             else
-            {
-                internet = work.scan.has_value() && work.admission.wifi == wifiEpoch;
-                controller.finishCheck(internet ? &*work.scan : nullptr);
-                catalog = !internet && work.scanResult == ScanResult::Complete ? ScanResult::Transport : work.scanResult;
-                const auto requestDelay = secondsPerGitHubRequest * std::max(1u, work.requests);
-                unsigned backoff = 0;
-                if (internet)
-                    failedChecks = 0;
-                else
-                {
-                    const unsigned base = *catalog == ScanResult::Transport ? 120 : 900;
-                    backoff = std::min(3600u, base << failedChecks);
-                    failedChecks = std::min(failedChecks + 1, 5u);
-                }
-                checkAfter = now + std::max(requestDelay, backoff);
-                work.scan.reset();
-            }
+                collectScan(now, work.admission.wifi == wifiEpoch ? work.scanResult : ScanResult::Transport);
             working = false;
         }
         else if (work.downloading)
@@ -323,7 +324,7 @@ void mqttCommand(std::string_view key, std::string_view payload)
         updates.commandStatus = updates.claim(payload, true) ? "accepted" : "busy";
     else if (action == Command::Check)
     {
-        if (!updates.canCheck())
+        if (!updates.canCheck() || updates.work.scan)
             updates.commandStatus = "busy";
         else if (updates.operatingSeconds < updates.checkAfter)
             updates.commandStatus = "rate_limited";
@@ -388,6 +389,11 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
         updates.internet = false;
         updates.mqttTicket.clear();
         updates.lanTicket.clear();
+        if (!updates.working && updates.work.scan)
+        {
+            updates.work.requests = 0; // The last batch was already charged.
+            updates.collectScan(seconds, ScanResult::Transport);
+        }
     }
     updates.wifi = wifi;
     if (!wifi)
@@ -411,8 +417,14 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
     }
     else if (seconds >= updates.checkAfter && updates.canCheck())
     {
-        if (updates.controller.beginCheck(seconds, true, manual || updates.failedChecks))
+        const bool continuing = updates.work.scan.has_value();
+        if (continuing || updates.controller.beginCheck(seconds, true, manual || updates.failedChecks))
         {
+            if (!continuing)
+            {
+                updates.work.scan.emplace(BREWPILOT_FIRMWARE_VERSION, telemetry::machine, BREWPILOT_PCB_REV, firmwareUpdate::slotCapacity());
+                updates.work.nextPage = 1;
+            }
             updates.work.admission = {readiness.load(), wifiEpoch.load(), std::nullopt};
             updates.work.requests = 0;
             updates.work.scanResult = ScanResult::Transport;
