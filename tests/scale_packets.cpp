@@ -1,7 +1,11 @@
 #include "ble/ScaleClient.h"
+#include "ble/scales/acaia.h"
+#include "ble/scales/bookoo.h"
+#include "ble/scales/felicitaScale.h"
 #include <NimBLEDevice.h>
 #include <cassert>
 #include <span>
+#include <string_view>
 
 using NimBLEDevice::client;
 using NimBLEDevice::scan;
@@ -9,6 +13,16 @@ using scale::Link;
 using scale::pollClient;
 
 void scale::invalidateScale() { ++Sample::generation; }
+
+static constexpr char acaiaService[] = "49535343-fe7d-4ae5-8fa9-9fafd205e455";
+static constexpr char acaiaWeight[] = "49535343-1e4d-4bd9-ba61-23c647249616";
+static constexpr char acaiaCommand[] = "49535343-8841-43f4-a8d4-ecbe34729bb3";
+
+static void advertise(const char *name, bool connectable = true)
+{
+    NimBLEAdvertisedDevice device{name, connectable};
+    scan.callbacks->onResult(&device);
+}
 
 static void runUntil(auto done)
 {
@@ -23,15 +37,15 @@ static void connectScale(const char *name, const char *service, const char *weig
 {
     assert(pollClient(true).link == Link::Scanning);
     runUntil([] { return scan.isScanning(); });
-    {
-        NimBLEAdvertisedDevice device{name};
-        scan.callbacks->onResult(&device);
-    }
+    advertise(name);
+    advertise("Felicita Arc"); // A second result cannot replace the selected driver.
     runUntil([] { return client && client->connecting; });
     // Only the main thread can release the stalled connect, after polling.
     for (int i = 0; i < 10; ++i)
         assert(pollClient(true).link == Link::Connecting);
-    client->service = {service, weight, command, {}, {}};
+    client->service.id = service;
+    client->service.weightId = weight;
+    client->service.commandId = command;
     runUntil([] { return client && client->service.weight.notify; });
     assert(pollClient(true).link == Link::Connecting); // No synthetic zero.
 }
@@ -99,26 +113,167 @@ static void expectIgnored(std::span<uint8_t> packet)
     assert(after.link == before.link && after.tenths == before.tenths && after.at == before.at);
 }
 
+template<class Driver>
+static void expectConnectFailures(const char *name, const NimBLERemoteService &service)
+{
+    enum Failure { Allocate, Connect, LinkLost, NoService, NoWeight, NoCommand, NoNotify, Subscribe };
+    NimBLEAdvertisedDevice device{name};
+    Driver driver{DiscoveredDevice(&device)};
+    assert(!driver.tare());
+    for (auto failure : {Allocate, Connect, LinkLost, NoService, NoWeight, NoCommand, NoNotify, Subscribe})
+    {
+        auto &next = NimBLEDevice::nextClient;
+        next.service = service;
+        switch (failure)
+        {
+        case Allocate: NimBLEDevice::failCreateClient = true; break;
+        case Connect: next.failConnect = true; break;
+        case LinkLost: next.retiring = true; break;
+        case NoService: next.service.id.clear(); break;
+        case NoWeight: next.service.weightId.clear(); break;
+        case NoCommand:
+            if (service.commandId.empty()) continue;
+            next.service.commandId.clear();
+            break;
+        case NoNotify: next.service.weight.notifiable = false; break;
+        case Subscribe: next.service.weight.failSubscribe = true; break;
+        }
+        assert(!driver.connect());
+        NimBLEDevice::failCreateClient = false;
+        if (failure == LinkLost)
+        {
+            // Don't replace the connection or free its callbacks while the handle retires.
+            auto *retiring = client;
+            assert(driver.cleanupPending() && !driver.connect() && client == retiring);
+            client->retiring = false;
+        }
+        driver.disconnect();
+        driver.disconnect();
+        assert(!driver.cleanupPending() && !client);
+    }
+    NimBLEDevice::nextClient.service = service;
+    assert(driver.connect());
+    auto *connected = client;
+    assert(driver.connect() && client == connected);
+    assert(client->exchangeMtu == (std::string_view(name) != "BOOKOO_SC"));
+    client->disconnect(); // No disconnect callback was supplied by this caller.
+    assert(!driver.isConnected() && !driver.tare());
+    driver.update();
+}
+
+static void driverContracts()
+{
+    expectConnectFailures<AcaiaScales>("Lunar", {acaiaService, acaiaWeight, acaiaCommand, {}, {}});
+    expectConnectFailures<BookooScales>("BOOKOO_SC", {"0FFE", "FF11", "FF12", {}, {}});
+    expectConnectFailures<FelicitaScale>("Felicita Arc", {"FFE0", "FFE1", "", {}, {}});
+
+    static int readings;
+    for (auto name : {"", "Felicita Arc"})
+    {
+        NimBLEAdvertisedDevice device{name};
+        FelicitaScale driver{DiscoveredDevice(&device)};
+        auto &next = NimBLEDevice::nextClient;
+        next.service = {"FFE0", "FFE1", "", {}, {}};
+        next.service.weight.responseOnly = *name != '\0';
+        assert(driver.connect());
+        auto &data = client->service.weight;
+        assert(data.lastWrite.empty()); // Neither unnamed peers nor response-only links get a wake write.
+        uint8_t packet[18] = {1, 2, '+', '0', '0', '1', '2', '5', '0', 'g', ' '};
+        readings = 0;
+        data.notify(&data, packet, sizeof(packet), true); // Safe before any callback is installed.
+        driver.setWeightUpdatedCallback([](float grams) { assert(grams == 12.5f || grams == 13.5f); ++readings; }, true);
+        data.notify(&data, packet, sizeof(packet), true);
+        assert(readings == 0);
+        packet[6] = '3';
+        data.notify(&data, packet, sizeof(packet), true);
+        assert(readings == 1);
+        client->disconnect();
+    }
+}
+
 int main()
 {
+    driverContracts();
+    failQueueCreate = true;
+    scale::startClient();
+    assert(!fake::worker.joinable());
+    assert(pollClient(false).link == Link::Off);
+    failQueueCreate = false;
     scale::startClient();
     assert(pollClient(false).link == Link::Off);
+    scan.failStart = true;
     pollClient(true);
+    fake::step();
+    assert(!scan.isScanning() && pollClient(true).link == Link::Scanning);
+    scan.failStart = false;
     runUntil([] { return scan.isScanning(); });
-    NimBLEAdvertisedDevice serial{""};
-    scan.callbacks->onResult(&serial);
+    advertise("");
+    advertise("Lunar", false);
     fake::step();
     assert(scan.isScanning() && !client);
+    scan.stop(); // A scan window can expire with no compatible advertisement.
+    fake::step();
+    assert(!scan.isScanning() && pollClient(true).link == Link::Scanning);
+    runUntil([] { return scan.isScanning(); });
+    assert(pollClient(false).link == Link::Off);
+    fake::step();
+    assert(!scan.isScanning());
+    for (auto name : {"Pearl S", "Pyxis", "Cinco", "Proch"})
+    {
+        pollClient(true);
+        runUntil([] { return scan.isScanning(); });
+        advertise(name);
+        runUntil([] { return client && client->connecting; });
+        client->failConnect = true;
+        fake::step();
+        assert(!client && pollClient(true).link == Link::Scanning);
+    }
+    runUntil([] { return scan.isScanning(); });
+    advertise("Lunar");
+    pollClient(false);
+    fake::step();
+    assert(!client && !scan.isScanning());
 
     uint8_t grams[] = {0xef, 0xdd, 8, 3, 90, 2, 5, 90};
     uint8_t ounces[] = {0xef, 0xdd, 8, 3, 90, 5, 8, 90};
     uint8_t weight[] = {0xef, 0xdd, 0x0c, 8, 5, 0xd2, 4, 0, 0, 1, 0, 0xdb, 9};
     uint8_t timer[] = {0xef, 0xdd, 0x0c, 12, 5, 0xd7, 4, 0, 0, 2, 2, 7, 1, 2, 3, 0xee, 15};
-    connectScale("Lunar", "49535343-fe7d-4ae5-8fa9-9fafd205e455",
-                 "49535343-1e4d-4bd9-ba61-23c647249616", "49535343-8841-43f4-a8d4-ecbe34729bb3");
+    NimBLEDevice::nextClient.service.command.notifiable = false;
+    connectScale("Lunar", acaiaService, acaiaWeight, acaiaCommand);
+    assert(!client->service.command.notify);
     expectIgnored(weight);
+    client->service.command.lastWrite.clear();
+    pollClient(true, 101); // No valid reading yet.
+    fake::step();
+    assert(client->service.command.lastWrite.empty());
+    scale::cancelTare();
     notify(grams);
     expectWeight(weight, 1234);
+    expectIgnored({weight, 0});
+    uint8_t invalidEvent[] = {0xef, 0xdd, 0x0c, 1, 1, 0}; // Missing event ID.
+    uint8_t otherEvent[] = {0xef, 0xdd, 0x0c, 2, 4, 2, 4};
+    uint8_t shortWeight[] = {0xef, 0xdd, 0x0c, 2, 5, 2, 5};
+    uint8_t invalidPrecision[] = {0xef, 0xdd, 0x0c, 8, 5, 0xd2, 4, 0, 0, 5, 0, 0xdf, 9};
+    uint8_t shortStatus[] = {0xef, 0xdd, 8, 2, 90, 2, 90};
+    for (std::span<uint8_t> packet : std::initializer_list<std::span<uint8_t>>{
+             invalidEvent, otherEvent, shortWeight, invalidPrecision, shortStatus})
+        expectIgnored(packet);
+    uint8_t wholeGrams[] = {0xef, 0xdd, 0x0c, 8, 5, 123, 0, 0, 0, 0, 0, 131, 5};
+    uint8_t milligrams[] = {0xef, 0xdd, 0x0c, 8, 5, 0xd2, 4, 0, 0, 3, 0, 0xdd, 9};
+    uint8_t tenthMilligrams[] = {0xef, 0xdd, 0x0c, 8, 5, 0xd2, 4, 0, 0, 4, 0, 0xde, 9};
+    expectWeight(wholeGrams, 1230);
+    expectWeight(milligrams, 12);
+    expectWeight(tenthMilligrams, 1);
+    uint8_t splitHeader[] = {0xef, 0, 0xef}; // Junk followed by a split valid header.
+    expectIgnored(splitHeader);
+    expectWeight({weight + 1, sizeof(weight) - 1}, 1234);
+    fake::now += 2000;
+    pollClient(true, 101); // Stale readings cannot authorize a tare.
+    fake::step();
+    assert((client->service.command.lastWrite == std::vector<uint8_t>{0xef, 0xdd, 6, 0, 0, 0}));
+    assert(notify(weight, 101).link == Link::Stale);
+    assert(notify(weight, 101).tareId == 0);
+    scale::cancelTare();
     std::vector<uint8_t> joined(std::begin(weight), std::end(weight));
     joined.back() ^= 1;
     joined.insert(joined.end(), std::begin(ounces), std::end(ounces));
@@ -146,6 +301,8 @@ int main()
     notify(grams);
     expectWeight(weight, 1234);
     expectWeight({weight + 3, 10}, 1234); // Unchanged weight still refreshes the timestamp.
+    uint8_t notWeight[10] = {8, 4, 0xd2, 4, 0, 0, 1, 0, 0xdb, 8};
+    expectIgnored(notWeight); // A headerless non-weight event isn't a reading.
     uint8_t splitZero[] = {0xef, 0xdd, 0x0c, 8, 5, 0, 0, 0, 0, 1, 0, 9, 5};
     deliver({splitZero, 12});
     const auto beforeTare = pollClient(true, 102);
@@ -169,9 +326,17 @@ int main()
     expectIgnored(bookoo);
     bookoo[1] = 0x0a; // A system message with a valid checksum.
     expectIgnored(bookoo);
+    bookoo[0] = 4;
+    bookoo[1] = 0x0b;
+    bookoo[19] = 0x22; // An unknown product, with a valid checksum and weight message ID.
+    expectIgnored(bookoo);
     uint8_t zero[20] = {3, 0x0b, 0, 0, 0, 0, '+'};
     zero[19] = 0x23;
     const auto authorized = notify(zero);
+    ++scale::Sample::pendingLosses;
+    assert(!authorized.current());
+    --scale::Sample::pendingLosses;
+    assert(authorized.current());
     uint8_t boundary[20] = {3, 0x0b, 0, 0, 0, 0, '-', 0, 0, 200};
     boundary[19] = 0xed;
     deliver(boundary);
@@ -180,6 +345,8 @@ int main()
     removed[19] = 0x12;
     deliver(removed);
     assert(!authorized.current()); // -100 g must revoke before another poll.
+    assert(pollClient(true, 199).interrupted); // Negative pre-tare samples interrupt the session.
+    deliver(removed);
     deliver(zero);
     assert(!authorized.current() && pollClient(true).low == -1000);
     uint8_t cup[20] = {3, 0x0b, 0, 0, 0, 0, '+', 0, 1, 244};
@@ -207,9 +374,12 @@ int main()
     assert(millis() - lastReport >= 5000 && millis() - lastReport < 5100);
     runUntil([] { return scan.isScanning(); });
     assert(notify(cup).link == Link::Scanning); // Late notification on the retiring client.
+    assert(pollClient(false).link == Link::Off);
+    fake::step();
+    fake::step();
+    assert(!scan.isScanning() && client); // Disabling the worker does not discard an outstanding handle.
     client->stallDisconnect = false;
     client->disconnect();
-    scan.stop();
     runUntil([] { return !client; });
 
     connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12");
@@ -228,6 +398,8 @@ int main()
     client->service.command.lastWrite.clear();
     expectWeight(cup, 50);
     pollClient(true, 201);
+    fake::stallClock = true;
+    fake::step(); // Worker has read request 201 and is checking the last report's age.
     scale::cancelTare();
     fake::step();
     assert(client->service.command.lastWrite.empty());
@@ -250,6 +422,9 @@ int main()
     arc[1] = 3;
     expectIgnored(arc); // Not a Felicita header.
     arc[1] = 2;
+    arc[0] = 2;
+    expectIgnored(arc);
+    arc[0] = 1;
     arc[9] = 'o';
     arc[10] = 'z';
     assert(notify(arc).link == Link::Stale); // The digits are ounces now.
@@ -261,6 +436,8 @@ int main()
     expectWeight(arc, -1234);
     expectIgnored({arc, 17});
     arc[5] = ':';
+    expectIgnored(arc);
+    arc[5] = '/';
     expectIgnored(arc);
     arc[5] = '2';
     arc[2] = '+';
@@ -285,6 +462,9 @@ int main()
 
     connectScale("Felicita Arc", "FFE0", "FFE1");
     expectWeight(arc, 1234);
+    assert(pollClient(false).link == Link::Off);
+    deliver(arc); // The callback can arrive before the worker observes disable.
+    assert(pollClient(true).link == Link::Scanning);
     assert(pollClient(false).link == Link::Off);
     runUntil([] { return !client; });
     fake::stop();

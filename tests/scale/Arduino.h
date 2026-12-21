@@ -17,6 +17,7 @@ inline uint32_t now = 1;
 inline std::thread worker;
 inline std::binary_semaphore paused{0}, resume{0};
 inline bool stopping = false;
+inline bool stallClock = false;
 struct TaskExit {};
 
 inline void block()
@@ -41,7 +42,15 @@ inline void stop()
 }
 } // namespace fake
 
-inline uint32_t millis() { return fake::now; }
+inline uint32_t millis()
+{
+    if (fake::stallClock)
+    {
+        fake::stallClock = false;
+        fake::block();
+    }
+    return fake::now;
+}
 inline uint32_t pdMS_TO_TICKS(uint32_t ms) { return ms; }
 inline void vTaskDelay(uint32_t ms)
 {
@@ -62,9 +71,11 @@ inline int xTaskCreatePinnedToCore(void (*task)(void *), const char *, int, void
 
 using QueueHandle_t = std::deque<scale::Sample> *;
 inline size_t capacity;
+inline bool failQueueCreate = false;
 inline QueueHandle_t xQueueCreate(size_t count, size_t size)
 {
     assert(count > 1 && size == sizeof(scale::Sample));
+    if (failQueueCreate) return nullptr;
     capacity = count;
     static std::deque<scale::Sample> slot;
     return &slot;
