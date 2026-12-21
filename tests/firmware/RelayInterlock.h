@@ -4,14 +4,21 @@
 
 // Stop immediately before the first wet output frame. The previous frame
 // has the same scale owner but its valve and pump are still off.
-inline uint32_t prepareCalibration(StateMachineFixture &m, int group)
+inline uint32_t prepareScaleOpening(StateMachineFixture &m, int group, bool calibration)
 {
     auto &control = m.volumes.scale;
-    require(control.calibrate(1, group) == 0, "arm calibration");
+    if (calibration)
+        require(control.calibrate(1, group) == 0, "arm calibration");
+    else
+    {
+        require(control.setMode(scale::Mode::Brew, true, false, m.preferences) == 0, "enable weight dosing");
+        require(control.setTarget(0, 100, false, m.preferences) == 0, "set the weight target");
+    }
     control.update({scale::Link::Ready, 500, millis()});
-    m.tick(group == 1 ? Event::CONTINUOUS : Event::NONE, group == 2 ? Event::CONTINUOUS : Event::NONE, false, 0);
+    const auto key = calibration ? Event::CONTINUOUS : Event::LEFT_SINGLE_ESPRESSO;
+    m.tick(group == 1 ? key : Event::NONE, group == 2 ? key : Event::NONE, false, 0);
     const auto token = control.tareRequest();
-    require(token && control.calibrating(), "expected calibration tare");
+    require(token && control.calibrating() == calibration, "expected tare for the selected workflow");
     control.update({scale::Link::Ready, 0, millis(), token});
     m.tick(Event::NONE, Event::NONE, false, 0);
     testMillis += 100;
@@ -19,4 +26,9 @@ inline uint32_t prepareCalibration(StateMachineFixture &m, int group)
     m.handler.handleState();
     require(m.state.groupValveOpen() && !testPins[5] && !testPins[group == 1 ? 4 : 2], "expected pending water");
     return token;
+}
+
+inline uint32_t prepareCalibration(StateMachineFixture &m, int group)
+{
+    return prepareScaleOpening(m, group, true);
 }

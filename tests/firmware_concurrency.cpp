@@ -50,11 +50,12 @@ void concurrentScaleLoss()
     static int remaining;
     static bool serialized, lateEdge, valve, pump;
     for (int group : activeGroups)
+    for (bool calibration : {false, true})
     for (bool beforeWrite : {false, true})
     for (int position = 1; position <= 3 + int(activeGroups.size()); ++position)
     {
         StateMachineFixture m;
-        prepareCalibration(m, group);
+        prepareScaleOpening(m, group, calibration);
         remaining = position;
         testContended = lateEdge = valve = pump = false;
         std::thread radio([&] {
