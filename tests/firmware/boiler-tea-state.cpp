@@ -154,10 +154,10 @@ void firmwareUpdateNeedsSettledMachine()
     require(ready(), "an idle machine with a boiler read as full is settled");
 
     auto &scale = machine.volumes.scale;
-    scale.configure({2, 1, 1}, false, machine.preferences);
-    scale.configure({2, 2, 2, 180}, false, machine.preferences);
+    machine.volumes.configureScale({2, 1, 1}, false);
+    machine.volumes.configureScale({2, 2, 2, 180}, false);
     require(scale.reservesProgramming() && !ready(), "an armed weight session blocks OTA");
-    scale.configure({2, 3, 0}, false, machine.preferences);
+    machine.volumes.configureScale({2, 3, 0}, false);
     require(ready(), "canceling the program releases OTA admission");
     machine.volumes.configureDoses({2, 4, 1, 1}, false);
     require(!ready(), "calibration also blocks OTA");
@@ -317,8 +317,8 @@ void teaNormalOperation()
     {
         StateMachineFixture m;
         auto &scale = m.volumes.scale;
-        scale.configure({2, 1, 1}, false, m.preferences);
-        scale.configure({2, 2, 2, 180}, false, m.preferences);
+        m.volumes.configureScale({2, 1, 1}, false);
+        m.volumes.configureScale({2, 2, 2, 180}, false);
         m.tick(Event::NONE, Event::NONE, true);
         m.tick(Event::NONE, Event::NONE, false, 2000, true);
         require(scale.reservesProgramming() && m.state.programming.keypad() == ProgrammingTarget::NONE,
@@ -342,8 +342,8 @@ void teaNormalOperation()
     require(!machine.state.outputs().tea && machine.volumes.getTeaWaterSetting() == 3000,
             "manual stop must not overwrite normal tea duration");
     machine.volumes.programming.claim(ProgrammingTarget::GROUP_ONE);
-    machine.volumes.scale.configure({2, 1, 1}, false, machine.preferences);
-    require(machine.volumes.scale.status()[2] == 1, "the scale cannot claim a keypad reservation");
+    machine.volumes.configureScale({2, 1, 1}, false);
+    require(machine.volumes.scaleStatus()[2] == 1, "the scale cannot claim a keypad reservation");
     machine.step();
     require(machine.state.programming.keypad() == ProgrammingTarget::GROUP_ONE &&
                 !machine.state.outputs().tea,
@@ -412,9 +412,9 @@ void teaProgramming()
         TeaTest machine;
         if (fail) require(machine.volumes.writeTeaWaterSetting(20000), "seed old tea duration");
         auto &scale = machine.volumes.scale;
-        require(scale.setMode(scale::Mode::Brew, true, false, machine.preferences) == 0, "confirm weight dosing");
+        require(machine.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm weight dosing");
         scale.update({scale::Link::Ready, 1200, millis()});
-        require(scale.begin(1, Event::LEFT_SINGLE_ESPRESSO, millis()), "reserve the scale while teaching tea");
+        require(scale.begin(1, Event::LEFT_SINGLE_ESPRESSO, millis(), true), "reserve the scale while teaching tea");
         machine.step(false, 0, true);
         machine.step(true);
         machine.step(true, 2000);

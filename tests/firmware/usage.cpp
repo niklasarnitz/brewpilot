@@ -388,10 +388,10 @@ void usageWeightOutcomes()
     key(Event::CONTINUOUS);
     expect(4, 3, "only STOP closes and counts this offline preset");
 
-    require(control.setMode(scale::Mode::Off, true, false, m.preferences) == 0, "program a volumetric dose by weight");
+    require(m.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "program a volumetric dose by weight");
     const auto learn = [&](unsigned pulses) {
-        control.configure({2, 50, 1}, false, m.preferences);
-        control.configure({2, 51, 2, 181}, false, m.preferences);
+        m.volumes.configureScale({2, 50, 1}, false);
+        m.volumes.configureScale({2, 51, 2, 181}, false);
         open();
         m.pulses(group, pulses);
         reading(181);

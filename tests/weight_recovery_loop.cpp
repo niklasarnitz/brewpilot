@@ -257,8 +257,9 @@ int main() try
     require(preferenceHelper.writeScaleIdentity({assigned.bytes, assigned.type, scale::Driver::Bookoo}), "persist scale assignment");
     setup();
     auto &control = volumetricsHelper.scale;
-    require(control.setMode(scale::Mode::Brew, true, false, preferenceHelper) == 0 &&
-            control.setTarget(0, 100, false, preferenceHelper) == 0, "enable the ordinary weight dose");
+    auto &dose = volumetricsHelper.dose;
+    require(dose.setMode(DoseMode::BrewByWeight, true, false) == 0 &&
+            dose.setWeightTarget(0, 100, false) == 0, "enable the ordinary weight dose");
     loop(); // Hand off the stored assignment while radio polling is disabled.
     loop();
     connect();
@@ -276,9 +277,9 @@ int main() try
         overflowingAndInterrupted(group);
         ordinaryStops(group);
     }
-    require(control.setMode(scale::Mode::Off, true, false, preferenceHelper) == 0, "switch to volumetric learning");
-    control.configure({2, 41, 1}, false, preferenceHelper);
-    control.configure({2, 42, 2, 180}, false, preferenceHelper);
+    require(dose.setMode(DoseMode::Volumetric, true, false) == 0, "switch to volumetric learning");
+    volumetricsHelper.configureScale({2, 41, 1}, false);
+    volumetricsHelper.configureScale({2, 42, 2, 180}, false);
     guardedWater(activeGroups.front(), 0);
     require(control.calibrate(1, activeGroups.front()) == 0, "arm flow calibration");
     guardedWater(activeGroups.front(), stopKey);

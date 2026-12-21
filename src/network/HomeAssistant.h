@@ -237,7 +237,7 @@ struct StateWriter
         field(i ? "group2_calibration" : "group1_calibration") += std::to_string(calibration);
     }
 
-    // ScaleControl::status packs four little-endian targets and a signed weight in tenths of a gram.
+    // Scale status packs four little-endian targets and a signed weight in tenths of a gram.
     void writeScale(const scale::Status &status)
     {
         static constexpr const char *modes[] = {"Volumetric", "Brew by weight"};
