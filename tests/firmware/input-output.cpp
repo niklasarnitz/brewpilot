@@ -1424,6 +1424,50 @@ void keyDebounce()
     loop(false, 3);
 }
 
+void physicalTeaEditDuringContact()
+{
+    for (uint32_t oldDuration : {0u, 1000u})
+    {
+        PanelDecoder decoder;
+        GpioMachine machine(decoder, oldDuration);
+        const auto scan = [&](uint32_t elapsed) {
+            testMillis += elapsed;
+            machine.scanPanel();
+        };
+        scan(0);
+        scan(20);
+        panelTea = true;
+        scan(10); // First raw contact precedes the settings write in this pass.
+        require(machine.volumes.writeTeaWaterSetting(5100), "edit Tea while its contact is debouncing");
+        scan(20);
+        machine.expectWater(false, false, false);
+        panelTea = false;
+        scan(10);
+        panelTea = true;
+        scan(10); // Bounce does not release ownership of the first contact.
+        scan(2000);
+        require(!machine.state.programming.busy(), "a held contact older than the edit cannot arm programming");
+
+        panelTea = false;
+        scan(10);
+        scan(20);
+        require(machine.volumes.writeTeaWaterSetting(6100), "edit Tea with its contact fully released");
+        panelTea = true; // No intervening idle scan: this contact still belongs to the new setting.
+        scan(10);
+        scan(20);
+        machine.expectWater(false, false, true);
+        panelTea = false;
+        scan(10);
+        scan(20);
+        panelTea = true;
+        scan(10);
+        scan(20);
+        machine.expectWater(false, false, false);
+        scan(2000);
+        require(!machine.state.programming.busy(), "holding the Stop contact must not arm programming");
+    }
+}
+
 void runInputOutputTests()
 {
     physicalKeysRequireSettledRelease();
@@ -1440,6 +1484,7 @@ void runInputOutputTests()
     contactsAcrossCalibrationArm();
     physicalDoseSettingChanges();
     physicalDoseIntentChanges();
+    physicalTeaEditDuringContact();
     physicalTeaAndStopPriority();
     physicalLoopJitter();
     timedDoseFromPanel();

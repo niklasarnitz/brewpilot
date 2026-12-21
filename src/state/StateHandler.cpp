@@ -15,7 +15,7 @@ StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, Volumet
           {state.groupTwo, buttonEvent.groupTwo, volumetricsHelper, history, counters, 2},
 #endif
       },
-      teaStateHandler(buttonEvent.tea, state, volumetricsHelper) {}
+      teaStateHandler(buttonEvent, state, volumetricsHelper) {}
 
 void StateHandler::setup()
 {

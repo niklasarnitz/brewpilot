@@ -2,8 +2,8 @@
 
 #include "Log.h"
 
-TeaStateHandler::TeaStateHandler(const ButtonEventType &event, State &state, VolumetricsHelper &volumetricsHelper)
-    : event(event),
+TeaStateHandler::TeaStateHandler(const ButtonEvent &buttons, State &state, VolumetricsHelper &volumetricsHelper)
+    : buttons(buttons),
       isExtractingTeaWater(state.isExtractingTeaWater),
       volumetricsHelper(volumetricsHelper) {}
 
@@ -16,7 +16,17 @@ void TeaStateHandler::stop()
 void TeaStateHandler::handleState(uint32_t now)
 {
     auto &programming = volumetricsHelper.programming;
-    if (event == ButtonEventType::BUTTON_HELD && programming.claim(ProgrammingTarget::TEA))
+    const auto setting = volumetricsHelper.getTeaWaterSetting();
+    if (buttons.teaReleased)
+        stopOnly = false;
+    else if (wasReleased ? isExtractingTeaWater : setting != previousSetting)
+        stopOnly = true;
+    wasReleased = buttons.teaReleased;
+    previousSetting = setting;
+
+    // A Stop contact may still be debouncing at timeout. Neither it nor a contact
+    // that predates a settings edit may start water or arm learning before release.
+    if (!stopOnly && buttons.tea == ButtonEventType::BUTTON_HELD && programming.claim(ProgrammingTarget::TEA))
     {
         isExtractingTeaWater = false;
         appLog("TEA", "Entered programming; press Tea to start learning");
@@ -26,26 +36,28 @@ void TeaStateHandler::handleState(uint32_t now)
     const bool learning = programming.keypad() == ProgrammingTarget::TEA;
     if (isExtractingTeaWater)
     {
-        const auto elapsed = now - startTime;
-        if (event == ButtonEventType::BUTTON_PRESSED)
+        // Each scan interval can wrap millis(); their sum must not wrap at the maximum preset.
+        elapsed += uint32_t(now - lastSample);
+        lastSample = now;
+        if (buttons.tea == ButtonEventType::BUTTON_PRESSED)
         {
             stop();
-            if (learning)
-                volumetricsHelper.queueLearnedTea(elapsed);
+            if (learning && elapsed <= UINT32_MAX)
+                volumetricsHelper.queueLearnedTea(uint32_t(elapsed));
         }
 
-        else if (!learning && elapsed >= duration)
+        else if (elapsed >= duration)
         {
             appLog("TEA", "Stop extracting");
-            isExtractingTeaWater = false;
+            stop();
         }
     }
-    else if ((volumetricsHelper.getTeaWaterSetting() != 0 || learning) &&
-             event == ButtonEventType::BUTTON_PRESSED)
+    else if (!stopOnly && buttons.tea == ButtonEventType::BUTTON_PRESSED && (setting != 0 || learning))
     {
         appLog("TEA", "Start extracting");
-        duration = volumetricsHelper.getTeaWaterSetting();
+        duration = learning ? UINT32_MAX : setting;
         isExtractingTeaWater = true;
-        startTime = now;
+        elapsed = 0;
+        lastSample = now;
     }
 }

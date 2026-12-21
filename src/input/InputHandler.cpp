@@ -61,14 +61,7 @@ void InputHandler::readInputs(const State &state, CalibrationArm arm, DoseIntent
 
     // Write Events. The handlers still run while locked so their edge and hold tracking stays current.
     buttonEvent.tea = teaButtonHandler.getEvent(now).event;
-    // A Stop still debouncing when the timer expires must not start another cup.
-    if (state.outputs().tea)
-        pendingTeaStop = !teaReleased && !buttonMatrixState.tea;
-    else if (pendingTeaStop)
-    {
-        buttonEvent.tea = ButtonEventType::BUTTON_NONE;
-        pendingTeaStop = !teaReleased;
-    }
+    buttonEvent.teaReleased = teaReleased;
     const auto handleGroup = [&](int group, GroupHeadButtonHandler &handler, const GroupState &head,
                                  GroupHeadButtonEvent &event) {
         using Event = GroupHeadButtonEvent;

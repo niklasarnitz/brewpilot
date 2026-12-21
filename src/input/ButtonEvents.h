@@ -24,4 +24,5 @@ struct ButtonEvent
     GroupHeadButtonEvent groupOne = GroupHeadButtonEvent::NONE;
     ButtonEventType tea = ButtonEventType::BUTTON_NONE;
     GroupHeadButtonEvent groupTwo = GroupHeadButtonEvent::NONE;
+    bool teaReleased = true; // False from the first contact until a debounced release.
 };

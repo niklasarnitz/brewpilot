@@ -296,7 +296,7 @@ namespace
 {
 struct TeaTest : StateMachineFixture
 {
-    TeaStateHandler tea{events.tea, state, volumes};
+    TeaStateHandler tea{events, state, volumes};
 
     void step(bool pressed = false, uint32_t elapsed = 0, bool held = false)
     {
@@ -368,6 +368,16 @@ void teaNormalRollover()
                                      " expected active=" + std::to_string(expected) +
                                      " actual=" + std::to_string(machine.state.outputs().tea));
     }
+
+    for (uint32_t lastStep : {1u, 17u})
+    {
+        require(machine.volumes.writeTeaWaterSetting(UINT32_MAX), "seed the largest accepted Tea preset");
+        machine.step(true);
+        machine.step(false, UINT32_MAX - 1);
+        require(machine.state.outputs().tea, "the maximum preset stays open until its deadline");
+        machine.step(false, lastStep);
+        require(!machine.state.outputs().tea, "the maximum preset closes at or after its deadline");
+    }
 }
 
 void teaLearningRollover()
@@ -404,6 +414,19 @@ void teaLearningRollover()
             throw std::runtime_error("tea learning rollover expected=" + std::to_string(duration) +
                                      " actual=" + std::to_string(actual) +
                                      " reload=" + std::to_string(reloaded));
+    }
+
+    for (const bool manualStop : {false, true})
+    {
+        TeaTest machine;
+        require(machine.volumes.writeTeaWaterSetting(3000), "seed the prior Tea preset");
+        machine.step(false, 0, true);
+        machine.step(true);
+        machine.step(false, UINT32_MAX - 1);
+        machine.step(manualStop, 17);
+        require(!machine.state.outputs().tea && !machine.state.programming.busy() &&
+                    machine.volumes.getTeaWaterSetting() == 3000,
+                "an unrepresentable learning duration stops Tea without overwriting its preset");
     }
 }
 
