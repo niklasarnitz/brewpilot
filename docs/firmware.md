@@ -372,7 +372,12 @@ löscht die gespeicherte Konfiguration und schaltet WLAN aus. Die App liest SSID
 Broker, Port und Benutzername zurück, Passwörter nie. Leer gelassene Passwortfelder
 behalten das gespeicherte Passwort.
 
-MQTT läuft **ohne TLS**. Nur in einem vertrauenswürdigen lokalen Netz verwenden.
+Der bisherige App-Dialog richtet MQTT **ohne TLS** ein. Das nur in einem
+vertrauenswürdigen lokalen Netz verwenden. Die Firmware unterstützt über
+das [BLE-Protokoll](machine-protocol.md#network-provisioning-stays-on-encrypted-ble)
+auch WLAN ohne Broker und MQTT mit TLS. TLS braucht einen vom integrierten
+CA-Bundle bestätigten Broker und eine gültige Uhrzeit. Schlägt die Prüfung
+fehl, bleibt MQTT offline. Die Bedientasten funktionieren auch ohne WLAN und Broker.
 In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
 mit dem Standardpräfix `homeassistant` aktivieren. Unter dem Bluetooth-Gerätenamen
 erscheinen die Maschinen- und Gruppenzustände, Waage, Zielgewichte, Dosen,
@@ -401,20 +406,23 @@ Discovery-Konfigurationen erneut mit Retain.
 
 BLE `6E40000A-B5A3-F393-E0A9-E50E24DCCA9E`: READ liefert `[1, ID, Ergebnis, Verbindung]`.
 Ergebnis: 0 gespeichert, 1 beschäftigt, 2 Speicherfehler, 3 ungültig. Verbindung:
-0 aus, 1 WLAN-Aufbau, 2 MQTT-Aufbau, 3 online. WRITE mit Antwort sendet pro Paket
+0 aus oder pausiert, 1 WLAN-Aufbau, 2 MQTT-Aufbau, 3 online für den gewählten Modus. WRITE mit Antwort sendet pro Paket
 `[1, neue ID (1–255), Paketnummer ab 0, bis zu 17 Nutzbytes]`. Dieselbe ID für alle
 Pakete verwenden und im letzten Paket Bit 7 der Paketnummer setzen. Nutzdaten:
-`[0]` zum Löschen oder `[1, Port low, Port high]` gefolgt von fünf nullterminierten
+`[0]` zum Löschen oder `[Typ, Port low, Port high]` gefolgt von fünf nullterminierten
 UTF-8-Feldern: SSID, WLAN-Passwort, Broker, Benutzername und MQTT-Passwort
-(maximal 32/63/128/64/128 Bytes ohne Abschlussnull). Auf die ID im READ warten.
+(maximal 32/63/128/64/128 Bytes ohne Abschlussnull). Typ 1 steht für die bisherige
+Konfiguration, Typ 2 wählt ausdrücklich MQTT ohne TLS und Typ `0x82` wählt TLS.
+Port null mit SSID und leeren Brokerfeldern schaltet nur WLAN ein. Auf die ID im READ warten.
 
 Ein Passwortfeld, das nur aus dem Byte 0xFF besteht, behält das gespeicherte
 Passwort; die Firmware prüft und speichert die zusammengeführte Konfiguration.
 Kann sie die bisherige Konfiguration dafür nicht lesen, meldet sie Speicherfehler
 und schreibt nichts. Eine vollständige Eingabe ohne 0xFF bleibt möglich.
 BLE `6E40000B-B5A3-F393-E0A9-E50E24DCCA9E` (READ, verschlüsselt) liefert
-`[1, Flags, Port low, Port high]` gefolgt von SSID, Broker und Benutzername,
+`[Typ, Flags, Port low, Port high]` gefolgt von SSID, Broker und Benutzername,
 jeweils nullterminiert. Flags: Bit 0 WLAN-Passwort gesetzt, Bit 1 MQTT-Passwort gesetzt.
+Die Rückgabe verwendet Typ 1 oder `0x82`.
 
 ## Firmware über Bluetooth aktualisieren
 

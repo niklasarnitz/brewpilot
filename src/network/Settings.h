@@ -7,12 +7,31 @@ namespace network
 {
 struct Settings
 {
-    uint16_t port = 0; // Zero means off.
+    uint16_t port = 0; // Zero disables MQTT. An empty SSID disables Wi-Fi.
     char ssid[33]{}, wifiPassword[64]{}, host[129]{}, username[65]{}, password[129]{};
     uint32_t generation = 0; // Runtime only: travels with the configuration through the restart queue.
+    bool tls = false;
 };
 
 constexpr uint8_t keep = 0xff;
+constexpr uint8_t legacyPacket = 1;
+constexpr uint8_t plainPacket = 2;
+constexpr uint8_t tlsPacket = 0x82;
+
+template <size_t N> inline bool keepPassword(char (&out)[N], const char (&saved)[N], bool hasSaved, bool *missingSaved)
+{
+    if (!hasSaved)
+    {
+        if (missingSaved)
+            *missingSaved = true;
+        return false;
+    }
+    const size_t size = strnlen(saved, N);
+    if (size == N)
+        return false;
+    memcpy(out, saved, size);
+    return true;
+}
 
 inline bool Packet::decode(Settings &settings, const Settings &saved, bool *missingSaved) const
 {
@@ -21,38 +40,38 @@ inline bool Packet::decode(Settings &settings, const Settings &saved, bool *miss
         *missingSaved = false;
     if (length == 1 && bytes[0] == 0)
         return true;
-    if (length < 3 || length > sizeof(bytes) || bytes[0] != 1)
+    if (length < 3 || length > sizeof(bytes))
         return false;
+    const auto type = bytes[0];
+    if (type != legacyPacket && type != plainPacket && type != tlsPacket)
+        return false;
+    settings.tls = type == tlsPacket;
     settings.port = bytes[1] | (bytes[2] << 8);
+    // A client that cannot select TLS must not replace a TLS broker with plain MQTT.
+    if (type == legacyPacket && settings.port && saved.tls)
+        return false;
     size_t offset = 3;
-    auto field = [&](auto &out, const char (*previous)[sizeof(out)] = nullptr) {
+    auto field = [&](auto &out, const char (*previous)[sizeof(out)] = nullptr, bool hasSaved = false) {
         const auto *start = bytes + offset;
         const auto *end = static_cast<const uint8_t *>(memchr(start, 0, length - offset));
         if (!end || size_t(end - start) >= sizeof(out))
             return false;
         offset = end - bytes + 1;
         if (previous && end - start == 1 && *start == keep)
-        {
-            if (!saved.port)
-            {
-                if (missingSaved)
-                    *missingSaved = true;
-                return false;
-            }
-            const size_t size = strnlen(*previous, sizeof(out));
-            if (size == sizeof(out))
-                return false;
-            memcpy(out, *previous, size);
-        }
-        else
-            memcpy(out, start, end - start);
+            return keepPassword(out, *previous, hasSaved, missingSaved);
+        memcpy(out, start, end - start);
         return true;
     };
-    return settings.port && field(settings.ssid) && settings.ssid[0] && field(settings.wifiPassword, &saved.wifiPassword) &&
-           (!settings.wifiPassword[0] || strnlen(settings.wifiPassword, 8) == 8) && field(settings.host) &&
-           settings.host[0] && settings.host[strspn(settings.host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")] == 0 &&
-           field(settings.username) && field(settings.password, &saved.password) && (settings.username[0] || !settings.password[0]) &&
-           offset == length;
+    if (!field(settings.ssid) || !settings.ssid[0] || !field(settings.wifiPassword, &saved.wifiPassword, saved.ssid[0]) ||
+        (settings.wifiPassword[0] && strnlen(settings.wifiPassword, 8) < 8))
+        return false;
+    if (!field(settings.host) || !field(settings.username) ||
+        !field(settings.password, &saved.password, saved.port != 0) || offset != length)
+        return false;
+    if (!settings.port)
+        return !settings.tls && !settings.host[0] && !settings.username[0] && !settings.password[0];
+    return settings.host[0] && settings.host[strspn(settings.host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")] == 0 &&
+           (settings.username[0] || !settings.password[0]);
 }
 
 template <size_t N> inline void appendField(Packet &packet, const char (&field)[N])
@@ -69,12 +88,12 @@ inline Packet encode(const Settings &settings)
     Packet packet;
     static_assert(3 + sizeof(settings.ssid) + sizeof(settings.wifiPassword) + sizeof(settings.host) +
                   sizeof(settings.username) + sizeof(settings.password) <= sizeof(packet.bytes));
-    if (!settings.port)
+    if (!settings.ssid[0])
     {
         packet.length = 1;
         return packet;
     }
-    packet.bytes[0] = 1;
+    packet.bytes[0] = settings.tls ? tlsPacket : legacyPacket;
     packet.bytes[1] = settings.port & 0xff;
     packet.bytes[2] = settings.port >> 8;
     packet.length = 3;
@@ -90,7 +109,8 @@ inline Packet encode(const Settings &settings)
 inline Packet describe(const Settings &settings)
 {
     Packet packet;
-    packet.bytes[0] = 1;
+    // Use the saved packet type so an old client cannot display TLS as plain MQTT.
+    packet.bytes[0] = settings.tls ? tlsPacket : legacyPacket;
     packet.bytes[1] = (settings.wifiPassword[0] ? 1 : 0) | (settings.password[0] ? 2 : 0);
     packet.bytes[2] = settings.port & 0xff;
     packet.bytes[3] = settings.port >> 8;

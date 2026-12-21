@@ -7,9 +7,15 @@
 #include "ble/NimBLE.h"
 #include "storage/PreferenceHelper.h"
 #include <WiFi.h>
+#include <ctime>
+#include <esp_crt_bundle.h>
 #include <esp_timer.h>
 #include <mqtt_client.h>
 #include <sys/time.h>
+
+// The pinned ESP-IDF bundle exports its chain verifier, but its prebuilt mbedTLS
+// omits validity-date checks. Wrap that verifier rather than replacing trust checks.
+extern "C" int esp_crt_verify_callback(void *, mbedtls_x509_crt *, int, uint32_t *);
 
 namespace network
 {
@@ -27,9 +33,11 @@ struct QueuedCommand
     uint32_t generation;
 };
 // A save takes effect on the machine loop before the network task replaces the client.
-std::atomic<uint32_t> savedGeneration{0}, clientGeneration{0};
+std::atomic<uint32_t> savedGeneration{0};
+std::atomic<uint32_t> clientGeneration{0};
 // Odd epochs block admission. A transition also invalidates sends still in flight on the MQTT task.
-std::atomic<uint32_t> cycleEpoch{1}, settingEpoch{1};
+std::atomic<uint32_t> cycleEpoch{1};
+std::atomic<uint32_t> settingEpoch{1};
 QueueHandle_t commands;
 std::atomic<bool> paused{false};
 std::atomic configFault{false};
@@ -94,8 +102,11 @@ public:
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
 };
 
-std::string device, commandPrefix, availability;
-std::atomic<bool> connected{false}, announce{false};
+std::string device;
+std::string commandPrefix;
+std::string availability;
+std::atomic<bool> connected{false};
+std::atomic<bool> announce{false};
 
 void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
 {
@@ -116,7 +127,8 @@ void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
         const auto generation = clientGeneration.load();
         if (generation != savedGeneration.load())
             return;
-        const auto cycles = cycleEpoch.load(), settings = settingEpoch.load();
+        const auto cycles = cycleEpoch.load();
+        const auto settings = settingEpoch.load();
         const auto key = homeAssistant::topicKey({message->topic, size_t(message->topic_len)}, commandPrefix);
         if (key.empty())
             return;
@@ -127,6 +139,29 @@ void onMqttEvent(void *, esp_event_base_t, int32_t type, void *raw)
     }
 }
 
+int verifyBrokerCertificate(void *context, mbedtls_x509_crt *cert, int depth, uint32_t *flags)
+{
+    const auto date = [](const mbedtls_x509_time &t) {
+        return std::array{t.year, t.mon, t.day, t.hour, t.min, t.sec};
+    };
+    const auto now = std::time(nullptr);
+    std::tm utc{};
+    if (!gmtime_r(&now, &utc))
+        return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    const std::array current{utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec};
+    if (current < date(cert->valid_from) || current > date(cert->valid_to))
+        return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    return esp_crt_verify_callback(context, cert, depth, flags);
+}
+
+esp_err_t attachBrokerTrust(void *config)
+{
+    const auto result = esp_crt_bundle_attach(config);
+    if (result == ESP_OK)
+        mbedtls_ssl_conf_verify(static_cast<mbedtls_ssl_config *>(config), verifyBrokerCertificate, nullptr);
+    return result;
+}
+
 esp_mqtt_client_handle_t startBroker(const Settings &settings)
 {
     // The previous client and its callbacks have stopped. A newer save may already be pending.
@@ -134,7 +169,9 @@ esp_mqtt_client_handle_t startBroker(const Settings &settings)
     esp_mqtt_client_config_t config{};
     config.broker.address.hostname = settings.host;
     config.broker.address.port = settings.port;
-    config.broker.address.transport = MQTT_TRANSPORT_OVER_TCP;
+    config.broker.address.transport = settings.tls ? MQTT_TRANSPORT_OVER_SSL : MQTT_TRANSPORT_OVER_TCP;
+    if (settings.tls)
+        config.broker.verification.crt_bundle_attach = attachBrokerTrust;
     config.credentials.client_id = device.c_str();
     if (settings.username[0])
     {
@@ -160,7 +197,8 @@ struct Connection
 {
     esp_mqtt_client_handle_t client = nullptr;
     Settings settings;
-    uint32_t retry = 0, lastPublish = 0;
+    uint32_t retry = 0;
+    uint32_t lastPublish = 0;
     time_t boot = 0;
     std::array<uint8_t, 10> previous{};
 
@@ -186,10 +224,10 @@ struct Connection
             xQueueReset(commands);
         }
         WiFi.mode(WIFI_OFF);
-        if (!settings.port || held)
+        if (!settings.ssid[0] || held)
         {
             link = Link::Off;
-            appLog("WIFI", settings.port ? "Paused for the firmware update" : "Disabled");
+            appLog("WIFI", settings.ssid[0] ? "Paused for the firmware update" : "Disabled");
             return;
         }
         appLog("WIFI", "Connecting");
@@ -197,7 +235,7 @@ struct Connection
         connectWifi();
     }
 
-    bool ready(const std::string &subscription)
+    bool wifiReady()
     {
         if (!WiFi.isConnected())
         {
@@ -213,7 +251,15 @@ struct Connection
             appLog("WIFI", "Connected");
             // Shot history records the wall clock once SNTP has set it.
             configTime(0, 0, "pool.ntp.org", "time.google.com");
+            link = settings.port ? Link::Broker : Link::Online;
         }
+        return true;
+    }
+
+    bool brokerReady(const std::string &subscription)
+    {
+        if (!settings.port)
+            return false;
         if (!client)
             client = startBroker(settings);
         if (!connected)
@@ -291,13 +337,13 @@ struct Connection
             held = pauseRequested;
             connection.restart(held);
         }
-        if (!connection.settings.port || held)
+        if (!connection.settings.ssid[0] || held)
         {
             // Nothing to resume without settings; otherwise look for the end of the pause.
-            wait = connection.settings.port ? pdMS_TO_TICKS(250) : portMAX_DELAY;
+            wait = connection.settings.ssid[0] ? pdMS_TO_TICKS(250) : portMAX_DELAY;
             continue;
         }
-        if (!connection.ready(subscription))
+        if (!connection.wifiReady() || !connection.brokerReady(subscription))
         {
             wait = pdMS_TO_TICKS(1000);
             continue;
@@ -317,7 +363,7 @@ void start(NimBLEService *service, const char *name)
     if (!queue || !configurations || !commands || xTaskCreatePinnedToCore(run, "network", 6144, nullptr, 1, nullptr, 0) != pdPASS)
         return;
     Settings settings;
-    if (loadSettings(settings) && settings.port)
+    if (loadSettings(settings) && settings.ssid[0])
         xQueueOverwrite(configurations, &settings);
     requests = queue;
     service->addCharacteristic(new NetworkSetting());
@@ -357,25 +403,26 @@ void processSettings(bool busy)
 {
     using backflush::Result;
     const auto queue = requests.load();
-    Transfer request;
-    if (!queue || !xQueueReceive(queue, &request, 0))
+    Transfer received;
+    if (!queue || !xQueueReceive(queue, &received, 0))
         return;
-    Settings saved, settings;
+    Settings saved;
+    Settings settings;
     if (!loadSettings(saved))
         saved = {}; // Never merge passwords from a partially decoded record.
     bool missingSaved;
-    if (!request.packet.decode(settings, saved, &missingSaved))
-        reply.store({request.id, missingSaved ? Result::StorageError : Result::Invalid});
+    if (!received.packet.decode(settings, saved, &missingSaved))
+        reply.store({received.id, missingSaved ? Result::StorageError : Result::Invalid});
     else if (busy)
-        reply.store({request.id, Result::Busy});
+        reply.store({received.id, Result::Busy});
     else if (!PreferenceHelper::writeNetwork(encode(settings)))
-        reply.store({request.id, Result::StorageError});
+        reply.store({received.id, Result::StorageError});
     else
     {
         configFault = false;
         settings.generation = ++savedGeneration;
         xQueueOverwrite(configurations, &settings);
-        reply.store({request.id, Result::Saved});
+        reply.store({received.id, Result::Saved});
     }
 }
 } // namespace network

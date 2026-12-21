@@ -3,9 +3,10 @@
 #include <cassert>
 #include <cstdint>
 #include <string>
+#include "esp_crt_bundle.h"
 
 enum { MQTT_EVENT_ANY, MQTT_EVENT_CONNECTED, MQTT_EVENT_DISCONNECTED, MQTT_EVENT_DATA };
-constexpr int ESP_OK = 0, MQTT_TRANSPORT_OVER_TCP = 1;
+constexpr int MQTT_TRANSPORT_OVER_TCP = 1, MQTT_TRANSPORT_OVER_SSL = 2;
 using esp_event_base_t = const char *;
 struct FakeEvent
 {
@@ -16,7 +17,11 @@ struct FakeEvent
 using esp_mqtt_event_handle_t = FakeEvent *;
 struct esp_mqtt_client_config_t
 {
-    struct { struct { const char *hostname; int port, transport; } address; } broker;
+    struct
+    {
+        struct { const char *hostname; int port, transport; } address;
+        struct { esp_err_t (*crt_bundle_attach)(void *); bool skip_cert_common_name_check; } verification;
+    } broker;
     struct { const char *client_id, *username; struct { const char *password; } authentication; } credentials;
     struct { struct { const char *topic, *msg; bool retain; } last_will; int keepalive; } session;
     struct { int timeout_ms; } network;
@@ -29,7 +34,21 @@ struct FakeBroker
     unsigned subscriptions = 0, destroys = 0, states = 0;
     std::string failedTopic, lastState, availability;
     std::string host;
+    unsigned plainClients = 0, tlsClients = 0;
+    esp_err_t (*attachTrust)(void *) = nullptr;
+    bool hostnameMatches = true;
+    mbedtls_x509_crt certificate{{2000, 1, 1, 0, 0, 0}, {2099, 12, 31, 23, 59, 59}};
     void (*event)(void *, esp_event_base_t, int32_t, void *);
+
+    void connect()
+    {
+        mbedtls_ssl_config config;
+        uint32_t flags = hostnameMatches ? 0 : 1;
+        const bool verified = !attachTrust ||
+            (attachTrust(&config) == ESP_OK && config.verify &&
+             config.verify(config.context, &certificate, 0, &flags) == ESP_OK && !flags);
+        event(nullptr, nullptr, verified ? MQTT_EVENT_CONNECTED : MQTT_EVENT_DISCONNECTED, nullptr);
+    }
 };
 inline FakeBroker broker;
 using esp_mqtt_client_handle_t = FakeBroker *;
@@ -39,6 +58,17 @@ inline FakeBroker *esp_mqtt_client_init(const esp_mqtt_client_config_t *config)
     if (broker.failure == FakeBroker::Failure::Init)
         return nullptr;
     broker.host = config->broker.address.hostname;
+    broker.attachTrust = config->broker.verification.crt_bundle_attach;
+    if (config->broker.address.transport == MQTT_TRANSPORT_OVER_SSL)
+    {
+        assert(broker.attachTrust && !config->broker.verification.skip_cert_common_name_check);
+        ++broker.tlsClients;
+    }
+    else
+    {
+        assert(config->broker.address.transport == MQTT_TRANSPORT_OVER_TCP && !broker.attachTrust);
+        ++broker.plainClients;
+    }
     return &broker;
 }
 inline int esp_mqtt_client_register_event(FakeBroker *client, int, decltype(FakeBroker::event) event, void *)
@@ -52,7 +82,7 @@ inline int esp_mqtt_client_start(FakeBroker *client)
 {
     if (client->failure == FakeBroker::Failure::Start)
         return -1;
-    client->event(nullptr, nullptr, MQTT_EVENT_CONNECTED, nullptr);
+    client->connect();
     return ESP_OK;
 }
 inline void esp_mqtt_client_destroy(FakeBroker *client)

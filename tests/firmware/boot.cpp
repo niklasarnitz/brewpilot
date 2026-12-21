@@ -1399,6 +1399,8 @@ void testFirmwareBoot()
         require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm return to volumetric mode");
         require(volumetricsHelper.setDose(0, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
         learningRecovery();
+        testRssi = 0; // The Wi-Fi adapter is offline and contributes no commands.
+        networkFault = true;
         weigh(1250);
         for (uint32_t beforeExpiry : {10u, 0u, 50u})
         {
@@ -1434,18 +1436,19 @@ void testFirmwareBoot()
             for (int i = 0; i < 20; ++i)
                 weigh(1250);
             require(testPins[4] == outputOn && testPins[5] == outputOn,
-                    "a fresh Continuous press after release must still pour");
+                    "a fresh Continuous press still opens the valve and starts the pump offline");
             releasePanel();
             for (int i = 0; i < 3; ++i)
                 weigh(1250);
             panelKeys[0][stopKey] = true;
             for (int i = 0; i < 3; ++i)
                 weigh(1250);
-            require(!state.groupOne.open(), "Continuous remains available to stop the fresh pour");
+            require(testPins[4] == outputOff && testPins[5] == outputOff, "Continuous still stops the valve and pump offline");
             releasePanel();
             for (int i = 0; i < 3; ++i)
                 weigh(1250);
         }
+        networkFault = false;
 
         doseRequest = doses::Request{2, 25, 1, 1};
         weigh(0);
