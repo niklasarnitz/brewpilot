@@ -1,6 +1,13 @@
 #include "state/State.h"
 
 #include "config/SelectedMachine.h"
+#include <tuple>
+
+bool DoseIntent::operator!=(const DoseIntent &other) const
+{
+    return std::tie(settingsRevision, armedWeightTenths, mode, dosingAllowed) !=
+           std::tie(other.settingsRevision, other.armedWeightTenths, other.mode, other.dosingAllowed);
+}
 
 bool Programming::claim(ProgrammingTarget target)
 {

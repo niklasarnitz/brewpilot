@@ -208,9 +208,8 @@ static void driverContracts()
     }
 }
 
-int main()
+static void scanAndSelection()
 {
-    driverContracts();
     failQueueCreate = true;
     scale::startClient();
     assert(!fake::worker.joinable());
@@ -259,7 +258,12 @@ int main()
     pollClient(false);
     fake::step();
     assert(!client && !scan.isScanning());
+}
 
+int main()
+{
+    driverContracts();
+    scanAndSelection();
     uint8_t grams[] = {0xef, 0xdd, 8, 3, 90, 2, 5, 90};
     uint8_t ounces[] = {0xef, 0xdd, 8, 3, 90, 5, 8, 90};
     uint8_t weight[] = {0xef, 0xdd, 0x0c, 8, 5, 0xd2, 4, 0, 0, 1, 0, 0xdb, 9};

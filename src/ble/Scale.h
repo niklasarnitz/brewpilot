@@ -50,7 +50,6 @@ struct Sample
     bool current() const { return !pendingLosses.load() && receivedGeneration == generation.load(); }
 };
 
-enum class Mode : uint8_t { Off, Brew, Timed };
 // Weight targets in tenths of a gram.
 constexpr uint16_t minTarget = 10, maxTarget = 1000;
 // A one-time program-by-weight session started from the app. It is never saved.
@@ -59,5 +58,6 @@ enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed
 constexpr uint32_t sessionTimeoutMs = 120000;
 using Request = std::array<uint8_t, 11>;
 using Status = std::array<uint8_t, 18>;
+enum class Result : uint8_t { Ok = 0, Busy = 1, StorageError = 2, Invalid = 3 };
 enum class Phase : uint8_t { Idle, Taring, Running, Settling };
 } // namespace scale

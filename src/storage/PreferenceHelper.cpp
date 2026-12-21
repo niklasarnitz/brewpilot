@@ -168,7 +168,7 @@ static_assert(sizeof(DoseRecord) == 192 && std::has_unique_object_representation
 bool validWeights(const DoseValues &weights)
 {
     return std::all_of(weights.begin(), weights.end(), [](uint32_t value) {
-        return value == 0 || (value >= scale::minTarget && value <= scale::maxTarget);
+        return value == 0 || validDoseWeight(value);
     });
 }
 } // namespace
@@ -197,9 +197,9 @@ PreferenceHelper::Read PreferenceHelper::readDoseSettings(DoseSettings &settings
 
     DoseSettings next;
     // Legacy mode 2 was a learning session for volumetric doses.
-    if (legacy[2] == uint8_t(scale::Mode::Brew))
+    if (legacy[2] == uint8_t(DoseMode::BrewByWeight))
     {
-        next.mode = scale::Mode::Brew;
+        next.mode = DoseMode::BrewByWeight;
         for (unsigned i = 0; i < next.targets.size(); ++i)
             next.targets[i] = legacy[3 + 2 * i] | (legacy[4 + 2 * i] << 8);
         if (!validWeights(next.targets))
@@ -209,7 +209,7 @@ PreferenceHelper::Read PreferenceHelper::readDoseSettings(DoseSettings &settings
         return Read::Unreadable;
 
     // An unsuccessful migration leaves the identical legacy settings available.
-    if (next.mode == scale::Mode::Brew || next.targets != DoseValues{})
+    if (next.mode == DoseMode::BrewByWeight || next.targets != DoseValues{})
         writeDoseSettings(next);
     settings = next;
     return Read::Loaded;
@@ -234,27 +234,26 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseRecord(Dose
 {
     DoseRecord record{};
     size_t length = 0;
-    const auto status = readBytes(doseKey, reinterpret_cast<uint8_t *>(&record), sizeof(record), &length);
-    if (status != Read::Loaded)
+    if (const auto status = readBytes(doseKey, reinterpret_cast<uint8_t *>(&record), sizeof(record), &length);
+        status != Read::Loaded)
         return status;
     const auto &[version, mode, targets, names] = record.config;
     const bool v1 = version == 1 && length == sizeof(record.config);
-    const bool v2 = version == 2 && length == sizeof(record);
-    if ((!v1 && !v2) || mode > uint8_t(scale::Mode::Timed))
+    if (const bool v2 = version == 2 && length == sizeof(record); (!v1 && !v2) || mode > uint8_t(DoseMode::Timed))
         return Read::Unreadable;
-    if (mode == uint8_t(scale::Mode::Brew) && !validWeights(targets))
+    if (mode == uint8_t(DoseMode::BrewByWeight) && !validWeights(targets))
         return Read::Unreadable;
     for (const auto &group : record.corrections)
-        if (!std::all_of(group.begin(), group.end(), [](const auto &window) { return window.valid(); }))
+        if (!std::all_of(group.begin(), group.end(), [](const RollingCorrection &window) { return window.valid(); }))
             return Read::Unreadable;
-    settings = {scale::Mode(mode), targets, names, record.corrections};
+    settings = {DoseMode(mode), targets, names, record.corrections};
     return Read::Loaded;
 }
 
 bool PreferenceHelper::CheckedPreferences::putDoseRecord(const DoseSettings &settings)
 {
     const bool learned = std::any_of(settings.corrections.begin(), settings.corrections.end(), [](const auto &group) {
-        return std::any_of(group.begin(), group.end(), [](const auto &window) { return !window.empty(); });
+        return std::any_of(group.begin(), group.end(), [](const RollingCorrection &window) { return !window.empty(); });
     });
     const DoseRecord record{{learned ? 2u : 1u, uint8_t(settings.mode), settings.targets, settings.names}, settings.corrections};
     const auto length = learned ? sizeof(record) : sizeof(record.config);

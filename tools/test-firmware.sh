@@ -71,10 +71,11 @@ scales="$project_dir/src/ble/scales"
 "$build_dir/scale_packets"
 unity="$project_dir/tests/vendor/unity"
 # The host loop links test doubles for the ESP32 radio and flash adapters.
-sources=$(find "$project_dir/src" "$project_dir/tests/firmware" -name '*.cpp' \
+sources=$(find "$project_dir/src" -name '*.cpp' \
     ! -path '*/ble/Ble.cpp' ! -path '*/ble/FirmwareUpdate.cpp' ! -path '*/ble/FirmwareSignature.cpp' \
     ! -path '*/ble/ScaleClient.cpp' \
     ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' | LC_ALL=C sort)
+firmware_tests=$(find "$project_dir/tests/firmware" -name '*.cpp' | LC_ALL=C sort)
 "${CC:-cc}" -std=c99 -DUNITY_EXCLUDE_SETJMP_H -c "$unity/unity.c" -o "$build_dir/unity.o"
 
 adapter() {
@@ -106,6 +107,20 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     adapter network_settings
     adapter home_assistant
     python3 -c 'import json, sys; [json.loads(line) for line in sys.stdin]' < "$build_dir/$variant/home_assistant.jsonl"
+    # Integration check: actual machine loop and scale drivers, with only the hardware boundaries replaced.
+    # The separately instrumented firmware and scale suites supply the coverage report.
+    old_ifs=$IFS
+    IFS='
+'
+    # shellcheck disable=SC2086 # Split $sources on newlines only.
+    "$compiler" -std=c++20 -pthread -fno-rtti -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-private-field \
+        -fsanitize=address,undefined -fno-sanitize-recover=all -DARDUINO -DBREWPILOT_TEST_RADIO_LOOP \
+        -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
+        -I "$project_dir/tests/scale" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
+        $sources "$project_dir/tests/firmware/PanelModel.cpp" "$project_dir/src/ble/ScaleClient.cpp" "$scales"/*.cpp \
+        "$project_dir/tests/weight_recovery_loop.cpp" -o "$out/weight_recovery_loop"
+    IFS=$old_ifs
+    "$out/weight_recovery_loop"
     binary="$build_dir/$variant/tests"
     set -- -std=c++17 -O2 -g -Wall -Wextra -Werror -Wundef -fsanitize=address,undefined -fno-sanitize-recover=all \
         -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="9.8"' '-DBREWPILOT_FIRMWARE_VERSION="v7.6.5-test"' \
@@ -117,8 +132,8 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     old_ifs=$IFS
     IFS='
 '
-    # shellcheck disable=SC2086 # Split $sources on newlines only.
-    "$compiler" "$@" $sources
+    # shellcheck disable=SC2086 # Split source lists on newlines only.
+    "$compiler" "$@" $sources $firmware_tests
     IFS=$old_ifs
     LLVM_PROFILE_FILE="$build_dir/$variant/tests.profraw" "$binary"
 

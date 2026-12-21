@@ -7,6 +7,7 @@
 #include "input/ButtonEvents.h"
 #include "state/ScaleControl.h"
 #include "storage/CleaningSettings.h"
+#include "storage/DoseControl.h"
 #include "storage/PreferenceHelper.h"
 
 class VolumetricsHelper
@@ -18,7 +19,7 @@ private:
     PreferenceHelper::Read cleaningRead = PreferenceHelper::Read::Missing;
     uint32_t cleaningLoadAttempt = 0;
     PreferenceHelper &preferenceHelper;
-    // A single keypad result owns programming through its flash write.
+    // The keypad or scale reservation protects this dose through its flash write.
     struct LearnedDose
     {
         GroupHeadButtonEvent button = GroupHeadButtonEvent::NONE;
@@ -27,12 +28,13 @@ private:
     uint32_t pendingTeaMs = 0;
     uint16_t pulsesPerLitre[2]{};
     uint8_t doseRequestId = 0, doseResult = 0;
-    uint32_t doseRevision = 0;
+    uint8_t scaleRequestId = 0, scaleResult = 0;
 
     uint8_t commitPulseDoses(const DoseValues &values);
     uint8_t saveDoses(const doses::Request &request, bool busy);
-    void saveLearnedKeypadDose();
-    bool saveLearnedDose(GroupHeadButtonEvent dose, uint32_t value);
+    uint8_t saveScaleTargets(const scale::Request &request, bool busy);
+    uint8_t programByWeight(const scale::Request &request, bool blockSession);
+    bool saveLearnedDose();
     void readCleaningSettings();
 
     void logDoseSettings() const;
@@ -40,6 +42,7 @@ private:
 public:
     Programming programming;
     ScaleControl scale{programming};
+    DoseControl dose{preferenceHelper, programming, scale};
     explicit VolumetricsHelper(PreferenceHelper &preferenceHelper);
 
     void setup();
@@ -54,6 +57,7 @@ public:
 
     bool writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value);
     void queueLearnedDose(GroupHeadButtonEvent event, uint64_t value);
+    void queueLearnedWeightDose(GroupHeadButtonEvent event, uint32_t value);
     void queueLearnedTea(uint32_t elapsed);
     // Learned settings wait in RAM until all water outputs are off.
     void saveLearnedSettings();
@@ -62,8 +66,10 @@ public:
     // Saves the dose of button 0-3 alone, whatever the other three hold; returns the BLE result code.
     uint8_t setDose(unsigned index, uint32_t pulses, bool busy);
     doses::Status doseStatus() const;
-    uint32_t pulseDoseRevision() const;
-    bool doseStorageFault() const;
+
+    void configureScale(const scale::Request &request, bool busy, bool blockSession = false);
+    scale::Status scaleStatus() const;
+    bool scaleEnabled() const;
 
     bool writeTeaWaterSetting(uint32_t value);
 

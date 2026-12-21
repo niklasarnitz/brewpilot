@@ -6,27 +6,24 @@
 #include "state/State.h"
 #include "storage/PreferenceHelper.h"
 #include <optional>
-#include <string_view>
 
 namespace diagnostics { enum class ScaleAbort : int32_t; }
+class DoseControl;
 
 class ScaleControl
 {
 public:
-    // Until finishSession(): pulses or milliseconds in the reserved mode, or pulses per litre for CONTINUOUS.
-    struct Learned { GroupHeadButtonEvent dose; int group; uint32_t value; };
+    // A settled session's pulse estimate until finishSession(), or pulses per litre for CONTINUOUS.
+    // A nonzero group identifies the settled session even if no flow estimate was possible.
+    struct Learned { GroupHeadButtonEvent dose; int group; uint32_t pulses; };
     enum class Progress { Taring, Running, Settling, Reached, Abort };
 
 private:
     Programming &reservation;
-    DoseSettings doses{};
     std::optional<scale::Identity> selection;
     std::optional<uint32_t> selectionSince;
     PreferenceHelper::Read selectionRead = PreferenceHelper::Read::Missing;
-    uint32_t settingsRevision = 0;
-    PreferenceHelper::Read settingsRead = PreferenceHelper::Read::Loaded;
-    uint32_t settingsLoadAttempt = 0;
-    uint8_t requestId = 0, result = 0;
+    uint32_t selectionLoadAttempt = 0;
     scale::Sample sample{};
     int owner = 0;
     uint32_t shotGeneration = 0;
@@ -35,14 +32,16 @@ private:
     bool interrupted = false;
     uint32_t zeroAt = 0;
     uint32_t started = 0;
-    struct CorrectionSlot { unsigned group, dose; };
+    struct CorrectionSlot
+    {
+        DoseControl &settings;
+        unsigned group;
+        unsigned dose;
+    };
     std::optional<CorrectionSlot> learning;
-    bool correctionDirty = false;
-    std::optional<uint32_t> correctionWriteAt;
     int cutoff = 0, stableWeight = 0;
     uint32_t closedAt = 0, stableAt = 0;
     uint32_t closedPulses = 0;
-    uint64_t closedDurationMs = 0;
     struct Point { int weight; uint32_t pulses; };
     // One point per rising tenth of a gram covers the full 5 g correction window.
     std::array<Point, 52> history{};
@@ -67,43 +66,29 @@ private:
     Plateau plateau(uint32_t now);
     Progress abortShot(diagnostics::ScaleAbort cause) const;
     Progress settleSession(GroupHeadButtonEvent dose, uint32_t now);
-    Progress progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now);
+    Progress progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings);
 
     scale::Link link(uint32_t now) const;
-    uint8_t command(const scale::Request &request, bool blockSession);
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
     uint8_t change(bool calibrating, scale::Program state, uint16_t weightOrGroup);
-    uint8_t save(const scale::Request &request, bool busy, PreferenceHelper &preferences);
-    uint8_t commit(DoseSettings next, PreferenceHelper &preferences);
-    void applySettings(const DoseSettings &next);
 
 public:
     explicit ScaleControl(Programming &reservation);
-    uint32_t doseIntent() const;
-    void load(PreferenceHelper &preferences);
     void loadSelection(PreferenceHelper &preferences);
     // Loop task only. Pass busy for active operations, OTA and the pass that stops them.
     uint8_t setScaleIdentity(const scale::Identity &identity, bool busy, PreferenceHelper &preferences);
     const std::optional<scale::Identity> &scaleIdentity() const;
-    void poll(bool paused);
-    void storageUnavailable();
-    void recoverSettings(PreferenceHelper &preferences); // Call only when idle.
-    void persistCorrection(PreferenceHelper &preferences); // Call only when idle.
-    bool dosingAllowed() const;
+    void poll(bool enabled);
+    void recoverSelection(PreferenceHelper &preferences); // Call only when idle.
+    uint16_t armedWeight() const;
+    void invalidateCorrection(const std::array<bool, 4> &changed);
+    void cancelCorrection();
     bool reservesProgramming() const;
     uint8_t activeGroup() const;
     scale::Phase phase() const;
-    void configure(const scale::Request &request, bool busy, PreferenceHelper &preferences, bool blockSession = false);
-    // Only an explicit confirmation handler may set confirmed. Legacy callers always pass false.
-    uint8_t setMode(scale::Mode value, bool confirmed, bool busy, PreferenceHelper &preferences);
-    // Repair replaces the entire unreadable snapshot. Partial and legacy writes cannot repair it.
-    uint8_t repairSettings(const DoseSettings &next, bool confirmed, bool busy, PreferenceHelper &preferences);
-    uint8_t setTarget(unsigned index, uint16_t tenths, bool busy, PreferenceHelper &preferences);
-    uint8_t setKeypadTargets(const DoseValues &values, bool timed, PreferenceHelper &preferences);
-    uint8_t setDoseName(unsigned index, std::string_view name, bool busy, PreferenceHelper &preferences);
-    const DoseSettings &doseSettings() const;
-    bool unset(GroupHeadButtonEvent dose) const;
-    scale::Status status() const;
+    uint8_t program(scale::Program command, uint16_t weight);
+    struct Reading { scale::Link link; scale::Program program; int32_t tenths; };
+    Reading reading(bool enabled) const;
     void update(scale::Sample reading);
     bool enabled() const;
     uint32_t tareRequest() const;
@@ -124,13 +109,13 @@ public:
     int16_t lastShotWeight() const;
     uint16_t lastShotTarget() const;
     int16_t lastShotCorrection() const;
-    bool begin(int group, GroupHeadButtonEvent dose, uint32_t now);
+    bool begin(int group, GroupHeadButtonEvent dose, uint32_t now, bool byWeight);
     void release(int group);
     bool owns(int group) const;
     // Only a programming or calibration pour still needs the interlock after opening.
     bool requiresLiveScale() const;
     bool permitsWater() const;
     uint32_t sampleTime() const;
-    void confirmClosure(uint32_t now, uint32_t pulses, uint64_t durationMs = 0);
-    Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now);
+    void confirmClosure(uint32_t now, uint32_t pulses);
+    Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings);
 };
