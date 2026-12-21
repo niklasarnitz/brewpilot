@@ -1,5 +1,9 @@
 #pragma once
 
+#if !defined(BREWPILOT_FIRMWARE_VERSION) && __has_include(<BrewPilotFirmwareVersion.h>)
+#include <BrewPilotFirmwareVersion.h>
+#endif
+
 #if !defined(BREWPILOT_PCB_REV) || !defined(BREWPILOT_FIRMWARE_VERSION)
 #error "Build through PlatformIO, which sets BREWPILOT_PCB_REV and BREWPILOT_FIRMWARE_VERSION"
 #endif

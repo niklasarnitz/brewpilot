@@ -19,6 +19,7 @@
 #include "network/Network.h"
 #include "network/ReleaseService.h"
 #include "config/BoardPins.h"
+#include "config/BuildIdentity.h"
 #include "config/SelectedMachine.h"
 #include "input/ButtonEvents.h"
 #include "input/InputHandler.h"

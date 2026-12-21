@@ -1,6 +1,8 @@
 # PlatformIO pre-script: stamps the firmware with `git describe`, such as v1.2.0 on tag fw-v1.2.0.
 # Plain v* tags such as v0.3 mark PCB revisions and are ignored.
+import json
 import subprocess
+from pathlib import Path
 
 Import("env")  # noqa: F821 - provided by PlatformIO
 
@@ -13,4 +15,11 @@ try:
 except (OSError, subprocess.CalledProcessError):
     version = "unknown"
 
-env.Append(CPPDEFINES=[("BREWPILOT_FIRMWARE_VERSION", env.StringifyMacro(version))])  # noqa: F821
+# Only translation units which include BuildIdentity depend on the version.
+build_dir = Path(env.subst("$BUILD_DIR"))  # noqa: F821
+build_dir.mkdir(parents=True, exist_ok=True)
+header = build_dir / "BrewPilotFirmwareVersion.h"
+stamp = f"#pragma once\n#define BREWPILOT_FIRMWARE_VERSION {json.dumps(version, ensure_ascii=False)}\n".encode()
+if not header.exists() or header.read_bytes() != stamp:
+    header.write_bytes(stamp)
+env.AppendUnique(CPPPATH=[str(build_dir)])  # noqa: F821
