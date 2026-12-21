@@ -71,6 +71,11 @@ S27 tests check the five active-low LEDs at boot, during extraction, programming
 and backflush, and after stop. Both machine pinouts and output polarities are checked.
 The panel scenarios use settled contacts; a separate scenario and the boot test run the real
 10 ms loop to check the 20 ms key debounce against spikes and bouncing presses and releases.
+The acceptance scenario boots each variant in a fresh process with populated legacy storage.
+It checks offline panel operation, Bluetooth/LAN/MQTT commands arriving during physical STOP,
+and legacy shot-slot preservation until confirmation. It feeds the machine loop at the
+transport boundaries and supplies the probation flag. It does not boot an older ESP32 image,
+exercise physical NVS or BLE bonds, or measure latency under real radio load.
 Scenarios include doses, Tea Press/Held at 50 ms sample intervals, STOP/backflush,
 prolonged boiler filling without locking drinks, programming and 24 consecutive
 mixed sessions on the same machine. S27 has only one physical group panel;

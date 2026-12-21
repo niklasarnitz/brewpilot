@@ -178,6 +178,8 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     "$compiler" "$@" $sources $firmware_tests
     IFS=$old_ifs
     LLVM_PROFILE_FILE="$build_dir/$variant/tests.profraw" "$binary"
+    # Start with fresh firmware globals before seeding the pre-upgrade flash image.
+    LLVM_PROFILE_FILE="$out/acceptance.profraw" "$binary" --acceptance
 
     # Run the real OTA adapter through the machine loop and both protocol 3 command queues.
     # shellcheck disable=SC2086 # Compiler flags are lists.

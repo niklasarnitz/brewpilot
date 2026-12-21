@@ -1,6 +1,7 @@
 #include "Scenarios.h"
 #include "StateMachineFixture.h"
 #include <iterator>
+#include <string_view>
 #include <unity.h>
 
 void bleTelemetry()
@@ -292,9 +293,14 @@ template<void (*scenario)()> void unityScenario()
 }
 
 #define SCENARIO(name) UnityDefaultTestRun(unityScenario<name>, #name, __LINE__)
-int main()
+int main(int argc, char **argv)
 {
     UNITY_BEGIN();
+    if (argc == 2 && std::string_view(argv[1]) == "--acceptance")
+    {
+        SCENARIO(testIntegratedAcceptance);
+        return UNITY_END();
+    }
     SCENARIO(testFirmwareBoot);
     SCENARIO(diagnosticJournal);
     SCENARIO(diagnosticJournalRecovery);

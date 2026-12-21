@@ -7,6 +7,7 @@ void boundedTransitionMatrix();
 
 // boot.cpp
 void testFirmwareBoot();
+void testIntegratedAcceptance();
 
 // diagnostics.cpp
 void diagnosticJournal();
