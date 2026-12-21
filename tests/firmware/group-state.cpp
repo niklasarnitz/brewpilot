@@ -187,13 +187,13 @@ void weightDoses()
     weight(1250);
     require(!control.begin(0, doseKeys[0], millis(), true) && !control.begin(3, doseKeys[0], millis(), true),
             "only the two physical groups can own the scale");
-    require(control.progress(doseKeys[0], 0, millis(), f.volumes.dose.settings().targets) == ScaleControl::Progress::Abort,
+    require(control.progress(doseKeys[0], 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
             "a ready scale with no owner cannot advance a dose");
     f.step(doseKeys[1]);
     id = control.tareRequest();
-    require(control.progress(Event::NONE, 0, millis(), f.volumes.dose.settings().targets) == ScaleControl::Progress::Abort,
+    require(control.progress(Event::NONE, 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
             "an invalid button cannot advance a dose");
-    require(control.progress(Event::CONTINUOUS, 0, millis(), f.volumes.dose.settings().targets) == ScaleControl::Progress::Abort,
+    require(control.progress(Event::CONTINUOUS, 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
             "an unarmed Continuous event cannot advance a weighed shot");
     control.update({scale::Link::Ready, 0, millis(), id, -1000, 0});
     f.step();
@@ -276,22 +276,22 @@ void weightDoses()
     weight(381);
     f.step(doseKeys[1]);
     id = f.tare();
-    weight(350);
+    weight(340);
     f.step();
-    require(f.observed.open(), "learn half the observed 2 g overshoot, not all");
-    weight(351);
+    require(f.observed.open(), "do not close before the learned cutoff");
+    weight(341);
     f.step();
-    require(!f.observed.open(), "close at 35.1 g after learning");
+    require(!f.observed.open(), "close 2 g early after observing 2 g of overshoot");
     weight(-1000);
     for (int delay : {0, 5000})
     {
         weight(1200);
         f.step(doseKeys[1]);
         id = f.tare();
-        weight(350);
+        weight(340);
         f.step();
         require(f.observed.open(), "discard implausible end weights");
-        weight(351);
+        weight(341);
         f.step();
         require(!f.observed.open(), "retain previous correction after invalid reading");
         testMillis += delay;
@@ -1601,12 +1601,12 @@ void weightShotRecords()
                 shot.weight == 250 && shot.targetTenths == 240 && shot.correction == 0,
             "record the settled weight and the 24 g target");
 
-    // Half of the 1 g overshoot closes the next shot 0.5 g early.
+    // The 1 g overshoot closes the next shot 1 g early.
     start();
-    weigh(236, 100);
+    weigh(231, 100);
     weigh(-1000, 600);
     shot = last();
-    require(newest() == 2 && shot.weight == 236 && shot.correction == 5 && shot.targetTenths == 240,
+    require(newest() == 2 && shot.weight == 231 && shot.correction == 10 && shot.targetTenths == 240,
             "without a plateau, record the weight at the stop and the correction used");
 
     start();
@@ -1695,8 +1695,8 @@ void confirmedDoseChanges()
         require(select(DoseMode::Volumetric, false) == 3 && select(DoseMode::BrewByWeight) == 0 && testBlobWrites == before,
                 "cancel and same-mode selection write nothing");
         tare = start();
-        weigh(235, tare, 50);
-        require(!f.observed.open() && control.lastShotCorrection() == 6, "cancel and same-mode selection preserve learned correction");
+        weigh(228, tare, 50);
+        require(!f.observed.open() && control.lastShotCorrection() == 12, "cancel and same-mode selection preserve learned correction");
         const auto counters = f.handler.usageCounters().values().groups;
         require(counters[number - 1][size_t(usage::Group::Extractions)] == 3, "count the three completed extractions");
         require(select(DoseMode::Volumetric) == 0 && doses().targets == DoseValues{} && select(DoseMode::BrewByWeight) == 0 && doses().targets == DoseValues{},

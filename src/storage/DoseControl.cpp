@@ -34,6 +34,7 @@ void DoseControl::storageUnavailable()
 
 void DoseControl::load()
 {
+    scale.cancelCorrection(); // Never settle against settings whose durable state was unknown.
     DoseSettings next;
     settingsRead = preferences.readDoseSettings(next);
     if (ready())
@@ -70,28 +71,59 @@ void DoseControl::applySettings(const DoseSettings &next)
             std::array<bool, 4> changed{};
             for (unsigned i = 0; i < changed.size(); ++i)
                 changed[i] = modeChanged || next.targets[i] != doses.targets[i];
-            scale.invalidateCorrections(changed);
+            scale.invalidateCorrection(changed);
         }
     }
     doses = next;
+    correctionDirty = false;
 }
 
-uint8_t DoseControl::commit(const DoseSettings &next)
+void DoseControl::recordCorrection(unsigned group, unsigned dose, int32_t settled, uint16_t cutoff)
+{
+    doses.corrections[group][dose].record(settled, cutoff);
+    correctionDirty = true;
+}
+
+void DoseControl::persistCorrection()
+{
+    if (!correctionDirty || !ready())
+        return;
+    const uint32_t now = millis();
+    constexpr uint32_t correctionWriteIntervalMs = 60000;
+    if (correctionWriteAt.has_value() && now - *correctionWriteAt < correctionWriteIntervalMs)
+        return;
+    correctionWriteAt = now;
+    // A failed learning write leaves live offsets usable and retries at the same idle rate.
+    correctionDirty = !preferences.writeDoseCorrection(doses);
+}
+
+uint8_t DoseControl::commit(DoseSettings next)
 {
     const bool repair = settingsRead == Read::Unreadable;
     if (!repair && next == doses)
         return uint8_t(Result::Ok);
+    if (repair || next.mode != doses.mode)
+        next.corrections = {};
+    else
+    {
+        next.corrections = doses.corrections;
+        for (unsigned i = 0; i < next.targets.size(); ++i)
+            if (next.targets[i] != doses.targets[i])
+                next.corrections[0][i] = next.corrections[1][i] = {};
+    }
     const auto write = preferences.writeDoseSettings(next, repair ? nullptr : &doses, repair);
     if (write == DoseWrite::Uncertain)
     {
         // Keep the last readback but block presets and partial edits pending an idle reload.
         settingsRead = Read::Unavailable;
         settingsLoadAttempt = millis();
+        scale.cancelCorrection();
     }
     if (write != DoseWrite::Saved)
         return uint8_t(Result::StorageError);
     applySettings(next);
     settingsRead = Read::Loaded;
+    correctionWriteAt = millis();
     return uint8_t(Result::Ok);
 }
 

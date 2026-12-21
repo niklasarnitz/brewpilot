@@ -147,8 +147,7 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     using Progress = ScaleControl::Progress;
     auto &scale = volumetricsHelper.scale;
     const bool cancel = event == GroupHeadButtonEvent::CONTINUOUS && scale.phase() != scale::Phase::Settling;
-    const auto &targets = volumetricsHelper.dose.settings().targets;
-    const auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now, targets);
+    const auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now, volumetricsHelper.dose);
     if (progress == Progress::Abort)
     {
         interrupted = !cancel || group.active != GroupHeadButtonEvent::CONTINUOUS;

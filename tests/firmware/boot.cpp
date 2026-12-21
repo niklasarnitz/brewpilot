@@ -439,9 +439,10 @@ void weightRecovery()
         }
         token = rig.pour(0);
         rig.report(98, token);
-        require(testPins[rig.valve], "neither recovery nor incomplete settlement changed the correction");
-        rig.key(stopKey, true);
-        rig.key(stopKey, false);
+        require(testPins[rig.valve], "recovery and incomplete settlement did not increase the correction");
+        rig.report(99, token);
+        require(!testPins[rig.valve], "recovery and incomplete settlement did not decrease the correction");
+        rig.lose();
     }
 }
 

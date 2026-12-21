@@ -2,6 +2,7 @@
 
 #include "state/State.h"
 #include "storage/PreferenceHelper.h"
+#include <optional>
 #include <string_view>
 
 class ScaleControl;
@@ -15,8 +16,10 @@ class DoseControl
     PreferenceHelper::Read settingsRead = PreferenceHelper::Read::Loaded;
     uint32_t settingsLoadAttempt = 0;
     uint32_t revision = 0;
+    bool correctionDirty = false;
+    std::optional<uint32_t> correctionWriteAt;
 
-    uint8_t commit(const DoseSettings &next);
+    uint8_t commit(DoseSettings next);
     void applySettings(const DoseSettings &next);
 
 public:
@@ -28,6 +31,9 @@ public:
     void load(); // The caller has opened preferences.
     void storageUnavailable();
     void recover(); // Call only when idle.
+    // ScaleControl reports only eligible settled shots. Group and dose are zero-based.
+    void recordCorrection(unsigned group, unsigned dose, int32_t settled, uint16_t cutoff);
+    void persistCorrection(); // Call only when idle.
 
     // Legacy callers cannot confirm a mode change or a full repair.
     uint8_t setMode(DoseMode value, bool confirmed, bool busy);

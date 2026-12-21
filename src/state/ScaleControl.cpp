@@ -2,6 +2,7 @@
 #include "ble/ScaleClient.h"
 #include "ble/Shots.h"
 #include "storage/Diagnostics.h"
+#include "storage/DoseControl.h"
 
 #include <Arduino.h>
 #include <algorithm>
@@ -91,13 +92,13 @@ uint16_t ScaleControl::armedWeight() const
     return !calibration && session == scale::Program::Armed ? sessionTarget : 0;
 }
 
-void ScaleControl::invalidateCorrections(const std::array<bool, 4> &changed)
+void ScaleControl::invalidateCorrection(const std::array<bool, 4> &changed)
 {
-    learning = nullptr;
-    for (unsigned i = 0; i < changed.size(); ++i)
-        if (changed[i])
-            correction[0][i] = correction[1][i] = 0;
+    if (learning && changed[learning->dose])
+        cancelCorrection();
 }
+
+void ScaleControl::cancelCorrection() { learning.reset(); }
 
 uint8_t ScaleControl::program(scale::Program command, uint16_t weight)
 {
@@ -260,10 +261,10 @@ void ScaleControl::update(scale::Sample reading)
     if (state == Plateau::Stable)
     {
         shotWeight = sample.tenths;
-        *learning = (*learning + std::max(0, int(sample.tenths) - cutoff) + 1) / 2;
+        learning->settings.recordCorrection(learning->group, learning->dose, sample.tenths, cutoff);
     }
     if (state != Plateau::Waiting)
-        learning = nullptr;
+        cancelCorrection();
 }
 
 ScaleControl::Plateau ScaleControl::plateau(uint32_t now)
@@ -323,7 +324,7 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent dose, uint32_t now, boo
     sessionShot = startsSession;
     if (sessionShot)
         session = scale::Program::Running;
-    learning = nullptr;
+    cancelCorrection();
     ++tareId;
     taring = true;
     nearZero = false;
@@ -390,8 +391,7 @@ ScaleControl::Progress ScaleControl::settleSession(GroupHeadButtonEvent dose, ui
     return Progress::Reached;
 }
 
-ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now,
-                                              const std::array<uint32_t, 4> &weightTargets)
+ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings)
 {
     if (!owner || unsigned(dose) > unsigned(GroupHeadButtonEvent::CONTINUOUS) ||
         (dose == GroupHeadButtonEvent::CONTINUOUS && !calibrating()))
@@ -414,7 +414,7 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
             journal.record(Code::ScaleCupRemoved, uint8_t(owner), sample.low);
             return Progress::Abort;
         }
-        return progressPour(dose, pulses, now);
+        return progressPour(dose, pulses, now, settings);
     }
     // Before its tare a negative weight is an offset to clear; after it, a lifted cup.
     const bool tared = !taring || sample.tareId == tareId;
@@ -440,8 +440,9 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         if (!calibrating())
         {
             const auto index = unsigned(dose);
-            shotTarget = sessionShot ? sessionTarget : uint16_t(weightTargets[index]);
-            shotCorrection = sessionShot ? 0 : std::min(correction[owner - 1][index], shotTarget / 4);
+            const auto &config = settings.settings();
+            shotTarget = sessionShot ? sessionTarget : uint16_t(config.targets[index]);
+            shotCorrection = sessionShot ? 0 : config.corrections[owner - 1][index].offsetTenths(shotTarget);
             cutoff = shotTarget - shotCorrection;
         }
         return Progress::Running;
@@ -450,10 +451,10 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
         return abortShot(ScaleAbort::TareChanged);
     if (elapsed >= 90000)
         return abortShot(ScaleAbort::PourTimeout);
-    return progressPour(dose, pulses, now);
+    return progressPour(dose, pulses, now, settings);
 }
 
-ScaleControl::Progress ScaleControl::progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now)
+ScaleControl::Progress ScaleControl::progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings)
 {
     if (calibrating())
     {
@@ -490,7 +491,7 @@ ScaleControl::Progress ScaleControl::progressPour(GroupHeadButtonEvent dose, uin
     if (!interrupted)
     {
         confirmClosure(now, pulses);
-        learning = &correction[owner - 1][unsigned(dose)];
+        learning.emplace(CorrectionSlot{settings, unsigned(owner - 1), unsigned(dose)});
     }
     return Progress::Reached;
 }

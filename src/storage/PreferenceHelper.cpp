@@ -150,14 +150,20 @@ namespace
 {
 constexpr char doseKey[] = "DOSE_CFG";
 constexpr char doseMarker[] = "DOSE_CFG_SEEN";
-struct DoseRecord
+struct DoseRecordV1
 {
     uint32_t version;
     uint32_t mode;
     DoseValues targets;
     decltype(DoseSettings::names) names;
 };
-static_assert(sizeof(DoseRecord) == 152 && std::has_unique_object_representations_v<DoseRecord>);
+struct DoseRecord
+{
+    DoseRecordV1 config;
+    decltype(DoseSettings::corrections) corrections;
+};
+static_assert(sizeof(DoseRecordV1) == 152);
+static_assert(sizeof(DoseRecord) == 192 && std::has_unique_object_representations_v<DoseRecord>);
 
 bool validWeights(const DoseValues &weights)
 {
@@ -211,8 +217,7 @@ PreferenceHelper::Read PreferenceHelper::readDoseSettings(DoseSettings &settings
 
 PreferenceHelper::Read PreferenceHelper::readDoseSnapshot(DoseSettings &settings)
 {
-    DoseRecord record{};
-    const auto status = preferences.readBytes(doseKey, reinterpret_cast<uint8_t *>(&record), sizeof(record));
+    const auto status = preferences.readDoseRecord(settings);
     if (status == Read::Missing)
     {
         uint32_t marker = 0;
@@ -220,14 +225,49 @@ PreferenceHelper::Read PreferenceHelper::readDoseSnapshot(DoseSettings &settings
     }
     if (status != Read::Loaded)
         return status;
-    if (record.version != 1 || record.mode > uint8_t(DoseMode::Timed))
-        return Read::Unreadable;
-    if (record.mode == uint8_t(DoseMode::BrewByWeight) && !validWeights(record.targets))
-        return Read::Unreadable;
     if (!preferences.markDoseSettings())
         diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
-    settings = {DoseMode(record.mode), record.targets, record.names};
     return Read::Loaded;
+}
+
+PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseRecord(DoseSettings &settings)
+{
+    DoseRecord record{};
+    size_t length = 0;
+    if (const auto status = readBytes(doseKey, reinterpret_cast<uint8_t *>(&record), sizeof(record), &length);
+        status != Read::Loaded)
+        return status;
+    const auto &[version, mode, targets, names] = record.config;
+    const bool v1 = version == 1 && length == sizeof(record.config);
+    if (const bool v2 = version == 2 && length == sizeof(record); (!v1 && !v2) || mode > uint8_t(DoseMode::Timed))
+        return Read::Unreadable;
+    if (mode == uint8_t(DoseMode::BrewByWeight) && !validWeights(targets))
+        return Read::Unreadable;
+    for (const auto &group : record.corrections)
+        if (!std::all_of(group.begin(), group.end(), [](const RollingCorrection &window) { return window.valid(); }))
+            return Read::Unreadable;
+    settings = {DoseMode(mode), targets, names, record.corrections};
+    return Read::Loaded;
+}
+
+bool PreferenceHelper::CheckedPreferences::putDoseRecord(const DoseSettings &settings)
+{
+    const bool learned = std::any_of(settings.corrections.begin(), settings.corrections.end(), [](const auto &group) {
+        return std::any_of(group.begin(), group.end(), [](const RollingCorrection &window) { return !window.empty(); });
+    });
+    const DoseRecord record{{learned ? 2u : 1u, uint8_t(settings.mode), settings.targets, settings.names}, settings.corrections};
+    const auto length = learned ? sizeof(record) : sizeof(record.config);
+    return putBytes(doseKey, &record, length) == length;
+}
+
+bool PreferenceHelper::writeDoseCorrection(const DoseSettings &settings)
+{
+    CheckedPreferences store;
+    const bool saved = store.begin("brewpilot", false) && store.putDoseRecord(settings);
+    // Backfill the marker if possible, but do not rewrite a confirmed snapshot on its account.
+    diagnostics::journal.condition(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses),
+                                   !saved || !store.markDoseSettings());
+    return saved;
 }
 
 PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettings &settings,
@@ -238,26 +278,27 @@ PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettin
     auto outcome = DoseWrite::Failed;
     if (store.begin("brewpilot", false))
     {
-        const DoseRecord record{1, uint8_t(settings.mode), settings.targets, settings.names};
         // Publish the marker only after a complete snapshot exists.
         outcome = DoseWrite::Uncertain;
-        if (store.putBytes(doseKey, &record, sizeof(record)) == sizeof(record))
+        if (store.putDoseRecord(settings))
         {
             if (store.markDoseSettings(repair))
                 outcome = DoseWrite::Saved;
         }
         else if (previous)
         {
-            DoseRecord observed{};
-            const DoseRecord retained{1, uint8_t(previous->mode), previous->targets, previous->names};
-            if (store.readBytes(doseKey, reinterpret_cast<uint8_t *>(&observed), sizeof(observed)) == Read::Loaded &&
-                std::memcmp(&observed, &retained, sizeof(observed)) == 0)
+            // A config edit always changes editable settings. A buffered correction
+            // can differ from the durable window even when the edit did not publish.
+            DoseSettings observed;
+            if (store.readDoseRecord(observed) == Read::Loaded && observed == *previous)
                 outcome = DoseWrite::Failed;
         }
         store.end();
     }
     if (outcome != DoseWrite::Saved)
         diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
+    else
+        diagnostics::journal.condition(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses), false);
     return outcome;
 }
 

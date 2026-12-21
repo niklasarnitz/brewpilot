@@ -52,6 +52,14 @@ void doseSettings();
 void shotHistory();
 void flashWritesWaitForClosedValves();
 
+// rolling-correction.cpp
+void rollingCorrection();
+void correctionPersistence();
+void correctionWriteFaults();
+void correctionPowerCuts();
+void correctionSettlementDuringEdits();
+void correctionInvalidation();
+
 // group-state.cpp
 void calibration();
 void weightShotRecords();

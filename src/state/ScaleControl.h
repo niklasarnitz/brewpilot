@@ -8,6 +8,7 @@
 #include <optional>
 
 namespace diagnostics { enum class ScaleAbort : int32_t; }
+class DoseControl;
 
 class ScaleControl
 {
@@ -31,9 +32,13 @@ private:
     bool interrupted = false;
     uint32_t zeroAt = 0;
     uint32_t started = 0;
-    // Tenths of a gram, learned separately for each group and dose.
-    int correction[2][4]{};
-    int *learning = nullptr;
+    struct CorrectionSlot
+    {
+        DoseControl &settings;
+        unsigned group;
+        unsigned dose;
+    };
+    std::optional<CorrectionSlot> learning;
     int cutoff = 0, stableWeight = 0;
     uint32_t closedAt = 0, stableAt = 0;
     uint32_t closedPulses = 0;
@@ -61,7 +66,7 @@ private:
     Plateau plateau(uint32_t now);
     Progress abortShot(diagnostics::ScaleAbort cause) const;
     Progress settleSession(GroupHeadButtonEvent dose, uint32_t now);
-    Progress progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now);
+    Progress progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings);
 
     scale::Link link(uint32_t now) const;
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
@@ -76,7 +81,8 @@ public:
     void poll(bool enabled);
     void recoverSelection(PreferenceHelper &preferences); // Call only when idle.
     uint16_t armedWeight() const;
-    void invalidateCorrections(const std::array<bool, 4> &changed);
+    void invalidateCorrection(const std::array<bool, 4> &changed);
+    void cancelCorrection();
     bool reservesProgramming() const;
     uint8_t activeGroup() const;
     scale::Phase phase() const;
@@ -111,5 +117,5 @@ public:
     bool permitsWater() const;
     uint32_t sampleTime() const;
     void confirmClosure(uint32_t now, uint32_t pulses);
-    Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, const std::array<uint32_t, 4> &weightTargets);
+    Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, DoseControl &settings);
 };
