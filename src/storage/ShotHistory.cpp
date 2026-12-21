@@ -99,10 +99,12 @@ shots::Id ShotHistory::startShot()
     return (shots::Id(epoch) << 32) | ++serial;
 }
 
-void ShotHistory::submit(shots::Record record, time_t now)
+void ShotHistory::submit(shots::Record record, bool awaitingWeight, uint64_t closedAt, time_t now)
 {
-    record.uptime = uint32_t(esp_timer_get_time() / 1000000);
-    record.unixTime = now > 1700000000 ? uint32_t(now) : 0;
+    const auto closedUptime = int64_t(closedAt / 1000);
+    record.uptime = uint32_t(closedUptime);
+    const auto closedWallTime = int64_t(now) - (esp_timer_get_time() / 1000000 - closedUptime);
+    record.unixTime = closedWallTime > 1700000000 ? uint32_t(closedWallTime) : 0;
     if (count == pending.size())
     {
         // A prolonged outage retains the same window as the flash log.
@@ -111,14 +113,17 @@ void ShotHistory::submit(shots::Record record, time_t now)
         if (ready)
             --ready;
     }
-    pending[count++] = {record, false};
+    pending[count++] = {record, !awaitingWeight};
 }
 
 void ShotHistory::abortSettlement(unsigned group)
 {
     for (unsigned i = ready; i < count; ++i)
         if (pending[i].record.group == group && !pending[i].settled)
+        {
             pending[i].record.outcome = uint8_t(shots::Outcome::Aborted);
+            pending[i].settled = true;
+        }
 }
 
 bool ShotHistory::commit(const std::array<std::optional<int16_t>, 2> &weights)
@@ -128,14 +133,9 @@ bool ShotHistory::commit(const std::array<std::optional<int16_t>, 2> &weights)
     {
         auto &[record, settled] = pending[i];
         if (settled) continue;
-        if (record.flags & shots::ByWeight)
-        {
-            const auto &weight = weights[record.group - 1];
-            if (!weight.has_value()) continue;
-            record.weight = *weight;
-        }
-        else
-            record.weight = shots::unknownWeight;
+        const auto &weight = weights[record.group - 1];
+        if (!weight.has_value()) continue;
+        record.weight = *weight;
         settled = true;
     }
     while (ready < count && pending[ready].settled) ++ready;

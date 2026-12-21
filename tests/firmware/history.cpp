@@ -1,7 +1,9 @@
 #include "StateMachineFixture.h"
+#include "RelayInterlock.h"
 #include "Scenarios.h"
 #include "storage/Diagnostics.h"
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <string_view>
 
 namespace
@@ -216,18 +218,18 @@ void startupHistoryRecovery()
     ShotHistory history;
     testFailOpen = true;
     history.load(m.preferences);
-    history.submit(shot, 1800000000);
+    history.submit(shot, true, millis(), 1800000000);
     require(!history.commit({181, std::nullopt}) && !shots::newest(history.entries()), "no provisional IDs before loading the log");
     testMillis += 5000;
     require(!history.save(m.preferences), "an unavailable log stays queued across a failed retry");
     require(log.totals[unsigned(Code::HistoryUnreadable)].count == 2, "a retry does not duplicate the unreadable episode");
-    history.submit(shot);
+    history.submit(shot, true, millis());
     history.commit({362, std::nullopt});
     testFailOpen = false;
     testMillis += 4999;
     require(!history.save(m.preferences) && stored(21).seq == 21 && testStorage.at("BOOTS") == 4,
             "startup retries respect the flash backoff");
-    history.submit(shot); // Still settling when the startup read succeeds.
+    history.submit(shot, true, millis()); // Still settling when the startup read succeeds.
     history.abortSettlement(2);
     ++testMillis;
     require(history.save(m.preferences) && shots::newest(history.entries()) == 23 && stored(21).seq == 21 &&
@@ -241,10 +243,10 @@ void startupHistoryRecovery()
 
     ShotHistory overlapping;
     overlapping.load(m.preferences);
-    overlapping.submit(shot);
+    overlapping.submit(shot, true, millis());
     auto second = shot;
     second.group = 2;
-    overlapping.submit(second);
+    overlapping.submit(second, true, millis());
     require(!overlapping.commit({std::nullopt, 271}), "the second weight may settle before the first without publishing");
     overlapping.abortSettlement(2);
     overlapping.abortSettlement(1);
@@ -263,7 +265,7 @@ void startupHistoryRecovery()
     {
         shot.pulses = i;
         shot.flags = i >= shots::capacity ? shots::ByWeight : 0;
-        outage.submit(shot);
+        outage.submit(shot, i >= shots::capacity, millis());
         if (i >= shots::capacity)
             outage.commit({int16_t(200 + i), std::nullopt});
     }
@@ -303,7 +305,7 @@ void startupHistoryRecovery()
     shot.id = missingNewest.startShot();
     require(shot.id > UINT32_MAX && missingNewest.entries().records[3].id != shot.id,
             "a bad summary cannot block or recycle the independently reserved live ID");
-    missingNewest.submit(shot);
+    missingNewest.submit(shot, true, millis());
     require(missingNewest.storageFault() && shots::newest(missingNewest.entries()) == 43 && !missingNewest.commit({310, std::nullopt}),
             "keep readable history but never reuse the hidden seq 44");
     testMillis += 5000;
@@ -495,7 +497,7 @@ void shotHistoryOtaProbation()
     for (unsigned i = 0; i < shots::capacity; ++i)
     {
         shot.pulses = uint16_t(i + 100);
-        m.history.submit(shot);
+        m.history.submit(shot, false, millis());
         require(m.handler.persist(m.preferences, false), "during OTA probation a finished shot is published in RAM");
     }
     const auto &slot = testBlobs.at("SHOT01");
@@ -615,11 +617,135 @@ void repeatedClosuresDuringProgramming()
                 stored(3).group == 2 && stored(3).pulses == 24 && stored(3).weight == shots::unknownWeight,
             "both G2 shots follow the program in cutoff order without borrowing its weight");
 }
+
+void guardedValveTimeline()
+{
+    for (const int group : activeGroups)
+    for (const uint32_t duration : {17u, 4999u, 5000u})
+    {
+        StateMachineFixture m;
+        m.history.load(m.preferences);
+        testMillis = 899; // Tare opens at 999 ms. The 5-second shot closes just before 6 s.
+        auto &scale = m.volumes.scale;
+        require(m.volumes.dose.setTargets(DoseMode::Volumetric, {0, 0, 50, 0}) == 0, "set an independent pulse dose");
+        m.volumes.configureScale({2, 50, 1}, false);
+        m.volumes.configureScale({2, 52, 2, 181}, false);
+        const auto keys = [&](Event own, Event other = Event::NONE) {
+            m.tick(group == 1 ? own : other, group == 2 ? own : other, false, 0);
+        };
+        scale.update({scale::Link::Ready, 500, millis()});
+        keys(Event::LEFT_SINGLE_ESPRESSO);
+        const auto tare = scale.tareRequest();
+        scale.update({scale::Link::Ready, 0, millis(), tare});
+        keys(Event::NONE);
+        testMillis += 100;
+        scale.update({scale::Link::Ready, 0, millis(), tare});
+        keys(Event::NONE, Event::RIGHT_SINGLE_ESPRESSO);
+        const auto &live = m.handler.liveShot(group);
+        const auto id = live.id();
+        require(id && live.active(), "the guarded valve opens and starts a shot after tare");
+
+        testMillis += duration - 17;
+        m.pulses(group, 2);
+        scale.update({scale::Link::Ready, 137, millis(), tare});
+        keys(Event::NONE);
+        const auto &usage = m.handler.usageCounters().values();
+        const auto &wear = usage.groups[group - 1];
+        const auto valveMs = size_t(usage::Group::ValveMs), pulses = size_t(usage::Group::Pulses);
+        const auto pumpMs = size_t(usage::Machine::PumpMs);
+        const auto pumpBefore = usage.machine[pumpMs];
+        m.pulses(group, 5);
+        testMillis += 17;
+        m.actor.scaleLost();
+        require(!testPins[group == 1 ? 4 : 2] && testPins[5] == GROUP_TWO_ACTIVE,
+                "the callback closes just the guarded valve and preserves any other pump demand");
+        m.pulses(group, 11);
+        testMillis += 13;
+        m.actor.scaleLost(); // Repeated loss must not replace the first closing sample.
+        testMillis += 37;
+        scale.update({scale::Link::Ready, 811, millis(), tare}); // A fresh reading from the new generation.
+        const bool closeOther = group == 2 && duration == 5000;
+        if (duration == 17)
+        {
+            m.handler.applyOutputs(m.actor); // The stale open frame must not reopen the valve.
+            m.save();
+        }
+        else
+            keys(Event::NONE, closeOther ? Event::CONTINUOUS : Event::NONE);
+
+        const auto closingIndex = live.nextIndex() - 1;
+        const auto &closing = live.at(closingIndex);
+        require(!live.active() && closing.elapsedMs == duration && closing.pulses == 7 && closing.weight == 137 &&
+                    wear[valveMs] == duration && wear[pulses] == 7 &&
+                    usage.machine[pumpMs] - pumpBefore == (GROUP_TWO_ACTIVE ? 67u : 17u),
+                "at +67 ms reconcile the first cutoff, excluding post-cutoff pulses and reconnected weight");
+        const bool qualifies = duration == 5000;
+        const auto &log = m.history.entries();
+        const unsigned expectedShots = unsigned(qualifies) + unsigned(closeOther);
+        require(shots::newest(log) == expectedShots && usage.sinceCleaning[group - 1] == unsigned(qualifies),
+                "history and cleaning use the physical five-second threshold");
+        if (qualifies)
+        {
+            const auto &shot = log.records[1];
+            require(shot.id == id && shot.group == group && shot.uptime == 5 && shot.durationTenths == 50 &&
+                        shot.pulses == 7 && shot.weight == 137 && shot.outcome == uint8_t(shots::Outcome::Aborted),
+                    "the durable summary uses the closing uptime, duration, count and owned weight");
+        }
+        if (closeOther)
+            require(log.records[2].group == 1 && log.records[2].uptime == 6 && log.records[2].weight == shots::unknownWeight,
+                    "the callback closure precedes the other group's STOP in history, even when both reconcile together");
+        if constexpr (GROUP_TWO_ACTIVE)
+        {
+            const auto &other = m.handler.liveShot(3 - group);
+            require(other.active() != closeOther && other.at(other.nextIndex() - 1).weight == shots::unknownWeight &&
+                        usage.groups[2 - group][valveMs] == duration + 50,
+                    "the other group keeps its own wear, curve and pump demand without borrowing the shared weight");
+        }
+
+        keys(Event::CONTINUOUS);
+        require(live.active() && live.id() != id && live.nextIndex() == 1 && live.at(0).weight == shots::unknownWeight,
+                "a fresh manual pour can start on the next pass without the old cutoff or weight");
+        m.pulses(group, 3);
+        testMillis += 23;
+        keys(Event::CONTINUOUS);
+        require(!live.active() && live.at(1).elapsedMs == 23 && live.at(1).pulses == 3 &&
+                    wear[valveMs] == duration + 23 && wear[pulses] == 10 && shots::newest(log) == expectedShots,
+                "restart gets a clean baseline and consumes the old closing sample once");
+        if (qualifies)
+        {
+            if (GROUP_TWO_ACTIVE && !closeOther) keys(Event::NONE, Event::CONTINUOUS);
+            ShotHistory reboot;
+            reboot.load(m.preferences);
+            const auto &saved = reboot.entries().records[1];
+            require(saved.id == id && saved.weight == 137 && saved.pulses == 7 && saved.durationTenths == 50,
+                    "reloading flash keeps the original cutoff despite the subsequent pour");
+        }
+    }
+}
+
+void sharedScaleStopAndReclaim()
+{
+    if constexpr (!GROUP_TWO_ACTIVE) return;
+    StateMachineFixture m;
+    m.history.load(m.preferences);
+    const auto tare = prepareScaleOpening(m, 1, false);
+    m.handler.applyOutputs(m.actor);
+    testMillis += 5100;
+    auto &scale = m.volumes.scale;
+    scale.update({scale::Link::Ready, 73, millis(), tare});
+    m.tick(Event::CONTINUOUS, Event::LEFT_SINGLE_ESPRESSO, false, 0);
+    const auto &first = m.handler.liveShot(1);
+    require(!first.active() && first.at(first.nextIndex() - 1).weight == 73 && stored(1).weight == 73 &&
+                scale.owns(2) && !m.handler.liveShot(2).nextIndex(),
+            "STOP keeps the releasing group's weight even when the other group claims the scale on the same pass");
+}
 } // namespace
 
 void shotHistory()
 {
     closureOrder();
+    guardedValveTimeline();
+    sharedScaleStopAndReclaim();
     startupHistoryRecovery();
     shotEpochPowerCuts();
     shotEpochFailureAndRecovery();
@@ -760,7 +886,7 @@ void shotHistory()
         shots::Record record;
         record.group = 1;
         record.durationTenths = 100;
-        history.submit(record, clock);
+        history.submit(record, false, uint64_t(esp_timer_get_time() / 1000), clock);
         history.commit({});
         history.save(m.preferences);
         const auto &log = history.entries();
@@ -786,7 +912,7 @@ void flashWritesWaitForClosedValves()
     shot.group = 1;
     shot.durationTenths = 100;
     shot.pulses = 5;
-    m.history.submit(shot);
+    m.history.submit(shot, false, millis());
     m.tick(Event::CONTINUOUS);
     for (int pass = 0; pass < 2; ++pass)
     {

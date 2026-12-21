@@ -35,9 +35,8 @@ public:
     void load(PreferenceHelper &preferences);
     // Machine task, at applied valve opening. Zero when no range has been reserved.
     shots::Id startShot();
-    // Stamps the record with the time of the shot's end. SNTP sets the wall clock once Wi-Fi connects; a
-    // time before 2023-11-14 is seconds since boot, not a date.
-    void submit(shots::Record record, time_t now = time(nullptr));
+    // The applied valve closure supplies uptime. A wall clock before 2023-11-14 is not a date.
+    void submit(shots::Record record, bool awaitingWeight, uint64_t closedAt, time_t now = time(nullptr));
     void abortSettlement(unsigned group);
     // Moves the finished shots into the log in RAM, save() writes them to flash. True when the log changed.
     bool commit(const std::array<std::optional<int16_t>, 2> &weights);

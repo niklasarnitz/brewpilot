@@ -48,20 +48,38 @@ void StateHandler::handleState()
 
 void StateHandler::applyOutputs(StateActor &actor)
 {
-    uint32_t pumpMs;
-    const auto denied = actor.applyWater(state, volumes.scale, pumpMs);
+    const FlowMeter *meters[groupCount];
+    int16_t weights[groupCount];
+    // Freeze the frame's readings before the actuator can race a radio cutoff.
     for (size_t i = 0; i < groupCount; ++i)
     {
-        if (!(denied & (1u << i))) continue;
-        const int group = firstGroup + int(i);
-        groups[i].abort();
-        diagnostics::journal.record(diagnostics::Code::ScaleAborted, uint8_t(group),
-                                    int32_t(diagnostics::ScaleAbort::WaterInterlock));
-        appLog("SCALE", "Group %d: weight dose stopped, scale lost", group);
+        meters[i] = &groups[i].meter;
+        weights[i] = groups[i].outputWeight();
     }
+    StateActor::GroupWater water[groupCount];
+    uint32_t pumpMs;
+    const auto denied = actor.applyWater(state, volumes.scale, meters, water, pumpMs);
+    const auto reconcile = [&](size_t i) {
+        const bool interlock = denied & (1u << i);
+        if (interlock || water[i].cutOff) groups[i].abort();
+        if (interlock)
+        {
+            const int group = firstGroup + int(i);
+            diagnostics::journal.record(diagnostics::Code::ScaleAborted, uint8_t(group),
+                                        int32_t(diagnostics::ScaleAbort::WaterInterlock));
+            appLog("SCALE", "Group %d: weight dose stopped, scale lost", group);
+        }
+        groups[i].outputsApplied(water[i].wet, water[i].closed, weights[i], water[i].cutOff);
+    };
+    if constexpr (groupCount == 2)
+    {
+        const size_t first = water[1].closeOrder < water[0].closeOrder ? 1 : 0;
+        reconcile(first);
+        reconcile(1 - first);
+    }
+    else
+        reconcile(0);
     const auto frame = state.outputs();
-    for (auto &group : groups)
-        group.outputsApplied();
     counters.sample(millis(), frame.fill, frame.tea, pumpMs);
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
     actor.ledActor.loop(state);

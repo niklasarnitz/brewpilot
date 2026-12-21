@@ -360,6 +360,18 @@ void scaleRelayInterlock()
             m.actor.scaleLost(scale::ClientSlot::Primary);
             require(!testPins[valve] && !testPins[5], "the owning slot cuts guarded water immediately");
         }
+        {
+            StateMachineFixture m;
+            prepareCalibration(m, group);
+            m.handler.applyOutputs(m.actor);
+            testMillis += scale::staleAfterMs - 1;
+            m.handler.handleState();
+            testBeforeCritical = [] { ++testMillis; testBeforeCritical = nullptr; };
+            m.handler.applyOutputs(m.actor);
+            const auto &wear = m.handler.usageCounters().values().groups[group - 1];
+            require(!testPins[valve] && wear[size_t(usage::Group::ValveMs)] == scale::staleAfterMs,
+                    "expiry at a guarded GPIO write samples the actual closing edge, after the frame's decision");
+        }
         for (int edge : {1, 2})
         for (bool expire : {false, true})
         for (bool fill : {false, true})

@@ -29,6 +29,7 @@ struct GroupFixture : StateMachineFixture
     Event event = Event::NONE;
     GroupHeadStateHandler group;
     ProgrammingTarget own;
+    bool valveOpen = false;
 
     explicit GroupFixture(int number = 1)
         : observed(number == 1 ? state.groupOne : state.groupTwo),
@@ -40,7 +41,16 @@ struct GroupFixture : StateMachineFixture
         testMillis += elapsed;
         event = next;
         group.handleState(group.sample(), millis());
-        group.outputsApplied();
+        applyValve();
+    }
+
+    void applyValve()
+    {
+        std::optional<FlowMeter::Sample> wet, closed;
+        if (observed.open()) wet = group.meter.sample();
+        else if (valveOpen) closed = group.meter.sample();
+        valveOpen = observed.open();
+        group.outputsApplied(wet, closed, group.outputWeight(), false);
     }
 
     void flow(unsigned count)
@@ -710,7 +720,7 @@ uint32_t closeTimedProgram(TimedWeightFixture &f, TimedCase scenario)
         f.control.update({scale::Link::Ready, 360, millis(), f.tareId});
         f.group.handleState(f.group.sample(), millis());
         testMillis += 7; // The valve's applied closure, not the decision time, ends learning.
-        f.group.outputsApplied();
+        f.applyValve();
         return 15069;
     }
     if (scenario == TimedCase::PourLoss)
@@ -1395,7 +1405,7 @@ void timedCutoffWithOldFlowSample(int number)
     require(f.observed.open(), "the timed preset stays open before its cutoff without a new meter sample");
     ++testMillis;
     f.group.handleState(openingSample, millis());
-    f.group.outputsApplied();
+    f.applyValve();
     require(!f.observed.open(), "the group clock reaches the timed cutoff even with the original meter sample");
 }
 
@@ -1418,7 +1428,7 @@ void noPulseContracts(int number)
             const auto initial = split.group.sample();
             split.flow(1);
             split.group.handleState(initial, ++testMillis);
-            split.group.outputsApplied();
+            split.applyValve();
             split.step();
             require(split.observed.open(), "a pulse before the handler clock is not an underflow");
             testMillis = start + 14999;

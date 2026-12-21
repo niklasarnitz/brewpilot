@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <stdint.h>
 #include "ble/Shots.h"
 #include "ble/Telemetry.h"
@@ -25,7 +26,6 @@ class GroupHeadStateHandler
 
     uint32_t target = 0; // Pulses or milliseconds, latched when the valve is requested.
     bool timed = false; // Keep the unit until the closing frame has been recorded.
-    uint64_t valveOpenedAt = 0; // Full-width milliseconds at the applied valve opening.
     uint64_t settledPourMs = 0; // Applied interval, excluding tare and settlement.
     FlowMeter::Sample baseline{};
     FlowMeter::Sample wearSample{};
@@ -44,6 +44,8 @@ class GroupHeadStateHandler
     bool recording = false;
     bool programmingEntry = false;
     bool interrupted = false;
+    int16_t lastWetWeight = shots::unknownWeight;
+    std::optional<int16_t> releasedWeight;
 
 public:
     GroupHeadStateHandler(GroupState &group, const GroupHeadButtonEvent &event, VolumetricsHelper &volumetricsHelper,
@@ -52,7 +54,9 @@ public:
     struct Input { FlowMeter::Sample flow; bool requiresScale; };
     Input sample() const;
     void handleState(Input input, uint32_t now);
-    void outputsApplied();
+    int16_t outputWeight() const;
+    void outputsApplied(std::optional<FlowMeter::Sample> wet, std::optional<FlowMeter::Sample> closed,
+                        int16_t weight, bool cutOff);
     void saveCompleted();
     telemetry::Group snapshot() const;
     const shots::LiveShot &liveShot() const;
@@ -64,10 +68,9 @@ public:
     void abort();
 
 private:
-    int16_t liveWeight(const ScaleControl::Channel &scale) const;
-    void openShot(const ScaleControl::Channel &scale);
-    void finishAppliedPour(ScaleControl::Channel &scale);
-    void closeShot(uint32_t pulses, uint32_t elapsed);
+    void openShot(const ScaleControl::Channel &scale, FlowMeter::Sample opening, int16_t weight);
+    void finishAppliedPour(ScaleControl::Channel &scale, int16_t weight);
+    void closeShot(uint32_t pulses, uint32_t elapsed, int16_t weight, bool awaitingWeight);
 
     void startExtraction(Input input, uint32_t now);
     void startScaleExtraction(bool isContinuous, uint32_t now);

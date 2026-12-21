@@ -65,7 +65,7 @@ void boilerSamplingAndOverfill()
     shots::Record shot{};
     shot.group = 1;
     shot.durationTenths = 60;
-    machine.history.submit(shot);
+    machine.history.submit(shot, false, millis());
     machine.save();
     require(testStorage == before && shots::newest(machine.history.entries()) == 1,
             "fill allows history in RAM but neither history nor settings in flash");

@@ -419,6 +419,9 @@ void usageWeightOutcomes()
     m.actor.scaleLost(); // Invalidate between state transition and relay application.
     m.handler.applyOutputs(m.actor);
     require(!head.open() && !count(c, Machine::PumpMs), "an interlock before opening must leave the pump off");
+    require(!count(c, group, Group::ValveMs) && !count(c, group, Group::Pulses) &&
+                !m.handler.liveShot(group).nextIndex(),
+            "same-pass opening denial creates neither a wet interval nor a closing curve sample");
     expect(0, 0, "an interlock before opening counts no beverage or interruption");
 
     if constexpr (GROUP_TWO_ACTIVE)

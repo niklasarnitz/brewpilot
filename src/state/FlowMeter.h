@@ -12,7 +12,7 @@ class FlowMeter
 public:
     struct Sample
     {
-        uint32_t at;
+        uint64_t at; // Monotonic milliseconds; the ISR keeps only the low word of lastAt.
         uint32_t count;
         uint32_t lastAt;
     };
