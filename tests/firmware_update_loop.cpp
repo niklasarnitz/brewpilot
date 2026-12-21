@@ -12,8 +12,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <esp_http_client.h>
 #include <esp_ota_ops.h>
+#include <esp_timer.h>
+#include <esp_transport_ssl.h>
+#include <lwip/sockets.h>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -121,7 +124,7 @@ struct TransferTests
 
     int readChunk(char *buffer, int capacity, uint32_t &offset) const
     {
-        const int count = std::min(capacity, 173);
+        const int count = std::min({capacity, 173, int(imageSize - offset)});
         std::memcpy(buffer, image + offset, count);
         offset += count; // Split the target field across two reads.
         return count;
@@ -140,6 +143,7 @@ struct TransferTests
               "without BLE a pending image remains eligible for rollback and cannot be replaced via HTTPS");
         firmwareUpdate::advertising();
         settled = false;
+        firmwareUpdate::loop(settled, false);
         check(download() == Result::Busy && fake::httpClients == 0, "a busy machine does not start an HTTPS request");
         settled = true;
         firmwareUpdate::loop(true, false);
@@ -154,34 +158,61 @@ struct TransferTests
               "a direct request cannot take over a pending BLE transfer");
         firmwareUpdate::disconnected(7);
 
-        fake::onDelay = nullptr;
-        check(download() == Result::Timeout && fake::httpClients == 0 && fake::updateBegun == 0,
-              "without a loop decision a download times out without starting");
-        fake::onDelay = [] { firmwareUpdate::loop(true, false); };
-
         fake::httpInitFails = true;
         check(download() == Result::Disconnected && fake::httpOpens == 0 && fake::httpCleanups == 0,
               "failed allocation does not start a request");
         fake::httpInitFails = false;
-        fake::httpOpenResult = ESP_FAIL;
+        fake::connectResult = -1;
         check(download() == Result::Disconnected && fake::httpCleanups == 1,
               "a connection failure aborts and closes the initialized client");
-        fake::httpOpenResult = ESP_OK;
-        fake::httpLength = -ESP_ERR_HTTP_EAGAIN;
+        fake::connectResult = 0;
+        check(download() == Result::Timeout && fake::updateBegun == 0 && !firmwareUpdate::loop(true, false),
+              "a TLS handshake that never completes cannot lock controls or flash");
+        fake::connectResult = 1;
+        fake::httpLength = -2;
         check(download() == Result::Timeout, "a header stall aborts");
         fake::httpLength = -1;
         check(download() == Result::Disconnected, "a broken header response aborts");
         fake::httpLength = imageSize - 1;
         check(download() == Result::BadRequest, "the response must promise the requested size");
         fake::httpLength = imageSize;
-        fake::httpStatus = 302;
-        check(download() == Result::BadRequest, "the engine does not follow redirects");
+        for (const auto status : {302, 404})
+        {
+            fake::httpStatus = status;
+            check(download() == Result::BadRequest, "the engine refuses redirects and error responses");
+        }
         fake::httpStatus = 200;
+        fake::extraHeaders = "Transfer-Encoding: chunked\r\n";
+        check(download() == Result::BadRequest, "the engine requires a non-chunked response");
+        fake::extraHeaders = "Content-Length: 12\r\n";
+        check(download() == Result::BadRequest, "the engine rejects ambiguous framing before flash starts");
+        fake::extraHeaders.clear();
+        control->readEvent(phone);
+        check(control->getValue()[2] == disconnected, "preflight failures preserve the most recent BLE status");
+
+        fake::onDelay = nullptr;
+        fake::httpCleanup = [] { firmwareUpdate::loop(true, false); };
+        check(download() == Result::Timeout && fake::updateBegun == 0,
+              "a late loop decision after the admission deadline cannot open flash");
+        fake::httpCleanup = nullptr;
+        fake::onDelay = [&] { firmwareUpdate::loop(settled, false); };
+        fake::httpHeaders = [&] {
+            check(!firmwareUpdate::loop(true, false) && fake::updateBegun == 0 && progress().phase == Phase::Idle,
+                  "controls stay unlocked while awaiting headers");
+            request(signature);
+            check(progress().phase == Phase::Idle && download() == Result::Busy,
+                  "the preflight reservation excludes both BLE and direct requests");
+            settled = false;
+        };
+        check(download() == Result::Busy && fake::updateBegun == 0,
+              "if machine readiness changes during preflight, reject rather than queue");
+        fake::httpHeaders = nullptr;
+        fake::onDelay = [] { firmwareUpdate::loop(true, false); };
+        check(!firmwareUpdate::loop(true, false) && fake::updateBegun == 0, "idle does not resume a rejected download");
     }
 
     void checkDownloadTransfer()
     {
-        using ota::Phase;
         using ota::Result;
         uint32_t offset = 0;
         fake::httpRead = [&](char *buffer, int capacity) {
@@ -189,7 +220,7 @@ struct TransferTests
                 return readChunk(buffer, capacity, offset);
             const auto snapshot = progress();
             check(snapshot.direct && snapshot.received == 173, "another task can distinguish direct progress from BLE");
-            return 0;
+            return -1;
         };
         int aborts = fake::updateAborted;
         int opens = fake::httpOpens;
@@ -199,12 +230,21 @@ struct TransferTests
         check(!firmwareUpdate::loop(true, false) && fake::httpOpens == opens + 1 && !fake::restarted,
               "after interruption the machine resumes service with no automatic request or reboot");
 
-        fake::httpRead = [](char *, int) { return -ESP_ERR_HTTP_EAGAIN; };
+        fake::httpRead = [](char *, int) { return ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT; };
         check(download() == Result::Timeout, "the HTTP client's read timeout ends the transfer");
-        offset = 0;
+    }
+
+    void checkStalledDownload()
+    {
+        using ota::Phase;
+        using ota::Result;
+        uint32_t offset = 0;
+        control->subscribe(phone, 1);
+        const auto notifications = fake::notified.size();
         fake::httpRead = [&](char *buffer, int capacity) {
             check(firmwareUpdate::loop(true, false) && !firmwareUpdate::needsBleRadio(),
                   "the direct transfer locks brewing without pausing Wi-Fi and MQTT");
+            firmwareUpdate::publishPending();
             check(download() == Result::Busy, "a competing direct request is rejected without being queued");
             request(signature);
             control->readEvent(phone);
@@ -228,9 +268,80 @@ struct TransferTests
             check(download() == Result::Busy && progress().result == Result::Timeout,
                   "late requests cannot replace the terminal result before the HTTP worker closes");
         };
-        check(download() == Result::Timeout && progress().received == 173 &&
-                  fake::updateEndAttempts == 0, "late data does not resurrect or restart an expired transfer");
+        check(download() == Result::Timeout && fake::updateEndAttempts == 0,
+              "late data does not resurrect or restart an expired transfer");
+        control->subscribe(phone, 1);
+        firmwareUpdate::publishPending();
+        control->readEvent(phone);
+        check(!progress().direct && !progress().received && control->getValue()[2] == 0 &&
+                  fake::notified.size() == notifications,
+              "direct status never reaches encrypted BLE notifications or idle status");
         fake::httpCleanup = nullptr;
+        fake::httpRead = nullptr;
+    }
+
+    void checkDownloadDeadline()
+    {
+        using ota::Result;
+        fake::httpHeaders = [] {
+            fake::now += ota::downloadTimeoutMs - 1;
+            fake::pollTimer(fake::now);
+            check(fake::shutdownSocket == -1, "the header transport stays open before the absolute deadline");
+            fake::pollTimer(++fake::now);
+            check(fake::shutdownSocket == 17, "the timer interrupts a peer trickling headers inside the SDK");
+        };
+        const int begins = fake::updateBegun;
+        check(download() == Result::Timeout && fake::updateBegun == begins, "a preflight timeout never opens flash");
+        fake::httpHeaders = nullptr;
+        fake::shutdownSocket = -1;
+        fake::now = UINT32_MAX - 5000; // Cross millis() rollover during an active download.
+        const uint32_t start = fake::now;
+        fake::httpRead = [start](char *, int) {
+            fake::now += 20000;
+            fake::pollTimer(fake::now);
+            const bool expired = fake::now - start >= ota::downloadTimeoutMs;
+            check(firmwareUpdate::loop(true, false) != expired,
+                  "the machine stays locked before the wall deadline and unlocks at it despite regular progress");
+            if (!expired)
+                return 1;
+            check(fake::shutdownSocket == 17, "the timer interrupts a read in the SDK at the wall deadline");
+            return -1;
+        };
+        check(download() == Result::Timeout && fake::updateEndAttempts == 0 && !fake::timerDurationMs,
+              "regular progress cannot extend the total deadline");
+        fake::httpRead = nullptr;
+    }
+
+    void checkDownloadWriteFailures()
+    {
+        using ota::Result;
+        uint32_t offset = 0;
+        fake::httpRead = [&](char *buffer, int capacity) { return readChunk(buffer, capacity, offset); };
+        fake::shortWrite = true;
+        check(download() == Result::FlashError && fake::updateEndAttempts == 0, "a short flash write skips boot selection");
+        fake::shortWrite = false;
+
+        fake::httpRead = [&](char *buffer, int capacity) {
+            if (offset < 2 * 173)
+                return readChunk(buffer, capacity, offset);
+            const int remaining = imageSize - offset;
+            std::memcpy(buffer, image + offset, remaining);
+            buffer[remaining] = 'x';
+            return remaining + 1;
+        };
+        offset = 0;
+        check(download() == Result::BadRequest && fake::updateEndAttempts == 0, "an oversized final read skips boot selection");
+        fake::httpRead = [&](char *buffer, int capacity) {
+            return offset < imageSize - 1 ? readChunk(buffer, std::min<int>(capacity, imageSize - 1 - offset), offset) : -1;
+        };
+        offset = 0;
+        check(download() == Result::Disconnected && fake::updateEndAttempts == 0, "one missing final byte skips boot selection");
+        fake::httpRead = [&](char *buffer, int capacity) { return readChunk(buffer, capacity, offset); };
+        offset = 0;
+        fake::failEnd = true;
+        check(download() == Result::FlashError && fake::updateEndAttempts == 1 && fake::updateEnded == 0,
+              "failed Update.end never selects the next boot slot");
+        fake::failEnd = false;
         fake::httpRead = nullptr;
     }
 
@@ -238,28 +349,38 @@ struct TransferTests
     {
         using ota::Result;
         uint32_t offset = 0;
+        const int attempts = fake::updateEndAttempts;
         fake::httpRead = [&](char *buffer, int capacity) { return readChunk(buffer, capacity, offset); };
 
         image[ota::targetOffset + 63] ^= 1;
         check(firmwareUpdate::download(url, imageSize, signer.sign(image, sizeof(image))) == Result::WrongImage &&
-                  fake::updateEndAttempts == 0, "even validly signed bytes for another target cannot select a boot slot");
+                  fake::updateEndAttempts == attempts, "even validly signed bytes for another target cannot select a boot slot");
         image[ota::targetOffset + 63] ^= 1;
         offset = 0;
         auto wrong = signature;
         wrong[10] ^= 1;
-        check(firmwareUpdate::download(url, imageSize, wrong) == Result::BadSignature && fake::updateEndAttempts == 0,
+        check(firmwareUpdate::download(url, imageSize, wrong) == Result::BadSignature && fake::updateEndAttempts == attempts,
               "a direct download with an invalid signature cannot select a boot slot");
-        offset = 0;
-        check(download() == Result::Installed && progress().received == imageSize &&
-                  fake::updateEnded == 1 && fake::httpCleanups == fake::httpOpens,
+        offset = 81;
+        fake::bufferedBody.assign(reinterpret_cast<const char *>(image), offset);
+        const auto signedUrl = std::string(url) + "?signature=" + std::string(3500, 'a');
+        check(firmwareUpdate::download(signedUrl.c_str(), imageSize, signature) == Result::Installed &&
+                  progress().received == imageSize &&
+                  fake::updateEnded == 1 && fake::httpCleanups == fake::httpClients - 1,
               "only the complete matching signed download selects a boot slot, and every opened client is cleaned up");
-        check(std::string_view(fake::httpConfig.url) == url && fake::httpConfig.crt_bundle_attach == esp_crt_bundle_attach &&
-                  fake::httpConfig.timeout_ms == int(ota::stallTimeoutMs), "HTTPS uses the SDK's trust bundle and timeout");
+        fake::bufferedBody.clear();
+        const auto expectedGet = "GET " + signedUrl.substr(std::string_view("https://releases.example").size()) +
+                                 " HTTP/1.1\r\nHost: releases.example\r\nConnection: close\r\n\r\n";
+        check(fake::httpRequest == expectedGet && fake::httpHost == "releases.example" && fake::httpPort == 443 &&
+                  fake::attachBundle == esp_crt_bundle_attach && fake::connectTimeout == int(ota::stallTimeoutMs),
+              "HTTPS preserves the entire signed request target and uses the SDK trust bundle");
         control->readEvent(phone);
         check(control->getValue()[2] == busy, "BLE must not mistake direct boot selection for its own success");
         check(firmwareUpdate::loop(true, false) && !firmwareUpdate::needsBleRadio() && !fake::restarted,
               "direct progress can still publish during the restart grace period");
-        fake::now += ota::restartDelayMs;
+        fake::now += ota::downloadRestartDelayMs - 1;
+        check(firmwareUpdate::loop(true, false) && !fake::restarted, "direct OTA gives HA the entire restart grace");
+        ++fake::now;
         check(firmwareUpdate::loop(false, true) && !fake::restarted, "the boiler safety fill delays direct restart too");
         check(firmwareUpdate::loop(true, false) && fake::restarted, "direct install restarts only when settled");
         fake::httpRead = nullptr;
@@ -528,6 +649,9 @@ int main(int argc, char **argv)
     {
         tests.checkDownloadAdmission();
         tests.checkDownloadTransfer();
+        tests.checkStalledDownload();
+        tests.checkDownloadDeadline();
+        tests.checkDownloadWriteFailures();
         tests.checkDownloadInstall();
     }
     else if (boot == "pending")

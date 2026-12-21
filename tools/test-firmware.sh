@@ -6,6 +6,7 @@ build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT HUP INT TERM
 
 coverage=0
+coverage_result=0
 profile_flags=
 case "${1:-}" in
     "") ;;
@@ -141,6 +142,21 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     IFS=$old_ifs
     LLVM_PROFILE_FILE="$build_dir/$variant/tests.profraw" "$binary"
 
+    # Run the real OTA adapter through the machine loop and both protocol 3 command queues.
+    # shellcheck disable=SC2086 # Compiler flags are lists.
+    set -- -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+        -DTEST_OTA_MACHINE_LOOP -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
+        $mbedtls_cflags -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
+        "$project_dir/tests/firmware/boot.cpp" "$project_dir/tests/firmware/PanelModel.cpp" \
+        "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/src/ble/FirmwareSignature.cpp" \
+        $mbedtls_ldflags -o "$out/ota_machine_loop"
+    IFS='
+'
+    # shellcheck disable=SC2086 # Split source paths on newlines only.
+    "$compiler" "$@" $sources
+    IFS=$old_ifs
+    "$out/ota_machine_loop"
+
     if [ "$coverage" = 1 ]; then
         report_dir="$coverage_dir/$variant"
         mkdir -p "$report_dir"
@@ -153,6 +169,8 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         cat "$report_dir/summary.txt"
         "$llvm_cov" show "$@" -show-branches=count -format=html -output-dir="$report_dir/html"
         "$llvm_cov" export "$@" > "$report_dir/coverage.json"
-        python3 "$project_dir/tools/check-firmware-coverage.py" "$machine" < "$report_dir/coverage.json"
+        # Report both machines even when one misses the coverage gate.
+        python3 "$project_dir/tools/check-firmware-coverage.py" "$machine" < "$report_dir/coverage.json" || coverage_result=1
     fi
 done
+exit "$coverage_result"
