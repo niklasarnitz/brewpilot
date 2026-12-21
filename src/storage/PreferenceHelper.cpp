@@ -6,6 +6,7 @@
 #include "storage/UsageCounters.h"
 #include <algorithm>
 #include <cstring>
+#include <type_traits>
 #ifdef ESP_PLATFORM
 #include <nvs.h>
 #endif
@@ -140,6 +141,11 @@ bool PreferenceHelper::writeCleaning(const cleaning::Settings &settings)
     return saved;
 }
 
+bool DoseSettings::operator==(const DoseSettings &other) const
+{
+    return mode == other.mode && targets == other.targets && names == other.names;
+}
+
 namespace
 {
 constexpr char doseKey[] = "DOSE_CFG";
@@ -151,7 +157,7 @@ struct DoseRecord
     DoseValues targets;
     decltype(DoseSettings::names) names;
 };
-static_assert(sizeof(DoseRecord) == 152);
+static_assert(sizeof(DoseRecord) == 152 && std::has_unique_object_representations_v<DoseRecord>);
 
 bool validWeights(const DoseValues &weights)
 {
@@ -161,13 +167,13 @@ bool validWeights(const DoseValues &weights)
 }
 } // namespace
 
-bool PreferenceHelper::CheckedPreferences::markDoseSettings()
+bool PreferenceHelper::CheckedPreferences::markDoseSettings(bool replaceUnreadable)
 {
     uint32_t marker = 0;
     const auto status = readULong(doseMarker, marker);
     if (status == Read::Loaded)
         return true;
-    if (status == Read::Missing && putULong(doseMarker, 1) == sizeof(marker))
+    if ((status == Read::Missing || replaceUnreadable) && putULong(doseMarker, 1) == sizeof(marker))
         return true;
     appLog("NVS", "Dose migration marker not confirmed");
     return false;
@@ -219,26 +225,40 @@ PreferenceHelper::Read PreferenceHelper::readDoseSnapshot(DoseSettings &settings
     if (record.mode == uint8_t(scale::Mode::Brew) && !validWeights(record.targets))
         return Read::Unreadable;
     if (!preferences.markDoseSettings())
-        return Read::Unreadable;
+        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
     settings = {scale::Mode(record.mode), record.targets, record.names};
     return Read::Loaded;
 }
 
-bool PreferenceHelper::writeDoseSettings(const DoseSettings &settings)
+PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettings &settings,
+                                                                const DoseSettings *previous, bool repair)
 {
     // Migration can save while the settings loader still holds its read handle.
     CheckedPreferences store;
-    bool saved = false;
+    auto outcome = DoseWrite::Failed;
     if (store.begin("brewpilot", false))
     {
         const DoseRecord record{1, uint8_t(settings.mode), settings.targets, settings.names};
         // Publish the marker only after a complete snapshot exists.
-        saved = store.putBytes(doseKey, &record, sizeof(record)) == sizeof(record) && store.markDoseSettings();
+        outcome = DoseWrite::Uncertain;
+        if (store.putBytes(doseKey, &record, sizeof(record)) == sizeof(record))
+        {
+            if (store.markDoseSettings(repair))
+                outcome = DoseWrite::Saved;
+        }
+        else if (previous)
+        {
+            DoseRecord observed{};
+            const DoseRecord retained{1, uint8_t(previous->mode), previous->targets, previous->names};
+            if (store.readBytes(doseKey, reinterpret_cast<uint8_t *>(&observed), sizeof(observed)) == Read::Loaded &&
+                std::memcmp(&observed, &retained, sizeof(observed)) == 0)
+                outcome = DoseWrite::Failed;
+        }
         store.end();
     }
-    if (!saved)
+    if (outcome != DoseWrite::Saved)
         diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
-    return saved;
+    return outcome;
 }
 
 bool PreferenceHelper::readLegacyDoses(DoseValues &values)

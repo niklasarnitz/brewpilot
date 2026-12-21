@@ -26,13 +26,14 @@ class PreferenceHelper
 {
 public:
     enum class Read { Missing, Loaded, Unreadable, Unavailable };
+    enum class DoseWrite { Saved, Failed, Uncertain };
 
 private:
     struct CheckedPreferences : Preferences
     {
         Read readBytes(const char *key, uint8_t *bytes, size_t capacity, size_t *length = nullptr);
         Read readULong(const char *key, uint32_t &value);
-        bool markDoseSettings();
+        bool markDoseSettings(bool replaceUnreadable = false);
     } preferences;
 
     const char *toString(PreferenceKey key) const;
@@ -53,7 +54,8 @@ public:
     bool writeCleaning(const cleaning::Settings &settings);
 
     Read readDoseSettings(DoseSettings &settings);
-    bool writeDoseSettings(const DoseSettings &settings);
+    DoseWrite writeDoseSettings(const DoseSettings &settings, const DoseSettings *previous = nullptr,
+                                bool repair = false);
     Read readScale(scale::Request &settings);
 
     // Reads need an open handle; the write opens its own.

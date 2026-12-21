@@ -80,7 +80,10 @@ bool StateHandler::persist(PreferenceHelper &preferences)
     const bool restored = idle && history.save(preferences);
     const bool settingsIdle = !state.backflushSettingBusy() && !state.programming.busy();
     if (settingsIdle)
+    {
         volumes.recoverCleaningSettings();
+        volumes.scale.recoverSettings(preferences);
+    }
     counters.persist(preferences, settingsIdle);
     return committed || restored;
 }

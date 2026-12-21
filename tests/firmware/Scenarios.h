@@ -33,6 +33,7 @@ void persistencePowerCuts();
 void doseMarkerFaults();
 void legacyDoseMigration();
 void unconfirmedModeCommit();
+void doseRecoveryAndRepair();
 void corruptStorageIsIsolated();
 void backflushSetting();
 void standaloneDeviceDrivers();

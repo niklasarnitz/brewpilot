@@ -1654,6 +1654,7 @@ void confirmedDoseChanges()
         };
         auto tare = start();
         require(select(Mode::Off) == 1 && rename(2, "Busy") == 1, "a scale owner blocks a confirmed change");
+        require(control.repairSettings({}, true, false, f.preferences) == 1, "a scale owner also blocks confirmed repair");
         require(control.setTarget(2, 250, false, f.preferences) == 1, "an active shot keeps its weight target");
         weigh(240, tare, 50);
         weigh(252, tare, 600);

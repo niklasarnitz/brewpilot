@@ -18,7 +18,8 @@ private:
     Programming &reservation;
     DoseSettings doses{};
     uint32_t settingsRevision = 0;
-    bool settingsFault = false;
+    PreferenceHelper::Read settingsRead = PreferenceHelper::Read::Loaded;
+    uint32_t settingsLoadAttempt = 0;
     uint8_t requestId = 0, result = 0;
     scale::Sample sample{};
     int owner = 0;
@@ -68,7 +69,8 @@ public:
     explicit ScaleControl(Programming &reservation);
     uint32_t doseIntent() const;
     void load(PreferenceHelper &preferences);
-    void storageError();
+    void storageUnavailable();
+    void recoverSettings(PreferenceHelper &preferences); // Call only when idle.
     bool dosingAllowed() const;
     bool reservesProgramming() const;
     uint8_t activeGroup() const;
@@ -76,6 +78,8 @@ public:
     void configure(const scale::Request &request, bool busy, PreferenceHelper &preferences, bool blockSession = false);
     // Only an explicit confirmation handler may set confirmed. Legacy callers always pass false.
     uint8_t setMode(scale::Mode value, bool confirmed, bool busy, PreferenceHelper &preferences);
+    // Repair replaces the entire unreadable snapshot. Partial and legacy writes cannot repair it.
+    uint8_t repairSettings(const DoseSettings &next, bool confirmed, bool busy, PreferenceHelper &preferences);
     uint8_t setTarget(unsigned index, uint16_t tenths, bool busy, PreferenceHelper &preferences);
     uint8_t setPulseTargets(const DoseValues &values, PreferenceHelper &preferences);
     uint8_t setDoseName(unsigned index, std::string_view name, bool busy, PreferenceHelper &preferences);

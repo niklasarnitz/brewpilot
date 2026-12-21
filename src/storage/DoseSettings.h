@@ -12,4 +12,6 @@ struct DoseSettings
     DoseValues targets{};
     // An empty name leaves display clients free to use the physical button label.
     std::array<std::array<char, 32>, 4> names{};
+
+    bool operator==(const DoseSettings &other) const;
 };

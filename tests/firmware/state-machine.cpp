@@ -293,6 +293,7 @@ int main()
     SCENARIO(doseMarkerFaults);
     SCENARIO(legacyDoseMigration);
     SCENARIO(unconfirmedModeCommit);
+    SCENARIO(doseRecoveryAndRepair);
     SCENARIO(corruptStorageIsIsolated);
     SCENARIO(backflushSetting);
     SCENARIO(cleaningSettings);

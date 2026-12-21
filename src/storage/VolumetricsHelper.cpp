@@ -61,7 +61,7 @@ void VolumetricsHelper::setup()
         cleaningRead = Read::Unavailable;
         cleaningLoadAttempt = millis();
         journal.condition(Code::SettingsUnreadable, backflushContext, true);
-        scale.storageError();
+        scale.storageUnavailable();
         return;
     }
 
@@ -229,7 +229,7 @@ void VolumetricsHelper::saveLearnedSettings()
     else if (learned.pulses)
     {
         const bool saved = writeFlowMeterSetting(learned.dose, learned.pulses);
-        appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
+        appLog("BREW", "%s", saved ? "Dose saved" : "Dose save not confirmed");
         scale.finishSession(saved);
     }
     if (pendingTeaMs && !scale.activeGroup())
@@ -242,7 +242,7 @@ void VolumetricsHelper::saveLearnedSettings()
     {
         const auto learned = std::exchange(pendingDose, {});
         const bool saved = writeFlowMeterSetting(learned.button, learned.pulses);
-        appLog("BREW", "%s", saved ? "Dose saved" : "Dose NOT saved; previous setting retained");
+        appLog("BREW", "%s", saved ? "Dose saved" : "Dose save not confirmed");
     }
     if (!pendingTeaMs)
         programming.release(ProgrammingTarget::PENDING);
