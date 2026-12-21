@@ -4,8 +4,6 @@
 #include "ble/Scale.h"
 #include "input/ButtonEvents.h"
 #include "state/State.h"
-#include "storage/PreferenceHelper.h"
-#include <string_view>
 
 class ScaleControl
 {
@@ -16,11 +14,6 @@ public:
 
 private:
     Programming &reservation;
-    DoseSettings doses{};
-    uint32_t settingsRevision = 0;
-    PreferenceHelper::Read settingsRead = PreferenceHelper::Read::Loaded;
-    uint32_t settingsLoadAttempt = 0;
-    uint8_t requestId = 0, result = 0;
     scale::Sample sample{};
     int owner = 0;
     uint32_t shotGeneration = 0;
@@ -58,34 +51,19 @@ private:
     Plateau plateau(uint32_t now);
 
     scale::Link link(uint32_t now) const;
-    uint8_t command(const scale::Request &request, bool blockSession);
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
     uint8_t change(bool calibrating, scale::Program state, uint16_t weightOrGroup);
-    uint8_t save(const scale::Request &request, bool busy, PreferenceHelper &preferences);
-    uint8_t commit(const DoseSettings &next, PreferenceHelper &preferences);
-    void applySettings(const DoseSettings &next);
 
 public:
     explicit ScaleControl(Programming &reservation);
-    uint32_t doseIntent() const;
-    void load(PreferenceHelper &preferences);
-    void storageUnavailable();
-    void recoverSettings(PreferenceHelper &preferences); // Call only when idle.
-    bool dosingAllowed() const;
+    uint16_t armedWeight() const;
+    void invalidateCorrections(const std::array<bool, 4> &changed);
     bool reservesProgramming() const;
     uint8_t activeGroup() const;
     scale::Phase phase() const;
-    void configure(const scale::Request &request, bool busy, PreferenceHelper &preferences, bool blockSession = false);
-    // Only an explicit confirmation handler may set confirmed. Legacy callers always pass false.
-    uint8_t setMode(scale::Mode value, bool confirmed, bool busy, PreferenceHelper &preferences);
-    // Repair replaces the entire unreadable snapshot. Partial and legacy writes cannot repair it.
-    uint8_t repairSettings(const DoseSettings &next, bool confirmed, bool busy, PreferenceHelper &preferences);
-    uint8_t setTarget(unsigned index, uint16_t tenths, bool busy, PreferenceHelper &preferences);
-    uint8_t setPulseTargets(const DoseValues &values, PreferenceHelper &preferences);
-    uint8_t setDoseName(unsigned index, std::string_view name, bool busy, PreferenceHelper &preferences);
-    const DoseSettings &doseSettings() const;
-    bool unset(GroupHeadButtonEvent dose) const;
-    scale::Status status() const;
+    uint8_t program(scale::Program command, uint16_t weight);
+    struct Reading { scale::Link link; scale::Program program; int32_t tenths; };
+    Reading reading(bool enabled) const;
     void update(scale::Sample reading);
     bool enabled() const;
     uint32_t tareRequest() const;
@@ -106,12 +84,12 @@ public:
     int16_t lastShotWeight() const;
     uint16_t lastShotTarget() const;
     int16_t lastShotCorrection() const;
-    bool begin(int group, GroupHeadButtonEvent dose, uint32_t now);
+    bool begin(int group, GroupHeadButtonEvent dose, uint32_t now, bool byWeight);
     void release(int group);
     bool owns(int group) const;
     bool permitsWater(int group) const;
     uint32_t sampleTime() const;
     void confirmClosure(uint32_t now, uint32_t pulses);
     enum class Progress { Taring, Running, Settling, Reached, Abort };
-    Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now);
+    Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, const std::array<uint32_t, 4> &weightTargets);
 };

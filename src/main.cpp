@@ -153,9 +153,9 @@ void loop()
     };
     const int beforePoll = armedGroup();
     // The radio belongs to the firmware update while one runs.
-    control.update(scale::pollClient(control.enabled() && !state.updatingFirmware, control.tareRequest(),
+    control.update(scale::pollClient(volumetricsHelper.scaleEnabled() && !state.updatingFirmware, control.tareRequest(),
                                      control.phase() == scale::Phase::Running));
-    inputHandler.readInputs(state, {beforePoll, armedGroup()}, control.doseIntent(), volumetricsHelper.pulseDoseRevision());
+    inputHandler.readInputs(state, {beforePoll, armedGroup()}, volumetricsHelper.dose.intent());
     stateHandler.handleState();
     stateHandler.applyOutputs(stateActor);
     if (stateHandler.persist(preferenceHelper))
@@ -176,10 +176,10 @@ void loop()
             volumetricsHelper.saveBackflushCycles(uint8_t(command.value), busy);
             break;
         case Kind::Mode:
-            control.setMode(scale::Mode(command.value), false, busy || programming(), preferenceHelper);
+            volumetricsHelper.dose.setMode(DoseMode(command.value), false, busy || programming());
             break;
         case Kind::Target:
-            control.setTarget(command.index, command.value, busy || programming(), preferenceHelper);
+            volumetricsHelper.dose.setWeightTarget(command.index, command.value, busy || programming());
             break;
         default: // The network task queues only valid settings, never Kind::None.
             volumetricsHelper.setDose(command.index, command.value, busy || programming());
@@ -189,8 +189,8 @@ void loop()
     volumetricsHelper.processBackflushSetting(backflushMailbox, busy);
     scale::Request request;
     if (takeScaleRequest(request))
-        control.configure(request, busy || programming(), preferenceHelper,
-                          state.updatingFirmware || (programming() && !control.reservesProgramming()));
+        volumetricsHelper.configureScale(request, busy || programming(),
+                                         state.updatingFirmware || (programming() && !control.reservesProgramming()));
     doses::Request doseRequest;
     if (takeDoseRequest(doseRequest))
         volumetricsHelper.configureDoses(doseRequest, busy || programming());
@@ -202,7 +202,7 @@ void loop()
         journal.condition(Code::NoFlow, 1, snapshot.one.noFlow, snapshot.one.current);
     if constexpr (FLOWMETERS_ACTIVE && GROUP_TWO_ACTIVE)
         journal.condition(Code::NoFlow, 2, snapshot.two.noFlow, snapshot.two.current);
-    publishSnapshot({snapshot, control.status(), volumetricsHelper.doseStatus()});
+    publishSnapshot({snapshot, volumetricsHelper.scaleStatus(), volumetricsHelper.doseStatus()});
     journal.persist(preferenceHelper, !busy && !programming());
     loopWorkUs = uint32_t(esp_timer_get_time() - startedAt);
     maxLoopWorkUs = std::max(maxLoopWorkUs, loopWorkUs);

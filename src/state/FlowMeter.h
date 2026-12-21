@@ -12,7 +12,9 @@ class FlowMeter
 public:
     struct Sample
     {
-        uint32_t at, count, lastAt;
+        uint32_t at;
+        uint32_t count;
+        uint32_t lastAt;
     };
 
     void pulse();

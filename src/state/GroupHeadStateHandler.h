@@ -22,7 +22,9 @@ class GroupHeadStateHandler
     Programming &programming;
     const ProgrammingTarget ownTarget;
 
-    uint32_t targetPulses = 0;
+    uint32_t target = 0; // Pulses or milliseconds, latched when the valve is requested.
+    bool timed = false; // Keep the unit until the closing frame has been recorded.
+    uint64_t valveOpenedAt = 0; // Full-width milliseconds at the applied opening of a timed pour.
     FlowMeter::Sample baseline{};
     FlowMeter::Sample wearSample{};
 
@@ -58,7 +60,7 @@ public:
     void abort();
 
 private:
-    void closeShot(FlowMeter::Sample flow);
+    void closeShot(uint32_t pulses, uint32_t elapsed);
 
     void startExtraction(Input input, uint32_t now);
     void handleScaleDose(FlowMeter::Sample flow, uint32_t now);

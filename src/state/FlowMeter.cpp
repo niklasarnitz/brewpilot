@@ -9,7 +9,7 @@ void IRAM_ATTR FlowMeter::pulse()
 #if defined(ARDUINO_ARCH_ESP32)
     portENTER_CRITICAL_ISR(&mux);
 #else
-    std::lock_guard<std::mutex> lock(mux);
+    std::scoped_lock lock(mux);
 #endif
     // Arduino millis() lives in flash. On ESP32 the timer is in IRAM and division is in ROM.
     ++reading.count;
@@ -24,7 +24,7 @@ FlowMeter::Sample FlowMeter::sample() const
 #if defined(ARDUINO_ARCH_ESP32)
     portENTER_CRITICAL(&mux);
 #else
-    std::lock_guard<std::mutex> lock(mux);
+    std::scoped_lock lock(mux);
 #endif
     auto result = reading;
     result.at = uint32_t(esp_timer_get_time() / 1000);

@@ -105,6 +105,12 @@ The machine task's confirmed mode operation writes the new mode with all four ta
 
 Legacy BLE settings and the HA dropdown cannot confirm a destructive change. They cannot switch modes or edit inactive targets; active target edits and existing calibration remain available. HA reads back the committed mode on the next state publication. Legacy volumetric readback still carries the old protocol's required weight placeholders. The app's decoder cannot represent unset weights in Brew by Weight, so confirmed changes, repair and names stay internal until the replacement protocol and UI can present unset targets honestly and send a deliberate confirmation. That protocol should bind confirmation to the current mode or revision and reject replay and retained commands. Slice 12 owns UTF-8 validation at the protocol boundary. Slice 07 owns preventing hold-Continuous from entering keypad programming in Brew by Weight. Timed dosing and persistent corrections remain in their own slices.
 
+## Slice 06 learns the applied valve-open time
+
+Timed reuses the shared `DOSE_CFG` snapshot, storing unsigned milliseconds in the four targets. Zero stays unset. A preset latches its duration before opening and stops on the first loop pass at or after the cutoff. Keypad learning measures from the applied opening frame through the applied closing frame, excluding the entry flush and time spent waiting for a selection. A zero or out-of-range result leaves the previous target in place. Timed pours do not depend on pulses, so they do not raise no-flow warnings; the firmware still counts measured pulses for wear and history.
+
+Timed is selectable through the internal confirmed-mode operation only. Legacy BLE and HA keep their two-mode readback, so Timed appears as Volumetric with no pulse targets. Neither transport can select or leave Timed or write a duration as a pulse target. Earlier firmware cannot read a Timed snapshot and leaves it untouched, with Continuous still available. Timed Program by Weight remains disabled until slice 10.
+
 ## Recovery matrix for branch 08 (Q17–27)
 
 Check valve, pump, history and learning outcomes, not just reported status. Include a second group or boiler legitimately holding the shared pump on.
