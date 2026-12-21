@@ -1893,6 +1893,7 @@ int main()
         require(fake::updateBegun == 1 && state.updatingFirmware && commandsBusy && !networkPaused &&
                     lan::receive(reply) && reply.bytes[10] == uint8_t(protocol::Result::Busy) && reply.bytes == machineReply.bytes,
                 "real direct OTA blocks protocol 3 writes on both transports without pausing Wi-Fi");
+        require(busyAtDequeue && dosesBusy, "direct OTA closes HA command admission before the loop dequeues commands");
 
         machineRequest = {{1, uint8_t(protocol::Operation::Health), 29, 0, 0, 0, 2}, 10};
         require(lan::submit(29, machineRequest), "LAN can submit a read during the real direct transfer");
