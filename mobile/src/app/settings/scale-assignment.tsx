@@ -1,47 +1,55 @@
 import { use, useState } from 'react';
 import { router } from 'expo-router';
-import { formatScaleAddress, parseScaleAddress, scaleDrivers, type MachineSettings } from '@/ble/machine-settings';
-import { Choice, CommandPage, type CommandForm, loadSettings } from '@/components/machine/command-page';
+import { formatScaleAddress, parseScaleAddress, scaleDrivers, type MachineCommands, type ScaleIdentity } from '@/ble/machine-settings';
+import { Choice, CommandPage, type CommandForm, confirmChange } from '@/components/machine/command-page';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
+import { MachineCommandRejected } from '@/lib/machine-commands';
 
 const addressTypes = ['Public', 'Random', 'Resolved public', 'Resolved random'];
 
+async function loadAssignment(commands: MachineCommands) {
+  const settings = await commands.settings();
+  const assignments = await commands.scaleAssignments().catch((error: unknown) => {
+    // Older protocol 3 firmware rejects an unknown operation as Invalid.
+    if (error instanceof MachineCommandRejected && error.result === 3) return undefined;
+    throw error;
+  });
+  return { mode: settings.mode, assignments, primary: assignments ? assignments.primary : settings.scale };
+}
+
 export default function ScaleAssignment() {
-  return <CommandPage load={loadSettings} content={AssignmentContent} />;
+  return <CommandPage load={loadAssignment} content={Assignment} />;
 }
 
-function AssignmentContent(form: CommandForm<MachineSettings>) {
-  return <Assignment key={JSON.stringify(form.data.scale)} {...form} />;
-}
-
-function Assignment({ data, blocked, run }: CommandForm<MachineSettings>) {
+function Assignment({ data, blocked, run }: CommandForm<Awaited<ReturnType<typeof loadAssignment>>>) {
   const { balance, snapshot, dosing } = use(MachineContext)!;
-  const scale = data.scale;
-  const initial = scale ? formatScaleAddress(scale.address) : '';
-  const [address, changeAddress] = useState(initial);
-  const [type, changeType] = useState(scale?.addressType ?? 0);
-  const [driver, changeDriver] = useState(scale?.driver ?? 0);
-  const bytes = parseScaleAddress(address);
-  const changed = !!bytes && (formatScaleAddress(bytes) !== initial || driver !== scale?.driver || type !== scale?.addressType);
+  const { primary, assignments } = data;
+  const secondary = assignments?.secondary;
+  const dual = snapshot?.model === 'La Cimbali M29 Select';
+
+  function removeSecondary(savedPrimary: ScaleIdentity) {
+    confirmChange('Remove the group 2 scale?', 'Both groups will share the primary scale.', 'Remove scale',
+      () => run((commands) => commands.setScale(savedPrimary, null)));
+  }
+
   return (
     <>
       {balance && <ScaleStatus balance={balance} />}
-      <Card className="gap-3">
-        <Text variant="headline">{scale ? 'Assigned scale' : 'No scale assigned'}</Text>
-        <Text variant="detail" tone="muted">This firmware uses one scale for the machine. Enter the scale’s Bluetooth address and address type to assign it.</Text>
-        <Choice label="Scale brand" options={scaleDrivers} value={driver} onChange={changeDriver} blocked={blocked} />
-        <Choice label="Address type" options={addressTypes} value={type} onChange={changeType} blocked={blocked} />
-        <Text variant="detail" tone="muted">Bluetooth address</Text>
-        <Field accessibilityLabel="Bluetooth address" defaultValue={initial} placeholder="AA:BB:CC:DD:EE:FF"
-          autoCapitalize="characters" autoCorrect={false} editable={!blocked} onChangeText={changeAddress} />
-        <Action primary label="Assign scale" off={blocked || !changed}
-          run={() => { if (bytes) run((commands) => commands.setScale({ address: bytes, addressType: type, driver })); }} />
-      </Card>
+      {dual && <Text variant="detail" tone="muted">{assignments
+        ? 'With one scale, both groups share it. With two, the primary serves group 1 and the second serves group 2.'
+        : 'This firmware only exposes the primary scale in the app.'}</Text>}
+      <IdentityForm key={`primary:${JSON.stringify(primary)}`} title={dual ? 'Primary scale' : 'Scale'}
+        scale={primary} blocked={blocked} save={(value) => run((commands) => commands.setScale(value))} />
+      {dual && assignments && (primary ? (
+        <IdentityForm key={`secondary:${JSON.stringify(secondary)}`} title="Group 2 scale"
+          scale={secondary} blocked={blocked} save={(value) => run((commands) => commands.setScale(primary, value))}
+          remove={secondary ? () => removeSecondary(primary) : undefined} />
+      ) : <Text variant="detail" tone="muted">Save a primary scale before assigning a scale to group 2.</Text>)}
       {data.mode === 0 && balance?.program && (
         <Action label="Program by weight" off={blocked} run={() => router.push('/settings/program')} />
       )}
@@ -50,5 +58,34 @@ function Assignment({ data, blocked, run }: CommandForm<MachineSettings>) {
           run={() => router.push({ pathname: '/settings/calibrate', params: { group: i + 1 } })} />
       ))}
     </>
+  );
+}
+
+function IdentityForm({ title, scale, blocked, save, remove }: Readonly<{
+  title: string;
+  scale?: ScaleIdentity;
+  blocked: boolean;
+  save: (identity: ScaleIdentity) => void;
+  remove?: () => void;
+}>) {
+  const initial = scale ? formatScaleAddress(scale.address) : '';
+  const [address, changeAddress] = useState(initial);
+  const [type, changeType] = useState(scale?.addressType ?? 0);
+  const [driver, changeDriver] = useState(scale?.driver ?? 0);
+  const bytes = parseScaleAddress(address);
+  const changed = !!bytes && (formatScaleAddress(bytes) !== initial || driver !== scale?.driver || type !== scale?.addressType);
+  return (
+    <Card className="gap-3">
+      <Text variant="headline">{title}</Text>
+      {!scale && <Text variant="detail" tone="muted">Not assigned</Text>}
+      <Choice label={`${title} brand`} options={scaleDrivers} value={driver} onChange={changeDriver} blocked={blocked} />
+      <Choice label={`${title} address type`} options={addressTypes} value={type} onChange={changeType} blocked={blocked} />
+      <Text variant="detail" tone="muted">Bluetooth address</Text>
+      <Field accessibilityLabel={`${title} Bluetooth address`} defaultValue={initial} placeholder="AA:BB:CC:DD:EE:FF"
+        autoCapitalize="characters" autoCorrect={false} editable={!blocked} onChangeText={changeAddress} />
+      <Action primary label={`Save ${title.toLowerCase()}`} off={blocked || !changed}
+        run={() => { if (bytes) save({ address: bytes, addressType: type, driver }); }} />
+      {remove && <Action label="Remove group 2 scale" off={blocked} run={remove} />}
+    </Card>
   );
 }

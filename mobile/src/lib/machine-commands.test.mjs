@@ -48,7 +48,7 @@ test('BLE polls past an earlier reply and stops only on the matching definitive 
   await send(2, bytes());
 });
 
-test('LAN renews a stale read session once and restarts request IDs on the new token', async () => {
+test('LAN renews a stale op 16 session once and restarts request IDs on the new token', async () => {
   let opens = 0;
   const frames = [];
   const send = await lanCommands(async () => {
@@ -59,15 +59,15 @@ test('LAN renews a stale read session once and restarts request IDs on the new t
       return sequence === 2 ? reply(frame, 0, 51) : reply(frame, 4);
     });
   });
-  assert.deepEqual(await send(5, bytes(13)), bytes(51));
+  assert.deepEqual(await send(16, bytes()), bytes(51));
   assert.deepEqual(frames, [
-    bytes(1, 5, 1, 0x21, 0x34, 0x51, 1, 0, 0, 0, 13),
-    bytes(1, 5, 2, 0x21, 0x34, 0x51, 1, 0, 0, 0, 13),
+    bytes(1, 16, 1, 0x21, 0x34, 0x51, 1, 0, 0, 0),
+    bytes(1, 16, 2, 0x21, 0x34, 0x51, 1, 0, 0, 0),
   ]);
 });
 
 test('LAN passes through repeated stale reads, stale shot IDs and stale writes without replaying them', async () => {
-  for (const [op, result, attempts] of [[1, 4, 2], [16, 4, 2], [6, 4, 1], [7, 4, 1], [15, 4, 1], [4, 1, 1]]) {
+  for (const [op, result, attempts] of [[1, 4, 2], [16, 4, 2], [6, 4, 1], [7, 4, 1], [11, 4, 1], [15, 4, 1], [4, 1, 1]]) {
     let opens = 0;
     const operations = [];
     const send = await lanCommands(async () => {
@@ -97,12 +97,12 @@ test('an interrupted write is never replayed and a caller can reconcile on BLE',
   assert.deepEqual(ble, [3]);
 });
 
-test('read-only commands fall back on transport loss, but not on application rejection', async () => {
+test('op 16 falls back on transport loss, but not on application rejection', async () => {
   const target = machineCommands('A');
   const calls = [];
   target.attach('ble', 'A', { request: async () => { calls.push('ble'); return bytes(99); }, failed: () => {} });
   target.attach('lan', 'A', { request: async () => { throw new MachineCommandRejected(1); }, failed: () => {} });
-  await assert.rejects(target.request(1, bytes()), MachineCommandRejected);
+  await assert.rejects(target.request(16, bytes()), MachineCommandRejected);
   assert.deepEqual(calls, []);
   target.attach('lan', 'A', { request: async () => { calls.push('lan'); throw new Error('lost'); }, failed: () => {} });
   assert.deepEqual(await target.request(16, bytes()), bytes(99));

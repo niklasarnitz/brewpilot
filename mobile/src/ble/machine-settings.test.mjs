@@ -4,7 +4,7 @@ import {
   machineLanRequests, machineCommands as commandRouter, MachineCommandRejected, UncertainMachineWrite,
 } from '../lib/machine-commands.ts';
 import {
-  decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, MachineInputError,
+  decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
   machineCommands, parseScaleAddress, formatScaleAddress, parseTarget, readEvents, readDiagnosticTotals,
 } from './machine-settings.ts';
 import { reconcileDoseFields } from '../lib/doses.ts';
@@ -28,6 +28,38 @@ test('settings decode named timed targets and one scale without losing zero or m
   assert.throws(() => decodeSettings(settings.with(5, 3)));
   assert.throws(() => decodeSettings(settings.with(24, 0xff)));
   assert.throws(() => decodeSettings(Uint8Array.of(...settings, 0)));
+});
+
+test('scale assignment reads preserve group order and reject malformed identities or flags', () => {
+  const primary = { address: [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab], addressType: 1, driver: 2 };
+  const secondary = { address: [7, 8, 9, 10, 11, 12], addressType: 3, driver: 0 };
+  const reply = hex('01 563412efcdab0102 01 0708090a0b0c0300');
+  assert.deepEqual(decodeScaleAssignments(reply), { primary, secondary });
+  assert.deepEqual(decodeScaleAssignments(hex('01 563412efcdab0102 00')), { primary, secondary: undefined });
+  assert.deepEqual(decodeScaleAssignments(hex('0000')), { primary: undefined, secondary: undefined });
+  for (const invalid of [reply.with(9, 2), reply.with(16, 4), reply.with(17, 3), reply.subarray(0, -1),
+    Uint8Array.of(...reply, 0), hex('00 01 0708090a0b0c0300'), hex('01 0000000000000102 00')]) {
+    assert.throws(() => decodeScaleAssignments(invalid));
+  }
+});
+
+test('op 11 omits the secondary flag for primary-only edits and sets it only for explicit group 2 changes', async () => {
+  const calls = [];
+  const assignments = hex('01 563412efcdab0102 01 0708090a0b0c0300');
+  const commands = machineCommands(async (op, payload) => {
+    calls.push([op, Buffer.from(payload)]);
+    return op === 16 ? assignments : new Uint8Array();
+  });
+  const { primary, secondary } = await commands.scaleAssignments();
+  const updated = { ...primary, driver: 1 };
+  await commands.setScale(updated);
+  await commands.setScale(updated, secondary);
+  await commands.setScale(updated, null);
+  assert.throws(() => commands.setScale(updated, { ...secondary, address: [0, 0, 0, 0, 0, 0] }), MachineInputError);
+  assert.deepEqual(calls, [
+    [16, hex('')], [11, hex('563412efcdab0101')], [11, hex('563412efcdab0101 01 0708090a0b0c0300')],
+    [11, hex('563412efcdab0101 00')],
+  ]);
 });
 
 test('health respects signed sensor values, omitted probes and unsigned 64-bit flow sample times', () => {

@@ -65,6 +65,21 @@ export type ScaleIdentity = { address: number[]; addressType: number; driver: nu
 export type Cleaning = { pumpMs: number; pauseMs: number; cycles: number; reminderEvery: number };
 const doseStates = ['loaded', 'unreadable', 'unavailable'] as const;
 
+function readIdentity(r: Reader): ScaleIdentity | undefined {
+  if (!r.flag()) return;
+  const address = Array.from({ length: 6 }, () => r.byte());
+  if (!address.some(Boolean)) return invalid();
+  return { address, addressType: r.byte(3), driver: r.byte(2) };
+}
+
+export function decodeScaleAssignments(bytes: Uint8Array) {
+  const r = new Reader(bytes);
+  const primary = readIdentity(r);
+  const secondary = readIdentity(r);
+  if (secondary && !primary) return invalid();
+  return r.end({ primary, secondary });
+}
+
 export function decodeSettings(bytes: Uint8Array) {
   const r = new Reader(bytes);
   const revision = r.u32();
@@ -74,9 +89,7 @@ export function decodeSettings(bytes: Uint8Array) {
   const names = Array.from({ length: 4 }, () => r.text(32));
   const cleaning = { pumpMs: r.u32(), pauseMs: r.u32(), cycles: r.u32(), reminderEvery: r.u32() };
   const teaMs = r.u32();
-  const scale = r.flag()
-    ? { address: Array.from({ length: 6 }, () => r.byte()), addressType: r.byte(3), driver: r.byte(2) }
-    : undefined;
+  const scale = readIdentity(r);
   return r.end({ revision, mode, doseState, targets, names, cleaning, teaMs, scale });
 }
 
@@ -193,6 +206,11 @@ function ordinal(value: number, min: number, max: number) {
   return value;
 }
 
+function identityBytes({ address, addressType, driver }: ScaleIdentity) {
+  if (address.length !== 6 || !address.some(Boolean)) throw new MachineInputError('Enter a Bluetooth address.');
+  return [...address.map((byte) => ordinal(byte, 0, 255)), ordinal(addressType, 0, 3), ordinal(driver, 0, 2)];
+}
+
 function resetBytes(reset: CounterReset) {
   switch (reset.scope) {
     case 'groupCounter': return [0, ordinal(reset.group, 1, 2), ordinal(reset.counter, 0, groupCounters.length - 1), 1];
@@ -214,14 +232,18 @@ export function machineCommands(request: MachineRequest) {
     counters: async () => decodeCounters(await read(3)),
     event: async (index: number) => decodeEvent(await read(4, [0, ordinal(index, 0, 19)]), index),
     total: async (code: number) => decodeDiagnosticTotal(await read(4, [1, ordinal(code, 0, diagnosticCodes.length - 1)])),
+    scaleAssignments: async () => decodeScaleAssignments(await read(16)),
     setMode: (revision: number, mode: number) => write(7, [...word(revision), modeByte(mode), 1]),
     setTargets: (revision: number, targets: readonly number[]) => write(8, [...word(revision), ...targetBytes(targets)]),
     setName: (button: number, name: string) => write(9, [ordinal(button, 0, 3), ...nameBytes(name)]),
     setCleaning: ({ pumpMs, pauseMs, cycles, reminderEvery }: Cleaning) =>
       write(10, [...word(ordinal(pumpMs, 1, 0xffffffff)), ...word(pauseMs), ...word(ordinal(cycles, 1, 255)), ...word(reminderEvery)]),
-    setScale: ({ address, addressType, driver }: ScaleIdentity) => {
-      if (address.length !== 6 || !address.some(Boolean)) throw new MachineInputError('Enter a Bluetooth address.');
-      return write(11, [...address.map((byte) => ordinal(byte, 0, 255)), ordinal(addressType, 0, 3), ordinal(driver, 0, 2)]);
+    setScale: (primary: ScaleIdentity, secondary?: ScaleIdentity | null) => {
+      const bytes = identityBytes(primary);
+      // Only an explicit null unassigns group 2. Omission preserves the firmware's current assignment.
+      if (secondary === null) bytes.push(0);
+      else if (secondary) bytes.push(1, ...identityBytes(secondary));
+      return write(11, bytes);
     },
     reset: (reset: CounterReset) => write(12, resetBytes(reset)),
     clearDiagnostics: () => write(13, [1]),
