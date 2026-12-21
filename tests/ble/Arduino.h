@@ -47,6 +47,7 @@ struct Queue
 inline std::vector<std::unique_ptr<Queue>> queues;
 inline unsigned allocations = 0, failAllocation = 0, taskCreates = 0;
 inline bool failTask = false, taskDeleted = false;
+inline bool failNextPeek = false;
 inline void (*task)(void *) = nullptr;
 }
 
@@ -86,6 +87,11 @@ inline int xQueueOverwrite(QueueHandle_t queue, const void *data)
 inline int xQueuePeek(QueueHandle_t queue, void *data, TickType_t wait)
 {
     assert(queue);
+    if (std::exchange(fake::failNextPeek, false))
+    {
+        assert(wait == 0 && !queue->items.empty());
+        return 0;
+    }
     const uint64_t deadline = wait == portMAX_DELAY ? UINT64_MAX : fake::now + wait;
     while (queue->items.empty() && wait && !fake::events.empty() && fake::events.front().at <= deadline)
         fake::nextEvent();

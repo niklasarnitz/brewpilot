@@ -157,6 +157,42 @@ void logLine(const std::string &text)
     queueBleLog(line);
 }
 
+void readFaults(NimBLEConnInfo &peer, const Bytes &freshStatus)
+{
+    // Leave the previous page cached but move the cursor. Encoding from the old
+    // log after a failed peek would now replace the cached page with a bare header.
+    history().write(peer, {1, 5, 3, 2, 0x81});
+    const auto unchanged = [&](auto attempt) {
+        const std::array characteristics{&tx(), &status(), &scaleSetting(), &activity(), &doseSetting(), &history()};
+        std::array<std::pair<Bytes, size_t>, characteristics.size()> before;
+        for (size_t i = 0; i < characteristics.size(); ++i)
+            before[i] = {characteristics[i]->value, characteristics[i]->notifications.size()};
+        attempt();
+        for (size_t i = 0; i < characteristics.size(); ++i)
+        {
+            assert(characteristics[i]->value == before[i].first);
+            assert(characteristics[i]->notifications.size() == before[i].second);
+        }
+    };
+
+    for (auto *c : {&status(), &history()})
+        unchanged([&] {
+            fake::failNextPeek = true;
+            c->read(peer);
+            assert(!fake::failNextPeek);
+        });
+    unchanged([&] {
+        // Inject a misrouted backend callback below the GATT permissions check.
+        assert(!(tx().properties & NIMBLE_PROPERTY::READ));
+        tx().readEvent(peer);
+    });
+
+    assert(status().read(peer) == freshStatus);
+    const auto page = history().read(peer);
+    assert(page.size() == 38 && (Bytes(page.begin(), page.begin() + 12) ==
+                                Bytes{1, 0x21, 0x43, 6, 3, 2, 0x81, 1, 6, 3, 2, 0x81}));
+}
+
 void liveConnection()
 {
     resetBoot();
@@ -245,6 +281,7 @@ void liveConnection()
             assert(c->notifications.size() == 1 && c->notifications[0].at == 260);
             assert(c->notifications[0].bytes == bytes && c->value != bytes);
         }
+        readFaults(peer, statusBytes);
         assert(doseSetting().read(peer) == doseBytes);
         logLine("drop remainder after disconnect");
     });
