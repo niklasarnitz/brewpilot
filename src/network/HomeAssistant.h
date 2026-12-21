@@ -18,7 +18,7 @@ namespace homeAssistant
 template <typename Publish>
 bool discovery(const char *device, Publish publish)
 {
-    enum class Kind { Sensor, Binary, Problem, Weight, Duration, Timestamp, Pulses, Cycles, Mode, Target, Dose };
+    enum class Kind { Sensor, Binary, Problem, Weight, Duration, Uptime, Timestamp, Pulses, Cycles, Mode, Target, Dose };
     struct Entity
     {
         const char *key;
@@ -70,7 +70,8 @@ bool discovery(const char *device, Publish publish)
         {"last_shot_duration", "Last shot duration", Kind::Duration},
         {"last_shot_pulses", "Last shot pulses", Kind::Pulses},
         {"last_shot_weight", "Last shot weight", Kind::Weight},
-        {"last_boot", "Last boot", Kind::Timestamp, "uptime"},
+        {"uptime", "Uptime", Kind::Uptime},
+        {"last_boot", "Last boot", Kind::Timestamp},
         {"backflush_cycles", "Backflush cycles", Kind::Cycles},
     };
 
@@ -116,10 +117,14 @@ bool discovery(const char *device, Publish publish)
         }
         if (entity.kind == Kind::Weight || entity.kind == Kind::Target)
             json += R"(,"device_class":"weight","unit_of_measurement":"g")";
-        if (entity.kind == Kind::Duration)
+        if (entity.kind == Kind::Duration || entity.kind == Kind::Uptime)
             json += R"(,"device_class":"duration","unit_of_measurement":"s")";
+        if (entity.kind == Kind::Uptime)
+            json += R"(,"state_class":"total_increasing")";
         if (entity.kind == Kind::Timestamp)
             json += R"(,"device_class":"timestamp")";
+        if (entity.kind == Kind::Uptime || entity.kind == Kind::Timestamp)
+            json += R"(,"entity_category":"diagnostic")";
         if (entity.kind == Kind::Problem)
             json += R"(,"device_class":"problem")";
         if (entity.kind == Kind::Pulses || entity.kind == Kind::Dose)
@@ -314,7 +319,8 @@ inline time_t bootTime(int64_t nowUs, int64_t uptimeUs)
 }
 
 inline std::string state(const telemetry::Snapshot &machine, const scale::Status &scaleStatus,
-                         const doses::Status &doseStatus, const shots::Log &history, time_t boot, uint8_t cycles)
+                         const doses::Status &doseStatus, const shots::Log &history, uint32_t uptime, time_t boot,
+                         uint8_t cycles)
 {
     static constexpr const char *programming[] = {"Off", "Group 1", "Group 2", "Hot water"};
     std::string json;
@@ -335,6 +341,8 @@ inline std::string state(const telemetry::Snapshot &machine, const scale::Status
     writer.writeScale(scaleStatus);
     writer.writeDoses(doseStatus);
     writer.writeShots(history);
+    // Whole minutes, like ESPHome's 60 s uptime sensor, so Home Assistant records one change a minute, not one a second.
+    writer.field("uptime") += std::to_string(uptime / 60 * 60);
     writer.timestamp("last_boot", boot);
     writer.field("backflush_cycles") += std::to_string(cycles);
     json += '}';

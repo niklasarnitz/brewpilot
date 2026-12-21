@@ -262,7 +262,8 @@ struct Connection
             return;
         previous = current;
         lastPublish = millis();
-        const auto payload = homeAssistant::state(machine, scaleStatus, latest.doses, history, bootTime(), count);
+        const auto payload = homeAssistant::state(machine, scaleStatus, latest.doses, history,
+                                                  uint32_t(esp_timer_get_time() / 1000000), bootTime(), count);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
     }
 };

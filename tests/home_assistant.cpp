@@ -42,13 +42,13 @@ static std::string testState()
     shots::Log history{};
     history.records[21 % shots::capacity] = {21, 0, 1, 50, 2, 3, 0, 1, 287, 140, 0, 360, -35, 4};
     history.records[20 % shots::capacity] = {20, 0, 1, 40, 1, 0, 0, 0, 255, 99, 99, 0, shots::unknownWeight, 0};
-    const auto state = homeAssistant::state(machine, status, doseStatus, history, 1766322729, 10);
+    const auto state = homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 1766322729, 10);
     assert(state.size() < 1400);
     for (auto expected : {R"("tea":"OFF")", R"("group1_taring":"ON")", R"("group2_extracting":"ON")",
                           R"("boiler_fill_warning":"ON")", R"("group1_no_flow":"OFF")", R"("group2_no_flow":"ON")",
                           R"("group1_button":"Right double")", R"("group2_cycle":10)", R"("group1_pulses":70000)",
                           R"("group1_target":4294967295)", R"("programming":"Group 2")", R"("scale_weight":-0.1)",
-                          R"("scale_left_double":36.0)", R"("scale_right_double":100.0)", R"("last_boot":"2025-12-21T13:12:09+00:00")",
+                          R"("scale_left_double":36.0)", R"("scale_right_double":100.0)", R"("uptime":4294967280)", R"("last_boot":"2025-12-21T13:12:09+00:00")",
                           R"("updating":"ON")", R"("backflush_cycles":10)", R"("dose_left_single":65537)",
                           R"("dose_left_double":300)", R"("dose_right_single":9999)", R"("dose_right_double":4660)",
                           R"("group1_calibration":0)", R"("group2_calibration":43981)", R"("shots":21)",
@@ -57,13 +57,13 @@ static std::string testState()
         assert(state.find(expected) != std::string::npos);
     puts(state.c_str());
     status[0] = status[1] = status[2] = 0;
-    assert(homeAssistant::state(machine, status, doseStatus, history, 1766322729, 10) == state);
+    assert(homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 1766322729, 10) == state);
     status[4] = uint8_t(scale::Link::Stale);
     history.records[21 % shots::capacity] = {};
-    const auto stale = homeAssistant::state(machine, status, doseStatus, history, 0, 1);
-    for (auto expected : {R"("scale_weight":null)", R"("last_boot":null)", R"("shots":20)", R"("last_shot_weight":null)", R"("last_shot_duration":25.5)"})
+    const auto stale = homeAssistant::state(machine, status, doseStatus, history, 59, 0, 1);
+    for (auto expected : {R"("scale_weight":null)", R"("uptime":0)", R"("last_boot":null)", R"("shots":20)", R"("last_shot_weight":null)", R"("last_shot_duration":25.5)"})
         assert(stale.find(expected) != std::string::npos);
-    const auto empty = homeAssistant::state(machine, status, doseStatus, shots::Log{}, 0, 1);
+    const auto empty = homeAssistant::state(machine, status, doseStatus, shots::Log{}, 59, 0, 1);
     for (auto expected : {R"("shots":0)", R"("last_shot_group":null)", R"("last_shot_button":null)", R"("last_shot_weight":null)"})
         assert(empty.find(expected) != std::string::npos);
     puts(stale.c_str());
@@ -74,7 +74,7 @@ static std::string testState()
     machine.two.button = 255;
     status[3] = status[4] = 255;
     history.records[20 % shots::capacity].button = 255;
-    const auto unknown = homeAssistant::state(machine, status, doseStatus, history, 0, 1);
+    const auto unknown = homeAssistant::state(machine, status, doseStatus, history, 59, 0, 1);
     for (const auto *expected : {R"("programming":"Unknown")", R"("scale_mode":"Unknown")",
                                  R"("scale_link":"Unknown")", R"("last_shot_button":"Unknown")",
                                  R"("group2_button":"Unknown")", R"("group2_enabled":"OFF")",
@@ -82,7 +82,7 @@ static std::string testState()
         assert(unknown.find(expected) != std::string::npos);
     machine.one.cycle = 0;
     machine.one.button = 5; // Continuous held is not taring.
-    assert(homeAssistant::state(machine, status, doseStatus, history, 0, 1).find(R"("group1_taring":"OFF")") != std::string::npos);
+    assert(homeAssistant::state(machine, status, doseStatus, history, 59, 0, 1).find(R"("group1_taring":"OFF")") != std::string::npos);
     return state;
 }
 
@@ -101,6 +101,12 @@ static std::string checkConfig(std::string_view topic, std::string_view json, co
     assert(state.find("\"" + key + "\":") != std::string::npos);
     if (key == "boiler_fill_warning" || key == "group1_no_flow" || key == "group2_no_flow")
         assert(topic.find("homeassistant/binary_sensor/") == 0 && json.find(R"("device_class":"problem")") != std::string_view::npos);
+    if (key == "uptime")
+        assert(json.find(R"("device_class":"duration","unit_of_measurement":"s","state_class":"total_increasing")") !=
+                   std::string_view::npos &&
+               json.find(R"("entity_category":"diagnostic")") != std::string_view::npos);
+    if (key == "last_boot")
+        assert(json.find(R"("device_class":"timestamp","entity_category":"diagnostic")") != std::string_view::npos);
     return key;
 }
 
@@ -132,9 +138,9 @@ static void testDiscovery(const std::string &device, const std::string &state)
         return true;
     };
     assert(homeAssistant::discovery(device.c_str(), publish));
-    assert(keys.size() == 44 && numbers == 9 && selects == 1);
+    assert(keys.size() == 45 && numbers == 9 && selects == 1);
     std::set<std::string, std::less<>> retired;
-    for (auto key : {"scale_mode", "scale_left_single", "scale_left_double", "scale_right_single", "scale_right_double", "uptime"})
+    for (auto key : {"scale_mode", "scale_left_single", "scale_left_double", "scale_right_single", "scale_right_double"})
         retired.insert("homeassistant/sensor/" + device + "/" + key + "/config");
     assert(cleared == retired);
     for (const auto &[suffix, count] : {std::pair{"binary_sensor", 1u}, {"sensor", 26u}})
