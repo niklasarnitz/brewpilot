@@ -147,9 +147,14 @@ void weightDoses()
     require(!f.observed.open(), "continuous cannot bypass required scale");
     uint32_t id = 0;
     auto weight = [&](int value) { control.update({scale::Link::Ready, value, millis(), id}); };
-    weight(-2);
+    weight(-25);
+    require(scale::Link(control.status()[4]) == scale::Link::Ready, "a negative weight before a shot is not a lost scale");
     f.step(doseKeys[1]);
-    require(!control.owns(1) && !f.observed.open(), "a reading below the zero tolerance cannot start a tare");
+    require(control.owns(1) && control.tareRequest() && !f.observed.open(), "a negative weight starts a tare, never water");
+    f.step();
+    require(control.owns(1) && !f.observed.open(), "readings before the tare cannot abort it");
+    f.step(Event::CONTINUOUS);
+    require(!control.owns(1) && !f.observed.open(), "STOP ends the tare");
     weight(0);
     f.step(doseKeys[1]);
     id = f.tare();
@@ -485,7 +490,31 @@ void weightProgramming()
         f.step();
         f.save();
         require(session() == Program::Failed && f.volumes.getFlowMeterSetting(doseKeys[0]) == 396,
-                "a lost scale, a new tare or 5 s without a plateau discard the program shot");
+                "a lost scale, a new tare or a drip beyond the measured history discard the program shot");
+    }
+    // Drips and scale noise: ±0.2 g still settles, and after 5 s the latest weight stands.
+    for (bool noisy : {false, true})
+    {
+        uint32_t id = 0;
+        settle(id);
+        report(id, 1, 0);
+        report(id, 300, 300);
+        report(id, 350, 50);
+        report(id, 359, 9);
+        report(id, 362, 3);
+        require(session() == Program::Saving, "the program shot closes at its target");
+        const int high = noisy ? 366 : 364;
+        for (int i = 0; i < 6 && control.owns(number); ++i)
+        {
+            report(id, i % 2 ? high : 363, 0, noisy ? 900 : 400);
+            require(noisy || i < 3 || !control.owns(number), "a weight within 0.2 g settles");
+            require(!noisy || i == 5 || control.owns(number), "a moving weight waits up to 5 s");
+        }
+        f.save();
+        // Settled at 36.4 g: 36.2 - 0.4 = 35.8 g. After 5 s at 36.6 g: 36.2 - 0.6 = 35.6 g.
+        require(session() == Program::Saved && f.volumes.getFlowMeterSetting(doseKeys[0]) == (noisy ? 356u : 358u),
+                "a jittering or still dripping weight teaches its dose instead of failing");
+        f.volumes.writeFlowMeterSetting(doseKeys[0], 396);
     }
     for (bool failWrite : {true, false})
     {
@@ -610,6 +639,8 @@ void programResultBlocksItsGroup()
     weigh(181, 0, Event::CONTINUOUS);
     require(session() == Program::Saving && control.owns(1) && m.handler.snapshot().scalePhase == scale::Phase::Settling,
             "STOP cannot discard the closing weight");
+    require(control.enabled() && scale::Link(control.status()[4]) == scale::Link::Ready,
+            "the scale stays connected while the closing weight settles");
     weigh(181, 1500);
     require(!m.state.groupOne.open() && m.state.groupTwo.open() && session() == Program::Saving &&
                 m.volumes.getFlowMeterSetting(doseKeys[0]) == 4,
@@ -1013,9 +1044,9 @@ void weightedLearningGap(int number)
             f.step();
         }
         f.save();
-        require(scale::Program(control.status()[5]) == scale::Program::Failed &&
-                    f.volumes.getFlowMeterSetting(doseKeys[0]) == 80,
-                "a peak without a measured crossing cannot teach the previous point");
+        require(scale::Program(control.status()[5]) == scale::Program::Saved &&
+                    f.volumes.getFlowMeterSetting(doseKeys[0]) == 110,
+                "a batch peak at the target teaches the pulses of that pass");
     }
     for (uint32_t cutoff : {18000u, 15000u, 14999u, 10000u})
     {

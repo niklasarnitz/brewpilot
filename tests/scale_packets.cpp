@@ -226,6 +226,16 @@ int main()
     assert(!client->service.command.lastWrite.empty());
     assert(notify(zero, 200).tareId == 200);
     client->service.command.lastWrite.clear();
+    // Before water flows, a negative weight is only an offset: it stays a live reading and is tared.
+    pollClient(true, 0, false);
+    deliver(removed);
+    const auto offset = pollClient(true, 0, false);
+    assert(offset.link == Link::Ready && offset.tenths == -1000 && offset.current() && !offset.interrupted);
+    pollClient(true, 202, false);
+    fake::step();
+    assert(!client->service.command.lastWrite.empty());
+    assert(notify(zero, 202).tareId == 202);
+    client->service.command.lastWrite.clear();
     expectWeight(cup, 50);
     pollClient(true, 201);
     scale::cancelTare();

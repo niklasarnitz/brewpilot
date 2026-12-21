@@ -11,7 +11,7 @@
 void TareOracle::advance(bool stopDown, bool bleCancel, const scale::Sample &sample, uint32_t tare)
 {
     downSamples = stopDown ? downSamples + 1 : 0;
-    const bool zero = sample.tareId == tare && sample.low >= -1 && sample.high <= 1;
+    const bool zero = sample.tareId == tare && sample.low >= -scale::zeroTenths && sample.high <= scale::zeroTenths;
     zeroSamples = zero ? zeroSamples + 1 : 0;
     active = active && !canceled && downSamples < 3 && sample.link == scale::Link::Ready;
     water = active && (water || zeroSamples >= 11);

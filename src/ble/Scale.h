@@ -8,6 +8,8 @@ namespace scale
 {
 constexpr uint32_t staleAfterMs = 1000;
 constexpr int32_t minimumTenths = -20;
+// A tare counts as done within this many tenths of zero, and a settling weight may jitter this much.
+constexpr int32_t zeroTenths = 3, settleTenths = 2;
 enum class Link : uint8_t { Off, Scanning, Connecting, Ready, Stale };
 struct Sample
 {
