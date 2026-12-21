@@ -22,10 +22,6 @@ void ShotHistory::load(PreferenceHelper &preferences)
         return;
     }
     using Read = PreferenceHelper::Read;
-    if (!epoch && !retryIdentityAt)
-        reserveIdentity(preferences);
-    if (!syncNamespace && !retryNamespaceAt)
-        loadNamespace(preferences);
     for (unsigned slot = 0; slot < shots::capacity; ++slot)
     {
         shots::Record record;
@@ -45,6 +41,10 @@ void ShotHistory::load(PreferenceHelper &preferences)
             unreadableSlots |= bit;
         }
     }
+    if (!epoch && !retryIdentityAt)
+        reserveIdentity(preferences);
+    if (!syncNamespace && !retryNamespaceAt)
+        loadNamespace(preferences);
     uint32_t boot = 0;
     const auto status = preferences.readULong(PreferenceKey::BootCount, boot);
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::ShotBoot), status == Read::Unreadable);
@@ -67,7 +67,10 @@ void ShotHistory::load(PreferenceHelper &preferences)
 
 void ShotHistory::reserveIdentity(PreferenceHelper &preferences)
 {
-    const bool saved = preferences.reserveShotEpoch(epoch);
+    uint32_t highestStoredEpoch = 0;
+    for (const auto &record : log.records)
+        highestStoredEpoch = std::max(highestStoredEpoch, uint32_t(record.id >> 32));
+    const bool saved = preferences.reserveShotEpoch(epoch, highestStoredEpoch);
     if (saved)
         serial = 0;
     journal.condition(Code::SettingsWrite, uint8_t(diagnostics::Setting::ShotIdentity), !saved);
@@ -76,7 +79,11 @@ void ShotHistory::reserveIdentity(PreferenceHelper &preferences)
 
 void ShotHistory::loadNamespace(PreferenceHelper &preferences)
 {
-    syncNamespace = preferences.loadHistoryNamespace();
+    using Read = PreferenceHelper::Read;
+    const auto status = preferences.loadHistoryNamespace(syncNamespace, epoch != 0);
+    constexpr auto context = uint8_t(diagnostics::Setting::ShotNamespace);
+    journal.condition(Code::SettingsUnreadable, context, status == Read::Unreadable);
+    journal.condition(Code::SettingsWrite, context, status == Read::Unavailable);
     retryNamespaceAt = syncNamespace ? 0 : esp_timer_get_time() + retryMicros;
 }
 
@@ -203,7 +210,7 @@ bool ShotHistory::save(PreferenceHelper &preferences)
     return recovering || committed;
 }
 
-bool ShotHistory::storageFault() const { return retryLoadAt != 0 || retryIdentityAt != 0; }
+bool ShotHistory::storageFault() const { return retryLoadAt != 0 || retryIdentityAt != 0 || retryNamespaceAt != 0; }
 
 uint64_t ShotHistory::historyNamespace() const { return syncNamespace; }
 

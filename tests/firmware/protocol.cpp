@@ -179,6 +179,32 @@ void wireSettings(Client &client)
     client.call(Op::SetTargets, words({client.revision(), 57, 0, 32, 0}));
 }
 
+void doseConfirmationsAfterReboot()
+{
+    Client before;
+    before.f.volumes.setup();
+    require(before.f.volumes.setDose(0, 57, false) == 0, "store the first non-default target");
+    const auto oldRevision = before.revision();
+    auto switchMode = words({oldRevision});
+    switchMode.insert(switchMode.end(), {2, 1});
+    const auto replaceTargets = words({oldRevision, 81, 0, 73, 0});
+    require(before.f.volumes.setDose(0, 92, false) == 0, "another writer changes the target before reboot");
+    const auto savedStorage = testStorage;
+    const auto savedBlobs = testBlobs;
+    Client reboot;
+    testStorage = savedStorage;
+    testBlobs = savedBlobs;
+    reboot.f.volumes.setup();
+    reboot.session.token = 0x89abcdef;
+    reboot.call(Op::SetMode, switchMode, Result::Stale);
+    reboot.call(Op::SetTargets, replaceTargets, Result::Stale);
+    const auto &dose = reboot.f.volumes.dose.settings();
+    require(dose.mode == DoseMode::Volumetric && dose.targets[0] == 92 && testBlobs == savedBlobs,
+            "repacking old confirmations with the new token must not overwrite the rebooted settings");
+    reboot.call(Op::SetTargets, words({reboot.revision(), 71, 0, 15, 0}));
+    require(dose.targets == DoseValues{71, 0, 15, 0}, "a fresh revision in the new session remains writable");
+}
+
 void wireScaleAssignments(Client &client)
 {
     const Bytes primary{1, 2, 3, 44, 55, 66, 0, 0};
@@ -311,6 +337,10 @@ void wireQueries(Client &client)
 void namespaceRecovery()
 {
     constexpr auto key = "SHOT_NAMESPACE";
+    constexpr auto marker = "SHOT_NS_SEEN";
+    using diagnostics::Code;
+    auto &journal = diagnostics::journal;
+    constexpr uint32_t context = 1u << unsigned(diagnostics::Setting::ShotNamespace);
     Client client;
     auto &f = client.f;
     Bytes live(17);
@@ -337,20 +367,47 @@ void namespaceRecovery()
     testFailOpen = false;
     testFailAckKey = key;
     f.tick(Event::NONE, Event::NONE, false, 5100);
-    require(testBlobs.count(key) && client.call(Op::History, {0}, Result::Storage).empty(),
+    require(testBlobs.count(key) && f.history.storageFault() && (journal.activeContexts(Code::SettingsWrite) & context) &&
+                client.call(Op::History, {0}, Result::Storage).empty(),
             "a write that lost its acknowledgment remains unpublished");
+    const auto savedNamespace = testBlobs.at(key);
+    testFailAckKey = marker;
+    f.tick(Event::NONE, Event::NONE, false, 5100);
+    require(testStorage.count(marker) && testBlobs.at(key) == savedNamespace &&
+                client.call(Op::History, {0}, Result::Storage).empty(),
+            "the first-use marker must also be confirmed before publishing the existing namespace");
     testFailAckKey.clear();
     f.tick(Event::NONE, Event::NONE, false, 5100);
     const auto beforeErase = namespaceOf(client.call(Op::History, {0}));
-    require(beforeErase && namespaceOf(client.call(Op::Live, live)) == beforeErase,
+    require(beforeErase && namespaceOf(client.call(Op::Live, live)) == beforeErase &&
+                !f.history.storageFault() && !(journal.activeContexts(Code::SettingsWrite) & context),
             "idle readback confirms the same namespace for live and history");
     ShotHistory reboot;
     reboot.load(f.preferences);
     require(reboot.historyNamespace() == beforeErase, "normal reboot retains the namespace");
+    testStorage[marker] = 2;
+    ShotHistory invalidMarker;
+    invalidMarker.load(f.preferences);
+    require(!invalidMarker.historyNamespace() && testStorage.at(marker) == 2 && testBlobs.at(key) == savedNamespace,
+            "an invalid marker must remain untouched and block publication");
+    testStorage[marker] = 1;
+    testFailReadKey = marker;
+    ShotHistory unreadableMarker;
+    unreadableMarker.load(f.preferences);
+    require(!unreadableMarker.historyNamespace(), "a failed marker read must block publication");
+    testFailReadKey.clear();
+    testBlobs[key] = std::string(8, '\0');
+    ShotHistory invalidValue;
+    invalidValue.load(f.preferences);
+    require(!invalidValue.historyNamespace() && testBlobs.at(key) == std::string(8, '\0'),
+            "a stored zero is damage and must not trigger a replacement");
+    testBlobs[key] = savedNamespace;
     testFailReadKey = key;
     ShotHistory unreadable;
     unreadable.load(f.preferences);
-    require(!unreadable.historyNamespace(), "do not replace a namespace on read failure");
+    require(!unreadable.historyNamespace() && unreadable.storageFault() &&
+                (journal.activeContexts(Code::SettingsUnreadable) & context),
+            "namespace read failures surface in diagnostics without replacing the namespace");
     testFailReadKey.clear();
     testStorage.clear();
     testBlobs.clear();
@@ -358,6 +415,76 @@ void namespaceRecovery()
     erased.load(f.preferences);
     require(erased.historyNamespace() && erased.historyNamespace() != beforeErase && erased.startShot() == 0x100000001,
             "full erase changes the namespace even when the first durable ID is reused");
+    require(!(journal.activeContexts(Code::SettingsUnreadable) & context), "confirmed storage clears the namespace fault");
+}
+
+void partialShotMetadataLoss()
+{
+    constexpr auto key = "SHOT_NAMESPACE";
+    constexpr auto marker = "SHOT_NS_SEEN";
+    Client initial;
+    auto &f = initial.f;
+    f.history.load(f.preferences);
+    const auto historyNamespace = namespaceOf(initial.call(Op::History, {0}));
+    f.tick(Event::CONTINUOUS);
+    const auto shot = f.handler.liveShot(1).id();
+    f.tick(Event::CONTINUOUS, Event::NONE, false, 5200);
+    const auto storage = testStorage;
+    const auto blobs = testBlobs;
+    // The live ID may already have been synced, whether or not a summary survived.
+    for (unsigned evidence : {0u, 1u, 2u})
+    {
+        testStorage = storage;
+        testBlobs = blobs;
+        testStorage.erase("SHOT_EPOCH");
+        testStorage.erase("SHOT_EPOCH_SEEN");
+        if (evidence != 0) testStorage.erase(marker);
+        if (evidence != 1) { testStorage.erase(key); testBlobs.erase(key); }
+        if (evidence != 2) { testStorage.erase("SHOT01"); testBlobs.erase("SHOT01"); }
+        ShotHistory reboot;
+        reboot.load(f.preferences);
+        require(!reboot.startShot() && reboot.storageFault() && !testStorage.count("SHOT_EPOCH"),
+                "a surviving namespace marker, value, or durable summary prevents epoch reuse");
+        if (evidence == 1)
+        {
+            testMillis += 5000;
+            testFailOpen = true;
+            reboot.save(f.preferences);
+            testFailOpen = false;
+            require(reboot.historyNamespace() == historyNamespace && !reboot.startShot(),
+                    "a failed epoch retry leaves previously confirmed sync readable");
+        }
+    }
+    for (const auto *keyWithZero : {"SHOT_EPOCH", "SHOT_EPOCH_SEEN"})
+    {
+        testStorage = {{keyWithZero, 0}};
+        testBlobs.clear();
+        ShotHistory reboot;
+        reboot.load(f.preferences);
+        require(!reboot.startShot() && reboot.storageFault() && !testBlobs.count(key),
+                "an explicit zero epoch or surviving first-use marker is not blank storage");
+    }
+    Client reboot;
+    testStorage = storage;
+    testBlobs = blobs;
+    testStorage.erase(key);
+    testBlobs.erase(key);
+    reboot.f.history.load(reboot.f.preferences);
+    require(reboot.f.history.entries().records[1].id == shot && reboot.f.history.storageFault() && !testBlobs.count(key),
+            "namespace loss must not relabel readable legacy summaries");
+    reboot.call(Op::History, {0}, Result::Storage);
+    Bytes live(17);
+    live[0] = 1;
+    reboot.call(Op::Live, live, Result::Storage);
+    reboot.f.tick(Event::CONTINUOUS);
+    require(reboot.f.state.groupOne.open() && reboot.f.handler.liveShot(1).id() > shot,
+            "lost namespace never blocks dispensing or healthy epoch reservations");
+    reboot.f.tick(Event::CONTINUOUS, Event::NONE, false, 5200);
+    testStorage[key] = storage.at(key);
+    testBlobs[key] = blobs.at(key);
+    reboot.f.tick(Event::NONE, Event::NONE, false, 5100);
+    require(namespaceOf(reboot.call(Op::History, {0})) == historyNamespace,
+            "only restoring the original namespace re-enables sync after loss");
 }
 } // namespace
 
@@ -392,5 +519,7 @@ void machineProtocol()
     wireSettings(client);
     wireScaleAssignments(client);
     wireQueries(client);
+    doseConfirmationsAfterReboot();
     namespaceRecovery();
+    partialShotMetadataLoss();
 }

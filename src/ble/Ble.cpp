@@ -238,8 +238,6 @@ public:
 
     void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &connection, uint16_t value) override
     {
-        if (!connection.isEncrypted())
-            return;
         auto *stream = &logPeer;
         if (characteristic == status)
             stream = &statusPeer;
@@ -254,7 +252,11 @@ public:
         const auto peer = connection.getConnHandle();
         const auto previous = stream->load();
         if (value)
-            *stream = peer;
+        {
+            // Remember an early CCCD write without replacing another subscriber before authentication.
+            if (previous == noPeer || connection.isEncrypted())
+                *stream = peer;
+        }
         else if (previous == peer)
             *stream = noPeer;
         if (stream == &logPeer && previous != stream->load())

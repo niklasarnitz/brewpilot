@@ -688,6 +688,7 @@ void flashWritesWaitForClosedValves()
     m.history.load(m.preferences);
     const auto before = testStorage;
     const auto startupBlobs = testBlobs;
+    const auto startupWrites = testBlobWrites;
     auto &v = m.volumes;
     // A learned dose reserves the write. No competing result may displace it.
     v.queueLearnedDose(Event::LEFT_DOUBLE_ESPRESSO, 33);
@@ -701,7 +702,8 @@ void flashWritesWaitForClosedValves()
     for (int pass = 0; pass < 2; ++pass)
     {
         m.save();
-        require(testStorage == before && testBlobs == startupBlobs, "nothing is written to flash while a group valve is open");
+        require(testStorage == before && testBlobs == startupBlobs && testBlobWrites == startupWrites,
+                "nothing is written to flash while a group valve is open");
     }
     require(shots::newest(m.history.entries()) == 1 && v.getTeaWaterSetting() == 0,
             "the shot is in the log and the competing tea result is rejected");

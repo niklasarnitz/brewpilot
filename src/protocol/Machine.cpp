@@ -68,9 +68,10 @@ bool validName(std::string_view name)
     return true;
 }
 
-uint32_t doseRevision(const DoseControl &dose)
+uint32_t doseRevision(const DoseControl &dose, uint32_t sessionToken)
 {
-    return (dose.intent().settingsRevision << 2) | uint8_t(dose.storageState());
+    // An ingress session has a fresh token, even when a reboot repeats the RAM revision.
+    return sessionToken ^ ((dose.intent().settingsRevision << 2) | uint8_t(dose.storageState()));
 }
 
 constexpr size_t identitySize = 8;
@@ -94,12 +95,12 @@ scale::Identity getIdentity(const uint8_t *data)
     return identity;
 }
 
-void settings(Machine machine, Writer out)
+void settings(Machine machine, uint32_t revision, Writer out)
 {
     static_assert(replyHeader + 6 + sizeof(DoseValues) + sizeof(DoseSettings::names) + 4 + 5 * 4 + 9 <= replyLimit);
     const auto &dose = machine.settings.dose;
     const auto &doses = dose.settings();
-    out.put(doseRevision(dose));
+    out.put(revision);
     out.put(uint8_t(doses.mode));
     out.put(uint8_t(dose.storageState()));
     for (const auto value : doses.targets)
@@ -262,7 +263,7 @@ Result reset(usage::Counters &counts, unsigned scope, unsigned group, unsigned i
     return Result::Invalid;
 }
 
-Result write(Machine machine, Operation operation, const uint8_t *data, size_t size)
+Result write(Machine machine, Operation operation, const uint8_t *data, size_t size, uint32_t revision)
 {
     auto &scale = machine.settings.scale;
     auto &dose = machine.settings.dose;
@@ -272,14 +273,14 @@ Result write(Machine machine, Operation operation, const uint8_t *data, size_t s
     case Operation::SetMode:
         if (size != 6 || data[5] != 1)
             return Result::Invalid;
-        if (shots::get<uint32_t>(in) != doseRevision(dose))
+        if (shots::get<uint32_t>(in) != revision)
             return Result::Stale;
         return Result(dose.setMode(DoseMode(data[4]), true, machine.busy));
     case Operation::SetTargets:
     {
         if (size != 20)
             return Result::Invalid;
-        if (shots::get<uint32_t>(in) != doseRevision(dose))
+        if (shots::get<uint32_t>(in) != revision)
             return Result::Stale;
         if (machine.busy || scale.activeGroup() || machine.settings.programming.busy())
             return Result::Busy;
@@ -348,7 +349,7 @@ Result write(Machine machine, Operation operation, const uint8_t *data, size_t s
     {
         if (size < 26 || data[5] != 1)
             return Result::Invalid;
-        if (shots::get<uint32_t>(in) != doseRevision(dose))
+        if (shots::get<uint32_t>(in) != revision)
             return Result::Stale;
         DoseSettings next;
         next.mode = DoseMode(*in++);
@@ -376,16 +377,17 @@ Result write(Machine machine, Operation operation, const uint8_t *data, size_t s
     }
 }
 
-Result dispatch(Machine machine, const Request &request, Writer out)
+Result dispatch(Machine machine, const Request &request, uint32_t sessionToken, Writer out)
 {
     const auto operation = Operation(request.bytes[1]);
     const auto *data = request.bytes.data() + headerSize;
     const auto size = request.size - headerSize;
+    const auto revision = doseRevision(machine.settings.dose, sessionToken);
     switch (operation)
     {
     case Operation::Settings:
         if (size) return Result::Invalid;
-        settings(machine, out);
+        settings(machine, revision, out);
         return Result::Ok;
     case Operation::Health:
         if (size) return Result::Invalid;
@@ -412,7 +414,7 @@ Result dispatch(Machine machine, const Request &request, Writer out)
         putIdentity(out, machine.settings.scale.secondaryIdentity());
         return Result::Ok;
     default:
-        return write(machine, operation, data, size);
+        return write(machine, operation, data, size, revision);
     }
 }
 } // namespace
@@ -428,7 +430,7 @@ Reply execute(Machine machine, Session &session, const Request &request)
         return replyTo(request, Result::Duplicate);
     session.last = id;
     auto reply = replyTo(request, Result::Ok);
-    reply.bytes[headerSize] = uint8_t(dispatch(machine, request, Writer{reply}));
+    reply.bytes[headerSize] = uint8_t(dispatch(machine, request, session.token, Writer{reply}));
     return reply;
 }
 } // namespace protocol

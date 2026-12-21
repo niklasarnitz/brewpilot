@@ -298,8 +298,8 @@ void liveConnection()
     });
     fake::at(20, [&peer, &first] {
         checkInitialConnection(peer, first);
-        machineCommands(peer);
         logLine("ignored before subscribe");
+        machineCommands(peer);
         for (auto *c : {&tx(), &status(), &scaleSetting(), &activity(), &doseSetting(), &history()})
             c->subscribe(peer, 1);
         auto page = history().read(peer);
@@ -390,8 +390,22 @@ void liveConnection()
         NimBLEConnInfo other{0x235, true};
         NimBLEDevice::server.disconnect(other);
         assert(characteristic("6E40000F").read(peer)[2] == 3);
+        auto &server = NimBLEDevice::server;
+        server.disconnect(peer);
+        peer.encrypted = server.firstPeerEncrypted = false;
+        status().subscribe(peer, 1);
+        other.encrypted = false;
+        status().subscribe(other, 1); // A second unencrypted peer cannot take the pending stream.
     });
-    stop(1021);
+    fake::at(1270, [&peer] {
+        assert(status().notifications.size() == 3);
+        peer.encrypted = NimBLEDevice::server.firstPeerEncrypted = true;
+    });
+    fake::at(1520, [&peer] {
+        assert(status().notifications.size() == 4 && status().notifications.back().peer == peer.handle);
+        assert(status().notifications.back().at == 1510); // No second CCCD write is needed.
+    });
+    stop(1521);
     runTask();
 }
 } // namespace

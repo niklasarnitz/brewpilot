@@ -402,6 +402,8 @@ std::array<char, 8> shotKey(unsigned slot)
 {
     return {'S', 'H', 'O', 'T', char('0' + slot / 10 % 10), char('0' + slot % 10), 0};
 }
+constexpr char shotNamespaceKey[] = "SHOT_NAMESPACE";
+constexpr char shotNamespaceMarker[] = "SHOT_NS_SEEN";
 } // namespace
 
 PreferenceHelper::Read PreferenceHelper::readShot(unsigned slot, shots::Record &record)
@@ -423,7 +425,7 @@ bool PreferenceHelper::writeShot(unsigned slot, const uint8_t *bytes, size_t len
     return saved;
 }
 
-bool PreferenceHelper::reserveShotEpoch(uint32_t &epoch)
+bool PreferenceHelper::reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredEpoch)
 {
     constexpr char key[] = "SHOT_EPOCH";
     constexpr char markerKey[] = "SHOT_EPOCH_SEEN";
@@ -432,9 +434,19 @@ bool PreferenceHelper::reserveShotEpoch(uint32_t &epoch)
     const auto status = preferences.readULong(key, saved);
     const auto seen = preferences.readULong(markerKey, marker);
     // If the counter disappears after use, do not start again at epoch one.
-    if (status == Read::Unreadable || seen == Read::Unreadable ||
-        (saved == 0 && (status == Read::Loaded || seen == Read::Loaded)) || saved == UINT32_MAX)
+    if (status == Read::Unreadable || seen == Read::Unreadable || saved < highestStoredEpoch || saved == UINT32_MAX)
         return false;
+    if (!saved)
+    {
+        if (status == Read::Loaded || seen == Read::Loaded)
+            return false;
+        uint32_t namespaceSeen = 0;
+        if (preferences.readULong(shotNamespaceMarker, namespaceSeen) != Read::Missing)
+            return false;
+        std::array<uint8_t, sizeof(uint64_t)> bytes{};
+        if (preferences.readBytes(shotNamespaceKey, bytes.data(), bytes.size()) != Read::Missing)
+            return false;
+    }
     if (preferences.putULong(key, saved + 1) != sizeof(saved))
         return false;
     if (seen == Read::Missing && preferences.putULong(markerKey, 1) != sizeof(marker))
@@ -443,25 +455,41 @@ bool PreferenceHelper::reserveShotEpoch(uint32_t &epoch)
     return true;
 }
 
-uint64_t PreferenceHelper::loadHistoryNamespace()
+PreferenceHelper::Read PreferenceHelper::loadHistoryNamespace(uint64_t &value, bool epochReserved)
 {
-    constexpr char key[] = "SHOT_NAMESPACE";
     std::array<uint8_t, sizeof(uint64_t)> bytes{};
-    const auto status = preferences.readBytes(key, bytes.data(), bytes.size());
-    if (status == Read::Loaded)
+    const auto status = preferences.readBytes(shotNamespaceKey, bytes.data(), bytes.size());
+    uint32_t marker = 0;
+    const auto seen = preferences.readULong(shotNamespaceMarker, marker);
+    if (status == Read::Unreadable || seen == Read::Unreadable || (seen == Read::Loaded && marker != 1))
+        return Read::Unreadable;
+    uint64_t candidate;
+    if (status == Read::Missing)
+    {
+        // A missing value after publication is damage, not permission to relabel old records.
+        if (seen == Read::Loaded)
+            return Read::Unreadable;
+        // Do not create evidence of a used ID space before its first reservation succeeds.
+        if (!epochReserved)
+            return Read::Unavailable;
+        const uint64_t high = esp_random();
+        candidate = (high << 32) | esp_random();
+        auto *out = bytes.data();
+        shots::put(out, candidate);
+        if (!candidate || preferences.putBytes(shotNamespaceKey, bytes.data(), bytes.size()) != bytes.size())
+            return Read::Unavailable;
+    }
+    else
     {
         const auto *in = bytes.data();
-        return shots::get<uint64_t>(in);
+        candidate = shots::get<uint64_t>(in);
+        if (!candidate)
+            return Read::Unreadable;
     }
-    if (status != Read::Missing)
-        return 0;
-    const uint64_t high = esp_random();
-    const auto value = (high << 32) | esp_random();
-    if (!value)
-        return 0;
-    auto *out = bytes.data();
-    shots::put(out, value);
-    return preferences.putBytes(key, bytes.data(), bytes.size()) == bytes.size() ? value : 0;
+    if (seen == Read::Missing && preferences.putULong(shotNamespaceMarker, 1) != sizeof(marker))
+        return Read::Unavailable;
+    value = candidate;
+    return Read::Loaded;
 }
 
 // The on-flash name of a key, or nullptr for PreferenceKey::INVALID.
