@@ -177,8 +177,11 @@ export function formatScaleAddress(address: readonly number[]) {
 }
 
 export function validDoseName(name: string) {
-  return !Array.from(name).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) &&
-    new TextEncoder().encode(name).length <= 32;
+  for (const character of name) {
+    const code = character.codePointAt(0)!;
+    if (code < 32 || code === 127) return false;
+  }
+  return new TextEncoder().encode(name).length <= 32;
 }
 
 function word(value: number) {

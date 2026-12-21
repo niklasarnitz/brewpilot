@@ -31,6 +31,9 @@ function Assignment({ data, blocked, run }: CommandForm<Awaited<ReturnType<typeo
   const { primary, assignments } = data;
   const secondary = assignments?.secondary;
   const dual = snapshot?.model === 'La Cimbali M29 Select';
+  const calibrationGroups = dosing && balance && snapshot?.meters
+    ? snapshot.groups.flatMap((group, i) => group.enabled ? [i + 1] : [])
+    : [];
 
   function removeSecondary(savedPrimary: ScaleIdentity) {
     confirmChange('Remove the group 2 scale?', 'Both groups will share the primary scale.', 'Remove scale',
@@ -53,9 +56,9 @@ function Assignment({ data, blocked, run }: CommandForm<Awaited<ReturnType<typeo
       {data.mode === 0 && balance?.program && (
         <Action label="Program by weight" off={blocked} run={() => router.push('/settings/program')} />
       )}
-      {dosing && balance && snapshot?.meters && snapshot.groups.map((group, i) => group.enabled && (
-        <Action key={i} label={`Calibrate group ${i + 1}`} off={blocked}
-          run={() => router.push({ pathname: '/settings/calibrate', params: { group: i + 1 } })} />
+      {calibrationGroups.map((group) => (
+        <Action key={group} label={`Calibrate group ${group}`} off={blocked}
+          run={() => router.push({ pathname: '/settings/calibrate', params: { group } })} />
       ))}
     </>
   );
@@ -69,22 +72,22 @@ function IdentityForm({ title, scale, blocked, save, remove }: Readonly<{
   remove?: () => void;
 }>) {
   const initial = scale ? formatScaleAddress(scale.address) : '';
-  const [address, changeAddress] = useState(initial);
-  const [type, changeType] = useState(scale?.addressType ?? 0);
-  const [driver, changeDriver] = useState(scale?.driver ?? 0);
+  const [address, setAddress] = useState(initial);
+  const [addressType, setAddressType] = useState(scale?.addressType ?? 0);
+  const [driver, setDriver] = useState(scale?.driver ?? 0);
   const bytes = parseScaleAddress(address);
-  const changed = !!bytes && (formatScaleAddress(bytes) !== initial || driver !== scale?.driver || type !== scale?.addressType);
+  const changed = !!bytes && (formatScaleAddress(bytes) !== initial || driver !== scale?.driver || addressType !== scale?.addressType);
   return (
     <Card className="gap-3">
       <Text variant="headline">{title}</Text>
       {!scale && <Text variant="detail" tone="muted">Not assigned</Text>}
-      <Choice label={`${title} brand`} options={scaleDrivers} value={driver} onChange={changeDriver} blocked={blocked} />
-      <Choice label={`${title} address type`} options={addressTypes} value={type} onChange={changeType} blocked={blocked} />
+      <Choice label={`${title} brand`} options={scaleDrivers} value={driver} onChange={setDriver} blocked={blocked} />
+      <Choice label={`${title} address type`} options={addressTypes} value={addressType} onChange={setAddressType} blocked={blocked} />
       <Text variant="detail" tone="muted">Bluetooth address</Text>
       <Field accessibilityLabel={`${title} Bluetooth address`} defaultValue={initial} placeholder="AA:BB:CC:DD:EE:FF"
-        autoCapitalize="characters" autoCorrect={false} editable={!blocked} onChangeText={changeAddress} />
+        autoCapitalize="characters" autoCorrect={false} editable={!blocked} onChangeText={setAddress} />
       <Action primary label={`Save ${title.toLowerCase()}`} off={blocked || !changed}
-        run={() => { if (bytes) save({ address: bytes, addressType: type, driver }); }} />
+        run={() => { if (bytes) save({ address: bytes, addressType, driver }); }} />
       {remove && <Action label="Remove group 2 scale" off={blocked} run={remove} />}
     </Card>
   );

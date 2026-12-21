@@ -29,7 +29,10 @@ export default function Console() {
   const [search, setSearch] = useState('');
   const list = useRef<FlatList<LogLine>>(null);
   const buffer = paused ?? lines;
-  const sources = useMemo(() => ['', ...new Set(buffer.map((line) => line.source).filter(Boolean))].sort(), [buffer]);
+  const sources = useMemo(() => {
+    const names = [...new Set(buffer.map((line) => line.source).filter(Boolean))];
+    return ['', ...names.sort((left, right) => left.localeCompare(right))];
+  }, [buffer]);
   const sourceIndex = Math.max(0, sources.indexOf(source));
   const shown = useMemo(() => filterLogs(buffer, sources[sourceIndex], severity, search), [buffer, sources, sourceIndex, severity, search]);
 

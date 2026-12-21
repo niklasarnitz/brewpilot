@@ -42,7 +42,7 @@ function DoseEditor({ data, blocked: busy, run }: CommandForm<MachineSettings>) 
   const replacing = doseState === 'unreadable';
   const unavailable = doseState === 'unavailable';
   const blocked = busy || unavailable;
-  const [nextMode, setMode] = useState(mode);
+  const [nextMode, setNextMode] = useState(mode);
   const [edit, setEdit] = useState(() => {
     const fields = doseFields(data);
     return { data, fields, ...fields };
@@ -83,7 +83,7 @@ function DoseEditor({ data, blocked: busy, run }: CommandForm<MachineSettings>) 
         </Card>
       )}
       <Card className="gap-3">
-        <Choice label="Dose mode" options={doseModeLabels} value={nextMode} onChange={setMode} blocked={blocked} />
+        <Choice label="Dose mode" options={doseModeLabels} value={nextMode} onChange={setNextMode} blocked={blocked} />
         {!replacing && (
           <>
             <Text variant="detail" tone="muted">Current mode: {doseModeLabels[mode]}. Both groups share one set of targets. Continuous does not use a dose target.</Text>

@@ -26,10 +26,9 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Main
   const [area, setArea] = useState(0);
   const [counter, setCounter] = useState(0);
   const group = active[area - 1];
-  const names = settings?.doseState === 'loaded' ? settings.names : undefined;
-  const labels: readonly string[] = group
-    ? groupCounters.map((name, i) => names?.[i]?.trim() || name)
-    : machineCounters;
+  const names = group && settings?.doseState === 'loaded' ? settings.names : undefined;
+  const ids = group ? groupCounters : machineCounters;
+  const labels = ids.map((name, i) => names?.[i]?.trim() || name);
   const values = group ? counts.groups[group - 1] : counts.machine;
   const options = labels.map((label, i) => `${i + 1}. ${label}`);
   const selected = options[counter];
@@ -64,9 +63,9 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Main
       <Card className="gap-3">
         <Text variant="headline">Usage counters</Text>
         <Choice label="Show counters for" options={areas} value={area} onChange={(value) => { setArea(value); setCounter(0); }} />
-        {labels.map((label, index) => (
-          <View key={index} className="flex-row items-start justify-between gap-3">
-            <Text className="flex-1" variant="detail" tone="muted">{label}</Text>
+        {ids.map((id, index) => (
+          <View key={`${group ?? 0}:${id}`} className="flex-row items-start justify-between gap-3">
+            <Text className="flex-1" variant="detail" tone="muted">{labels[index]}</Text>
             <Text variant="detail" selectable>{values[index].toString()}</Text>
           </View>
         ))}

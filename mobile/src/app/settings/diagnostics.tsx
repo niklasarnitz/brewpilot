@@ -10,7 +10,7 @@ import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
-import { eventTitle, stampLabel } from '@/lib/diagnostic-events';
+import { eventKey, eventTitle, stampLabel } from '@/lib/diagnostic-events';
 
 async function load(commands: MachineCommands) {
   const health = await commands.health().catch(() => undefined);
@@ -68,21 +68,28 @@ function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
   const [severity, setSeverity] = useState(0);
   const [source, setSource] = useState(0);
   const shown = events?.filter((event) => (!severity || severity - 1 === event.severity) && (!source || source - 1 === event.source));
+  // The journal can contain identical records. Distinguish only those duplicates by occurrence.
+  const occurrences = new Map<string, number>();
   return (
     <Card className="gap-3">
       <Text variant="headline">Diagnostic history</Text>
       <Choice label="Severity" options={['All', 'Warnings', 'Errors']} value={severity} onChange={setSeverity} />
       <Choice label="Subsystem" options={['All', ...diagnosticSources]} value={source} onChange={setSource} />
       {!shown?.length && <Text tone="muted">{events ? 'No matching warnings or errors.' : 'Diagnostic history is unavailable.'}</Text>}
-      {shown?.toReversed().map((event, i) => (
-        <View key={i} className="gap-1 border-t-hairline border-line pt-3">
-          <Text tone={event.severity ? 'error' : 'text'}>{eventTitle(event)}</Text>
-          <Text variant="detail" tone="muted">
-            {event.severity ? 'Error' : 'Warning'} · {diagnosticSources[event.source] ?? 'Machine'} · {stampLabel(event.at)}
-          </Text>
-          <Text variant="detail" tone="muted">Measurement {event.measurement}{event.firmware ? ` · ${event.firmware}` : ''}</Text>
-        </View>
-      ))}
+      {shown?.toReversed().map((event) => {
+        const key = eventKey(event);
+        const count = occurrences.get(key) ?? 0;
+        occurrences.set(key, count + 1);
+        return (
+          <View key={`${key}:${count}`} className="gap-1 border-t-hairline border-line pt-3">
+            <Text tone={event.severity ? 'error' : 'text'}>{eventTitle(event)}</Text>
+            <Text variant="detail" tone="muted">
+              {event.severity ? 'Error' : 'Warning'} · {diagnosticSources[event.source] ?? 'Machine'} · {stampLabel(event.at)}
+            </Text>
+            <Text variant="detail" tone="muted">Measurement {event.measurement}{event.firmware ? ` · ${event.firmware}` : ''}</Text>
+          </View>
+        );
+      })}
     </Card>
   );
 }
