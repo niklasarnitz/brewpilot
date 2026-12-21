@@ -85,12 +85,24 @@ uint32_t updateCapacity()
 // Both transports and the machine loop use the same session under this lock.
 struct Shared
 {
+    SemaphoreHandle_t admission = xSemaphoreCreateMutex();
     SemaphoreHandle_t lock = xSemaphoreCreateMutex();
     ota::SignatureVerifier verifier{ota::signingKey};
     ota::Session session{flash, verifier, brewpilotImageTarget, updateCapacity()};
-    // Keep the terminal status stable until the download worker has closed its client and read it.
-    bool downloadInProgress = false;
+    // Covers preflight, transport cleanup and (on success) the wait for a safe restart.
+    std::atomic<bool> directOwnsSession{false};
     bool ready = false;
+
+    bool takeUnlessDirect()
+    {
+        // Check ownership and acquire the session lock as one step with respect to reservation.
+        xSemaphoreTake(admission, portMAX_DELAY);
+        const bool available = !directOwnsSession;
+        if (available)
+            xSemaphoreTake(lock, portMAX_DELAY);
+        xSemaphoreGive(admission);
+        return available;
+    }
 };
 
 // Created on first use at runtime, not during static initialisation.
@@ -102,6 +114,7 @@ Shared &shared()
 
 std::atomic<NimBLECharacteristic *> control{nullptr};
 constexpr uint16_t noPeer = UINT16_MAX;
+constexpr ota::Status busyStatus{1, uint8_t(ota::Phase::Idle), uint8_t(ota::Result::Busy)};
 std::atomic statusPeer{noPeer};
 std::atomic<bool> statusPending{false}; // The loop changed BLE status.
 bool updateMode = false;                // Only the loop uses it.
@@ -117,11 +130,11 @@ SemaphoreHandle_t publishing()
 
 std::optional<ota::Status> bleStatus()
 {
-    const auto &update = shared();
-    xSemaphoreTake(update.lock, portMAX_DELAY);
     // A legacy BLE client must not mistake the HTTPS offset or success for its own.
-    const auto status = update.downloadInProgress || update.session.isDownload()
-                            ? std::nullopt : std::optional{update.session.status()};
+    auto &update = shared();
+    if (!update.takeUnlessDirect())
+        return std::nullopt;
+    const auto status = update.session.status();
     xSemaphoreGive(update.lock);
     return status;
 }
@@ -143,15 +156,17 @@ void publish()
     xSemaphoreGive(publishing());
 }
 
-// Runs fn under the lock, then sends the status when fn reports a change. BLE tasks only.
-template <typename Fn> void changeSession(Fn fn)
+// Runs fn under the lock, then sends the status when fn reports a change. False means HTTPS owns OTA.
+template <typename Fn> bool changeSession(Fn fn)
 {
     auto &update = shared();
-    xSemaphoreTake(update.lock, portMAX_DELAY);
-    const bool changed = !update.downloadInProgress && fn(update.session);
+    if (!update.takeUnlessDirect())
+        return false;
+    const bool changed = fn(update.session);
     xSemaphoreGive(update.lock);
     if (changed)
         publish();
+    return true;
 }
 
 class Control : public NimBLECharacteristic, public NimBLECharacteristicCallbacks
@@ -170,15 +185,23 @@ class Control : public NimBLECharacteristic, public NimBLECharacteristicCallback
 
     void readEvent(NimBLEConnInfo &) override
     {
-        const auto status = bleStatus().value_or(ota::Status{1, uint8_t(ota::Phase::Idle), uint8_t(ota::Result::Busy)});
+        const auto status = bleStatus().value_or(busyStatus);
         setValue(status.data(), status.size());
     }
 
     void writeEvent(const uint8_t *data, uint16_t size, NimBLEConnInfo &connection) override
     {
-        changeSession([data, size, &connection](ota::Session &session) {
+        const bool handled = changeSession([data, size, &connection](ota::Session &session) {
             return session.control(data, size, connection.getConnHandle());
         });
+        if (!handled && size == ota::enterSize && data[0] == ota::enterCommand && connection.isEncrypted())
+        {
+            xSemaphoreTake(publishing(), portMAX_DELAY);
+            const auto peer = connection.getConnHandle();
+            if (statusPeer == peer)
+                notify(busyStatus.data(), busyStatus.size(), peer);
+            xSemaphoreGive(publishing());
+        }
     }
 
 public:
@@ -206,14 +229,19 @@ public:
 ota::Result reserveDownload(uint32_t size)
 {
     auto &update = shared();
-    xSemaphoreTake(update.lock, portMAX_DELAY);
+    xSemaphoreTake(update.admission, portMAX_DELAY);
     auto result = ota::Result::Busy;
-    if (update.ready && !update.downloadInProgress && update.session.progress().phase == ota::Phase::Idle)
+    if (!update.directOwnsSession)
     {
-        result = update.session.sizeError(size);
-        update.downloadInProgress = result == ota::Result::None;
+        xSemaphoreTake(update.lock, portMAX_DELAY);
+        if (update.ready && update.session.progress().phase == ota::Phase::Idle)
+        {
+            result = update.session.sizeError(size);
+            update.directOwnsSession = result == ota::Result::None;
+        }
+        xSemaphoreGive(update.lock);
     }
-    xSemaphoreGive(update.lock);
+    xSemaphoreGive(update.admission);
     return result;
 }
 
@@ -244,21 +272,32 @@ struct DownloadDeadline
     esp_timer_handle_t timer = nullptr;
     int socket = -1;
     uint32_t startedAt = 0;
+    uint32_t lastProgress = 0;
+    bool preflight = true;
+
+    bool expired(uint32_t now) const
+    {
+        if (preflight)
+            return now - startedAt >= ota::stallTimeoutMs;
+        return now - startedAt >= ota::downloadTimeoutMs || now - lastProgress > ota::stallTimeoutMs;
+    }
 
     static void expire(void *context)
     {
         auto &deadline = *static_cast<DownloadDeadline *>(context);
         xSemaphoreTake(deadline.lock, portMAX_DELAY);
         // A callback already dispatched when disarming must not touch a later request's socket.
-        if (deadline.socket >= 0 && millis() - deadline.startedAt >= ota::downloadTimeoutMs)
+        if (deadline.socket >= 0 && deadline.expired(millis()))
+        {
             lwip_shutdown(deadline.socket, SHUT_RDWR);
+            deadline.socket = -1;
+        }
         xSemaphoreGive(deadline.lock);
     }
 
     ota::Result arm(int fd, uint32_t start)
     {
-        const uint32_t elapsed = millis() - start;
-        if (elapsed >= ota::downloadTimeoutMs)
+        if (millis() - start >= ota::stallTimeoutMs)
             return ota::Result::Timeout;
         if (!timer)
         {
@@ -271,19 +310,43 @@ struct DownloadDeadline
         xSemaphoreTake(lock, portMAX_DELAY);
         socket = fd;
         startedAt = start;
-        const bool armed = esp_timer_start_once(timer, uint64_t(ota::downloadTimeoutMs - elapsed) * 1000) == ESP_OK;
+        preflight = true;
+        const bool armed = esp_timer_start_periodic(timer, 100000) == ESP_OK;
         if (!armed)
             socket = -1;
         xSemaphoreGive(lock);
         return armed ? ota::Result::None : ota::Result::Disconnected;
     }
 
-    void disarm()
+    bool beginBody()
+    {
+        xSemaphoreTake(lock, portMAX_DELAY);
+        const auto now = millis();
+        const bool ready = !expired(now);
+        if (ready)
+        {
+            lastProgress = now;
+            preflight = false;
+        }
+        xSemaphoreGive(lock);
+        return ready;
+    }
+
+    void wrote()
+    {
+        xSemaphoreTake(lock, portMAX_DELAY);
+        lastProgress = millis();
+        xSemaphoreGive(lock);
+    }
+
+    bool disarm()
     {
         xSemaphoreTake(lock, portMAX_DELAY);
         esp_timer_stop(timer);
+        const bool timedOut = socket < 0 || expired(millis());
         socket = -1;
         xSemaphoreGive(lock);
+        return timedOut;
     }
 };
 
@@ -354,8 +417,7 @@ ota::Result admitDownload(uint32_t size, const uint8_t *signature, uint32_t star
     xSemaphoreGive(update.lock);
 
     auto status = progress();
-    while (status.phase == ota::Phase::Waiting && millis() - requestedAt < ota::stallTimeoutMs &&
-           millis() - start < ota::downloadTimeoutMs)
+    while (status.phase == ota::Phase::Waiting && millis() - requestedAt < ota::stallTimeoutMs)
     {
         vTaskDelay(1);
         status = progress();
@@ -363,7 +425,8 @@ ota::Result admitDownload(uint32_t size, const uint8_t *signature, uint32_t star
     return status.phase == ota::Phase::Waiting ? ota::Result::Timeout : status.result;
 }
 
-ota::Result receiveDownload(esp_transport_handle_t transport, uint32_t size, const uint8_t *signature, uint32_t start)
+ota::Result receiveDownload(esp_transport_handle_t transport, uint32_t size, const uint8_t *signature, uint32_t start,
+                            DownloadDeadline &deadline)
 {
     char chunk[1024];
     std::string headers;
@@ -379,18 +442,21 @@ ota::Result receiveDownload(esp_transport_handle_t transport, uint32_t size, con
         body = headers.find("\r\n\r\n", from);
         if (headers.size() > 8192)
             return ota::Result::BadRequest;
-        if (millis() - start >= ota::downloadTimeoutMs)
+        if (body == std::string::npos && millis() - start >= ota::stallTimeoutMs)
             return ota::Result::Timeout;
     }
     body += 4;
     const size_t buffered = headers.size() - body;
     if (buffered > size || !validResponse(std::string_view(headers).substr(0, body), size))
         return ota::Result::BadRequest;
+    if (!deadline.beginBody())
+        return ota::Result::Timeout;
     const auto admitted = admitDownload(size, signature, start);
     if (admitted != ota::Result::None)
         return admitted;
     if (buffered)
         writeDownload(reinterpret_cast<const uint8_t *>(headers.data() + body), buffered);
+    deadline.wrote(); // Admission (and any buffered write) establishes the first body progress time.
     std::string{}.swap(headers);
 
     for (auto status = progress(); status.phase == ota::Phase::Receiving; status = progress())
@@ -402,6 +468,7 @@ ota::Result receiveDownload(esp_transport_handle_t transport, uint32_t size, con
         if (uint32_t(bytes) > remaining)
             return ota::Result::BadRequest;
         writeDownload(reinterpret_cast<const uint8_t *>(chunk), bytes);
+        deadline.wrote();
     }
     return progress().result;
 }
@@ -466,9 +533,10 @@ ota::Result streamDownload(std::string_view address, uint32_t size, const uint8_
         return result;
     result = sendGet(transport.get(), authority, resource);
     if (result == ota::Result::None)
-        result = receiveDownload(transport.get(), size, signature, start);
-    deadline.disarm(); // Disarm before the SDK closes the socket and the descriptor can be reused.
-    return result != ota::Result::Installed && millis() - start >= ota::downloadTimeoutMs ? ota::Result::Timeout : result;
+        result = receiveDownload(transport.get(), size, signature, start, deadline);
+    // Disarm before the SDK closes the socket and the descriptor can be reused.
+    const bool timedOut = deadline.disarm();
+    return timedOut && result != ota::Result::Installed ? ota::Result::Timeout : result;
 }
 
 enum class BootImage { Unchecked, Unreadable, Pending, Confirmed };
@@ -557,7 +625,8 @@ ota::Result download(const char *url, uint32_t size,
     xSemaphoreTake(update.lock, portMAX_DELAY);
     if (update.session.isDownload())
         result = update.session.finishDownload(result); // Keeps a terminal result already recorded by the loop.
-    update.downloadInProgress = false;
+    if (result != ota::Result::Installed)
+        update.directOwnsSession = false;
     xSemaphoreGive(update.lock);
     return result;
 }

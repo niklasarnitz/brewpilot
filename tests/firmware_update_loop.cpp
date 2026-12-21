@@ -243,7 +243,21 @@ struct TransferTests
         fake::httpHeaders = [&] {
             check(!firmwareUpdate::loop(true, false) && fake::updateBegun == 0 && progress().phase == Phase::Idle,
                   "controls stay unlocked while awaiting headers");
+            const auto notifications = fake::notified.size();
+            control->subscribe(phone, 1);
+            const uint8_t enter[ota::enterSize]{ota::enterCommand};
+            NimBLEConnInfo other(8);
+            control->write(other, enter, sizeof(enter));
+            phone.encrypted = false;
+            control->writeEvent(enter, sizeof(enter), phone);
+            phone.encrypted = true;
+            const uint8_t invalid[ota::enterSize]{};
+            control->write(phone, invalid, sizeof(invalid));
+            check(fake::notified.size() == notifications, "only an encrypted, subscribed Enter writer gets Busy");
             request(signature);
+            check(fake::notified.size() == notifications + 1 && lastResult() == busy,
+                  "preflight rejects a competing BLE Enter with a targeted Busy");
+            control->subscribe(phone, 0);
             check(progress().phase == Phase::Idle && download() == Result::Busy,
                   "the preflight reservation excludes both BLE and direct requests");
             settled = false;
@@ -330,7 +344,6 @@ struct TransferTests
                   "the direct transfer locks brewing without pausing Wi-Fi and MQTT");
             firmwareUpdate::publishPending();
             check(download() == Result::Busy, "a competing direct request is rejected without being queued");
-            request(signature);
             const uint8_t packet[5]{};
             data->writeEvent(packet, sizeof(packet), phone);
             control->readEvent(phone);
@@ -345,9 +358,14 @@ struct TransferTests
             }
             fake::now += ota::stallTimeoutMs;
             check(firmwareUpdate::loop(true, false), "the shared stall deadline allows exactly 30 seconds");
+            fake::pollTimer(fake::now);
+            check(fake::shutdownSocket == -1, "recently written progress keeps the socket open through 30 seconds");
             ++fake::now;
             check(!firmwareUpdate::loop(true, false), "the machine loop expires a stalled worker without waiting");
-            return readChunk(buffer, capacity, offset); // Late data must be discarded.
+            fake::now += 100;
+            fake::pollTimer(fake::now);
+            check(fake::shutdownSocket == 17, "the timer interrupts a TLS read after the body stalls");
+            return readChunk(buffer, capacity, offset); // Already-buffered TLS data still arrives too late.
         };
         fake::httpCleanup = [&] {
             request(signature);
@@ -364,22 +382,29 @@ struct TransferTests
               "direct status never reaches encrypted BLE notifications or idle status");
         fake::httpCleanup = nullptr;
         fake::httpRead = nullptr;
+        fake::shutdownSocket = -1;
     }
 
     void checkDownloadDeadline()
     {
         using ota::Result;
-        fake::httpHeaders = [] {
-            fake::now += ota::downloadTimeoutMs - 1;
+        const uint32_t preflightStart = fake::now;
+        fake::httpHeaders = [preflightStart] {
+            fake::now += 10000;
             fake::pollTimer(fake::now);
-            check(fake::shutdownSocket == -1, "the header transport stays open before the absolute deadline");
-            fake::pollTimer(++fake::now);
-            check(fake::shutdownSocket == 17, "the timer interrupts a peer trickling headers inside the SDK");
+            check((fake::shutdownSocket == 17) == (fake::now - preflightStart >= ota::stallTimeoutMs),
+                  "periodic checks leave the socket open until the preflight deadline");
         };
         const int begins = fake::updateBegun;
-        check(download() == Result::Timeout && fake::updateBegun == begins, "a preflight timeout never opens flash");
-        fake::httpHeaders = nullptr;
+        check(download() == Result::Timeout && fake::shutdownSocket == 17 && fake::updateBegun == begins,
+              "the 30-second preflight deadline interrupts trickled headers without opening flash");
         fake::shutdownSocket = -1;
+        fake::bufferedBody = "x"; // The complete response arrives on the deadline in one TLS read.
+        fake::httpHeaders = [] { fake::now += ota::stallTimeoutMs; };
+        check(download() == Result::Timeout && fake::updateBegun == begins,
+              "valid headers arriving at the deadline cannot open flash even before the timer runs");
+        fake::bufferedBody.clear();
+        fake::httpHeaders = nullptr;
         fake::now = UINT32_MAX - 5000; // Cross millis() rollover during an active download.
         const uint32_t start = fake::now;
         fake::httpRead = [start](char *, int) {
@@ -423,30 +448,34 @@ struct TransferTests
 
         const int begins = fake::updateBegun;
         uint32_t start = fake::now;
-        fake::httpHeaders = [&] { fake::now = start + ota::downloadTimeoutMs - 1; };
+        fake::httpHeaders = [&] { fake::now = start + ota::stallTimeoutMs - 1; };
         fake::onDelay = nullptr;
         check(download() == Result::Timeout && fake::updateBegun == begins,
-              "waiting for admission cannot outlast the total deadline");
+              "waiting for admission cannot outlast its own deadline");
         fake::onDelay = [] { firmwareUpdate::loop(true, false); };
+        fake::httpHeaders = nullptr;
 
-        fake::httpHeaders = [&] { fake::now = start + ota::downloadTimeoutMs - 2; };
-        fake::httpRead = [](char *buffer, int) {
-            ++fake::now;
-            buffer[0] = 'x';
+        uint32_t end = fake::now + ota::downloadTimeoutMs;
+        fake::httpRead = [&](char *buffer, int) {
+            fake::now += std::min<uint32_t>(20000, end - fake::now);
+            buffer[0] = 0;
             return 1;
         };
-        start = fake::now;
         check(download() == Result::Timeout && fake::updateBegun == begins + 1,
               "the worker discards bytes that arrive exactly at the total deadline");
 
 #ifdef OTA_SIGNATURE_FAULTS
+        size_t offset = 0;
+        end = fake::now + ota::downloadTimeoutMs;
         fake::httpRead = [&](char *buffer, int capacity) {
             check(capacity >= int(imageSize), "the final read has room for the complete test image");
-            std::memcpy(buffer, image, imageSize);
-            return imageSize;
+            fake::now += std::min<uint32_t>(20000, end - fake::now - 1);
+            const size_t bytes = fake::now == end - 1 ? imageSize - offset : 1;
+            std::memcpy(buffer, image + offset, bytes);
+            offset += bytes;
+            return int(bytes);
         };
         signatureFaults::onHashFinish = [] { ++fake::now; };
-        start = fake::now;
         check(download() == Result::Timeout && fake::updateEndAttempts == 0,
               "verification extending past the deadline cannot select the boot slot");
         signatureFaults::onHashFinish = nullptr;
@@ -506,11 +535,35 @@ struct TransferTests
               "a direct download with an invalid signature cannot select a boot slot");
         offset = 81;
         fake::bufferedBody.assign(reinterpret_cast<const char *>(image), offset);
+        control->subscribe(phone, 1);
+        const auto checkBleWhileFlashing = [&] {
+            const auto notifications = fake::notified.size();
+            const auto status = control->read(phone);
+            check(status == std::vector<uint8_t>({1, idle, busy, 0, 0, 0, 0, 0, 0, 0, 0, 0}),
+                  "BLE reads Busy without waiting on flash or leaking direct progress");
+            request(signature);
+            const uint8_t abort = ota::abortCommand;
+            control->write(phone, &abort, 1);
+            data->write(phone, &abort, 1);
+            check(fake::notified.size() == notifications + 1 && lastResult() == busy,
+                  "Enter gets Busy during flash while abort and data are ignored");
+            firmwareUpdate::disconnected(7);
+            control->subscribe(phone, 1);
+        };
+        fake::onUpdateWrite = checkBleWhileFlashing;
+        fake::onUpdateEnd = [&] {
+            checkBleWhileFlashing();
+            fake::now += ota::downloadTimeoutMs;
+            fake::pollTimer(fake::now);
+            check(fake::shutdownSocket == 17, "the deadline can close TLS during non-cancellable boot selection");
+        };
         const auto signedUrl = std::string(url) + "?signature=" + std::string(3500, 'a');
         check(firmwareUpdate::download(signedUrl.c_str(), imageSize, signature) == Result::Installed &&
                   progress().received == imageSize &&
                   fake::updateEnded == 1 && fake::httpCleanups == fake::httpClients - 1,
               "only the complete matching signed download selects a boot slot, and every opened client is cleaned up");
+        fake::onUpdateWrite = nullptr;
+        fake::onUpdateEnd = nullptr;
         fake::bufferedBody.clear();
         const auto expectedGet = "GET " + signedUrl.substr(std::string_view("https://releases.example").size()) +
                                  " HTTP/1.1\r\nHost: releases.example\r\nConnection: close\r\n\r\n";
@@ -525,6 +578,9 @@ struct TransferTests
         check(firmwareUpdate::loop(true, false) && !fake::restarted, "direct OTA gives HA the entire restart grace");
         ++fake::now;
         check(firmwareUpdate::loop(false, true) && !fake::restarted, "the boiler safety fill delays direct restart too");
+        fake::now += ota::downloadTimeoutMs;
+        check(firmwareUpdate::loop(false, false) && !fake::restarted && download() == Result::Busy,
+              "an unconfirmed boiler keeps restart locked out indefinitely and excludes new downloads");
         check(firmwareUpdate::loop(true, false) && fake::restarted, "direct install restarts only when settled");
         fake::httpRead = nullptr;
     }
