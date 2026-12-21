@@ -18,8 +18,7 @@ namespace homeAssistant
 constexpr uint8_t groupOne = 1;
 constexpr uint8_t groupTwo = 2;
 
-// The caller publishes each config retained, before the first state message. A group the machine lacks gets an
-// empty retained config instead, which removes the entity an older firmware announced for it.
+// The caller publishes each config retained, before the first state message. Groups the machine lacks are left out.
 template <typename Publish>
 bool discovery(const char *device, uint8_t groups, Publish publish)
 {
@@ -31,8 +30,6 @@ bool discovery(const char *device, uint8_t groups, Publish publish)
         Kind kind;
         // The group head this entity describes, or 0 for the whole machine.
         uint8_t group = 0;
-        // Firmware 0.1 announced this key as a sensor; an empty retained config removes it.
-        const char *retired = nullptr;
     };
     static constexpr Entity entities[] = {
         {"filling", "Boiler filling", Kind::Binary},
@@ -60,12 +57,12 @@ bool discovery(const char *device, uint8_t groups, Publish publish)
         {"group2_pulses", "Group 2 pulses", Kind::Sensor, groupTwo},
         {"group2_target", "Group 2 target pulses", Kind::Sensor, groupTwo},
         {"group2_calibration", "Group 2 pulses per litre", Kind::Sensor, groupTwo},
-        {"scale_mode", "Scale mode", Kind::Mode, 0, "scale_mode"},
+        {"scale_mode", "Scale mode", Kind::Mode},
         {"scale_link", "Scale connection", Kind::Sensor},
-        {"scale_left_single", "Left single target", Kind::Target, 0, "scale_left_single"},
-        {"scale_left_double", "Left double target", Kind::Target, 0, "scale_left_double"},
-        {"scale_right_single", "Right single target", Kind::Target, 0, "scale_right_single"},
-        {"scale_right_double", "Right double target", Kind::Target, 0, "scale_right_double"},
+        {"scale_left_single", "Left single target", Kind::Target},
+        {"scale_left_double", "Left double target", Kind::Target},
+        {"scale_right_single", "Right single target", Kind::Target},
+        {"scale_right_double", "Right double target", Kind::Target},
         {"scale_weight", "Scale weight", Kind::Weight},
         {"dose_left_single", "Left single dose", Kind::Dose},
         {"dose_left_double", "Left double dose", Kind::Dose},
@@ -91,6 +88,8 @@ bool discovery(const char *device, uint8_t groups, Publish publish)
     };
     for (const auto &entity : entities)
     {
+        if (entity.group && !(groups & entity.group))
+            continue;
         if (entity.kind == Kind::Binary || entity.kind == Kind::Problem)
             topic = "homeassistant/binary_sensor";
         else if (entity.kind == Kind::Mode)
@@ -100,18 +99,6 @@ bool discovery(const char *device, uint8_t groups, Publish publish)
         else
             topic = "homeassistant/sensor";
         topic.append("/").append(device).append("/").append(entity.key).append("/config");
-        if (entity.group && !(groups & entity.group))
-        {
-            if (!publish(topic.c_str(), ""))
-                return false;
-            continue;
-        }
-        if (entity.retired)
-        {
-            const std::string retired = std::string("homeassistant/sensor/") + device + "/" + entity.retired + "/config";
-            if (!publish(retired.c_str(), ""))
-                return false;
-        }
 
         json = R"({"name":")";
         json.append(entity.name).append(R"(","unique_id":")").append(device).append("_").append(entity.key);

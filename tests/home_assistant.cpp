@@ -123,23 +123,16 @@ static void testDiscovery(const std::string &device, const std::string &state)
 {
     const std::string base = "brewpilot/" + device;
     std::set<std::string, std::less<>> keys;
-    std::set<std::string, std::less<>> cleared;
     unsigned numbers = 0;
     unsigned selects = 0;
     unsigned attempts = 0;
     const char *failTopic = nullptr;
-    auto publish = [&attempts, &failTopic, &cleared, &device, &base, &state, &keys, &numbers, &selects](
+    auto publish = [&attempts, &failTopic, &device, &base, &state, &keys, &numbers, &selects](
                        std::string_view topic, const char *payload) {
         ++attempts;
         const std::string_view json(payload);
         if (failTopic && topic == failTopic)
             return false;
-        if (json.empty())
-        {
-            // An empty retained config removes the sensor an older firmware announced under this key.
-            assert(cleared.insert(std::string(topic)).second);
-            return true;
-        }
         const auto key = checkConfig(topic, json, device, base, state);
         assert(keys.insert(key).second);
         checkCommand(topic, json, base, key, numbers, selects);
@@ -148,37 +141,22 @@ static void testDiscovery(const std::string &device, const std::string &state)
     };
     assert(homeAssistant::discovery(device.c_str(), bothGroups, publish));
     assert(keys.size() == 45 && numbers == 9 && selects == 1);
-    std::set<std::string, std::less<>> retired;
-    for (auto key : {"scale_mode", "scale_left_single", "scale_left_double", "scale_right_single", "scale_right_double"})
-        retired.insert("homeassistant/sensor/" + device + "/" + key + "/config");
-    assert(cleared == retired);
 
-    // A single-group machine removes the other group's entities with empty retained configs.
-    keys.clear();
-    cleared.clear();
-    assert(homeAssistant::discovery(device.c_str(), homeAssistant::groupOne, publish));
-    assert(keys.size() == 36);
-    for (const auto &key : keys)
-        assert(key.find("group2_") != 0);
-    for (auto key : {"enabled", "extracting", "no_flow", "taring"})
-        retired.insert("homeassistant/binary_sensor/" + device + "/group2_" + key + "/config");
-    for (auto key : {"button", "cycle", "pulses", "target", "calibration"})
-        retired.insert("homeassistant/sensor/" + device + "/group2_" + key + "/config");
-    assert(cleared == retired);
-    // A failed removal stops discovery.
-    keys.clear();
-    cleared.clear();
-    const auto removal = "homeassistant/binary_sensor/" + device + "/group1_enabled/config";
-    failTopic = removal.c_str();
-    assert(!homeAssistant::discovery(device.c_str(), homeAssistant::groupTwo, publish));
-    failTopic = nullptr;
-    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 1u}, {"sensor", 26u}})
+    // A single-group machine announces nothing for the other group.
+    for (const auto &[groups, other] : {std::pair{homeAssistant::groupOne, "group2_"}, {homeAssistant::groupTwo, "group1_"}})
     {
         keys.clear();
-        cleared.clear();
+        assert(homeAssistant::discovery(device.c_str(), groups, publish));
+        assert(keys.size() == 36);
+        for (const auto &key : keys)
+            assert(key.find(other) != 0);
+    }
+    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 1u}, {"sensor", 7u}})
+    {
+        keys.clear();
         attempts = 0;
         const auto topic = std::string("homeassistant/") + suffix + "/" + device +
-                           (count == 1 ? "/filling/config" : "/scale_mode/config");
+                           (count == 1 ? "/filling/config" : "/programming/config");
         failTopic = topic.c_str();
         assert(!homeAssistant::discovery(device.c_str(), bothGroups, publish));
         assert(attempts == count);
