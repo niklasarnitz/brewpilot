@@ -137,22 +137,39 @@ andere Verbindungen zur Waage trennen. Acaia muss die Einheit Gramm per BLE
 bestätigen. Namenlose FFE0-Geräte werden nicht als Felicita erkannt.
 Das Handy darf danach offline gehen.
 
-* **Volumetric (0):** Werkseinstellung. Die Waage bleibt getrennt.
+* **Volumetric (0):** Werkseinstellung. Die Dosistaste stoppt nach der gespeicherten
+  Zahl von Flowmeter-Impulsen. Die Waage bleibt außer beim Programmieren nach
+  Gewicht oder bei der Kalibrierung getrennt.
+* **Timed:** Die Dosistaste stoppt nach der gespeicherten Ventilöffnungszeit.
+  Dafür sind keine Flowmeter-Impulse nötig. Die bisherige App und Home Assistant
+  können Timed noch nicht auswählen und zeigen den Modus als Volumetric ohne
+  Impulsziele an.
 * **Brew by weight (1):** Tasse aufstellen,
   Verbindung abwarten und Dosistaste drücken. Ohne Waage sind alle Bezüge
   gesperrt, auch Dauerbezug. Bei Dauerbezug selbst mit STOP beenden.
-* **Program by weight:** In der App das Ziel für einen Bezug einstellen,
-  Tasse aufstellen und Dosistaste drücken. Ein Dauerbezug übernimmt das Ziel
-  nie, auch nicht bei Brew by weight. Nach dem Stopp die Tasse bis zur
-  Speicherbestätigung stehen lassen. Gespeichert wird erst, wenn alle
-  Wasserventile geschlossen sind. Bis dahin ignoriert die Gruppe dieses Bezugs jede
-  Taste, auch Continuous. Volumetrische Bezüge der anderen Gruppe und Tee
-  laufen normal. Der ESP32 zieht das Mehrgewicht vom Gewicht beim Stopp ab
-  und ermittelt die Impulszahl zwischen den benachbarten Messpunkten dieses
-  Bezugs. Erreicht nur der Spitzenwert einer Messserie das Ziel, gilt dieser Wert
-  mit der Impulszahl dieses Durchlaufs. Fehlen
-  Messpunkte, ergibt die Rechnung weniger als zwei Impulse oder liegt das Endgewicht mehr als 5 g über dem Ziel,
-  bleibt die alte Dosis. Wird das Gewicht innerhalb von fünf Sekunden nicht stabil, gilt der letzte Messwert.
+* **Program by weight:** In Volumetric oder Timed das Ziel in der App einstellen,
+  Tasse aufstellen und eine Dosistaste drücken. Continuous übernimmt das Ziel
+  nicht. STOP oder Abbrechen in der App vor Erreichen des Ziels beendet den
+  Lernbezug, ohne die Dosis zu ändern. Nach dem Schließen die Tasse bis zur
+  Speicherbestätigung stehen lassen und die Waage nicht berühren. Die Gruppe
+  ignoriert weitere Tastendrücke, bis der Vorgang abgeschlossen ist. Gespeichert
+  wird erst, wenn alle Wasserausgänge geschlossen sind.
+  * **Volumetric** speichert Impulse. Der ESP32 zieht das Mehrgewicht vom Gewicht beim
+    Stopp ab und schätzt die Impulszahl zwischen den benachbarten Messpunkten.
+    Erreicht der Spitzenwert einer Messserie das Ziel, gilt die Impulszahl dieses
+    Durchlaufs. Fehlen passende Messpunkte oder ergeben sich weniger als zwei
+    Impulse, bleibt die alte Dosis.
+  * **Timed** speichert die tatsächliche Ventilöffnungszeit in Millisekunden.
+    Tara und Wartezeit nach dem Schließen zählen nicht. Nachtröpfeln verkürzt
+    die Zeit nicht; bei späteren Bezügen kann das Endgewicht also abweichen.
+
+Nachtröpfeln oder ein leichter Stoß gegen die Waage kann die Auswertung
+verzögern. Bei Verbindungsverlust oder unplausiblen Werten bleibt die alte
+Dosis erhalten, etwa wenn die Tasse abgenommen wird oder der Messwert mehr
+als 5 g über dem Ziel liegt. Sind die Werte nach fünf Sekunden noch in
+Bewegung, aber weiterhin plausibel und frisch, verwendet die Firmware den
+letzten Messwert. In Timed dient er nur zur Prüfung; die Ventilzeit steht
+seit dem Schließen fest.
 
 Die Maschine startet auch ohne Waage. Sie wechselt nie automatisch den Modus.
 Fehlt der Eintrag `SCALE` beim ersten Start, gilt Volumetric. Ist der Eintrag

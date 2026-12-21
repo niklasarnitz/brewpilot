@@ -74,7 +74,10 @@ void GroupHeadStateHandler::outputsApplied()
             volumetricsHelper.queueLearnedDose(dose, timed ? elapsed : pulses);
         }
         else if (group.phase == Phase::Settling)
+        {
+            settledPourMs = elapsed;
             scale.confirmClosure(wearSample.at, pulses);
+        }
         closeShot(pulses, uint32_t(std::min<uint64_t>(elapsed, UINT32_MAX)));
     }
 }
@@ -147,7 +150,12 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     using Progress = ScaleControl::Progress;
     auto &scale = volumetricsHelper.scale;
     const bool cancel = event == GroupHeadButtonEvent::CONTINUOUS && scale.phase() != scale::Phase::Settling;
-    const auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now, volumetricsHelper.dose);
+    auto progress = cancel ? Progress::Abort : scale.progress(group.active, flow.count - baseline.count, now, volumetricsHelper.dose);
+    if (progress == Progress::Reached && scale.programming() && !queueScaleDose())
+    {
+        scale.finishSession(false);
+        progress = Progress::Abort;
+    }
     if (progress == Progress::Abort)
     {
         interrupted = !cancel || group.active != GroupHeadButtonEvent::CONTINUOUS;
@@ -174,6 +182,20 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
         if (scale.savingForGroup(groupNumber))
             group.phase = Phase::AwaitingSave;
     }
+}
+
+bool GroupHeadStateHandler::queueScaleDose()
+{
+    using diagnostics::ScaleAbort;
+    const auto value = timed ? settledPourMs : volumetricsHelper.scale.learned().pulses;
+    if (timed ? !value || value > UINT32_MAX : value < 2)
+    {
+        const auto cause = timed ? ScaleAbort::InvalidDuration : ScaleAbort::NoLearnableFlow;
+        diagnostics::journal.record(diagnostics::Code::ScaleAborted, uint8_t(groupNumber), int32_t(cause));
+        return false;
+    }
+    volumetricsHelper.queueLearnedWeightDose(group.active, uint32_t(value));
+    return true;
 }
 
 void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
@@ -238,8 +260,8 @@ telemetry::Group GroupHeadStateHandler::snapshot() const
     {
         const auto flow = meter.sample();
         const auto &scale = volumetricsHelper.scale;
-        const bool usesPulses = scale.owns(groupNumber) ? scale.programming() || scale.calibrating()
-                                                       : !timed && group.active != GroupHeadButtonEvent::CONTINUOUS;
+        const bool usesPulses = !timed && (scale.owns(groupNumber) ? scale.programming() || scale.calibrating()
+                                                                 : group.active != GroupHeadButtonEvent::CONTINUOUS);
         status.current = flow.count - baseline.count;
         status.noFlow = usesPulses && FlowMeter::stalled(baseline, flow);
     }
@@ -283,7 +305,7 @@ void GroupHeadStateHandler::startScaleExtraction(bool isContinuous, uint32_t now
         appLog("SCALE", "Group %d: weight dose unavailable: scale not ready or saving a result", groupNumber);
         return;
     }
-    timed = false;
+    timed = scale.programming() && settings.mode == DoseMode::Timed;
     group.active = event;
     // Reserve the button during physical tare. Keep pump and valve off.
     group.phase = Phase::Taring;

@@ -25,6 +25,7 @@ class GroupHeadStateHandler
     uint32_t target = 0; // Pulses or milliseconds, latched when the valve is requested.
     bool timed = false; // Keep the unit until the closing frame has been recorded.
     uint64_t valveOpenedAt = 0; // Full-width milliseconds at the applied opening of a timed pour.
+    uint64_t settledPourMs = 0; // Applied interval, excluding tare and settlement.
     FlowMeter::Sample baseline{};
     FlowMeter::Sample wearSample{};
 
@@ -65,6 +66,7 @@ private:
     void startExtraction(Input input, uint32_t now);
     void startScaleExtraction(bool isContinuous, uint32_t now);
     void handleScaleDose(FlowMeter::Sample flow, uint32_t now);
+    bool queueScaleDose();
     void handleExtraction(FlowMeter::Sample flow);
 
     void startAutoBackflush(uint32_t now);

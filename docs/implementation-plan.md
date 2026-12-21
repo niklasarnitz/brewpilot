@@ -138,3 +138,11 @@ The same commit that changes a target clears that button's windows for both grou
 Learning changes RAM as soon as a valid plateau arrives. Save the pending windows at idle, at least 60 seconds after the last correction save attempt or confirmed settings write in this boot. A confirmed settings edit also saves the retained windows. A learning-only write failure leaves presets usable, logs once per outage and retries at the same idle rate. If flash confirms the snapshot but the migration marker cannot be confirmed, firmware logs the fault without rewriting the saved snapshot. Explicit settings edits still require the marker before acknowledging success.
 
 Losing power before a save can discard buffered measurements. After an ambiguous settings write, the idle reload trusts the complete durable snapshot and can discard buffered learning even if the settings edit never reached flash. Neither case can pair an old correction with a new target.
+
+## Slice 10 learns Timed presets by weight
+
+The existing open and arm commands accept Timed. A physical dose press starts the weighed pour, and the existing weight cutoff closes the valve. Once weight settlement succeeds and water is idle, Timed saves the raw applied valve-open interval from the group's full-width clock to `DOSE_CFG` in milliseconds. It excludes tare and settlement, needs no pulses, and applies no extra minimum or overshoot compensation. Volumetric programming still estimates pulses from its recorded weight/pulse points and the final weight; calibration still learns pulses per litre.
+
+Drips or a scale bump after closure can delay settlement or invalidate the result. The existing programming rule accepts a fresh, still-moving final reading after five seconds if the readings are still plausible and the scale and tare are valid. That reading can change the volumetric estimate. It only validates Timed learning and cannot change the measured interval.
+
+STOP or app cancel before the cutoff, scale loss, invalid weight, and zero or unrepresentable intervals leave the saved target alone. An unconfirmed write leaves the previous target in RAM. If the write outcome is ambiguous, block presets and partial edits until an idle reload recovers the complete durable snapshot, which may contain the new duration.

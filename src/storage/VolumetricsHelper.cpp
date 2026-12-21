@@ -220,25 +220,27 @@ void VolumetricsHelper::queueLearnedDose(GroupHeadButtonEvent event, uint64_t va
         pendingDose = {event, value};
 }
 
+void VolumetricsHelper::queueLearnedWeightDose(GroupHeadButtonEvent event, uint32_t value)
+{
+    pendingDose = {event, value}; // The scale already owns the reservation.
+}
+
 void VolumetricsHelper::queueLearnedTea(uint32_t elapsed)
 {
     if (elapsed && programming.claim(ProgrammingTarget::PENDING))
         pendingTeaMs = elapsed;
 }
 
-void VolumetricsHelper::saveLearnedKeypadDose()
+bool VolumetricsHelper::saveLearnedDose()
 {
-    if (pendingDose.button == GroupHeadButtonEvent::NONE)
-        return;
-
     const auto learned = std::exchange(pendingDose, {});
     if (!learned.value || learned.value > UINT32_MAX)
     {
         appLog("NOTICE", "Learned dose is zero or out of range; previous dose kept");
-        return;
+        return false;
     }
 
-    // The pending result owns programming, so mode changes cannot invalidate its unit.
+    // The reservation prevents mode changes from invalidating the result's unit.
     const auto &settings = dose.settings();
     auto values = settings.targets;
     const auto value = uint32_t(learned.value);
@@ -247,6 +249,7 @@ void VolumetricsHelper::saveLearnedKeypadDose()
     const auto result = timed ? dose.setTargets(DoseMode::Timed, values) : commitPulseDoses(values);
     appLog("BREW", "Dose %u: %" PRIu32 " %s; %s", unsigned(learned.button) + 1, value,
            timed ? "ms" : "pulses", result == 0 ? "saved" : "save not confirmed");
+    return result == 0;
 }
 
 void VolumetricsHelper::saveLearnedSettings()
@@ -260,11 +263,11 @@ void VolumetricsHelper::saveLearnedSettings()
         appLog("BREW", "Group %d: %" PRIu32 " pulses per litre %s", group, learned.pulses, saved ? "saved" : "NOT saved");
         scale.finishSession(saved);
     }
-    else if (learned.pulses)
+    else if (pendingDose.button != GroupHeadButtonEvent::NONE)
     {
-        const bool saved = writeFlowMeterSetting(learned.dose, learned.pulses);
-        appLog("BREW", "%s", saved ? "Dose saved" : "Dose save not confirmed");
-        scale.finishSession(saved);
+        const bool saved = saveLearnedDose();
+        if (learned.group)
+            scale.finishSession(saved);
     }
     if (pendingTeaMs && !scale.activeGroup())
     {
@@ -272,7 +275,6 @@ void VolumetricsHelper::saveLearnedSettings()
         appLog("TEA", "Tea duration %ssaved; left programming", saved ? "" : "NOT ");
         pendingTeaMs = 0;
     }
-    saveLearnedKeypadDose();
     if (!pendingTeaMs)
         programming.release(ProgrammingTarget::PENDING);
 }
@@ -393,11 +395,7 @@ uint8_t VolumetricsHelper::programByWeight(const scale::Request &request, bool b
         return uint8_t(Result::Busy);
     if (arm && !dose.ready())
         return uint8_t(Result::StorageError);
-    // Keep Program by Weight pulse-only until it can learn a timed target.
-    const auto mode = dose.settings().mode;
-    if (program != Program::Idle && mode == DoseMode::Timed)
-        return uint8_t(Result::Invalid);
-    if (arm && mode != DoseMode::Volumetric)
+    if (arm && dose.settings().mode == DoseMode::BrewByWeight)
         return uint8_t(Result::Invalid);
     return scale.program(program, weight);
 }

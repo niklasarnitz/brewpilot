@@ -13,8 +13,8 @@ class DoseControl;
 class ScaleControl
 {
 public:
-    // A finished session's result until finishSession(): the dose key's pulses, or with dose CONTINUOUS
-    // the group's pulses per litre.
+    // A settled session's pulse estimate until finishSession(), or pulses per litre for CONTINUOUS.
+    // A nonzero group identifies the settled session even if no flow estimate was possible.
     struct Learned { GroupHeadButtonEvent dose; int group; uint32_t pulses; };
     enum class Progress { Taring, Running, Settling, Reached, Abort };
 

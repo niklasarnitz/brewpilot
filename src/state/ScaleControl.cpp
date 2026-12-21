@@ -353,7 +353,7 @@ void ScaleControl::release(int group)
         // A weight that settles after the valve closed replaces this one.
         if (settled())
             shotWeight = link(millis()) == scale::Link::Ready ? sample.tenths : shots::unknownWeight;
-        if (sessionShot && !sessionResult.pulses)
+        if (sessionShot && session != scale::Program::Failed && !sessionResult.group)
             finishSession(false);
         journal.condition(Code::ScaleReadingLost, uint8_t(group), false);
         sessionShot = false;
@@ -385,7 +385,7 @@ ScaleControl::Progress ScaleControl::settleSession(GroupHeadButtonEvent dose, ui
         return abortShot(ScaleAbort::InvalidSettlement);
     shotWeight = sample.tenths;
     const auto learned = calibration ? perLitre(closedPulses, sample.tenths) : estimatePulses();
-    if (learned < 2)
+    if (calibration && learned < 2)
         return abortShot(ScaleAbort::NoLearnableFlow);
     sessionResult = {dose, owner, learned};
     return Progress::Reached;

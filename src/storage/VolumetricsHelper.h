@@ -19,7 +19,7 @@ private:
     PreferenceHelper::Read cleaningRead = PreferenceHelper::Read::Missing;
     uint32_t cleaningLoadAttempt = 0;
     PreferenceHelper &preferenceHelper;
-    // A single keypad result owns programming through its flash write.
+    // The keypad or scale reservation protects this dose through its flash write.
     struct LearnedDose
     {
         GroupHeadButtonEvent button = GroupHeadButtonEvent::NONE;
@@ -34,7 +34,7 @@ private:
     uint8_t saveDoses(const doses::Request &request, bool busy);
     uint8_t saveScaleTargets(const scale::Request &request, bool busy);
     uint8_t programByWeight(const scale::Request &request, bool blockSession);
-    void saveLearnedKeypadDose();
+    bool saveLearnedDose();
     void readCleaningSettings();
 
     void logDoseSettings() const;
@@ -57,6 +57,7 @@ public:
 
     bool writeFlowMeterSetting(GroupHeadButtonEvent event, uint32_t value);
     void queueLearnedDose(GroupHeadButtonEvent event, uint64_t value);
+    void queueLearnedWeightDose(GroupHeadButtonEvent event, uint32_t value);
     void queueLearnedTea(uint32_t elapsed);
     // Learned settings wait in RAM until all water outputs are off.
     void saveLearnedSettings();

@@ -25,7 +25,7 @@ enum class Setting : uint8_t { Doses, Scale, Tea, Backflush, CalibrationOne, Cal
 enum class ScaleAbort : int32_t
 {
     Unknown, LinkLost, CupRemoved, TareTimeout, TareChanged, PourTimeout, InsufficientPulses,
-    InvalidSettlement, NoLearnableFlow, ImplausiblePeak, WaterInterlock
+    InvalidSettlement, NoLearnableFlow, ImplausiblePeak, WaterInterlock, InvalidDuration
 };
 
 time_t synchronizedTime();

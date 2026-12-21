@@ -330,6 +330,9 @@ int main()
     SCENARIO(scaleSettings);
     SCENARIO(weightDoses);
     SCENARIO(weightProgramming);
+    SCENARIO(timedWeightProgramming);
+    SCENARIO(timedWeightCancel);
+    SCENARIO(timedWeightAmbiguousWrite);
     if constexpr (GROUP_TWO_ACTIVE) // Interaction between two groups.
         SCENARIO(programResultBlocksItsGroup);
     SCENARIO(doseContracts);
