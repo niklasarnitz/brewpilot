@@ -5,7 +5,8 @@
 
 namespace
 {
-uint16_t le16(const doses::Status &status, unsigned offset) { return status[offset] | (status[offset + 1] << 8); }
+template <size_t N>
+uint16_t le16(const std::array<uint8_t, N> &status, unsigned offset) { return status[offset] | (status[offset + 1] << 8); }
 
 shots::Record stored(uint32_t seq)
 {
@@ -30,7 +31,7 @@ void doseSettings()
     for (auto [command, size] : {std::pair{1u, 10u}, {2u, 4u}, {3u, 18u}})
         require(doses::requestSize(command) == size, "BLE write length matches the dose command");
     v.configureDoses({1, 4}, false);
-    require(status()[2] == 3 && !testBlobs.count("DOSES"), "reject a completely blank dose set");
+    require(status()[2] == 3 && !testBlobs.count("DOSE_CFG"), "reject a completely blank dose set");
 
     // Home Assistant sets one dose while the other three are still unset, and leaves the app's acknowledgement alone.
     v.setDose(2, 250, false);
@@ -45,7 +46,7 @@ void doseSettings()
 
     // Left single 10, left double 300, right single 9999, right double 0x1234.
     const doses::Request set{1, 7, 10, 0, 44, 1, 15, 39, 0x34, 0x12};
-    const auto previous = testBlobs.at("DOSES");
+    const auto previous = testBlobs.at("DOSE_CFG");
     const auto before = testBlobWrites;
     v.configureDoses(set, true);
     require(status()[1] == 7 && status()[2] == 1 && testBlobWrites == before, "a busy machine keeps its doses");
@@ -53,7 +54,7 @@ void doseSettings()
     v.configureDoses(set, false);
     testFailWrite = false;
     require(status()[2] == 2 && !le16(status(), 5) && !le16(status(), 7) && le16(status(), 9) == 250 &&
-                !le16(status(), 11) && testBlobs.at("DOSES") == previous && testBlobWrites == before + 1,
+                !le16(status(), 11) && testBlobs.at("DOSE_CFG") == previous && testBlobWrites == before + 1,
             "a failed write preserves all four doses in RAM and flash");
     v.configureDoses(set, false);
     require(status()[1] == 7 && status()[2] == 0 && le16(status(), 5) == 10 && le16(status(), 7) == 300 &&
@@ -99,15 +100,6 @@ void doseSettings()
     testFailWrite = false;
     v.saveBackflushCycles(7, false);
     require(v.backflushCycles() == 7, "Home Assistant still sets backflush cycles");
-    v.scale.setMode(scale::Mode::Brew, false, m.preferences);
-    v.scale.setTarget(3, 425, false, m.preferences);
-    const auto scale = v.scale.status();
-    require(scale[2] == 0 && scale[3] == 1 && (scale[12] | (scale[13] << 8)) == 425 && scale[6] == 180,
-            "Home Assistant sets the scale mode and one target, keeping the others");
-    require(v.scale.setTarget(0, 200, true, m.preferences) == 1 && v.scale.status()[2] == 0 && v.scale.status()[6] == 180,
-            "a busy machine keeps its scale targets, and the result of the app's last request");
-    require(v.scale.setTarget(4, 200, false, m.preferences) == 3 && v.scale.status() == scale,
-            "an unknown target index changes nothing");
 
     v.configureDoses({3, 17, 0xff, 0xff, 0xff, 0xff, 0, 0, 1, 0, 250, 0, 0, 0, 0x70, 0x11, 1, 0}, false);
     require(status()[2] == 0 && doses::statusSize(status()) == 25 && doses::pulses(status(), 0) == UINT32_MAX &&
@@ -121,6 +113,16 @@ void doseSettings()
     require(reboot.getFlowMeterSetting(Event::RIGHT_DOUBLE_ESPRESSO) == 70000, "flash preserves 32-bit learned doses");
     require(le16(reboot.doseStatus(), 9) == 250 && le16(reboot.doseStatus(), 13) == 0 && le16(reboot.doseStatus(), 15) == 1990,
             "doses and calibrations survive a reboot; an impossible calibration loads as none");
+
+    require(v.scale.setMode(scale::Mode::Brew, true, false, m.preferences) == 0, "confirm the mode first");
+    require(v.scale.setTarget(3, 425, false, m.preferences) == 0, "Home Assistant sets a target in the active mode");
+    const auto scale = v.scale.status();
+    require(scale[2] == 0 && scale[3] == 1 && le16(scale, 12) == 425 && scale[6] == 0,
+            "setting one target keeps the other buttons unset and leaves the BLE result alone");
+    require(v.scale.setTarget(0, 200, true, m.preferences) == 1 && v.scale.status() == scale,
+            "a busy machine keeps its scale targets and BLE status");
+    require(v.scale.setTarget(4, 200, false, m.preferences) == 3 && v.scale.status() == scale,
+            "an unknown target index changes nothing");
 }
 
 void closureOrder()

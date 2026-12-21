@@ -318,6 +318,10 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         break;
     case 21:
         assert(wait == 100 && broker.states == 1 && broker.lastState.find(R"("pump":"OFF")") != std::string::npos);
+        assert(broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
+        sendSetting("scale_mode", "Brew by weight");
+        assert(network::takeCommand(command) && command.kind == network::Command::Kind::Mode && command.value == 1);
+        // The firmware loop refuses legacy mode changes, so its committed snapshot does not change.
         fake::now += 999;
         break;
     case 22:
@@ -325,7 +329,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         ++fake::now;
         break;
     case 23:
-        assert(wait == 100 && broker.states == 2);
+        assert(wait == 100 && broker.states == 2 && broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
         snapshot.machine.flags = 2;
         break;
     case 24:

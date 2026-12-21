@@ -591,7 +591,7 @@ void physicalDoseSettingChanges()
         auto &control = m.volumes.scale;
         const bool byWeight = source == Source::ScaleTarget;
         if (byWeight)
-            require(control.setMode(scale::Mode::Brew, false, m.preferences) == 0, "enable weight mode");
+            require(control.setMode(scale::Mode::Brew, true, false, m.preferences) == 0, "confirm weight mode");
         const auto scan = [&](int passes) {
             while (passes--)
             {
@@ -603,7 +603,10 @@ void physicalDoseSettingChanges()
         };
         scan(3);
         const unsigned key = pending ? 0 : 1;
-        require(m.volumes.setDose(key, 5, false) == 0, "seed five-pulse dose");
+        if (byWeight)
+            require(control.setTarget(key, 180, false, m.preferences) == 0, "seed a weight target");
+        else
+            require(m.volumes.setDose(key, 5, false) == 0, "seed five-pulse dose");
         panelKeys[group - 1][key] = true;
         scan(pending ? 3 : 1);
         if (pending)
@@ -697,7 +700,7 @@ void physicalDoseIntentChanges()
         auto &control = machine.volumes.scale;
         testMillis = 0;
         if (change == Change::Mode)
-            require(control.setMode(scale::Mode::Brew, false, machine.preferences) == 0, "enable weight mode");
+            require(control.setMode(scale::Mode::Brew, true, false, machine.preferences) == 0, "confirm weight mode");
         else
         {
             control.configure({2, 1, 1}, false, machine.preferences);
@@ -730,7 +733,10 @@ void physicalDoseIntentChanges()
             if (change == Change::Cancel)
                 control.configure({2, 3, 0}, false, machine.preferences);
             else
-                require(control.setMode(scale::Mode::Off, false, machine.preferences) == 0, "disable weight mode");
+            {
+                require(control.setMode(scale::Mode::Off, true, false, machine.preferences) == 0, "confirm volumetric mode");
+                require(machine.volumes.setDose(0, 8, false) == 0, "program a new target after switching modes");
+            }
         }
         dry(20);
         require(!control.enabled(), "weight intent ended");

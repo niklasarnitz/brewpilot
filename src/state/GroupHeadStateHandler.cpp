@@ -239,11 +239,17 @@ void GroupHeadStateHandler::stop()
 void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
 {
     const bool isContinuous = event == GroupHeadButtonEvent::CONTINUOUS;
-    if (!isContinuous && !volumetricsHelper.scale.dosingAllowed())
+    auto &scale = volumetricsHelper.scale;
+    if (!isContinuous && !scale.dosingAllowed())
         return;
     if (input.requiresScale)
     {
-        if (!volumetricsHelper.scale.begin(groupNumber, event, now))
+        if (!isContinuous && scale.unset(event))
+        {
+            appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
+            return;
+        }
+        if (!scale.begin(groupNumber, event, now))
         {
             diagnostics::journal.record(diagnostics::Code::ScaleUnavailable, uint8_t(groupNumber), int32_t(event));
             appLog("SCALE", "Group %d: weight dose unavailable: scale not ready, in use or saving a result", groupNumber);
@@ -266,6 +272,8 @@ void GroupHeadStateHandler::startExtraction(Input input, uint32_t now)
         else
             appLog("BREW", "Group %d: start extraction targeting %" PRIu32 " pulses", groupNumber, targetPulses);
     }
+    else
+        appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(event) + 1);
 }
 
 void GroupHeadStateHandler::startAutoBackflush(uint32_t now)

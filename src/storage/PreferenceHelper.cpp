@@ -4,7 +4,9 @@
 #include "storage/CleaningSettings.h"
 #include "storage/Diagnostics.h"
 #include "storage/UsageCounters.h"
+#include <algorithm>
 #include <cstring>
+#include <type_traits>
 #ifdef ESP_PLATFORM
 #include <nvs.h>
 #endif
@@ -139,62 +141,144 @@ bool PreferenceHelper::writeCleaning(const cleaning::Settings &settings)
     return saved;
 }
 
+bool DoseSettings::operator==(const DoseSettings &other) const
+{
+    return mode == other.mode && targets == other.targets && names == other.names;
+}
+
 namespace
 {
-constexpr char doseMarker[] = "DOSES_SEEN";
-// Version 1: four little-endian u32 targets in button order, including unset (zero) doses.
-using DoseRecord = std::array<uint8_t, 1 + 4 * sizeof(uint32_t)>;
-
-bool storeDoses(Preferences &store, const DoseValues &values)
+constexpr char doseKey[] = "DOSE_CFG";
+constexpr char doseMarker[] = "DOSE_CFG_SEEN";
+struct DoseRecord
 {
-    DoseRecord bytes{1};
-    std::memcpy(bytes.data() + 1, values.data(), bytes.size() - 1);
-    return store.putBytes("DOSES", bytes.data(), bytes.size()) == bytes.size();
+    uint32_t version;
+    uint32_t mode;
+    DoseValues targets;
+    decltype(DoseSettings::names) names;
+};
+static_assert(sizeof(DoseRecord) == 152 && std::has_unique_object_representations_v<DoseRecord>);
+
+bool validWeights(const DoseValues &weights)
+{
+    return std::all_of(weights.begin(), weights.end(), [](uint32_t value) {
+        return value == 0 || (value >= scale::minTarget && value <= scale::maxTarget);
+    });
 }
 } // namespace
 
-bool PreferenceHelper::CheckedPreferences::markDoses()
+bool PreferenceHelper::CheckedPreferences::markDoseSettings(bool replaceUnreadable)
 {
     uint32_t marker = 0;
     const auto status = readULong(doseMarker, marker);
     if (status == Read::Loaded)
         return true;
-    if (status == Read::Missing && putULong(doseMarker, 1) == sizeof(marker))
+    if ((status == Read::Missing || replaceUnreadable) && putULong(doseMarker, 1) == sizeof(marker))
         return true;
     appLog("NVS", "Dose migration marker not confirmed");
     return false;
 }
 
-bool PreferenceHelper::readDoses(DoseValues &values)
+PreferenceHelper::Read PreferenceHelper::readDoseSettings(DoseSettings &settings)
 {
-    DoseRecord bytes{};
+    if (const auto status = readDoseSnapshot(settings); status != Read::Missing)
+        return status;
+
+    scale::Request legacy{};
+    if (const auto status = readScale(legacy);
+        status == Read::Unreadable || (status == Read::Loaded && (legacy[0] != 1 || legacy[2] > 2)))
+        return Read::Unreadable;
+
+    DoseSettings next;
+    // Legacy mode 2 was a learning session for volumetric doses.
+    if (legacy[2] == uint8_t(scale::Mode::Brew))
+    {
+        next.mode = scale::Mode::Brew;
+        for (unsigned i = 0; i < next.targets.size(); ++i)
+            next.targets[i] = legacy[3 + 2 * i] | (legacy[4 + 2 * i] << 8);
+        if (!validWeights(next.targets))
+            return Read::Unreadable;
+    }
+    else if (!readLegacyDoses(next.targets))
+        return Read::Unreadable;
+
+    // An unsuccessful migration leaves the identical legacy settings available.
+    if (next.mode == scale::Mode::Brew || next.targets != DoseValues{})
+        writeDoseSettings(next);
+    settings = next;
+    return Read::Loaded;
+}
+
+PreferenceHelper::Read PreferenceHelper::readDoseSnapshot(DoseSettings &settings)
+{
+    DoseRecord record{};
+    const auto status = preferences.readBytes(doseKey, reinterpret_cast<uint8_t *>(&record), sizeof(record));
+    if (status == Read::Missing)
+    {
+        uint32_t marker = 0;
+        return preferences.readULong(doseMarker, marker) == Read::Missing ? Read::Missing : Read::Unreadable;
+    }
+    if (status != Read::Loaded)
+        return status;
+    if (record.version != 1 || record.mode > uint8_t(scale::Mode::Brew))
+        return Read::Unreadable;
+    if (record.mode == uint8_t(scale::Mode::Brew) && !validWeights(record.targets))
+        return Read::Unreadable;
+    if (!preferences.markDoseSettings())
+        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
+    settings = {scale::Mode(record.mode), record.targets, record.names};
+    return Read::Loaded;
+}
+
+PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettings &settings,
+                                                                const DoseSettings *previous, bool repair)
+{
+    // Migration can save while the settings loader still holds its read handle.
+    CheckedPreferences store;
+    auto outcome = DoseWrite::Failed;
+    if (store.begin("brewpilot", false))
+    {
+        const DoseRecord record{1, uint8_t(settings.mode), settings.targets, settings.names};
+        // Publish the marker only after a complete snapshot exists.
+        outcome = DoseWrite::Uncertain;
+        if (store.putBytes(doseKey, &record, sizeof(record)) == sizeof(record))
+        {
+            if (store.markDoseSettings(repair))
+                outcome = DoseWrite::Saved;
+        }
+        else if (previous)
+        {
+            DoseRecord observed{};
+            const DoseRecord retained{1, uint8_t(previous->mode), previous->targets, previous->names};
+            if (store.readBytes(doseKey, reinterpret_cast<uint8_t *>(&observed), sizeof(observed)) == Read::Loaded &&
+                std::memcmp(&observed, &retained, sizeof(observed)) == 0)
+                outcome = DoseWrite::Failed;
+        }
+        store.end();
+    }
+    if (outcome != DoseWrite::Saved)
+        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
+    return outcome;
+}
+
+bool PreferenceHelper::readLegacyDoses(DoseValues &values)
+{
+    // Legacy version 1 has four packed little-endian pulse targets.
+    std::array<uint8_t, 1 + sizeof(DoseValues)> bytes{};
     const auto result = preferences.readBytes("DOSES", bytes.data(), bytes.size());
     if (result == Read::Missing)
     {
-        if (uint32_t marker = 0; preferences.readULong(doseMarker, marker) != Read::Missing)
+        if (uint32_t marker = 0; preferences.readULong("DOSES_SEEN", marker) != Read::Missing)
         {
             appLog("NVS", "Dose record missing after migration or marker unreadable");
             return false;
         }
         constexpr const char *keys[] = {"FM_P_L_S", "FM_P_L_D", "FM_P_R_S", "FM_P_R_D"};
-        DoseValues legacy{};
-        for (unsigned i = 0; i < legacy.size(); ++i)
+        for (unsigned i = 0; i < values.size(); ++i)
         {
-            if (preferences.readULong(keys[i], legacy[i]) == Read::Unreadable)
+            if (preferences.readULong(keys[i], values[i]) == Read::Unreadable)
                 return false;
         }
-        // Never remove the OTA source. A failed migration can be retried at next boot.
-        if (legacy != DoseValues{})
-        {
-            if (!storeDoses(preferences, legacy))
-            {
-                diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
-                appLog("NVS", "Dose migration deferred");
-            }
-            else if (!preferences.markDoses())
-                return false;
-        }
-        values = legacy;
         return true;
     }
     if (result == Read::Unreadable)
@@ -204,43 +288,13 @@ bool PreferenceHelper::readDoses(DoseValues &values)
         appLog("NVS", "Unsupported dose record version");
         return false;
     }
-    // Backfill records saved by older firmware or just before a power cut.
-    if (!preferences.markDoses())
-        return false;
     std::memcpy(values.data(), bytes.data() + 1, bytes.size() - 1);
     return true;
-}
-
-bool PreferenceHelper::writeDoses(const DoseValues &values)
-{
-    bool saved = false;
-    if (open())
-    {
-        // Never publish the marker before a complete record has reached NVS.
-        saved = storeDoses(preferences, values) && preferences.markDoses();
-        close();
-    }
-    if (!saved)
-        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
-    return saved;
 }
 
 PreferenceHelper::Read PreferenceHelper::readScale(scale::Request &settings)
 {
     return preferences.readBytes("SCALE", settings.data(), settings.size());
-}
-
-bool PreferenceHelper::writeScale(const scale::Request &settings)
-{
-    bool saved = false;
-    if (open())
-    {
-        saved = preferences.putBytes("SCALE", settings.data(), settings.size()) == settings.size();
-        close();
-    }
-    if (!saved)
-        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
-    return saved;
 }
 
 namespace

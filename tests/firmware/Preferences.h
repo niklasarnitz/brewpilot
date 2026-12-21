@@ -40,10 +40,10 @@ template <typename Write> bool commitToFlash(const char *key, Write write)
 
 inline uint32_t testStoredDose(unsigned index)
 {
-    const auto &bytes = testBlobs.at("DOSES");
+    const auto &bytes = testBlobs.at("DOSE_CFG");
     uint32_t value = 0;
     for (unsigned i = 0; i < 4; ++i)
-        value |= uint32_t(uint8_t(bytes.at(1 + 4 * index + i))) << (8 * i);
+        value |= uint32_t(uint8_t(bytes.at(8 + 4 * index + i))) << (8 * i);
     return value;
 }
 

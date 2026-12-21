@@ -307,7 +307,7 @@ void usageWeightOutcomes()
         require(count(c, group, Group::RightSingle) == beverages && count(c, group, Group::Extractions) == beverages &&
                     count(c, group, Group::Interrupted) == interrupted && !count(c, group, Group::Continuous), message);
     };
-    control.configure({1, 42, 1, 10, 0, 105, 1, 240, 0, 232, 3}, false, m.preferences);
+    m.enableWeight({1, 42, 1, 10, 0, 105, 1, 240, 0, 232, 3});
     uint32_t tare = 0;
     const auto reading = [&](int tenths) { control.update({scale::Link::Ready, tenths, millis(), tare}); };
     const auto startTare = [&] {
@@ -384,7 +384,7 @@ void usageWeightOutcomes()
     require(!head.open(), "the output interlock closes the active weight preset");
     expect(4, 3, "the output interlock counts an already-open preset as interrupted");
 
-    require(control.setMode(scale::Mode::Off, false, m.preferences) == 0, "program a volumetric dose by weight");
+    require(control.setMode(scale::Mode::Off, true, false, m.preferences) == 0, "program a volumetric dose by weight");
     const auto learn = [&](unsigned pulses) {
         control.configure({2, 50, 1}, false, m.preferences);
         control.configure({2, 51, 2, 181}, false, m.preferences);

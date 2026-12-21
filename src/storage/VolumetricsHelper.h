@@ -8,12 +8,11 @@
 #include "state/ScaleControl.h"
 #include "storage/CleaningSettings.h"
 #include "storage/PreferenceHelper.h"
-#include "storage/VolumetricSettings.h"
 
 class VolumetricsHelper
 {
 private:
-    VolumetricSettings volumetricSettings{};
+    uint32_t teaWaterMilliseconds = 0;
 
     cleaning::Settings cleaningSettings{};
     PreferenceHelper::Read cleaningRead = PreferenceHelper::Read::Missing;
@@ -30,7 +29,7 @@ private:
     uint8_t doseRequestId = 0, doseResult = 0;
     uint32_t doseRevision = 0;
 
-    bool commitDoses(const DoseValues &values);
+    uint8_t commitDoses(const DoseValues &values);
     uint8_t saveDoses(const doses::Request &request, bool busy);
     void readCleaningSettings();
 
