@@ -2,6 +2,7 @@
 #include "Settings.h"
 #include "HomeAssistant.h"
 #include "Log.h"
+#include "config/SelectedMachine.h"
 #include "ble/Ble.h"
 #include "ble/NimBLE.h"
 #include "storage/PreferenceHelper.h"
@@ -17,6 +18,8 @@ namespace
 enum class Link : uint8_t { Off, Wifi, Broker, Online };
 std::atomic<Link> link{Link::Off};
 constexpr int commandDepth = 4;
+// Home Assistant shows only the group heads this machine has.
+constexpr uint8_t groups = (GROUP_ONE_ACTIVE ? homeAssistant::groupOne : 0) | (GROUP_TWO_ACTIVE ? homeAssistant::groupTwo : 0);
 struct QueuedCommand
 {
     Command command;
@@ -222,7 +225,7 @@ struct Connection
         {
             const auto publish = [this](const char *topic, const char *payload) { return publishRetained(topic, payload); };
             if (esp_mqtt_client_subscribe(client, subscription.c_str(), 0) < 0 ||
-                !homeAssistant::discovery(device.c_str(), publish) || !publishRetained(availability.c_str(), "online"))
+                !homeAssistant::discovery(device.c_str(), groups, publish) || !publishRetained(availability.c_str(), "online"))
             {
                 announce = true;
                 return false;
@@ -263,7 +266,7 @@ struct Connection
         previous = current;
         lastPublish = millis();
         const auto payload = homeAssistant::state(machine, scaleStatus, latest.doses, history,
-                                                  uint32_t(esp_timer_get_time() / 1000000), bootTime(), count);
+                                                  uint32_t(esp_timer_get_time() / 1000000), bootTime(), count, groups);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
     }
 };

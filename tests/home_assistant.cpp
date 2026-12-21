@@ -6,6 +6,8 @@
 #include <set>
 #include <string_view>
 
+constexpr uint8_t bothGroups = homeAssistant::groupOne | homeAssistant::groupTwo;
+
 static void checkCommand(std::string_view topic, std::string_view json, const std::string &base, const std::string &key,
                          unsigned &numbers, unsigned &selects)
 {
@@ -42,7 +44,7 @@ static std::string testState()
     shots::Log history{};
     history.records[21 % shots::capacity] = {21, 0, 1, 50, 2, 3, 0, 1, 287, 140, 0, 360, -35, 4};
     history.records[20 % shots::capacity] = {20, 0, 1, 40, 1, 0, 0, 0, 255, 99, 99, 0, shots::unknownWeight, 0};
-    const auto state = homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 1766322729, 10);
+    const auto state = homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 1766322729, 10, bothGroups);
     assert(state.size() < 1400);
     for (auto expected : {R"("tea":"OFF")", R"("group1_taring":"ON")", R"("group2_extracting":"ON")",
                           R"("boiler_fill_warning":"ON")", R"("group1_no_flow":"OFF")", R"("group2_no_flow":"ON")",
@@ -56,14 +58,21 @@ static std::string testState()
                           R"("last_shot_duration":28.7)", R"("last_shot_pulses":140)", R"("last_shot_weight":-3.5)"})
         assert(state.find(expected) != std::string::npos);
     puts(state.c_str());
+    // A machine with one group head reports nothing for the other.
+    const auto single = homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 1766322729, 10, homeAssistant::groupOne);
+    assert(single.find("group2_") == std::string::npos && single.find(R"("group1_no_flow":"OFF")") != std::string::npos &&
+           single.find(R"("group1_pulses":70000)") != std::string::npos);
+    puts(single.c_str());
+    const auto second = homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 1766322729, 10, homeAssistant::groupTwo);
+    assert(second.find("group1_") == std::string::npos && second.find(R"("group2_no_flow":"ON")") != std::string::npos);
     status[0] = status[1] = status[2] = 0;
-    assert(homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 1766322729, 10) == state);
+    assert(homeAssistant::state(machine, status, doseStatus, history, UINT32_MAX, 1766322729, 10, bothGroups) == state);
     status[4] = uint8_t(scale::Link::Stale);
     history.records[21 % shots::capacity] = {};
-    const auto stale = homeAssistant::state(machine, status, doseStatus, history, 59, 0, 1);
+    const auto stale = homeAssistant::state(machine, status, doseStatus, history, 59, 0, 1, bothGroups);
     for (auto expected : {R"("scale_weight":null)", R"("uptime":0)", R"("last_boot":null)", R"("shots":20)", R"("last_shot_weight":null)", R"("last_shot_duration":25.5)"})
         assert(stale.find(expected) != std::string::npos);
-    const auto empty = homeAssistant::state(machine, status, doseStatus, shots::Log{}, 59, 0, 1);
+    const auto empty = homeAssistant::state(machine, status, doseStatus, shots::Log{}, 59, 0, 1, bothGroups);
     for (auto expected : {R"("shots":0)", R"("last_shot_group":null)", R"("last_shot_button":null)", R"("last_shot_weight":null)"})
         assert(empty.find(expected) != std::string::npos);
     puts(stale.c_str());
@@ -74,7 +83,7 @@ static std::string testState()
     machine.two.button = 255;
     status[3] = status[4] = 255;
     history.records[20 % shots::capacity].button = 255;
-    const auto unknown = homeAssistant::state(machine, status, doseStatus, history, 59, 0, 1);
+    const auto unknown = homeAssistant::state(machine, status, doseStatus, history, 59, 0, 1, bothGroups);
     for (const auto *expected : {R"("programming":"Unknown")", R"("scale_mode":"Unknown")",
                                  R"("scale_link":"Unknown")", R"("last_shot_button":"Unknown")",
                                  R"("group2_button":"Unknown")", R"("group2_enabled":"OFF")",
@@ -82,7 +91,7 @@ static std::string testState()
         assert(unknown.find(expected) != std::string::npos);
     machine.one.cycle = 0;
     machine.one.button = 5; // Continuous held is not taring.
-    assert(homeAssistant::state(machine, status, doseStatus, history, 59, 0, 1).find(R"("group1_taring":"OFF")") != std::string::npos);
+    assert(homeAssistant::state(machine, status, doseStatus, history, 59, 0, 1, bothGroups).find(R"("group1_taring":"OFF")") != std::string::npos);
     return state;
 }
 
@@ -114,50 +123,48 @@ static void testDiscovery(const std::string &device, const std::string &state)
 {
     const std::string base = "brewpilot/" + device;
     std::set<std::string, std::less<>> keys;
-    std::set<std::string, std::less<>> cleared;
     unsigned numbers = 0;
     unsigned selects = 0;
     unsigned attempts = 0;
     const char *failTopic = nullptr;
-    auto publish = [&attempts, &failTopic, &cleared, &device, &base, &state, &keys, &numbers, &selects](
+    auto publish = [&attempts, &failTopic, &device, &base, &state, &keys, &numbers, &selects](
                        std::string_view topic, const char *payload) {
         ++attempts;
         const std::string_view json(payload);
         if (failTopic && topic == failTopic)
             return false;
-        if (json.empty())
-        {
-            // An empty retained config removes the sensor an older firmware announced under this key.
-            assert(cleared.insert(std::string(topic)).second);
-            return true;
-        }
         const auto key = checkConfig(topic, json, device, base, state);
         assert(keys.insert(key).second);
         checkCommand(topic, json, base, key, numbers, selects);
         puts(payload);
         return true;
     };
-    assert(homeAssistant::discovery(device.c_str(), publish));
+    assert(homeAssistant::discovery(device.c_str(), bothGroups, publish));
     assert(keys.size() == 45 && numbers == 9 && selects == 1);
-    std::set<std::string, std::less<>> retired;
-    for (auto key : {"scale_mode", "scale_left_single", "scale_left_double", "scale_right_single", "scale_right_double"})
-        retired.insert("homeassistant/sensor/" + device + "/" + key + "/config");
-    assert(cleared == retired);
-    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 1u}, {"sensor", 26u}})
+
+    // A single-group machine announces nothing for the other group.
+    for (const auto &[groups, other] : {std::pair{homeAssistant::groupOne, "group2_"}, {homeAssistant::groupTwo, "group1_"}})
     {
         keys.clear();
-        cleared.clear();
+        assert(homeAssistant::discovery(device.c_str(), groups, publish));
+        assert(keys.size() == 36);
+        for (const auto &key : keys)
+            assert(key.find(other) != 0);
+    }
+    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 1u}, {"sensor", 7u}})
+    {
+        keys.clear();
         attempts = 0;
         const auto topic = std::string("homeassistant/") + suffix + "/" + device +
-                           (count == 1 ? "/filling/config" : "/scale_mode/config");
+                           (count == 1 ? "/filling/config" : "/programming/config");
         failTopic = topic.c_str();
-        assert(!homeAssistant::discovery(device.c_str(), publish));
+        assert(!homeAssistant::discovery(device.c_str(), bothGroups, publish));
         assert(attempts == count);
     }
     failTopic = nullptr;
     attempts = 0;
     // The generic discovery API refuses an oversized document before publishing it.
-    assert(!homeAssistant::discovery(std::string(1400, 'x').c_str(), publish));
+    assert(!homeAssistant::discovery(std::string(1400, 'x').c_str(), bothGroups, publish));
     assert(!attempts);
 }
 
