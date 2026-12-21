@@ -40,6 +40,9 @@ public:
     Read readDiagnostics(void *bytes, size_t capacity, size_t &length);
     bool writeDiagnostics(const void *bytes, size_t size);
 
+    Read readUsage(void *bytes, size_t size);
+    bool writeUsage(const void *bytes, size_t size);
+
     bool readDoses(DoseValues &values);
     bool writeDoses(const DoseValues &values);
 

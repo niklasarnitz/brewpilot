@@ -8,12 +8,14 @@
 #include "state/FlowMeter.h"
 #include "state/State.h"
 #include "storage/ShotHistory.h"
+#include "storage/UsageCounters.h"
 #include "storage/VolumetricsHelper.h"
 
 class GroupHeadStateHandler
 {
     VolumetricsHelper &volumetricsHelper;
     ShotHistory &history;
+    usage::Counters &counters;
     const GroupHeadButtonEvent &event;
     using Phase = GroupState::Phase;
     GroupState &group;
@@ -22,6 +24,7 @@ class GroupHeadStateHandler
 
     uint32_t targetPulses = 0;
     FlowMeter::Sample baseline{};
+    FlowMeter::Sample wearSample{};
 
     int groupNumber;
 
@@ -34,10 +37,12 @@ class GroupHeadStateHandler
     shots::Record shot{};
     shots::Outcome outcome = shots::Outcome::Stopped;
     bool recording = false;
+    bool programmingEntry = false;
+    bool interrupted = false;
 
 public:
     GroupHeadStateHandler(GroupState &group, const GroupHeadButtonEvent &event, VolumetricsHelper &volumetricsHelper,
-                          ShotHistory &history, int groupNumber);
+                          ShotHistory &history, usage::Counters &counters, int groupNumber);
 
     struct Input { FlowMeter::Sample flow; bool requiresScale; };
     Input sample() const;

@@ -280,6 +280,9 @@ int main()
     SCENARIO(testFirmwareBoot);
     SCENARIO(diagnosticJournal);
     SCENARIO(diagnosticJournalRecovery);
+    SCENARIO(usageDispensing);
+    SCENARIO(usageBatchAndResets);
+    SCENARIO(usageRecovery);
     SCENARIO(bleTelemetry);
     SCENARIO(settingsKeyMapping);
     SCENARIO(settingsInvalidAndLoadFailure);

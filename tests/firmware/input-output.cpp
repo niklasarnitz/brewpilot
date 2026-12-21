@@ -425,6 +425,9 @@ void scaleRelayInterlock()
             if (other && other != group)
                 m.tick(other == 1 ? Event::CONTINUOUS : Event::NONE, other == 2 ? Event::CONTINUOUS : Event::NONE);
             require(testPins[valve] && testPins[5], "valid authorization must open water");
+            const auto &machine = m.handler.usageCounters().values().machine;
+            const auto before = machine[size_t(usage::Machine::PumpMs)];
+            testMillis += 17;
             m.actor.scaleLost();
             require(!testPins[valve] && testPins[5] == bool(other) && testPins[18] == (other == group) &&
                         testPins[group == 1 ? 2 : 4] == (other && other != group),
@@ -432,6 +435,8 @@ void scaleRelayInterlock()
             m.volumes.scale.update({scale::Link::Ready, 0, millis(), token});
             m.tick();
             require(!testPins[valve] && !m.volumes.scale.activeGroup(), "a reconnect cannot resume the old tare");
+            require(machine[size_t(usage::Machine::PumpMs)] - before == (other ? 67u : 17u),
+                    "pump runtime follows asynchronous cutoff unless independent demand keeps the relay on");
         }
     }
 }

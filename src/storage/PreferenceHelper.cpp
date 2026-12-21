@@ -87,6 +87,24 @@ bool PreferenceHelper::writeDiagnostics(const void *bytes, size_t size)
     return saved;
 }
 
+PreferenceHelper::Read PreferenceHelper::readUsage(void *bytes, size_t size)
+{
+    if (!open())
+        return Read::Unreadable;
+    const auto result = preferences.readBytes("USAGE", bytes, size);
+    close();
+    return result;
+}
+
+bool PreferenceHelper::writeUsage(const void *bytes, size_t size)
+{
+    if (!open())
+        return false;
+    const bool saved = preferences.putBytes("USAGE", bytes, size) == size;
+    close();
+    return saved;
+}
+
 namespace
 {
 constexpr char doseMarker[] = "DOSES_SEEN";

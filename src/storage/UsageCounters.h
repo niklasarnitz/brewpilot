@@ -1,0 +1,47 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+class PreferenceHelper;
+
+namespace usage
+{
+enum class Group : uint8_t
+{
+    LeftSingle, LeftDouble, RightSingle, RightDouble, Continuous,
+    Extractions, Interrupted, Backflushes, ValveMs, Pulses, Count
+};
+enum class Machine : uint8_t { Tea, Fills, FillMs, PumpMs, UptimeMs, Count };
+
+struct Totals
+{
+    std::array<std::array<uint64_t, size_t(Group::Count)>, 2> groups;
+    std::array<uint64_t, size_t(Machine::Count)> machine;
+};
+
+// Owned by the machine loop. Reset methods schedule persistence at the next idle pass.
+class Counters
+{
+    Totals totals{};
+    uint64_t clock = 0, savedAt = 0, retryAt = 0;
+    uint32_t sampledAt = 0;
+    unsigned extractions = 0;
+    bool wasFilling = false, wasTea = false, resetPending = false, writeBlocked = false;
+
+public:
+    void load(PreferenceHelper &store);
+    void sample(uint32_t now, bool filling, bool tea, uint32_t pumpMs);
+    void groupWear(int group, uint32_t valveMs, uint32_t pulses);
+    void extraction(int group, uint8_t button, bool interrupted);
+    void backflush(int group);
+    void persist(PreferenceHelper &store, bool idle);
+
+    const Totals &values() const;
+    bool reset(int group, Group counter);
+    bool reset(Machine counter);
+    bool resetGroup(int group);
+    void resetAll();
+};
+} // namespace usage

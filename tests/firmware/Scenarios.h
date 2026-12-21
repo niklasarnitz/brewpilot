@@ -12,6 +12,11 @@ void testFirmwareBoot();
 void diagnosticJournal();
 void diagnosticJournalRecovery();
 
+// usage.cpp
+void usageDispensing();
+void usageBatchAndResets();
+void usageRecovery();
+
 // settings.cpp
 void settingsKeyMapping();
 void settingsInvalidAndLoadFailure();
