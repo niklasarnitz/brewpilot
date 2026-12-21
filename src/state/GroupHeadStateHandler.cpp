@@ -23,7 +23,8 @@ GroupHeadStateHandler::Input GroupHeadStateHandler::sample() const
 {
     // Both panels see the same armed program even if the first group takes the scale this pass.
     const auto &dose = volumetricsHelper.dose;
-    const bool weightDosing = dose.settings().mode == DoseMode::BrewByWeight && dose.ready();
+    const bool weightDosing = event != GroupHeadButtonEvent::CONTINUOUS &&
+                              dose.settings().mode == DoseMode::BrewByWeight && dose.ready();
     return {meter.sample(), weightDosing || volumetricsHelper.scale.required(event, groupNumber)};
 }
 
@@ -181,7 +182,8 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
     const auto elapsed = timed ? valveTimeMs() - valveOpenedAt : 0;
     const bool isContinuous = group.active == GroupHeadButtonEvent::CONTINUOUS;
     const bool learning = programming.keypad() == ownTarget;
-    if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programming.keypad() == ProgrammingTarget::NONE)
+    if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous &&
+        volumetricsHelper.dose.settings().mode != DoseMode::BrewByWeight && programming.keypad() == ProgrammingTarget::NONE)
     {
         programmingEntry = true;
         stop();

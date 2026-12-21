@@ -5,6 +5,9 @@
 #include <thread>
 
 void appLog(const char *, const char *, ...) {}
+// This harness injects scale loss at the relay; scale_packets exercises the radio.
+scale::Sample scale::pollClient(bool, uint32_t, bool) { return {Link::Off, 0, 0}; }
+bool scale::selectClientScale(std::optional<Identity>) { return false; }
 void scale::cancelTare() {}
 
 namespace

@@ -153,7 +153,11 @@ void weightDoses()
     require(!f.observed.open(), "never fall back to pulses without the scale");
     expectDiagnostic(Code::ScaleUnavailable, 1, int32_t(doseKeys[1]));
     f.step(Event::CONTINUOUS);
-    require(!f.observed.open(), "continuous cannot bypass required scale");
+    require(f.observed.open() && !control.owns(1) && !control.tareRequest(), "manual Continuous opens without a scale in Brew mode");
+    f.step(Event::CONTINUOUS_HELD, 91000);
+    require(f.observed.open() && !f.state.programming.busy(), "holding Continuous in Brew keeps manual water running");
+    f.step(Event::CONTINUOUS);
+    require(!f.observed.open(), "a fresh Continuous press stops the manual pour");
     journal.clear();
     uint32_t id = 0;
     auto weight = [&](int value) { control.update({scale::Link::Ready, value, millis(), id}); };
@@ -179,13 +183,15 @@ void weightDoses()
             "only the two physical groups can own the scale");
     require(control.progress(doseKeys[0], 0, millis(), f.volumes.dose.settings().targets) == ScaleControl::Progress::Abort,
             "a ready scale with no owner cannot advance a dose");
-    f.step(Event::CONTINUOUS);
+    f.step(doseKeys[1]);
     id = control.tareRequest();
     require(control.progress(Event::NONE, 0, millis(), f.volumes.dose.settings().targets) == ScaleControl::Progress::Abort,
             "an invalid button cannot advance a dose");
+    require(control.progress(Event::CONTINUOUS, 0, millis(), f.volumes.dose.settings().targets) == ScaleControl::Progress::Abort,
+            "an unarmed Continuous event cannot advance a weighed shot");
     control.update({scale::Link::Ready, 0, millis(), id, -1000, 0});
     f.step();
-    require(!control.owns(1) && !f.observed.open(), "cup removal aborts even during continuous tare");
+    require(!control.owns(1) && !f.observed.open(), "cup removal aborts even during tare");
     expectDiagnostic(Code::ScaleAborted, 1, int32_t(ScaleAbort::CupRemoved));
     journal.clear();
     weight(1250);
@@ -203,7 +209,7 @@ void weightDoses()
     {
         journal.clear();
         weight(1250);
-        f.step(Event::CONTINUOUS);
+        f.step(doseKeys[1]);
         id = f.tare();
         f.volumes.queueLearnedTea(200);
         f.save();
@@ -288,11 +294,13 @@ void weightDoses()
         weight(380);
     }
     f.step(Event::CONTINUOUS);
-    id = f.tare();
-    weight(500);
+    require(f.observed.open() && !control.tareRequest(), "manual Continuous does not tare a connected scale either");
+    control.update({scale::Link::Ready, -1000, millis()});
+    f.actor.scaleLost();
     f.step();
-    require(f.observed.open(), "continuous has no weight target");
+    require(f.observed.open(), "manual Continuous ignores scale cutoffs");
     f.step(Event::CONTINUOUS);
+    weight(1200);
     f.step(doseKeys[0]);
     f.step(Event::CONTINUOUS);
     require(!control.tareRequest() && !f.observed.open(), "stop cancels pending tare");
@@ -1408,8 +1416,7 @@ void calibrationOf(int number)
     control.update({scale::Link::Scanning, 0, millis()});
     require(send(1) == 0, "an ended program session no longer blocks calibration");
     control.update({scale::Link::Ready, 50, millis()});
-    require(control.begin(other, Event::CONTINUOUS, millis(), false) && !control.calibrating(), "only the armed group calibrates");
-    control.release(other);
+    require(!control.begin(other, Event::CONTINUOUS, millis(), false), "only the armed group can claim the scale with Continuous");
     require(state() == Calibration::Armed, "another group's shot keeps the calibration armed");
     require(f.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 1 && state() == Calibration::Armed,
             "an armed calibration blocks a mode change");
@@ -1772,4 +1779,38 @@ void weightSessionsAreGroupScoped()
     shot = pourBoth(Event::CONTINUOUS);
     require(control.calibrating() && shot.group == 1 && shot.flags == 0 && shot.targetPulses == 7 && shot.seq == 3,
             "a calibration shot on group two does not keep group one's dose out of the history");
+
+    for (int weighed : activeGroups)
+    {
+        StateMachineFixture both;
+        both.enableWeight(brew);
+        auto &scale = both.volumes.scale;
+        const auto buttons = [&](Event manualKey, Event scaleKey) {
+            both.tick(weighed == 1 ? scaleKey : manualKey, weighed == 2 ? scaleKey : manualKey, false, 0);
+        };
+        const int manualValve = weighed == 1 ? pins::RELAY_GROUP_TWO : pins::RELAY_GROUP_ONE;
+        const int weighedValve = weighed == 1 ? pins::RELAY_GROUP_ONE : pins::RELAY_GROUP_TWO;
+        scale.update({scale::Link::Ready, 50, millis()});
+        buttons(Event::NONE, doseKeys[0]);
+        const auto request = scale.tareRequest();
+        for (uint32_t delay : {0u, 100u})
+        {
+            testMillis += delay;
+            scale.update({scale::Link::Ready, 0, millis(), request});
+            buttons(Event::NONE, Event::NONE);
+        }
+        buttons(Event::CONTINUOUS, Event::NONE);
+        buttons(Event::CONTINUOUS_HELD, Event::NONE);
+        require(scale.owns(weighed) && !both.state.programming.busy() && testPins[manualValve] && testPins[weighedValve],
+                "held manual Continuous in Brew can share the pump without claiming the scale or programming");
+        both.actor.scaleLost();
+        require(testPins[manualValve] && !testPins[weighedValve] && testPins[pins::RELAY_PUMP],
+                "the asynchronous weight cutoff leaves the other valve and shared pump running");
+        scale.update({scale::Link::Scanning, 0, millis()});
+        buttons(Event::NONE, Event::NONE);
+        require(!scale.activeGroup() && testPins[manualValve] && testPins[pins::RELAY_PUMP],
+                "the next loop still honors manual pump demand after weight loss");
+        buttons(Event::CONTINUOUS, Event::NONE);
+        require(!testPins[manualValve] && !testPins[pins::RELAY_PUMP], "only the manual Stop ends its pump demand");
+    }
 }

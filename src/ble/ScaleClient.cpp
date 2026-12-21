@@ -7,24 +7,24 @@
 #include "scales/felicitaScale.h"
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <cmath>
-#include <string_view>
+#include <mutex>
 
 namespace scale
 {
 namespace
 {
-std::atomic<bool> wanted{false};
+std::atomic wanted{false};
 constexpr unsigned capacity = 16;
 std::atomic<QueueHandle_t> samples{nullptr};
-std::atomic<bool> overflow{false};
-std::atomic<bool> guarded{true};
+std::atomic overflow{false};
+std::atomic guarded{true};
 constexpr int32_t noReading = INT32_MIN;
-std::atomic<int32_t> lastWeight{noReading};
-std::atomic<uint32_t> loadLosses{0};
-std::atomic<uint32_t> lastReport{0};
-std::atomic<uint32_t> requestedTare{0}, sentTare{0};
+std::atomic lastWeight{noReading};
+std::atomic loadLosses{uint32_t{0}};
+std::atomic lastReport{uint32_t{0}};
+std::atomic requestedTare{uint32_t{0}};
+std::atomic sentTare{uint32_t{0}};
 
 bool lostLoad(int32_t previous, int32_t current)
 {
@@ -34,8 +34,9 @@ bool lostLoad(int32_t previous, int32_t current)
 void publish(Sample sample)
 {
     // The final zero can authorize water before the next poll switches to Running.
-    const bool afterTare = sample.tareId && sample.tareId == requestedTare;
-    if (sample.link != Link::Ready || ((afterTare || guarded) && sample.tenths < minimumTenths)) invalidateScale();
+    if (const bool afterTare = sample.tareId && sample.tareId == requestedTare;
+        sample.link != Link::Ready || ((afterTare || guarded) && sample.tenths < minimumTenths))
+        invalidateScale();
     if (!xQueueSend(samples.load(), &sample, 0))
     {
         invalidateScale();
@@ -46,30 +47,24 @@ void publish(Sample sample)
 class Discovery : public NimBLEScanCallbacks
 {
 public:
-    std::unique_ptr<RemoteScales> driver;
-    std::atomic<bool> found{false};
+    std::mutex mutex;
+    std::optional<Identity> selection;
+    std::optional<DiscoveredDevice> peer;
+    bool scanning = false;
+    bool busy = false;
 
     void onResult(const NimBLEAdvertisedDevice *device) override
     {
-        if (found || !device->isConnectable())
-            return;
-        auto name = device->getName();
-        for (char &c : name)
-            c = std::toupper(static_cast<unsigned char>(c));
-        const auto prefix = std::string_view(name).substr(0, 5);
-        if (prefix == "ACAIA" || prefix == "LUNAR" || prefix == "PEARL" ||
-            prefix == "PYXIS" || prefix == "CINCO" || prefix == "PROCH")
-            driver = std::make_unique<AcaiaScales>(DiscoveredDevice(device));
-        else if (name.find("BOOKOO_SC") == 0)
-            driver = std::make_unique<BookooScales>(DiscoveredDevice(device));
-        else if (name.find("FELICITA") == 0)
-            driver = std::make_unique<FelicitaScale>(DiscoveredDevice(device));
-        else
-            return;
-        // Publish only after the driver has copied the NimBLE advertisement.
-        found = true;
+        const std::lock_guard lock(mutex);
+        if (!scanning || peer || !device->isConnectable()) return;
+        const auto address = device->getAddress();
+        if (address.getType() == selection->addressType &&
+            std::equal(selection->address.begin(), selection->address.end(), address.getVal()))
+            peer.emplace(device);
     }
 };
+
+Discovery discovery;
 
 void reportWeight(float grams)
 {
@@ -149,25 +144,44 @@ void cleanupDrivers(ClosingDrivers &closing)
     }
 }
 
-void scanOnce(NimBLEScan &scan, Discovery &discovery, ClosingDrivers &closing)
+void scanOnce(NimBLEScan &scan, Driver selectedDriver, ClosingDrivers &closing)
 {
-    discovery.found = false;
-    if (!scan.start(5000)) return;
-    while (wanted && !discovery.found && scan.isScanning())
-        vTaskDelay(pdMS_TO_TICKS(20));
-    scan.stop();
-    if (!discovery.found) return;
+    if (scan.start(5000))
+    {
+        while (wanted && scan.isScanning())
+        {
+            {
+                const std::lock_guard lock(discovery.mutex);
+                if (discovery.peer) break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        scan.stop();
+    }
+    std::optional<DiscoveredDevice> peer;
+    {
+        const std::lock_guard lock(discovery.mutex);
+        discovery.scanning = false;
+        peer.swap(discovery.peer);
+    }
+    if (!peer || !wanted) return;
 
-    auto driver = std::move(discovery.driver);
-    if (wanted)
-        stream(*driver);
+    // Build directly into the base owner. Xtensa GCC misanalyzes the conversion from a derived unique_ptr here.
+    std::unique_ptr<RemoteScales> driver;
+    switch (selectedDriver)
+    {
+    case Driver::Acaia: driver.reset(new AcaiaScales(*peer)); break;
+    case Driver::Bookoo: driver.reset(new BookooScales(*peer)); break;
+    case Driver::Felicita: driver.reset(new FelicitaScale(*peer)); break;
+    }
+    if (!driver) return;
+    stream(*driver);
     if (driver->cleanupPending())
         closing.push_back(std::move(driver));
 }
 
 void runClient(void *)
 {
-    static Discovery discovery;
     // At most one retained driver per NimBLE client slot. A stuck peer must
     // neither block scanning nor leave notifications pointing at freed memory.
     ClosingDrivers closing;
@@ -178,10 +192,17 @@ void runClient(void *)
     for (;;)
     {
         cleanupDrivers(closing);
-        const bool enabled = wanted.load();
-        if (enabled)
-            scanOnce(*scan, discovery, closing);
-        vTaskDelay(pdMS_TO_TICKS(!enabled && closing.empty() ? 100 : 500));
+        std::optional<Driver> selectedDriver;
+        {
+            const std::lock_guard lock(discovery.mutex);
+            if (wanted && discovery.selection)
+                selectedDriver = discovery.selection->driver;
+            discovery.scanning = selectedDriver.has_value();
+            discovery.busy = discovery.scanning || !closing.empty();
+        }
+        if (selectedDriver)
+            scanOnce(*scan, *selectedDriver, closing);
+        vTaskDelay(pdMS_TO_TICKS(!selectedDriver && closing.empty() ? 100 : 500));
     }
 }
 } // namespace
@@ -191,6 +212,16 @@ void startClient()
     samples = xQueueCreate(capacity, sizeof(Sample));
     if (samples.load())
         xTaskCreatePinnedToCore(runClient, "scale", 6144, nullptr, 1, nullptr, 0);
+}
+
+bool selectClientScale(std::optional<Identity> selection)
+{
+    const std::lock_guard lock(discovery.mutex);
+    if (wanted || discovery.busy) return false;
+    if (auto queue = samples.load()) xQueueReset(queue);
+    overflow = false;
+    discovery.selection = selection;
+    return true;
 }
 
 void cancelTare()

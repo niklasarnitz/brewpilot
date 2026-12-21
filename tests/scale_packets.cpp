@@ -5,22 +5,27 @@
 #include <NimBLEDevice.h>
 #include <cassert>
 #include <span>
-#include <string_view>
+#include <type_traits>
 
 using NimBLEDevice::client;
 using NimBLEDevice::scan;
+using scale::Driver;
 using scale::Link;
 using scale::pollClient;
+using scale::selectClientScale;
 
 void scale::invalidateScale() { ++Sample::generation; }
 
 static constexpr char acaiaService[] = "49535343-fe7d-4ae5-8fa9-9fafd205e455";
 static constexpr char acaiaWeight[] = "49535343-1e4d-4bd9-ba61-23c647249616";
 static constexpr char acaiaCommand[] = "49535343-8841-43f4-a8d4-ecbe34729bb3";
+static constexpr NimBLEAddress primary{{0x63, 0xa1, 0x4e, 0x03, 0xaa, 0xf1}, 1};
+static constexpr NimBLEAddress other{{0x63, 0xa1, 0x4e, 0x03, 0xaa, 0xf2}, 1};
+static constexpr NimBLEAddress publicAlias{primary.bytes, 0};
 
-static void advertise(const char *name, bool connectable = true)
+static void advertise(const char *name, NimBLEAddress address, bool connectable = true)
 {
-    NimBLEAdvertisedDevice device{name, connectable};
+    NimBLEAdvertisedDevice device{name, connectable, address};
     scan.callbacks->onResult(&device);
 }
 
@@ -33,13 +38,21 @@ static void runUntil(auto done)
     }
 }
 
-static void connectScale(const char *name, const char *service, const char *weight, const char *command = "")
+static void assign(Driver driver, NimBLEAddress address = primary)
+{
+    assert(pollClient(false).link == Link::Off);
+    runUntil([&] { return selectClientScale(scale::Identity{address.bytes, address.type, driver}); });
+}
+
+static void connectScale(const char *name, const char *service, const char *weight, const char *command = "",
+                         NimBLEAddress address = primary)
 {
     assert(pollClient(true).link == Link::Scanning);
     runUntil([] { return scan.isScanning(); });
-    advertise(name);
-    advertise("Felicita Arc"); // A second result cannot replace the selected driver.
+    advertise(name, address);
+    advertise("Felicita Arc", other); // A second result cannot replace the selected peer.
     runUntil([] { return client && client->connecting; });
+    assert(client->address == address);
     // Only the main thread can release the stalled connect, after polling.
     for (int i = 0; i < 10; ++i)
         assert(pollClient(true).link == Link::Connecting);
@@ -156,7 +169,7 @@ static void expectConnectFailures(const char *name, const NimBLERemoteService &s
     assert(driver.connect());
     auto *connected = client;
     assert(driver.connect() && client == connected);
-    assert(client->exchangeMtu == (std::string_view(name) != "BOOKOO_SC"));
+    assert((client->exchangeMtu == !std::is_same_v<Driver, BookooScales>));
     client->disconnect(); // No disconnect callback was supplied by this caller.
     assert(!driver.isConnected() && !driver.tare());
     driver.update();
@@ -178,7 +191,10 @@ static void driverContracts()
         next.service.weight.responseOnly = *name != '\0';
         assert(driver.connect());
         auto &data = client->service.weight;
-        assert(data.lastWrite.empty()); // Neither unnamed peers nor response-only links get a wake write.
+        if (data.responseOnly)
+            assert(data.lastWrite.empty()); // Never wake with a blocking, acknowledged write.
+        else
+            assert(data.lastWrite == std::vector<uint8_t>{'2'});
         uint8_t packet[18] = {1, 2, '+', '0', '0', '1', '2', '5', '0', 'g', ' '};
         readings = 0;
         data.notify(&data, packet, sizeof(packet), true); // Safe before any callback is installed.
@@ -200,16 +216,27 @@ int main()
     assert(!fake::worker.joinable());
     assert(pollClient(false).link == Link::Off);
     failQueueCreate = false;
+    // The assignment may be loaded before the worker starts.
+    assert(selectClientScale(std::nullopt));
     scale::startClient();
     assert(pollClient(false).link == Link::Off);
+    assert(pollClient(true).link == Link::Scanning);
+    assert(!selectClientScale(scale::Identity{primary.bytes, primary.type, Driver::Acaia}));
+    advertise("Lunar", primary);
+    fake::step();
+    assert(!scan.isScanning() && !client);
+
+    assign(Driver::Acaia);
     scan.failStart = true;
     pollClient(true);
     fake::step();
     assert(!scan.isScanning() && pollClient(true).link == Link::Scanning);
     scan.failStart = false;
     runUntil([] { return scan.isScanning(); });
-    advertise("");
-    advertise("Lunar", false);
+    advertise("Lunar", other);
+    advertise("Lunar II", other);
+    advertise("Lunar", publicAlias);
+    advertise("Lunar", primary, false);
     fake::step();
     assert(scan.isScanning() && !client);
     scan.stop(); // A scan window can expire with no compatible advertisement.
@@ -217,20 +244,18 @@ int main()
     assert(!scan.isScanning() && pollClient(true).link == Link::Scanning);
     runUntil([] { return scan.isScanning(); });
     assert(pollClient(false).link == Link::Off);
+    assert(!selectClientScale(std::nullopt)); // The active scan has not stopped yet.
     fake::step();
     assert(!scan.isScanning());
-    for (auto name : {"Pearl S", "Pyxis", "Cinco", "Proch"})
-    {
-        pollClient(true);
-        runUntil([] { return scan.isScanning(); });
-        advertise(name);
-        runUntil([] { return client && client->connecting; });
-        client->failConnect = true;
-        fake::step();
-        assert(!client && pollClient(true).link == Link::Scanning);
-    }
+    pollClient(true);
     runUntil([] { return scan.isScanning(); });
-    advertise("Lunar");
+    advertise("Lunar", primary);
+    runUntil([] { return client && client->connecting; });
+    client->failConnect = true;
+    fake::step();
+    assert(!client && pollClient(true).link == Link::Scanning);
+    runUntil([] { return scan.isScanning(); });
+    advertise("Lunar", primary);
     pollClient(false);
     fake::step();
     assert(!client && !scan.isScanning());
@@ -240,7 +265,7 @@ int main()
     uint8_t weight[] = {0xef, 0xdd, 0x0c, 8, 5, 0xd2, 4, 0, 0, 1, 0, 0xdb, 9};
     uint8_t timer[] = {0xef, 0xdd, 0x0c, 12, 5, 0xd7, 4, 0, 0, 2, 2, 7, 1, 2, 3, 0xee, 15};
     NimBLEDevice::nextClient.service.command.notifiable = false;
-    connectScale("Lunar", acaiaService, acaiaWeight, acaiaCommand);
+    connectScale("Renamed scale", acaiaService, acaiaWeight, acaiaCommand);
     assert(!client->service.command.notify);
     expectIgnored(weight);
     client->service.command.lastWrite.clear();
@@ -318,7 +343,14 @@ int main()
     disconnectScale();
     assert(notify(timer).link == Link::Scanning); // Before the worker runs cleanup.
 
-    connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12");
+    assign(Driver::Bookoo, other);
+    assert(pollClient(true).link == Link::Scanning);
+    runUntil([] { return scan.isScanning(); });
+    advertise("BOOKOO_SC", primary); // The old address no longer matches, even with the new scale's name.
+    fake::step();
+    assert(!client && scan.isScanning());
+    connectScale("", "0FFE", "FF11", "FF12", other);
+    assert(!client->exchangeMtu); // The Bookoo workaround follows the driver, even with no name.
     uint8_t bookoo[20] = {3, 0x0b, 0, 0, 0, 0, '-', 1, 2, 3};
     bookoo[19] = 0x25;
     expectWeight(bookoo, -6605);
@@ -380,18 +412,23 @@ int main()
     fake::step();
     fake::step();
     assert(!scan.isScanning() && client); // Disabling the worker does not discard an outstanding handle.
+    assert(!selectClientScale(std::nullopt));
     client->stallDisconnect = false;
     client->disconnect();
     runUntil([] { return !client; });
 
-    connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12");
+    connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12", other);
     deliver(cup);
     client->disconnect();
     const auto lost = pollClient(true);
     assert(lost.link == Link::Scanning && lost.interrupted);
     assert(!pollClient(true).interrupted);
 
-    connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12");
+    runUntil([] { return scan.isScanning(); });
+    advertise("BOOKOO_SC", primary); // Reconnect must never fall back to a namesake.
+    fake::step();
+    assert(!client && scan.isScanning());
+    connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12", other);
     expectWeight(zero, 0);
     pollClient(true, 200);
     fake::step();
@@ -434,11 +471,13 @@ int main()
     fake::step();
     assert(notify(zero, 201).link != Link::Ready);
     runUntil([] { return !client; });
-    connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12");
+    connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12", other);
     expectWeight(cup, 50);
     expectTare(client->service.command, {0x03, 0x0a, 0x01, 0, 0, 0x08}, cup, 201);
 
-    connectScale("Felicita Arc", "FFE0", "FFE1");
+    assign(Driver::Felicita);
+    connectScale("", "FFE0", "FFE1");
+    assert(client->service.weight.lastWrite == std::vector<uint8_t>{'2'});
     uint8_t arc[18] = {1, 2, '+', '0', '1', '2', '3', '4', '5', ' ', 'g'};
     expectWeight(arc, 1235);
     arc[1] = 3;
@@ -489,5 +528,17 @@ int main()
     assert(pollClient(true).link == Link::Scanning);
     assert(pollClient(false).link == Link::Off);
     runUntil([] { return !client; });
+
+    assign(static_cast<Driver>(255)); // An unknown driver from a newer configuration must not guess from the name.
+    assert(pollClient(true).link == Link::Scanning);
+    runUntil([] { return scan.isScanning(); });
+    advertise("Felicita Arc", primary);
+    fake::step();
+    assert(!scan.isScanning() && !client);
+    assert(pollClient(false).link == Link::Off);
+    runUntil([] { return selectClientScale(std::nullopt); });
+    assert(pollClient(true).link == Link::Scanning);
+    fake::step();
+    assert(!scan.isScanning() && !client);
     fake::stop();
 }

@@ -12,11 +12,9 @@
 class DiscoveredDevice {
 public:
   explicit DiscoveredDevice(const NimBLEAdvertisedDevice* device) :
-  name(device->getName()), address(device->getAddress()) {}
-  const std::string& getName() const { return name; }
+  address(device->getAddress()) {}
   const NimBLEAddress& getAddress() const { return address; }
 private:
-  std::string name;
   NimBLEAddress address;
 };
 
@@ -26,8 +24,6 @@ public:
   void setWeightUpdatedCallback(void (*callback)(float), bool onlyChanges = false);
   void setDisconnectCallback(void (*callback)()) { disconnected = callback; }
   bool cleanupPending() const { return client != nullptr; }
-
-  const std::string& getDeviceName() const { return device.getName(); }
 
   virtual bool tare() = 0;
   virtual bool isConnected() = 0;
@@ -39,7 +35,7 @@ public:
 protected:
   explicit RemoteScales(const DiscoveredDevice& discovered);
 
-  bool clientConnect();
+  bool clientConnect(bool exchangeMtu = true);
   void clientCleanup();
   bool clientIsConnected();
   NimBLERemoteService* clientGetService(const NimBLEUUID uuid);

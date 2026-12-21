@@ -66,6 +66,7 @@ VolumetricsHelper::VolumetricsHelper(PreferenceHelper &preferenceHelper)
 
 void VolumetricsHelper::setup()
 {
+    scale.loadSelection(preferenceHelper);
     if (!preferenceHelper.open())
     {
         cleaningRead = Read::Unavailable;

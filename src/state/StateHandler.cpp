@@ -82,6 +82,7 @@ bool StateHandler::persist(PreferenceHelper &preferences)
     if (settingsIdle)
     {
         volumes.recoverCleaningSettings();
+        volumes.scale.recoverSelection(preferences);
         volumes.dose.recover();
     }
     counters.persist(preferences, settingsIdle);

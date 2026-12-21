@@ -4,6 +4,10 @@
 #include "ble/Scale.h"
 #include "input/ButtonEvents.h"
 #include "state/State.h"
+#include "storage/PreferenceHelper.h"
+#include <optional>
+
+namespace diagnostics { enum class ScaleAbort : int32_t; }
 
 class ScaleControl
 {
@@ -11,9 +15,14 @@ public:
     // A finished session's result until finishSession(): the dose key's pulses, or with dose CONTINUOUS
     // the group's pulses per litre.
     struct Learned { GroupHeadButtonEvent dose; int group; uint32_t pulses; };
+    enum class Progress { Taring, Running, Settling, Reached, Abort };
 
 private:
     Programming &reservation;
+    std::optional<scale::Identity> selection;
+    std::optional<uint32_t> selectionSince;
+    PreferenceHelper::Read selectionRead = PreferenceHelper::Read::Missing;
+    uint32_t selectionLoadAttempt = 0;
     scale::Sample sample{};
     int owner = 0;
     uint32_t shotGeneration = 0;
@@ -49,6 +58,9 @@ private:
     uint16_t shotTarget = 0;
     enum class Plateau { Waiting, Stable, Invalid };
     Plateau plateau(uint32_t now);
+    Progress abortShot(diagnostics::ScaleAbort cause) const;
+    Progress settleSession(GroupHeadButtonEvent dose, uint32_t now);
+    Progress progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, const std::array<uint32_t, 4> &weightTargets);
 
     scale::Link link(uint32_t now) const;
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
@@ -56,6 +68,12 @@ private:
 
 public:
     explicit ScaleControl(Programming &reservation);
+    void loadSelection(PreferenceHelper &preferences);
+    // Loop task only. Pass busy for active operations, OTA and the pass that stops them.
+    uint8_t setScaleIdentity(const scale::Identity &identity, bool busy, PreferenceHelper &preferences);
+    const std::optional<scale::Identity> &scaleIdentity() const;
+    void poll(bool enabled);
+    void recoverSelection(PreferenceHelper &preferences); // Call only when idle.
     uint16_t armedWeight() const;
     void invalidateCorrections(const std::array<bool, 4> &changed);
     bool reservesProgramming() const;
@@ -90,6 +108,5 @@ public:
     bool permitsWater(int group) const;
     uint32_t sampleTime() const;
     void confirmClosure(uint32_t now, uint32_t pulses);
-    enum class Progress { Taring, Running, Settling, Reached, Abort };
     Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now, const std::array<uint32_t, 4> &weightTargets);
 };

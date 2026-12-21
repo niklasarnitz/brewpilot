@@ -80,6 +80,7 @@ inline QueueHandle_t xQueueCreate(size_t count, size_t size)
     static std::deque<scale::Sample> slot;
     return &slot;
 }
+inline void xQueueReset(QueueHandle_t queue) { queue->clear(); }
 inline bool xQueueSend(QueueHandle_t queue, const scale::Sample *sample, int timeout)
 {
     assert(timeout == 0);

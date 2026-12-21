@@ -24,7 +24,7 @@ void RemoteScales::setWeightUpdatedCallback(void (*callback)(float), bool onlyCh
   this->weightCallback = callback;
 }
 
-bool RemoteScales::clientConnect() {
+bool RemoteScales::clientConnect(bool exchangeMtu) {
   clientCleanup();
   if (cleanupPending()) return false;
   closing = false;
@@ -32,8 +32,7 @@ bool RemoteScales::clientConnect() {
   if (!client) return false;
   client->setConnectTimeout(4000);
   client->setClientCallbacks(this, false);
-  std::string deviceName = device.getName();
-  return deviceName.find("BOOKOO_SC") == 0 ? client->connect(true, false, false) : client->connect();
+  return client->connect(true, false, exchangeMtu);
 }
 
 void RemoteScales::clientCleanup() {

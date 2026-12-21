@@ -153,8 +153,7 @@ void loop()
     };
     const int beforePoll = armedGroup();
     // The radio belongs to the firmware update while one runs.
-    control.update(scale::pollClient(volumetricsHelper.scaleEnabled() && !state.updatingFirmware, control.tareRequest(),
-                                     control.phase() == scale::Phase::Running));
+    control.poll(volumetricsHelper.scaleEnabled() && !state.updatingFirmware);
     inputHandler.readInputs(state, {beforePoll, armedGroup()}, volumetricsHelper.dose.intent());
     stateHandler.handleState();
     stateHandler.applyOutputs(stateActor);
