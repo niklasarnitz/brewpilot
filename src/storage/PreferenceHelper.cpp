@@ -299,6 +299,39 @@ PreferenceHelper::Read PreferenceHelper::readScale(scale::Request &settings)
 
 namespace
 {
+constexpr char scaleIdentityKey[] = "SCALE_ID";
+struct ScaleIdentityRecord
+{
+    uint8_t version;
+    scale::Identity identity;
+};
+static_assert(sizeof(ScaleIdentityRecord) == 9 && std::has_unique_object_representations_v<ScaleIdentityRecord>);
+} // namespace
+
+PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &identity)
+{
+    ScaleIdentityRecord record{};
+    const auto result = preferences.readBytes(scaleIdentityKey, reinterpret_cast<uint8_t *>(&record), sizeof(record));
+    if (result != Read::Loaded)
+        return result;
+    if (record.version != 1 || !scale::validIdentity(record.identity))
+        return Read::Unreadable;
+    identity = record.identity;
+    return Read::Loaded;
+}
+
+bool PreferenceHelper::writeScaleIdentity(const scale::Identity &identity)
+{
+    if (!open())
+        return false;
+    const ScaleIdentityRecord record{1, identity};
+    const bool saved = preferences.putBytes(scaleIdentityKey, &record, sizeof(record)) == sizeof(record);
+    close();
+    return saved;
+}
+
+namespace
+{
 // SHOT00 to SHOT19.
 std::array<char, 8> shotKey(unsigned slot)
 {

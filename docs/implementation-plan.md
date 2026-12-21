@@ -111,6 +111,12 @@ Timed reuses the shared `DOSE_CFG` snapshot, storing unsigned milliseconds in th
 
 Timed is selectable through the internal confirmed-mode operation only. Legacy BLE and HA keep their two-mode readback, so Timed appears as Volumetric with no pulse targets. Neither transport can select or leave Timed or write a duration as a pulse target. Earlier firmware cannot read a Timed snapshot and leaves it untouched, with Continuous still available. Timed Program by Weight remains disabled until slice 10.
 
+## Slice 07 uses only the saved scale identity
+
+`SCALE_ID` is a separate versioned record for one shared scale. It stores the BLE address bytes, address type and driver. The legacy `SCALE` record contains dose settings, never an assignment. Missing or unreadable identities leave the radio disabled for scale work. Reassignment is an internal idle-loop settings operation until a later client can present the choice. The loop disables scale polling, retries the handoff while the old peer closes, and waits for fresh readings from the replacement. Scales must present a stable identity. A previous firmware image will ignore the new record and follow its own discovery rules.
+
+Manual Continuous never takes the scale. In Brew by Weight, holding it keeps water running without entering keypad programming. Only an explicitly armed calibration on that group can make a fresh Continuous press start a tare. Slice 08 owns the new disconnect behavior during a weight pour, and slice 11 adds independent assignments.
+
 ## Recovery matrix for branch 08 (Q17–27)
 
 Check valve, pump, history and learning outcomes, not just reported status. Include a second group or boiler legitimately holding the shared pump on.

@@ -5,7 +5,10 @@
 #include "input/ButtonEvents.h"
 #include "state/State.h"
 #include "storage/PreferenceHelper.h"
+#include <optional>
 #include <string_view>
+
+namespace diagnostics { enum class ScaleAbort : int32_t; }
 
 class ScaleControl
 {
@@ -13,10 +16,13 @@ public:
     // A finished session's result until finishSession(): the dose key's pulses, or with dose CONTINUOUS
     // the group's pulses per litre.
     struct Learned { GroupHeadButtonEvent dose; int group; uint32_t pulses; };
+    enum class Progress { Taring, Running, Settling, Reached, Abort };
 
 private:
     Programming &reservation;
     DoseSettings doses{};
+    std::optional<scale::Identity> selection;
+    bool selectionPending = false;
     uint32_t settingsRevision = 0;
     PreferenceHelper::Read settingsRead = PreferenceHelper::Read::Loaded;
     uint32_t settingsLoadAttempt = 0;
@@ -56,6 +62,9 @@ private:
     uint16_t shotTarget = 0;
     enum class Plateau { Waiting, Stable, Invalid };
     Plateau plateau(uint32_t now);
+    Progress abortShot(diagnostics::ScaleAbort cause) const;
+    Progress settleSession(GroupHeadButtonEvent dose, uint32_t now);
+    Progress progressPour(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now);
 
     scale::Link link(uint32_t now) const;
     uint8_t command(const scale::Request &request, bool blockSession);
@@ -69,6 +78,11 @@ public:
     explicit ScaleControl(Programming &reservation);
     uint32_t doseIntent() const;
     void load(PreferenceHelper &preferences);
+    void loadSelection(PreferenceHelper &preferences);
+    // Loop task only. Pass busy for active operations, OTA and the pass that stops them.
+    uint8_t setScaleIdentity(const scale::Identity &identity, bool busy, PreferenceHelper &preferences);
+    const std::optional<scale::Identity> &scaleIdentity() const;
+    void poll(bool paused);
     void storageUnavailable();
     void recoverSettings(PreferenceHelper &preferences); // Call only when idle.
     bool dosingAllowed() const;
@@ -112,6 +126,5 @@ public:
     bool permitsWater(int group) const;
     uint32_t sampleTime() const;
     void confirmClosure(uint32_t now, uint32_t pulses);
-    enum class Progress { Taring, Running, Settling, Reached, Abort };
     Progress progress(GroupHeadButtonEvent dose, uint32_t pulses, uint32_t now);
 };

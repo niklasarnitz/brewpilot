@@ -169,7 +169,8 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
     const auto elapsed = flow.at - baseline.at;
     const bool isContinuous = group.active == GroupHeadButtonEvent::CONTINUOUS;
     const bool learning = programming.keypad() == ownTarget;
-    if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous && programming.keypad() == ProgrammingTarget::NONE)
+    if (event == GroupHeadButtonEvent::CONTINUOUS_HELD && isContinuous &&
+        volumetricsHelper.scale.doseSettings().mode != scale::Mode::Brew && programming.keypad() == ProgrammingTarget::NONE)
     {
         programmingEntry = true;
         stop();

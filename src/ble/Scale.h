@@ -6,10 +6,26 @@
 
 namespace scale
 {
+// Stored in SCALE_ID. Keep the numeric IDs and address byte order stable.
+enum class Driver : uint8_t { Acaia = 0, Bookoo = 1, Felicita = 2 };
+struct Identity
+{
+    std::array<uint8_t, 6> address; // NimBLE getVal() order.
+    uint8_t addressType;
+    Driver driver;
+};
+
+constexpr bool validIdentity(const Identity &identity)
+{
+    // Public, random and the two resolved identity address types.
+    return identity.addressType <= 3 && identity.driver <= Driver::Felicita;
+}
+
 constexpr uint32_t staleAfterMs = 1000;
 constexpr int32_t minimumTenths = -20;
 // A tare counts as done within this many tenths of zero, and a settling weight may jitter this much.
-constexpr int32_t zeroTenths = 3, settleTenths = 2;
+constexpr int32_t zeroTenths = 3;
+constexpr int32_t settleTenths = 2;
 enum class Link : uint8_t { Off, Scanning, Connecting, Ready, Stale };
 struct Sample
 {
@@ -18,7 +34,8 @@ struct Sample
     uint32_t at;
     uint32_t tareId = 0;
     // Range of all notifications since the previous machine-loop poll.
-    int32_t low = tenths, high = tenths;
+    int32_t low = tenths;
+    int32_t high = tenths;
     // The host and scale worker can both request a cutoff during a relay commit.
     inline static std::atomic<unsigned> pendingLosses{0};
     inline static std::atomic<uint32_t> generation{0};

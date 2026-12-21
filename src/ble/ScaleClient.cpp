@@ -21,9 +21,10 @@ std::atomic overflow{false};
 std::atomic guarded{true};
 constexpr int32_t noReading = INT32_MIN;
 std::atomic lastWeight{noReading};
-std::atomic<uint32_t> loadLosses{0};
-std::atomic<uint32_t> lastReport{0};
-std::atomic<uint32_t> requestedTare{0}, sentTare{0};
+std::atomic loadLosses{uint32_t{0}};
+std::atomic lastReport{uint32_t{0}};
+std::atomic requestedTare{uint32_t{0}};
+std::atomic sentTare{uint32_t{0}};
 
 bool lostLoad(int32_t previous, int32_t current)
 {
@@ -243,9 +244,8 @@ Sample pollClient(bool enabled, uint32_t tareId, bool guarding)
     Sample next{};
     // Bound the work per tick. A fresh final value cannot hide a gap, a
     // removed cup, or an excursion during the zero/settling interval.
-    for (unsigned i = 0; queue && i < capacity; ++i)
+    for (unsigned i = 0; queue && i < capacity && xQueueReceive(queue, &next, 0); ++i)
     {
-        if (!xQueueReceive(queue, &next, 0)) break;
         // A load lost before the tare would be zeroed away. A negative weight before it is not a cup.
         if (tareId && next.tareId != tareId && next.link == Link::Ready && lostLoad(latest.tenths, next.tenths))
             interrupted = true;

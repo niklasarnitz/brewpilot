@@ -57,6 +57,8 @@ public:
     DoseWrite writeDoseSettings(const DoseSettings &settings, const DoseSettings *previous = nullptr,
                                 bool repair = false);
     Read readScale(scale::Request &settings);
+    Read readScaleIdentity(scale::Identity &identity);
+    bool writeScaleIdentity(const scale::Identity &identity);
 
     // Reads need an open handle; the write opens its own.
     Read readShot(unsigned slot, shots::Bytes &bytes);
