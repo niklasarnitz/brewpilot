@@ -66,7 +66,8 @@ public:
             uint32_t closedAt = 0;
             uint32_t stableAt = 0;
             uint32_t pulses = 0;
-        } settlement;
+        };
+        Settlement settlement;
         bool sessionShot = false;
         int shotWeight = 0, shotCorrection = 0;
         uint16_t shotTarget = 0;
