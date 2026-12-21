@@ -1455,6 +1455,14 @@ void calibrationOf(int number)
     weigh(2000);
     require(state() == Calibration::Failed && perLitre() == 2000, "one edge cannot calibrate a meter");
 
+    start();
+    f.flow(400);
+    weigh(2000);
+    for (int i = 1; i <= 10; ++i) weigh(2000 + 5 * i, 500);
+    f.save();
+    require(state() == Calibration::Failed && perLitre() == 2000 && testStorage.at(perLitreKey) == 2000,
+            "five seconds of moving weight cannot replace the meter calibration");
+
     for (int failure = 0; failure < 5; ++failure)
     {
         start();

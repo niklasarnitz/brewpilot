@@ -323,8 +323,10 @@ ScaleControl::Plateau ScaleControl::plateau(uint32_t now)
     // Only fresh notifications can establish a plateau, never repeated polls.
     if (int32_t(sample.at - closedAt) >= 1500 && int32_t(sample.at - stableAt) >= 500)
         return Plateau::Stable;
-    // Espresso can drip for longer than the wait: after five seconds the latest weight stands.
-    return uint32_t(now - closedAt) >= 5000 ? Plateau::Stable : Plateau::Waiting;
+    if (uint32_t(now - closedAt) < 5000)
+        return Plateau::Waiting;
+    // Only programming a dose can use a moving final weight, never meter calibration or automatic correction.
+    return programming() ? Plateau::Stable : Plateau::Invalid;
 }
 
 scale::Link ScaleControl::link(uint32_t now) const
@@ -486,7 +488,6 @@ ScaleControl::Progress ScaleControl::progress(GroupHeadButtonEvent dose, uint32_
     if (sample.high < cutoff)
         return Progress::Running;
     // Reject both the flow-meter dose and the correction on an implausible peak.
-    // A batch peak stops water, but only its final reading has a matching pulse count.
     if (sample.high > cutoff + 50 || sample.tenths < cutoff - 2)
         return Progress::Abort;
     shotWeight = sample.tenths;

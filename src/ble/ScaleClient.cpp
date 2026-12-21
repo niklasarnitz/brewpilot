@@ -26,10 +26,16 @@ std::atomic<uint32_t> loadLosses{0};
 std::atomic<uint32_t> lastReport{0};
 std::atomic<uint32_t> requestedTare{0}, sentTare{0};
 
+bool lostLoad(int32_t previous, int32_t current)
+{
+    return previous > 1 && current <= 1;
+}
+
 void publish(Sample sample)
 {
-    // Cup removal revokes even a zero already consumed by the output loop, but only while water may flow.
-    if (sample.link != Link::Ready || (guarded && sample.tenths < minimumTenths)) invalidateScale();
+    // The final zero can authorize water before the next poll switches to Running.
+    const bool afterTare = sample.tareId && sample.tareId == requestedTare;
+    if (sample.link != Link::Ready || ((afterTare || guarded) && sample.tenths < minimumTenths)) invalidateScale();
     if (!xQueueSend(samples.load(), &sample, 0))
     {
         invalidateScale();
@@ -78,10 +84,8 @@ void reportWeight(float grams)
     }
     const int32_t tenths = std::lround(grams * 10);
     const uint32_t now = millis();
-    // Repeated zero readings are normal when the operator already tared the scale.
-    const bool loaded = lastWeight.exchange(tenths) > 1;
     // A negative weight without a load before it is only an offset for the tare to clear.
-    if (loaded && tenths <= 1) ++loadLosses;
+    if (lostLoad(lastWeight.exchange(tenths), tenths)) ++loadLosses;
     lastReport = now;
     publish({Link::Ready, tenths, now, tareId});
 }
@@ -207,12 +211,13 @@ Sample pollClient(bool enabled, uint32_t tareId, bool guarding)
     for (unsigned i = 0; queue && i < capacity && xQueueReceive(queue, &next, 0); ++i)
     {
         // A load lost before the tare would be zeroed away. A negative weight before it is not a cup.
-        if (tareId && next.tareId != tareId && next.link == Link::Ready && latest.tenths > 1 && next.tenths <= 1)
+        if (tareId && next.tareId != tareId && next.link == Link::Ready && lostLoad(latest.tenths, next.tenths))
             interrupted = true;
         if (latest.link == Link::Ready &&
             (next.link != Link::Ready || uint32_t(next.at - latest.at) >= staleAfterMs))
             interrupted = true;
-        if (i && latest.link == Link::Ready && next.link == Link::Ready)
+        // Pre-tare offsets and post-tare net weights use different zero points.
+        if (i && latest.link == Link::Ready && next.link == Link::Ready && latest.tareId == next.tareId)
         {
             next.low = std::min(latest.low, next.low);
             next.high = std::max(latest.high, next.high);

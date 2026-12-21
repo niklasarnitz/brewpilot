@@ -114,9 +114,8 @@ void loop()
     };
     const int beforePoll = armedGroup();
     // The radio belongs to the firmware update while one runs.
-    // Only a weighed shot past its tare guards water; before that a negative weight is tared away.
     control.update(scale::pollClient(control.enabled() && !state.updatingFirmware, control.tareRequest(),
-                                     control.activeGroup() && !control.tareRequest()));
+                                     control.phase() == scale::Phase::Running));
     inputHandler.readInputs(state, {beforePoll, armedGroup()}, control.doseIntent(), volumetricsHelper.pulseDoseRevision());
     stateHandler.handleState();
     stateHandler.applyOutputs(stateActor);
