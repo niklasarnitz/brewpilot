@@ -164,7 +164,7 @@ static void publish(const telemetry::Snapshot &snapshot)
     const auto &log = shotHistory.entries();
     publishSnapshot({snapshot, doses.names, dose.editRevision(), activity, doses.mode, doses.targets,
                      log.records[shots::newest(log) % shots::capacity]});
-    homeAssistant::publishMaintenance(machineSettings, stateHandler, activity);
+    homeAssistant::publishDetails(machineSettings, stateHandler, activity);
 }
 
 void loop()

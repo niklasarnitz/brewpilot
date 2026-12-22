@@ -131,7 +131,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         "$project_dir/src/protocol/Envelope.cpp" "$project_dir/src/utils/Hex.cpp" -lmbedx509 $mbedtls_ldflags
     # shellcheck disable=SC2086 # $text_utils is a list.
     adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -idirafter "$project_dir/tests/ble" \
-        "$project_dir/src/network/Network.cpp" "$project_dir/src/network/Maintenance.cpp" "$project_dir/src/storage/DoseSettings.cpp" \
+        "$project_dir/src/network/Network.cpp" "$project_dir/src/network/HomeAssistantDetails.cpp" "$project_dir/src/storage/DoseSettings.cpp" \
         "$project_dir/src/network/HomeAssistantUpdate.cpp" $text_utils
     # shellcheck disable=SC2086
     adapter release_update_loop -pthread -I "$project_dir/tests/release" -I "$project_dir/tests/ota" \
@@ -155,7 +155,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     "$out/release_update_loop" closed
     adapter network_settings
     # shellcheck disable=SC2086
-    adapter home_assistant "$project_dir/src/network/Maintenance.cpp" "$project_dir/src/storage/DoseSettings.cpp" $text_utils
+    adapter home_assistant "$project_dir/src/network/HomeAssistantDetails.cpp" "$project_dir/src/storage/DoseSettings.cpp" $text_utils
     python3 -c 'import json, sys; [json.loads(line) for line in sys.stdin]' < "$build_dir/$variant/home_assistant.jsonl"
     # Integration check: actual machine loop and scale drivers, with only the hardware boundaries replaced.
     # The separately instrumented firmware and scale suites supply the coverage report.

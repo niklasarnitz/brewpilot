@@ -5,6 +5,7 @@
 #include "Lan.h"
 #include "Log.h"
 #include "ble/NimBLE.h"
+#include "domain/CommandResult.h"
 #include "ota/ReleaseService.h"
 #include "protocol/Published.h"
 #include "storage/Diagnostics.h"
@@ -60,12 +61,11 @@ std::atomic configFault{false};
 std::atomic<QueueHandle_t> requests{nullptr};
 QueueHandle_t configurations;
 Transfer transfer;
-using Result = SettingResult;
 using Read = PreferenceHelper::Read;
 struct Reply
 {
     uint8_t id;
-    Result result;
+    CommandResult result; // On the BLE wire, too.
 };
 std::atomic<Reply> reply{Reply{}};
 
@@ -89,9 +89,9 @@ class NetworkSetting : public NimBLECharacteristic
         if (chunk == Chunk::More)
             return;
         if (chunk == Chunk::Invalid)
-            reply.store({uint8_t(size >= 2 ? data[1] : 0), Result::Invalid});
+            reply.store({uint8_t(size >= 2 ? data[1] : 0), CommandResult::Invalid});
         else if (!xQueueSend(requests.load(), &transfer, 0))
-            reply.store({transfer.id, Result::Busy});
+            reply.store({transfer.id, CommandResult::Busy});
         transfer = {};
     }
 
@@ -194,8 +194,8 @@ std::string availability;
 // Odd epochs identify live sessions; disconnect retires their commands immediately.
 std::atomic<uint32_t> connectionEpoch{0};
 std::atomic<uint32_t> actionSerial{0};
-std::atomic<bool> sampleMaintenance{false};
-QueueHandle_t maintenance;
+std::atomic<bool> sampleDetails{false};
+QueueHandle_t details;
 
 auto actionTicket(uint32_t connection, uint32_t serial)
 {
@@ -239,13 +239,19 @@ void queueSetting(const esp_mqtt_event_handle_t message)
         const auto ticket = actionTicket(connection, actionSerial.load());
         const auto size = ticket.size() - 1;
         if (value.size() <= size || value[size] != ':' || value.substr(0, size) != ticket.data())
+        {
+            appLog("MQTT", "Setting %s ignored; confirmation outdated", key.c_str());
             return;
+        }
         value.remove_prefix(size + 1);
     }
     const auto setting = homeAssistant::command(key, value.data(), value.size());
     const QueuedCommand queued{setting, setting.kind == Command::Kind::CancelArm ? cancel : settings, generation, connection};
     if (setting.kind == Command::Kind::None)
+    {
+        appLog("MQTT", "Setting %s ignored; not a valid value", key.c_str());
         return;
+    }
     // MQTT invokes these callbacks serially. A valid press spends the ticket even if busy or the queue is full.
     if (destructive)
         ++actionSerial;
@@ -369,7 +375,7 @@ struct Connection
     {
         std::string last;
         uint32_t sentAt = 0;
-    } maintenanceState, diagnosticState;
+    } detailsState, diagnosticState;
     std::array<uint8_t, 12> previous{};
     releaseService::Publication publishedFirmware;
 
@@ -493,7 +499,7 @@ struct Connection
                 return false;
             const auto scope = serial != announcedSerial ? homeAssistant::Discovery::Ticket : homeAssistant::Discovery::Revision;
             const bool discovered = full ? homeAssistant::discovery(device.c_str(), name.c_str(), publish, ticket.data(), revision)
-                                         : homeAssistant::discoverMaintenance(device, name, publish, ticket.data(), revision, scope);
+                                         : homeAssistant::discoverDetails(device, name, publish, ticket.data(), revision, scope);
             if (!discovered || (full && !publishFirmware(true, connection)) || (reconnect && !publish(availability.c_str(), "online")))
                 return false;
             fullDiscoveryPending = false;
@@ -503,7 +509,7 @@ struct Connection
             if (reconnect)
             {
                 lastPublish = millis() - 1000;
-                maintenanceState.last.clear();
+                detailsState.last.clear();
                 diagnosticState.last.clear();
             }
         }
@@ -553,14 +559,14 @@ struct Connection
         }
     }
 
-    void publishMaintenance(const char *topic, const char *diagnosticTopic)
+    void publishDetails(const char *topic, const char *diagnosticTopic)
     {
-        static homeAssistant::Maintenance snapshot; // Keep the journal off the network task stack.
-        if (xQueueReceive(maintenance, &snapshot, 0))
+        static homeAssistant::Details snapshot; // Keep the journal off the network task stack.
+        if (xQueueReceive(details, &snapshot, 0))
         {
             static std::string payload; // Reuse the JSON buffer when diagnostic history is large.
-            homeAssistant::maintenanceState(snapshot, payload, name);
-            publishSample(topic, payload, maintenanceState);
+            homeAssistant::detailsState(snapshot, payload, name);
+            publishSample(topic, payload, detailsState);
             homeAssistant::diagnosticState(snapshot.diagnostics, payload);
             publishSample(diagnosticTopic, payload, diagnosticState);
         }
@@ -576,7 +582,7 @@ struct Connection
     commandPrefix = base + "/";
     const auto subscription = base + "/+/set";
     const auto stateTopic = base + "/state";
-    const auto maintenanceTopic = base + "/maintenance";
+    const auto detailsTopic = base + "/maintenance";
     const auto diagnosticTopic = base + "/diagnostics";
     Connection connection;
     uint32_t lastSample = millis() - 1000;
@@ -611,11 +617,11 @@ struct Connection
             continue;
         }
         connection.publishState(stateTopic.c_str());
-        connection.publishMaintenance(maintenanceTopic.c_str(), diagnosticTopic.c_str());
+        connection.publishDetails(detailsTopic.c_str(), diagnosticTopic.c_str());
         const auto now = millis();
         if (now - lastSample >= 1000)
         {
-            sampleMaintenance = true;
+            sampleDetails = true;
             lastSample = now;
         }
         wait = pdMS_TO_TICKS(100);
@@ -634,15 +640,15 @@ void start(const char *name, const char *factoryId)
         displayName = device;
     configurations = xQueueCreate(1, sizeof(Settings));
     commands = xQueueCreate(commandDepth, sizeof(QueuedCommand));
-    maintenance = xQueueCreate(1, sizeof(homeAssistant::Maintenance));
+    details = xQueueCreate(1, sizeof(homeAssistant::Details));
     auto queue = xQueueCreate(1, sizeof(Transfer));
-    if (!queue || !configurations || !commands || !maintenance ||
+    if (!queue || !configurations || !commands || !details ||
         xTaskCreatePinnedToCore(run, "network", 8192, nullptr, 1, nullptr, 0) != pdPASS)
     {
-        for (auto allocated : {queue, configurations, commands, maintenance})
+        for (auto allocated : {queue, configurations, commands, details})
             if (allocated)
                 vQueueDelete(allocated);
-        configurations = commands = maintenance = nullptr;
+        configurations = commands = details = nullptr;
         appLog("Network", "Could not start network task");
         return;
     }
@@ -659,29 +665,27 @@ std::array<NimBLECharacteristic *, 4> characteristics()
     return {new NetworkSetting(), new NetworkConfig(), new NetworkTlsIssue(), new LanEnrollment()};
 }
 
-bool maintenanceRequested() { return sampleMaintenance.exchange(false); }
-void publishMaintenance(const homeAssistant::Maintenance &snapshot)
+bool detailsRequested() { return sampleDetails.exchange(false); }
+void publishDetails(const homeAssistant::Details &snapshot)
 {
     if (requests.load())
-        xQueueOverwrite(maintenance, &snapshot);
+        xQueueOverwrite(details, &snapshot);
 }
 
-void setDisplayName(std::string_view name)
+bool setDisplayName(std::string_view name)
 {
     const std::string_view resolved = name.empty() ? std::string_view(device) : name;
     {
         std::lock_guard guard(nameLock);
         if (displayName == resolved)
-            return;
+            return true;
     }
     if (!PreferenceHelper::writeMachineName(name))
-    {
-        appLog("MQTT", "Display name was not saved");
-        return;
-    }
+        return false;
     std::lock_guard guard(nameLock);
     displayName = resolved;
     nameChanged = true;
+    return true;
 }
 
 void disconnected() { transfer = {}; }
@@ -711,6 +715,7 @@ bool takeCommand(Command &command)
             command = queued.command;
             return true;
         }
+        appLog("MQTT", "Setting dropped; machine or connection changed");
     }
     return false;
 }
@@ -726,18 +731,18 @@ void processSettings(bool busy)
     const auto stored = loadSettings(saved);
     bool missingSaved;
     if (!received.packet.decode(settings, &saved, &missingSaved))
-        reply.store({received.id, missingSaved ? Result::StorageError : Result::Invalid});
+        reply.store({received.id, missingSaved ? CommandResult::StorageError : CommandResult::Invalid});
     else if (busy)
-        reply.store({received.id, Result::Busy});
+        reply.store({received.id, CommandResult::Busy});
     else if (stored == Read::Unavailable || !PreferenceHelper::writeNetwork(encode(settings)))
-        reply.store({received.id, Result::StorageError});
+        reply.store({received.id, CommandResult::StorageError});
     else
     {
         configFault = false;
         settings.generation = ++savedGeneration;
         releaseService::resetMqtt();
         xQueueOverwrite(configurations, &settings);
-        reply.store({received.id, Result::Saved});
+        reply.store({received.id, CommandResult::Ok});
     }
 }
 } // namespace network

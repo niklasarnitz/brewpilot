@@ -6,7 +6,7 @@
 #include <set>
 #include <string>
 #include "network/Command.h"
-#include "network/Maintenance.h"
+#include "network/HomeAssistantDetails.h"
 #include "network/Settings.h"
 
 constexpr int WIFI_OFF = 0;
@@ -33,9 +33,9 @@ using QueueHandle_t = const size_t *;
 constexpr int pdPASS = 1;
 constexpr TickType_t pdMS_TO_TICKS(uint32_t ms) { return ms; }
 inline size_t commandSize, capacity;
-enum class QueueAllocation { None, Settings, Transfer, Commands, Maintenance };
+enum class QueueAllocation { None, Settings, Transfer, Commands, Details };
 inline QueueAllocation failQueue;
-inline constexpr size_t maintenanceSize = sizeof(homeAssistant::Maintenance);
+inline constexpr size_t detailsSize = sizeof(homeAssistant::Details);
 inline std::set<QueueHandle_t> allocatedQueues;
 inline QueueHandle_t xQueueCreate(int count, size_t size)
 {
@@ -45,8 +45,8 @@ inline QueueHandle_t xQueueCreate(int count, size_t size)
         kind = QueueAllocation::Settings;
     else if (size == transfer)
         kind = QueueAllocation::Transfer;
-    else if (size == maintenanceSize)
-        kind = QueueAllocation::Maintenance;
+    else if (size == detailsSize)
+        kind = QueueAllocation::Details;
     if (failQueue == kind)
         return nullptr;
     if (kind == QueueAllocation::Commands)
@@ -55,7 +55,7 @@ inline QueueHandle_t xQueueCreate(int count, size_t size)
         capacity = count;
     }
     auto queue = size == settings ? &settings : size == transfer ? &transfer :
-                 size == maintenanceSize ? &maintenanceSize : &commandSize;
+                 size == detailsSize ? &detailsSize : &commandSize;
     allocatedQueues.insert(queue);
     return queue;
 }
@@ -72,19 +72,19 @@ inline int xTaskCreatePinnedToCore(void (*task)(void *), const char *, int, void
 
 bool xQueueReceive(QueueHandle_t, network::Settings *, TickType_t);
 void xQueueOverwrite(QueueHandle_t, const network::Settings *);
-inline std::optional<homeAssistant::Maintenance> maintenanceSample;
-inline void xQueueOverwrite(QueueHandle_t queue, const homeAssistant::Maintenance *snapshot)
+inline std::optional<homeAssistant::Details> detailsSample;
+inline void xQueueOverwrite(QueueHandle_t queue, const homeAssistant::Details *snapshot)
 {
-    assert(queue == &maintenanceSize && allocatedQueues.count(queue));
-    maintenanceSample = *snapshot;
+    assert(queue == &detailsSize && allocatedQueues.count(queue));
+    detailsSample = *snapshot;
 }
-inline bool xQueueReceive(QueueHandle_t queue, homeAssistant::Maintenance *out, TickType_t wait)
+inline bool xQueueReceive(QueueHandle_t queue, homeAssistant::Details *out, TickType_t wait)
 {
-    assert(queue == &maintenanceSize && !wait);
-    if (!maintenanceSample)
+    assert(queue == &detailsSize && !wait);
+    if (!detailsSample)
         return false;
-    *out = *maintenanceSample;
-    maintenanceSample.reset();
+    *out = *detailsSample;
+    detailsSample.reset();
     return true;
 }
 inline network::Transfer request;

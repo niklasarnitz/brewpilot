@@ -360,6 +360,7 @@ ist. **Cancel armed program or calibration** beendet nur die Vorbereitung.
 **Hot water duration** ändert die Zeit für spätere manuelle Betätigung. Weder
 Bezug, Heißwasser noch Rückspülen lassen sich aus der Ferne starten oder stoppen.
 Beschäftigte Maschinen verwerfen Befehle; die gespeicherten Werte bleiben sichtbar.
+Das Live-Log nennt bei jedem abgelehnten Befehl den Grund.
 
 Unter `brewpilot/<Hardware-ID>/` veröffentlicht die Maschine `state`, `maintenance`
 und den getrennten Diagnoseverlauf `diagnostics` als JSON sowie `availability` als

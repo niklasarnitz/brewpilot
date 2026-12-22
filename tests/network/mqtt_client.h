@@ -34,8 +34,8 @@ struct FakeBroker
     enum class Failure { None, Init, Register, Start, Subscribe };
     Failure failure = Failure::None;
     unsigned subscriptions = 0, destroys = 0, states = 0;
-    unsigned configs = 0, maintenance = 0, diagnostics = 0;
-    std::string failedTopic, reconnectAfterTopic, lastState, lastMaintenance, availability;
+    unsigned configs = 0, details = 0, diagnostics = 0;
+    std::string failedTopic, reconnectAfterTopic, lastState, lastDetails, availability;
     std::map<std::string, std::string> discovery;
     std::string firmwareState, firmwareStatus;
     std::string host;
@@ -118,8 +118,8 @@ inline int esp_mqtt_client_publish(FakeBroker *client, const char *topic, const 
     else if (std::string(topic) == "brewpilot/test/maintenance")
     {
         assert(!retained && length > 0);
-        ++client->maintenance;
-        client->lastMaintenance.assign(payload, length);
+        ++client->details;
+        client->lastDetails.assign(payload, length);
     }
     else if (std::string(topic) == "brewpilot/test/diagnostics")
     {

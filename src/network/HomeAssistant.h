@@ -5,7 +5,7 @@
 #include "domain/Shots.h"
 #include "protocol/Telemetry.h"
 #include "config/SelectedMachine.h"
-#include "network/Maintenance.h"
+#include "network/HomeAssistantDetails.h"
 #include "utils/Json.h"
 #include <ctime>
 #include <iterator>
@@ -147,7 +147,7 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         if (json.size() >= 1400 || !publish(topic.c_str(), json.c_str()))
             return false;
     }
-    return discoverMaintenance(device, displayName, publish, ticket, revision);
+    return discoverDetails(device, displayName, publish, ticket, revision);
 }
 
 // The key of a command topic <prefix><key>/set, where prefix is brewpilot/<device>/; empty for any other topic.
@@ -179,7 +179,7 @@ inline network::Command command(std::string_view key, const char *data, size_t l
             return pulses ? network::Command{Kind::Dose, i, *pulses} : network::Command{};
         }
     }
-    return maintenanceCommand(key, value);
+    return detailsCommand(key, value);
 }
 
 struct StateWriter

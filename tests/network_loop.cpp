@@ -1,6 +1,7 @@
 #include <NimBLEDevice.h>
 #include <WiFi.h>
 #include <mqtt_client.h>
+#include "domain/CommandResult.h"
 #include "protocol/Published.h"
 #include "config/SelectedMachine.h"
 #include "network/Lan.h"
@@ -291,7 +292,7 @@ void testCommandBurst()
 
 void testBleSettings()
 {
-    using Result = network::SettingResult;
+    using Result = CommandResult;
     auto &setting = *service.characteristics[0];
     auto &config = *service.characteristics[1];
     NimBLEConnInfo connection(1);
@@ -538,11 +539,11 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         network::setDisplayName("");
         network::setDisplayName("New Café");
         snapshot.doseFreshness = 1234;
-        assert(network::maintenanceRequested() && !network::maintenanceRequested());
+        assert(network::detailsRequested() && !network::detailsRequested());
         {
-            homeAssistant::Maintenance maintenance{};
-            maintenance.usage.machine[size_t(usage::Machine::PumpMs)] = 9876543210;
-            network::publishMaintenance(maintenance);
+            homeAssistant::Details details{};
+            details.usage.machine[size_t(usage::Machine::PumpMs)] = 9876543210;
+            network::publishDetails(details);
         }
         snapshotReady = true;
         break;
@@ -551,15 +552,15 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(broker.lastState.find(R"("shots":0,"last_shot_group":null)") != std::string::npos);
         assert(broker.lastState.find("backflush_cycles") == std::string::npos);
         assert(broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
-        assert(broker.lastMaintenance.find(R"("usage_pump_ms":9876543210)") != std::string::npos);
-        assert(broker.lastMaintenance.find(R"("machine_name":"New Café")") != std::string::npos);
-        assert(broker.maintenance == 1 && broker.diagnostics == 1);
+        assert(broker.lastDetails.find(R"("usage_pump_ms":9876543210)") != std::string::npos);
+        assert(broker.lastDetails.find(R"("machine_name":"New Café")") != std::string::npos);
+        assert(broker.details == 1 && broker.diagnostics == 1);
         assert(broker.discovery.at("homeassistant/text/test/machine_name/config").find(R"("unique_id":"test_machine_name")") != std::string::npos);
         configsBefore = broker.configs;
         {
-            homeAssistant::Maintenance repeated{};
+            homeAssistant::Details repeated{};
             repeated.usage.machine[size_t(usage::Machine::PumpMs)] = 9876543210;
-            network::publishMaintenance(repeated);
+            network::publishDetails(repeated);
         }
         {
             const auto payload = actionPayload("confirm_mode_timed");
@@ -577,16 +578,16 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     {
         assert(wait == 100 && broker.states == 1);
         assert(broker.configs - configsBefore == 14 + 12 * groupCount);
-        assert(broker.maintenance == 1 && broker.diagnostics == 1);
+        assert(broker.details == 1 && broker.diagnostics == 1);
         const auto clear = actionPayload("clear_diagnostics");
         network::setCommandBusy(false, true);
         sendSetting("clear_diagnostics", clear.c_str());
         network::setCommandBusy(false, false);
         sendSetting("clear_diagnostics", clear.c_str());
         assert(!network::takeCommand(command));
-        homeAssistant::Maintenance changed{};
+        homeAssistant::Details changed{};
         changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
-        network::publishMaintenance(changed);
+        network::publishDetails(changed);
         broker.failedTopic = "brewpilot/test/maintenance";
         snapshot.shot = {.seq = 260, .group = 1, .pulses = 731}; // A new shot publishes before the 1 Hz refresh.
         break;
@@ -596,21 +597,21 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(wait == 100 && broker.states == 2 && broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
         assert(broker.lastState.find(R"("shots":260,"last_shot_group":1)") != std::string::npos);
         assert(broker.lastState.find(R"("last_shot_pulses":731)") != std::string::npos);
-        assert(broker.maintenance == 1 && broker.diagnostics == 1);
+        assert(broker.details == 1 && broker.diagnostics == 1);
         broker.failedTopic.clear();
         configsBefore = broker.configs;
         snapshot.doseFreshness = 4321;
-        homeAssistant::Maintenance changed{};
+        homeAssistant::Details changed{};
         changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
-        network::publishMaintenance(changed);
+        network::publishDetails(changed);
         snapshot.machine.flags = 2;
         break;
     }
     case 24:
         assert(wait == 100 && broker.states == 3 && broker.lastState.find(R"("pump":"ON")") != std::string::npos);
         assert(broker.configs - configsBefore == 7);
-        assert(broker.maintenance == 2 && broker.diagnostics == 1);
-        assert(broker.lastMaintenance.find(R"("usage_pump_ms":43)") != std::string::npos);
+        assert(broker.details == 2 && broker.diagnostics == 1);
+        assert(broker.lastDetails.find(R"("usage_pump_ms":43)") != std::string::npos);
         {
             const auto clear = actionPayload("clear_target_left_single");
             sendCommandTopic("brewpilot/test/clear_target_left_single/set", clear, true);
@@ -746,13 +747,13 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(!saved.tls && configReadback().front() == 1);
         if (step <= 41)
         {
-            homeAssistant::Maintenance unchanged{};
-            network::publishMaintenance(unchanged);
+            homeAssistant::Details unchanged{};
+            network::publishDetails(unchanged);
             if (step == 41)
                 fake::now += 60000;
             break;
         }
-        assert(broker.maintenance == 4 && broker.diagnostics == 3);
+        assert(broker.details == 4 && broker.diagnostics == 3);
         sendSetting("firmware_install", "");
         assert(releaseCommands == 2);
         broker.connect();
@@ -808,13 +809,13 @@ int main()
         start(failed);
         assert(!networkTask && allocatedQueues.empty());
         network::Command pending;
-        assert(!network::takeCommand(pending) && !network::maintenanceRequested());
+        assert(!network::takeCommand(pending) && !network::detailsRequested());
         network::processSettings(false);
-        network::publishMaintenance({});
-        assert(!maintenanceSample);
+        network::publishDetails({});
+        assert(!detailsSample);
         assert(failed.characteristics.empty());
     };
-    for (auto allocation : {QueueAllocation::Transfer, QueueAllocation::Settings, QueueAllocation::Commands, QueueAllocation::Maintenance})
+    for (auto allocation : {QueueAllocation::Transfer, QueueAllocation::Settings, QueueAllocation::Commands, QueueAllocation::Details})
     {
         failQueue = allocation;
         assertUnavailableNetwork();

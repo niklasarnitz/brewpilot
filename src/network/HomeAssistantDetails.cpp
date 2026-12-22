@@ -1,4 +1,4 @@
-#include "Maintenance.h"
+#include "HomeAssistantDetails.h"
 #include "domain/Shots.h"
 #include "config/BuildIdentity.h"
 #include "config/SelectedMachine.h"
@@ -229,7 +229,7 @@ std::string configJson(std::string_view id, std::string_view displayName, std::s
     return json;
 }
 
-bool discoverMaintenance(std::string_view id, std::string_view displayName, const PublishConfig &publish,
+bool discoverDetails(std::string_view id, std::string_view displayName, const PublishConfig &publish,
                          std::string_view ticket, uint32_t revision, Discovery scope)
 {
     const auto config = [&](std::string_view component, const std::string &key, std::string_view name,
@@ -352,7 +352,7 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
            action("reset_usage", "Reset all usage") && action("clear_diagnostics", "Clear diagnostic history");
 }
 
-network::Command maintenanceCommand(std::string_view key, std::string_view value)
+network::Command detailsCommand(std::string_view key, std::string_view value)
 {
     for (uint8_t i = 0; i < std::size(modeActions); ++i)
         if (key == modeActions[i].key)
@@ -452,7 +452,7 @@ void appendGrams(std::string &json, int32_t tenths)
     json += char('0' + magnitude % 10);
 }
 
-void maintenanceState(const Maintenance &snapshot, std::string &json, std::string_view displayName)
+void detailsState(const Details &snapshot, std::string &json, std::string_view displayName)
 {
     json = '{';
     Json fields{json};

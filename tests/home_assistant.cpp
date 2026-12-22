@@ -194,9 +194,9 @@ static void testDiscovery(const std::string &device, const std::string &state)
     assert(attempts == 3); // Only the tombstones precede the first nonempty config.
 }
 
-static void testMaintenance(const char *device)
+static void testDetails(const char *device)
 {
-    homeAssistant::Maintenance snapshot{};
+    homeAssistant::Details snapshot{};
     snapshot.usage.machine[size_t(usage::Machine::PumpMs)] = UINT64_MAX;
     snapshot.usage.machine[size_t(usage::Machine::UptimeMs)] = 119999;
     snapshot.teaMs = 731;
@@ -224,7 +224,7 @@ static void testMaintenance(const char *device)
     snapshot.diagnostics.events[1] = {{10, 1, 1800012345}, 7, "new", Code::NoFlow, 2, Source::Flow, Severity::Warning};
     snapshot.diagnostics.totals[unsigned(Code::ScaleAborted)] = {25, {3, 21, 0}, {9, 32, 0}};
     std::string state;
-    homeAssistant::maintenanceState(snapshot, state);
+    homeAssistant::detailsState(snapshot, state);
     for (auto expected : {R"("usage_pump_ms":18446744073709551615)", R"("usage_group1_interrupted":19)",
                           R"("usage_uptime_ms":60000)", R"("tea_ms":731)",
                           R"("group1_since_cleaning":101)", R"("group1_cleaning_due":"ON")", R"("cleaning_concurrent":"ON")",
@@ -257,12 +257,12 @@ static void testMaintenance(const char *device)
     assert(history.find(R"("code":"Unknown")") != std::string::npos);
     homeAssistant::diagnosticState({}, history);
     assert(history.find(R"("diagnostic_history":{"events":[],"totals":{}})") != std::string::npos);
-    homeAssistant::maintenanceState({}, empty);
+    homeAssistant::detailsState({}, empty);
     snapshot.groupScales[0].tenths = shots::unknownWeight;
-    homeAssistant::maintenanceState(snapshot, state);
+    homeAssistant::detailsState(snapshot, state);
     assert(state.find(R"("group1_scale_weight":null)") != std::string::npos);
     snapshot.cleaningStorage = RecordState::Unavailable;
-    homeAssistant::maintenanceState(snapshot, state);
+    homeAssistant::detailsState(snapshot, state);
     for (auto expected : {R"("cleaning_cycles":null)", R"("cleaning_pause_ms":null)",
                           R"("cleaning_settings_unreliable":"ON")"})
         assert(state.find(expected) != std::string::npos);
@@ -327,7 +327,7 @@ int main()
     const uint8_t mac[] = {0, 1, 2, 3, 0xab, 0xff};
     const auto device = telemetry::deviceName(mac);
     testDiscovery(device.data(), testState());
-    testMaintenance(device.data());
+    testDetails(device.data());
     using Kind = network::Command::Kind;
     auto parse = [](const char *key, const char *value) { return homeAssistant::command(key, value, strlen(value)); };
     auto is = [](network::Command c, Kind kind, uint8_t index, uint32_t value) {

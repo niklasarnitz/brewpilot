@@ -6,16 +6,17 @@
 #include <string_view>
 
 class NimBLECharacteristic;
-namespace homeAssistant { struct Maintenance; }
+namespace homeAssistant { struct Details; }
 namespace network
 {
 // Starts Wi-Fi, MQTT and the LAN server on their own task, with or without Bluetooth.
 void start(const char *name, const char *factoryId);
 // For the BLE service. Null entries mean start() failed; the service omits them.
 std::array<NimBLECharacteristic *, 4> characteristics();
-bool maintenanceRequested();
-void publishMaintenance(const homeAssistant::Maintenance &snapshot);
-void setDisplayName(std::string_view name);
+bool detailsRequested();
+void publishDetails(const homeAssistant::Details &snapshot);
+// False when the name could not be saved.
+bool setDisplayName(std::string_view name);
 void disconnected();
 void processSettings(bool busy);
 bool settingsUnreadable();

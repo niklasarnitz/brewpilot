@@ -16,7 +16,7 @@
 
 namespace homeAssistant
 {
-struct Maintenance
+struct Details
 {
     cleaning::Settings settings;
     cleaning::Status cleaning;
@@ -42,10 +42,10 @@ std::string_view doseLabel(const DoseNames &names, unsigned button);
 std::string configJson(std::string_view id, std::string_view displayName, std::string_view name, std::string_view key,
                        std::string_view stateTopic);
 enum class Discovery { Full, Ticket, Revision };
-bool discoverMaintenance(std::string_view id, std::string_view displayName, const PublishConfig &publish,
+bool discoverDetails(std::string_view id, std::string_view displayName, const PublishConfig &publish,
                          std::string_view ticket, uint32_t revision, Discovery scope = Discovery::Full);
-void maintenanceState(const Maintenance &snapshot, std::string &json, std::string_view displayName = {});
+void detailsState(const Details &snapshot, std::string &json, std::string_view displayName = {});
 void diagnosticState(const diagnostics::Log &log, std::string &json);
-network::Command maintenanceCommand(std::string_view key, std::string_view value);
+network::Command detailsCommand(std::string_view key, std::string_view value);
 std::optional<uint32_t> number(std::string_view value, uint32_t low, uint32_t high, bool tenths = false);
 } // namespace homeAssistant

@@ -26,9 +26,9 @@ bool network::settingsUnreadable() { return false; }
 void network::setCommandBusy(bool, bool) {}
 void network::pause(bool) {}
 bool network::takeCommand(network::Command &) { return false; }
-bool network::maintenanceRequested() { return false; }
-void network::publishMaintenance(const homeAssistant::Maintenance &) {}
-void network::setDisplayName(std::string_view) {}
+bool network::detailsRequested() { return false; }
+void network::publishDetails(const homeAssistant::Details &) {}
+bool network::setDisplayName(std::string_view) { return true; }
 uint32_t takeProtocolRequest(protocol::Request &) { return 0; }
 void publishProtocolReply(const protocol::Reply &) {}
 void network::start(const char *, const char *) {}
