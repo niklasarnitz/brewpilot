@@ -1909,6 +1909,10 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings
         require(fault == -2 ? log.size == 0 : log.size == 1 && log.events[0].code == Code::SettingsUnreadable &&
                     log.events[0].context == uint8_t(diagnostics::Setting::Scale),
                 "a missing identity is normal, but a corrupt record journals a scale settings fault");
+        if (fault == 7)
+            require(unassigned.scale.clearScaleAssignments(false, rebootStore) == CommandResult::Ok && !testBlobs.count("SCALE_ID") &&
+                        !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
+                    "removing the scale also discards a corrupt identity and clears the fault");
         if (fault == 8)
             require(unassigned.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::Ok &&
                         !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
@@ -1932,6 +1936,9 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings
         require(retry.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::StorageError &&
                     testBlobs.at("SCALE_ID") == savedIdentity,
                 "an assignment cannot discard an unseen saved selection even after the store opens again");
+        require(retry.scale.clearScaleAssignments(false, rebootStore) == CommandResult::StorageError &&
+                    testBlobs.at("SCALE_ID") == savedIdentity,
+                "a removal is not confirmed while a saved selection is still unseen");
         ButtonEvent retryButtons{};
         State retryState{retry.programming};
         ShotHistory retryHistory;

@@ -143,10 +143,13 @@ CommandResult ScaleControl::setScaleAssignments(const scale::Identity &primary, 
 
 CommandResult ScaleControl::clearScaleAssignments(bool busy, PreferenceHelper &preferences)
 {
-    if (!selection)
+    // An unreadable record has no selection, but it is still there to remove.
+    if (!selection && selectionRecord.ready())
         return CommandResult::Ok;
     if (editBlocked(busy))
         return CommandResult::Busy;
+    if (selectionRecord.state() == RecordState::Unavailable)
+        return CommandResult::StorageError; // The assignment would return with the next successful read.
     if (!preferences.removeScaleIdentity())
     {
         journal.record(Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
