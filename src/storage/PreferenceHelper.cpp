@@ -11,6 +11,18 @@
 #include <type_traits>
 #ifdef ESP_PLATFORM
 #include <nvs.h>
+#include <nvs_flash.h>
+#endif
+
+#if defined(ARDUINO_ARCH_ESP32)
+extern "C" esp_err_t __real_nvs_flash_init();
+extern "C" esp_err_t __wrap_nvs_flash_init()
+{
+    // Both pinned startup libraries erase the default partition on these two errors.
+    // Leave it intact and report init failure so callers don't use unavailable storage.
+    const auto error = __real_nvs_flash_init();
+    return error == ESP_ERR_NVS_NO_FREE_PAGES || error == ESP_ERR_NVS_NEW_VERSION_FOUND ? ESP_FAIL : error;
+}
 #endif
 
 // A save replaces one key. Preferences calls nvs_commit after the single NVS

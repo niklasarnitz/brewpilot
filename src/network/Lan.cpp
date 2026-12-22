@@ -1,7 +1,7 @@
 #include "Lan.h"
 #include "LanCommands.h"
 #include "Log.h"
-#include "ble/Ble.h"
+#include "protocol/Published.h"
 #include "ota/ReleaseService.h"
 #include "utils/Hex.h"
 #include <esp_https_server.h>

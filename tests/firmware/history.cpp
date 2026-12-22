@@ -97,9 +97,9 @@ void startupHistoryRecovery()
             "an unreadable history is an active storage error");
     testFailOpen = false;
     testMillis += 5000;
-    require(m.handler.persist(m.preferences) && !m.handler.persist(m.preferences) &&
-                shots::newest(m.history.entries()) == 21 && m.history.entries().records[1].id == previousId,
-            "recovery alone refreshes BLE history exactly once");
+    m.handler.persist(m.preferences);
+    require(shots::newest(m.history.entries()) == 21 && m.history.entries().records[1].id == previousId,
+            "recovery restores the stored shots");
     require(journal.activeContexts(Code::HistoryUnreadable) == 0, "recovery clears the active error");
     const auto &total = log.totals[unsigned(Code::HistoryUnreadable)];
     require(testStorage.at("SHOT_EPOCH") == 4 && log.boot == 4 && log.events[0].at.boot == 4 &&
@@ -110,27 +110,33 @@ void startupHistoryRecovery()
     testFailOpen = true;
     history.load(m.preferences);
     history.submit(shot, true, millis(), 1800000000);
-    require(!history.commit({181, std::nullopt}) && !shots::newest(history.entries()), "no provisional IDs before loading the log");
+    history.commit({181, std::nullopt});
+    require(!shots::newest(history.entries()), "no provisional IDs before loading the log");
     testMillis += 5000;
-    require(!history.save(m.preferences), "an unavailable log stays queued across a failed retry");
+    history.save(m.preferences);
+    require(!shots::newest(history.entries()), "an unavailable log stays queued across a failed retry");
     require(log.totals[unsigned(Code::HistoryUnreadable)].count == 2, "a retry does not duplicate the unreadable episode");
     history.submit(shot, true, millis());
     history.commit({362, std::nullopt});
     testFailOpen = false;
     testMillis += 4999;
-    require(!history.save(m.preferences) && stored(21).seq == 21 && testStorage.at("SHOT_EPOCH") == 4,
+    history.save(m.preferences);
+    require(!shots::newest(history.entries()) && stored(21).seq == 21 && testStorage.at("SHOT_EPOCH") == 4,
             "startup retries respect the flash backoff");
     history.submit(shot, true, millis()); // Still settling when the startup read succeeds.
     history.abortSettlement(2);
     ++testMillis;
-    require(history.save(m.preferences) && shots::newest(history.entries()) == 23 && stored(21).seq == 21 &&
+    history.save(m.preferences);
+    require(shots::newest(history.entries()) == 23 && stored(21).seq == 21 &&
                 stored(22).seq == 22 && stored(22).boot == 5 && stored(22).unixTime == 1800000000 &&
                 stored(22).weight == 181 && history.entries().records[3].weight == 362,
             "recover the original log before assigning IDs, retaining each settled weight and cutoff time");
-    require(history.commit({250, std::nullopt}) && !history.save(m.preferences) && stored(23).weight == 362 &&
-                !history.save(m.preferences) && stored(24).weight == 250 && stored(24).outcome == uint8_t(shots::Outcome::Target) &&
+    history.commit({250, std::nullopt});
+    history.save(m.preferences);
+    history.save(m.preferences);
+    require(shots::newest(history.entries()) == 24 && stored(23).weight == 362 && stored(24).weight == 250 && stored(24).outcome == uint8_t(shots::Outcome::Target) &&
                 testStorage.at("SHOT_EPOCH") == 5 && testStorage.at("BOOTS") == 3,
-            "recovery publishes once and leaves the unsettled shot for the next commit");
+            "recovery leaves the unsettled shot for the next commit");
 
     ShotHistory overlapping;
     overlapping.load(m.preferences);
@@ -138,10 +144,13 @@ void startupHistoryRecovery()
     auto second = shot;
     second.group = 2;
     overlapping.submit(second, true, millis());
-    require(!overlapping.commit({std::nullopt, 271}), "the second weight may settle before the first without publishing");
+    const auto beforeFirst = shots::newest(overlapping.entries());
+    overlapping.commit({std::nullopt, 271});
+    require(shots::newest(overlapping.entries()) == beforeFirst, "the second weight may settle before the first without publishing");
     overlapping.abortSettlement(2);
     overlapping.abortSettlement(1);
-    require(overlapping.commit({180, 500}), "closing the first gap publishes both records");
+    overlapping.commit({180, 500});
+    require(shots::newest(overlapping.entries()) == beforeFirst + 2, "closing the first gap publishes both records");
     const auto &ended = overlapping.entries();
     const auto last = shots::newest(ended);
     require(ended.records[(last - 1) % shots::capacity].outcome == uint8_t(shots::Outcome::Aborted) &&
@@ -163,7 +172,8 @@ void startupHistoryRecovery()
     testFailOpen = false;
     testMillis += 5000;
     const auto before = testBlobWrites;
-    require(outage.save(m.preferences) && shots::newest(outage.entries()) == 44 && stored(25).pulses == 2 &&
+    outage.save(m.preferences);
+    require(shots::newest(outage.entries()) == 44 && stored(25).pulses == 2 &&
                 testBlobWrites == before + 1, "recovery retains twenty shots but writes only the oldest on this pass");
     testFailWrite = true;
     outage.save(m.preferences);
@@ -197,21 +207,25 @@ void startupHistoryRecovery()
     require(shot.id > UINT32_MAX && missingNewest.entries().records[3].id != shot.id,
             "a bad summary cannot block or recycle the independently reserved live ID");
     missingNewest.submit(shot, true, millis());
-    require(missingNewest.storageFault() && shots::newest(missingNewest.entries()) == 43 && !missingNewest.commit({310, std::nullopt}),
+    missingNewest.commit({310, std::nullopt});
+    require(missingNewest.storageFault() && shots::newest(missingNewest.entries()) == 43,
             "keep readable history but never reuse the hidden seq 44");
     testMillis += 5000;
-    require(!missingNewest.save(m.preferences) && testBlobs == beforeUnreadable && testStorage.at("SHOT_EPOCH") == boot,
+    missingNewest.save(m.preferences);
+    require(testBlobs == beforeUnreadable && testStorage.at("SHOT_EPOCH") == boot,
             "a scan that still cannot read the newest slot does not write flash");
     testFailReadKey.clear();
     testStorage.erase("SHOT04");
     testBlobs.erase("SHOT04");
     testMillis += 5000;
-    require(!missingNewest.save(m.preferences) && missingNewest.storageFault() && !testBlobs.count("SHOT04"),
+    missingNewest.save(m.preferences);
+    require(missingNewest.storageFault() && !testBlobs.count("SHOT04"),
             "a previously unreadable slot becoming absent does not authorize reuse");
     testStorage["SHOT04"] = beforeUnreadable.at("SHOT04").size();
     testBlobs["SHOT04"] = beforeUnreadable.at("SHOT04");
     testMillis += 5000;
-    require(missingNewest.save(m.preferences) && !missingNewest.storageFault() && stored(44).weight == 221 &&
+    missingNewest.save(m.preferences);
+    require(!missingNewest.storageFault() && stored(44).weight == 221 &&
                 stored(45).weight == 310 && stored(45).id == shot.id && testStorage.at("SHOT_EPOCH") == boot && stored(45).boot == boot,
             "the complete scan releases the queued shot with its original ID and seq 45");
 
@@ -220,7 +234,8 @@ void startupHistoryRecovery()
     ShotHistory dualFault;
     dualFault.load(m.preferences);
     testMillis += 5000;
-    require(!dualFault.save(m.preferences) && !dualFault.startShot() && dualFault.entries().records[5].id == shot.id,
+    dualFault.save(m.preferences);
+    require(!dualFault.startShot() && dualFault.entries().records[5].id == shot.id,
             "simultaneous failed epoch and slot retries leave readable history available");
     testFailReadKey.clear();
     testFailWriteKey.clear();
@@ -380,7 +395,8 @@ void shotEpochDamageWithoutHistory()
     unsupported.submit(old, false, millis());
     unsupported.commit({});
     testMillis += 5000;
-    require(!unsupported.save(m.preferences) && unsupported.storageFault() && !unsupported.startShot() &&
+    unsupported.save(m.preferences);
+    require(unsupported.storageFault() && !unsupported.startShot() &&
                 !shots::newest(unsupported.entries()) && testBlobs == before && !testStorage.count("SHOT_EPOCH"),
             "a 30-byte slot is never assigned a synthetic ID, overwritten, or treated as evidence of a fresh ID space");
 }
@@ -402,7 +418,8 @@ void shotHistoryOtaProbation()
     {
         shot.pulses = uint16_t(i + 100);
         m.history.submit(shot, false, millis());
-        require(m.handler.persist(m.preferences, false), "during OTA probation a finished shot is published in RAM");
+        m.handler.persist(m.preferences, false);
+        require(shots::newest(m.history.entries()) == i + 2, "during OTA probation a finished shot is published in RAM");
     }
     const auto &slot = testBlobs.at("SHOT01");
     require(slot == std::string_view(reinterpret_cast<const char *>(durable.data()), durable.size()) &&
@@ -633,7 +650,7 @@ void sharedScaleStopAndReclaim()
 }
 } // namespace
 
-void shotHistory()
+void shotHistoryRecords()
 {
     closureOrder();
     interruptedLearningTimeline();

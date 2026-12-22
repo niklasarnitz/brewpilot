@@ -2,14 +2,15 @@
 #include "Log.h"
 #include "NimBLEDevice.h"
 #include "config/SelectedMachine.h"
-#include "esp_mac.h"
 #include "network/Network.h"
+#include "protocol/Published.h"
 
 #include <cstdarg>
 #include <cstdlib>
 
 namespace
 {
+constexpr uint8_t mac[]{0x12, 0xA0, 0x04, 0xBC, 0x00, 0xFE};
 constexpr auto serviceId = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
 #if defined(BREWPILOT_MACHINE_RANCILIO_S27)
 constexpr auto name = "BrewPilot-S27-12A004BC00FE";
@@ -60,7 +61,7 @@ void resetBoot()
     fake::now = 0;
     fake::queues.clear();
     fake::allocations = fake::failAllocation = fake::taskCreates = 0;
-    fake::failMac = fake::failTask = fake::taskDeleted = false;
+    fake::failTask = fake::taskDeleted = false;
     fake::task = nullptr;
     NimBLEDevice::server = {};
     NimBLEDevice::advertising = {};
@@ -70,41 +71,29 @@ void resetBoot()
 
 void bootFailures()
 {
-    Published snapshot;
-    shots::Record shot;
-    for (unsigned allocation = 1; allocation <= 6; ++allocation)
+    for (unsigned allocation = 1; allocation <= 4; ++allocation)
     {
         resetBoot();
         fake::failAllocation = allocation;
-        fake::failTask = allocation == 6;
-        startBle();
-        assert(fake::taskCreates == (allocation == 6) && !fake::task);
+        fake::failTask = allocation == 4;
+        startBle(mac);
+        assert(fake::taskCreates == (allocation == 4) && !fake::task);
         assert(fake::queues.empty());
-        assert(logs == std::vector<std::string>{"BLE unavailable; continuing with USB only"});
+        assert(logs == std::vector<std::string>{"BLE unavailable; continuing without it"});
         assert(started.empty() && !NimBLEDevice::advertising.started);
         protocol::Request request;
         assert(!takeProtocolRequest(request));
-        publishSnapshot({});
-        publishHistory({});
         publishProtocolReply({});
         LogLine line{};
         queueBleLog(line);
-        assert(!latestSnapshot(snapshot) && !latestShot(shot));
     }
 
     resetBoot();
-    fake::failMac = true;
-    startBle();
-    runTask();
-    assert(fake::taskDeleted && NimBLEDevice::name.empty() && started.empty());
-    assert(logs == std::vector<std::string>{"Factory MAC unavailable; continuing with USB only"});
-
-    resetBoot();
     NimBLEDevice::failInit = true;
-    startBle();
+    startBle(mac);
     runTask();
     assert(fake::taskDeleted && started.empty() && NimBLEDevice::server.service.characteristics.empty());
-    assert(logs == std::vector<std::string>{"BLE init failed; continuing with the local panel and USB"});
+    assert(logs == std::vector<std::string>{"BLE init failed; continuing without it"});
     NimBLEDevice::failInit = false;
 
     for (const bool failGatt : {false, true})
@@ -112,8 +101,7 @@ void bootFailures()
         resetBoot();
         NimBLEDevice::server.failStart = failGatt;
         NimBLEDevice::advertising.fail = !failGatt;
-        startBle();
-        publishHistory({});
+        startBle(mac);
         publishSnapshot({});
         stop(1);
         runTask();
@@ -125,7 +113,7 @@ void bootFailures()
 
     resetBoot();
     omitNetwork = true;
-    startBle();
+    startBle(mac);
     publishSnapshot({});
     stop(1);
     runTask();
@@ -158,12 +146,6 @@ void readFaults(NimBLEConnInfo &peer, const Bytes &freshStatus)
         }
     };
 
-    for (auto *c : {&status(), &activity()})
-        unchanged([c, &peer] {
-            fake::failNextPeek = true;
-            c->read(peer);
-            assert(!fake::failNextPeek);
-        });
     unchanged([&peer] {
         // Inject a misrouted backend callback below the GATT permissions check.
         assert(!(tx().properties & NIMBLE_PROPERTY::READ));
@@ -278,7 +260,7 @@ void liveConnection()
 {
     resetBoot();
     fake::tickOrigin = UINT32_MAX - 249;
-    startBle();
+    startBle(mac);
     NimBLEConnInfo peer;
     Published first{{0x5A, 1, {2, 3, 0x1234, 0x10000, true}, {4, 5, 0x4711, 0x8221},
                      false, true}};
@@ -289,19 +271,9 @@ void liveConnection()
     second.activity = {scale::Program::Saved, 0, 0, {0x1234, 0x5678},
                        {{{scale::Link::Ready, scale::Phase::Taring, -23},
                          {scale::Link::Ready, scale::Phase::Settling, 0x01020304}}}};
-    shots::Log log;
-    for (uint32_t seq : {258, 259})
-        log.records[seq % log.records.size()].seq = seq;
-
-    fake::at(5, [&log] {
-        shots::Record readBack;
-        assert(!latestShot(readBack));
-        publishHistory({});
-        assert(latestShot(readBack) && readBack.seq == 0);
-        publishHistory(log);
-        assert(latestShot(readBack) && readBack.seq == 259);
-    });
     fake::at(10, [&first] {
+        Published none;
+        assert(!latestSnapshot(none));
         assert(!NimBLEDevice::advertising.started && started.empty());
         publishSnapshot(first);
     });
@@ -316,12 +288,8 @@ void liveConnection()
     // across tick rollover. A duplicate CCCD write must retain the partial line.
     fake::at(245, [] { logLine("0123456789abcdefghijABCDEFGHIJKLMNOPQRST!tail"); });
     fake::at(250, [&peer] { tx().subscribe(peer, 1); });
-    fake::at(255, [&second, &log] {
+    fake::at(255, [&second] {
         publishSnapshot(second);
-        log.records[0] = {.seq = 260, .pulses = 731}; // Wrap to the first slot, past older records at the end.
-        publishHistory(log);
-        shots::Record readBack;
-        assert(latestShot(readBack) && readBack.seq == 260 && readBack.pulses == 731);
     });
     fake::at(280, [&peer] {
         checkLogFragments();
@@ -408,10 +376,9 @@ std::array<NimBLECharacteristic *, 2> firmwareUpdate::characteristics()
             new NimBLECharacteristic("6E400009-B5A3-F393-E0A9-E50E24DCCA9E", NIMBLE_PROPERTY::WRITE)};
 }
 
-std::array<NimBLECharacteristic *, 4> network::start(const char *deviceName, const char *factoryId)
+std::array<NimBLECharacteristic *, 4> network::characteristics()
 {
-    assert(NimBLEDevice::server.service.uuid == serviceId && !NimBLEDevice::advertising.started && std::string(deviceName) == name);
-    assert(std::string(factoryId) == "12A004BC00FE");
+    assert(NimBLEDevice::server.service.uuid == serviceId && !NimBLEDevice::advertising.started);
     started.emplace_back("network");
     if (omitNetwork)
         return {};
@@ -435,6 +402,6 @@ void scale::startClient(bool dual)
 
 int main()
 {
+    liveConnection(); // First: only this process start has no snapshot yet.
     bootFailures();
-    liveConnection();
 }

@@ -56,7 +56,7 @@ void extractionNoPulseLimit();
 void backflushRemainsBoundedWithoutFlow();
 
 // history.cpp
-void shotHistory();
+void shotHistoryRecords();
 void flashWritesWaitForClosedValves();
 
 // rolling-correction.cpp

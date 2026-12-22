@@ -30,8 +30,8 @@ public:
     void handleState();
     // Call after handleState(), before any persistence.
     void applyOutputs(StateActor &actor);
-    // After applying outputs. Returns true when the BLE history needs refreshing.
-    bool persist(PreferenceHelper &preferences, bool writeShotSlots = true);
+    // After applying outputs.
+    void persist(PreferenceHelper &preferences, bool writeShotSlots = true);
     telemetry::Snapshot snapshot() const;
     // Read on the machine task, using an installed physical group number.
     const shots::LiveShot &liveShot(int group) const;
@@ -39,6 +39,8 @@ public:
     diagnostics::Probe probe() const;
     usage::Counters &usageCounters();
 
+    // No operation, programming session or firmware update runs. Settings may change and be saved.
+    bool idle() const;
     // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.
     bool readyForFirmwareUpdate(bool requireSettledProbe = true) const;
 

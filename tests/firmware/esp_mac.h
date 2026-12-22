@@ -1,9 +1,9 @@
 #pragma once
 
+#include <Arduino.h>
 #include <algorithm>
 #include <cstdint>
 
-constexpr int ESP_OK = 0;
 namespace fake { inline bool failMac = false; }
 
 inline int esp_efuse_mac_get_default(uint8_t *out)

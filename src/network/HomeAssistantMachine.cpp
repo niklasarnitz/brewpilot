@@ -129,7 +129,7 @@ void publishMaintenance(const MachineSettings &settings, StateHandler &state, co
     maintenance.cleaningStorage = settings.cleaning.storage();
     maintenance.cleaning = state.cleaningStatus();
     maintenance.usage = state.usageCounters().values();
-    maintenance.health = diagnostics::health();
+    maintenance.health = diagnostics::health(state);
     maintenance.diagnostics = diagnostics::journal.entries();
     maintenance.doses = settings.dose.settings();
     maintenance.scale = control.scaleIdentity();

@@ -348,7 +348,7 @@ int main(int argc, char **argv)
         SCENARIO(normalDosesAndBoilerStillStop);
     SCENARIO(extractionNoPulseLimit);
     SCENARIO(backflushRemainsBoundedWithoutFlow);
-    SCENARIO(shotHistory);
+    SCENARIO(shotHistoryRecords);
     SCENARIO(machineProtocol);
     SCENARIO(flashWritesWaitForClosedValves);
     SCENARIO(rollingCorrection);

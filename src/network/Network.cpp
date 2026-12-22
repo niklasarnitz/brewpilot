@@ -4,9 +4,9 @@
 #include "network/HomeAssistantUpdate.h"
 #include "Lan.h"
 #include "Log.h"
-#include "ble/Ble.h"
 #include "ble/NimBLE.h"
 #include "ota/ReleaseService.h"
+#include "protocol/Published.h"
 #include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
 #include <atomic>
@@ -516,8 +516,7 @@ struct Connection
     void publishState(const char *topic)
     {
         Published latest;
-        shots::Record shot;
-        if (!latestSnapshot(latest) || !latestShot(shot))
+        if (!latestSnapshot(latest))
             return;
         const auto &machine = latest.machine;
         const auto &activity = latest.activity;
@@ -526,7 +525,7 @@ struct Connection
             machine.two.button, machine.updatingFirmware, uint8_t(latest.mode),
             uint8_t(activity.groups[0].link), uint8_t(activity.groups[1].link),
             uint8_t(activity.groups[0].phase), uint8_t(activity.groups[1].phase),
-            uint8_t(latest.doseFreshness), uint8_t(shot.seq)};
+            uint8_t(latest.doseFreshness), uint8_t(latest.shot.seq)};
         if (current == previous && millis() - lastPublish < 1000)
             return;
         previous = current;
@@ -538,7 +537,7 @@ struct Connection
             gettimeofday(&now, nullptr);
             boot = homeAssistant::bootTime(int64_t(now.tv_sec) * 1000000 + now.tv_usec, uptimeUs);
         }
-        const auto payload = homeAssistant::state(machine, latest.mode, latest.targets, activity, shot,
+        const auto payload = homeAssistant::state(machine, latest.mode, latest.targets, activity, latest.shot,
                                                   uptimeUs / 1000000, latest.names, boot);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
     }
@@ -624,7 +623,7 @@ struct Connection
 }
 } // namespace
 
-std::array<NimBLECharacteristic *, 4> start(const char *name, const char *factoryId)
+void start(const char *name, const char *factoryId)
 {
     device = name;
     deviceId = factoryId;
@@ -645,12 +644,18 @@ std::array<NimBLECharacteristic *, 4> start(const char *name, const char *factor
                 vQueueDelete(allocated);
         configurations = commands = maintenance = nullptr;
         appLog("Network", "Could not start network task");
-        return {};
+        return;
     }
     Settings settings;
     if (loadSettings(settings) == Read::Loaded && settings.ssid[0])
         xQueueOverwrite(configurations, &settings);
     requests = queue;
+}
+
+std::array<NimBLECharacteristic *, 4> characteristics()
+{
+    if (!requests.load())
+        return {};
     return {new NetworkSetting(), new NetworkConfig(), new NetworkTlsIssue(), new LanEnrollment()};
 }
 

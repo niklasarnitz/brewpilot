@@ -24,7 +24,7 @@ class ShotHistory
     void retryMetadata(PreferenceHelper &preferences);
     // A slot known to exist stays suspect until it reads successfully, even if NVS drops it.
     uint32_t unreadableSlots = 0;
-    bool appendReady();
+    void appendReady();
     // Slots not yet in flash, and when to write them.
     std::array<RetryDelay, shots::capacity> unsaved{};
 
@@ -36,10 +36,10 @@ public:
     // The applied valve closure supplies uptime. A wall clock before 2023-11-14 is not a date.
     void submit(shots::Record record, bool awaitingWeight, uint64_t closedAt, time_t now = time(nullptr));
     void abortSettlement(unsigned group);
-    // Moves the finished shots into the log in RAM, save() writes them to flash. True when the log changed.
-    bool commit(const std::array<std::optional<int16_t>, 2> &weights);
-    // Attempts at most one dirty slot per idle pass. True if recovery changed the published log.
-    bool save(PreferenceHelper &preferences, bool writeSlots = true);
+    // Moves the finished shots into the log in RAM, save() writes them to flash.
+    void commit(const std::array<std::optional<int16_t>, 2> &weights);
+    // Attempts at most one dirty slot per idle pass.
+    void save(PreferenceHelper &preferences, bool writeSlots = true);
     bool storageFault() const;
     uint64_t historyNamespace() const;
     const shots::Log &entries() const;

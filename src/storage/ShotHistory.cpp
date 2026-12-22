@@ -123,7 +123,7 @@ void ShotHistory::abortSettlement(unsigned group)
         }
 }
 
-bool ShotHistory::commit(const std::array<std::optional<int16_t>, 2> &weights)
+void ShotHistory::commit(const std::array<std::optional<int16_t>, 2> &weights)
 {
     // Freeze a group's reading while an earlier closure or startup delays assigning its sequence.
     for (unsigned i = ready; i < count; ++i)
@@ -136,10 +136,11 @@ bool ShotHistory::commit(const std::array<std::optional<int16_t>, 2> &weights)
         settled = true;
     }
     while (ready < count && pending[ready].settled) ++ready;
-    return !loadRetry.pending() && appendReady();
+    if (!loadRetry.pending())
+        appendReady();
 }
 
-bool ShotHistory::appendReady()
+void ShotHistory::appendReady()
 {
     unsigned i = 0;
     for (; i < ready; ++i)
@@ -156,12 +157,9 @@ bool ShotHistory::appendReady()
         appLog("SHOT", "Group %d: shot %" PRIu32 " recorded, %u.%u s, %u pulses", record.group, record.seq,
                record.durationTenths / 10, record.durationTenths % 10, record.pulses);
     }
-    if (!i)
-        return false;
     std::move(pending.begin() + i, pending.begin() + count, pending.begin());
     count -= i;
     ready -= i;
-    return true;
 }
 
 void ShotHistory::retryMetadata(PreferenceHelper &preferences)
@@ -183,22 +181,16 @@ void ShotHistory::retryMetadata(PreferenceHelper &preferences)
     }
 }
 
-bool ShotHistory::save(PreferenceHelper &preferences, bool writeSlots)
+void ShotHistory::save(PreferenceHelper &preferences, bool writeSlots)
 {
     retryMetadata(preferences);
-    const bool recovering = loadRetry.pending();
-    if (recovering)
-    {
-        if (!loadRetry.due())
-            return false;
+    if (loadRetry.due())
         load(preferences);
-        if (loadRetry.pending())
-            return false;
-    }
-    const bool committed = appendReady();
-    const bool changed = recovering || committed;
+    if (loadRetry.pending())
+        return;
+    appendReady();
     if (!writeSlots)
-        return changed;
+        return;
     // Start at the oldest slot, including across ring wrap. Even a failed attempt
     // consumes this pass's write budget, but its backoff won't block later shots.
     const auto newest = shots::newest(log);
@@ -217,7 +209,6 @@ bool ShotHistory::save(PreferenceHelper &preferences, bool writeSlots)
         appLog("SHOT", "Shot %" PRIu32 " %s", record.seq, saved ? "saved" : "NOT saved");
         break;
     }
-    return changed;
 }
 
 bool ShotHistory::storageFault() const { return loadRetry.pending() || bootRetry.pending() || namespaceRetry.pending(); }

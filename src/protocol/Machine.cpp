@@ -89,10 +89,10 @@ void settings(const MachineSettings &volumes, uint32_t revision, Writer out)
     putIdentity(out, volumes.scale.scaleIdentity());
 }
 
-void health(Writer out)
+void health(StateHandler &state, Writer out)
 {
     static_assert(replyHeader + 3 * (1 + textLimit) + 28 + 2 + 13 + 9 + 2 * 16 <= replyLimit);
-    const auto data = diagnostics::health();
+    const auto data = diagnostics::health(state);
     out.text(data.firmware);
     out.text(data.hardware);
     out.text(data.machine);
@@ -423,7 +423,7 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
         return Result::Ok;
     case Operation::Health:
         if (size) return Result::Invalid;
-        health(out);
+        health(machine.state, out);
         return Result::Ok;
     case Operation::Counters:
         if (size) return Result::Invalid;

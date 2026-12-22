@@ -1,7 +1,7 @@
 #include <NimBLEDevice.h>
 #include <WiFi.h>
 #include <mqtt_client.h>
-#include "ble/Ble.h"
+#include "protocol/Published.h"
 #include "config/SelectedMachine.h"
 #include "network/Lan.h"
 #include "network/Network.h"
@@ -67,10 +67,7 @@ void lan::stop()
 }
 static Published snapshot{};
 static bool snapshotReady;
-static shots::Record shot{};
-static bool shotReady;
 bool latestSnapshot(Published &out) { out = snapshot; return snapshotReady; }
-bool latestShot(shots::Record &out) { out = shot; return shotReady; }
 static auto stored = network::encode({1883, "first", "password", "old", "u", "secret"});
 static bool failRead;
 static bool unavailableRead;
@@ -515,7 +512,6 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 19:
         assert(wait == 1000 && broker.availability == "offline" && !broker.states);
         broker.failedTopic.clear();
-        snapshotReady = true;
         break;
     case 20:
         assert(wait == 100 && broker.availability == "online" && broker.subscriptions == 5 && !broker.states);
@@ -548,7 +544,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
             maintenance.usage.machine[size_t(usage::Machine::PumpMs)] = 9876543210;
             network::publishMaintenance(maintenance);
         }
-        shotReady = true;
+        snapshotReady = true;
         break;
     case 21:
         assert(wait == 100 && broker.states == 1 && broker.lastState.find(R"("pump":"OFF")") != std::string::npos);
@@ -592,7 +588,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
         network::publishMaintenance(changed);
         broker.failedTopic = "brewpilot/test/maintenance";
-        shot = {.seq = 260, .group = 1, .pulses = 731}; // A new shot publishes before the 1 Hz refresh.
+        snapshot.shot = {.seq = 260, .group = 1, .pulses = 731}; // A new shot publishes before the 1 Hz refresh.
         break;
     }
     case 23:
@@ -802,7 +798,8 @@ int main()
     network::processSettings(false);
     assert(!network::takeCommand(command));
     const auto start = [](NimBLEService &service) {
-        for (auto *endpoint : network::start("test", factoryId))
+        network::start("test", factoryId);
+        for (auto *endpoint : network::characteristics())
             if (endpoint)
                 service.addCharacteristic(endpoint);
     };

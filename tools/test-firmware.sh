@@ -123,7 +123,8 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     for boot in download usb factory valid read-error mark-error no-slot; do
         "$out/firmware_update_loop" "$boot"
     done
-    adapter ble_loop -I "$project_dir/tests/ble" "$project_dir/src/ble/Ble.cpp" "$project_dir/src/protocol/Envelope.cpp"
+    adapter ble_loop -I "$project_dir/tests/ble" "$project_dir/src/ble/Ble.cpp" "$project_dir/src/protocol/Envelope.cpp" \
+        "$project_dir/src/protocol/Published.cpp"
     # shellcheck disable=SC2086
     adapter lan_loop $mbedtls_cflags -I "$project_dir/tests/lan" -I "$project_dir/tests/firmware" \
         -include "$project_dir/tests/lan/CryptoFaults.h" "$project_dir/src/network/Lan.cpp" \

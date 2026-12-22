@@ -59,7 +59,7 @@ void StateHandler::applyOutputs(StateActor &actor)
     counters.sample(millis(), frame.fill, frame.tea, frame.pump());
 }
 
-bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
+void StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
 {
     // Flash can stall the next STOP or probe sample. Only RAM may change while water flows.
     const auto frame = state.outputs();
@@ -77,15 +77,17 @@ bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
         const auto &channel = settings.scale.forGroup(int(i) + 1);
         if (channel.settled()) weights[i] = channel.lastShotWeight();
     }
-    const bool committed = history.commit(weights);
-    const bool restored = canSaveCompletedWork && history.save(preferences, writeShotSlots);
+    history.commit(weights);
+    if (canSaveCompletedWork)
+        history.save(preferences, writeShotSlots);
     // A reserved learning result may save after cutoff. Settings maintenance waits for the reservation to end.
-    const bool canMaintainSettings = !state.settingsBlockedByOperation() && !state.programming.busy();
+    const bool canMaintainSettings = idle();
     if (canMaintainSettings)
         settings.maintain();
     counters.persist(preferences, canMaintainSettings);
-    return committed || restored;
 }
+
+bool StateHandler::idle() const { return !state.settingsBlockedByOperation() && !state.programming.busy(); }
 
 bool StateHandler::readyForFirmwareUpdate(bool requireSettledProbe) const
 {

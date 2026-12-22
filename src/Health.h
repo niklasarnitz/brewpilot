@@ -3,6 +3,8 @@
 #include <cstddef>
 #include "state/FlowMeter.h"
 
+class StateHandler;
+
 namespace diagnostics
 {
 struct Probe
@@ -34,5 +36,7 @@ struct Health
 };
 
 // Sample from the machine task. Callers publish copies if another task needs them.
-Health health();
+Health health(StateHandler &machine);
+// How long one pass of the machine loop worked, without its fixed delay.
+void recordLoopWork(uint32_t microseconds);
 } // namespace diagnostics

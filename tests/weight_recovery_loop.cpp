@@ -11,7 +11,7 @@
 
 // Only the peripheral BLE server, network and updater are out of scope here.
 void queueBleLog(LogLine &) {}
-void startBle() { scale::startClient(false); }
+void startBle(const uint8_t *) { scale::startClient(false); }
 bool firmwareUpdate::loop(bool, bool, bool, bool) { return false; }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 bool firmwareUpdate::needsBleRadio() { return false; }
@@ -31,13 +31,12 @@ void network::publishMaintenance(const homeAssistant::Maintenance &) {}
 void network::setDisplayName(std::string_view) {}
 uint32_t takeProtocolRequest(protocol::Request &) { return 0; }
 void publishProtocolReply(const protocol::Reply &) {}
-void publishSnapshot(const Published &) {}
-static shots::Log history;
-void publishHistory(const shots::Log &log) { history = log; }
+void network::start(const char *, const char *) {}
 
 void setup();
 void loop();
 extern MachineSettings machineSettings;
+extern ShotHistory shotHistory;
 extern PreferenceHelper preferenceHelper;
 
 namespace
@@ -127,12 +126,12 @@ void expectNoTare()
     require(client && client->service.command.lastWrite.empty(), "recovery never writes another tare");
 }
 
-auto newest() { return shots::newest(history); }
+auto newest() { return shots::newest(shotHistory.entries()); }
 
 void expectShot(unsigned previous, shots::Outcome outcome, int weight)
 {
     require(newest() == previous + 1, "publish exactly one finished shot, with no settling delay");
-    const auto &last = history.records[newest() % shots::capacity];
+    const auto &last = shotHistory.entries().records[newest() % shots::capacity];
     require(last.outcome == uint8_t(outcome) && last.weight == weight && last.targetTenths == 100,
             "history preserves the closing evidence and original target");
 }
@@ -240,7 +239,7 @@ void ordinaryStops(int group)
     require(testPins[valve(group)], "STOP is not debounced yet");
     report(160);
     require(!testPins[valve(group)] && !testPins[pump] && newest() == beforeStop + 1 &&
-            history.records[newest() % shots::capacity].outcome == uint8_t(shots::Outcome::Stopped),
+            shotHistory.entries().records[newest() % shots::capacity].outcome == uint8_t(shots::Outcome::Stopped),
             "physical STOP beats the cutoff notification on the same pass");
     key(group, stopKey, false);
     report(130);
