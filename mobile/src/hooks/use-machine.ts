@@ -545,7 +545,8 @@ export function useMachine() {
           return fail('This firmware does not support updates from the app. Install new firmware over USB.');
         try {
           // Pair now, so that the prompt does not run into the time limit of the update request.
-          await device.readCharacteristicForService(service, firmwareControl);
+          // Protocol 2 encrypts only the network settings read, not the update status.
+          await device.readCharacteristicForService(service, find(networkConfig)?.isReadable ? networkConfig : firmwareControl);
         } catch (error) {
           if (pairingRejected(error)) return fail(pairingFailed);
           throw error;
