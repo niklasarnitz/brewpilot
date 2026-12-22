@@ -399,21 +399,25 @@ void weightProgramming()
     f.step();
     require(!f.observed.open(), "learned pulse count stops regular dose");
 
-    // A drip over the 10 g program limit, cup removal or a drip beyond the history fail.
-    for (int end : {384, -100, 461, 368})
-    {
+    // Arm a 36 g program on the first dose key, tare, and return a reporter for this shot.
+    const auto startProgram = [&] {
         command(Program::Open, 0);
         command(Program::Armed, 0, 360);
         control.update({scale::Link::Ready, 500, millis()});
         f.step(doseKeys[0]);
         const auto id = f.tare();
-        auto report = [&](int weight, unsigned pulses, unsigned ms) {
+        return [&f, &control, id](int weight, unsigned pulses, unsigned ms) {
             testMillis += ms;
             f.flow(pulses);
             control.update({scale::Link::Ready, weight, millis(), id});
             f.step();
             f.save();
         };
+    };
+    // A drip over the 10 g program limit, cup removal or a drip beyond the history fail.
+    for (int end : {384, -100, 461, 368})
+    {
+        const auto report = startProgram();
         if (end == 384)
         {
             report(330, 390, 100);
@@ -440,18 +444,7 @@ void weightProgramming()
     }
     {
         // A 7.8 g drip is within the 10 g program limit: 36.2 - 7.8 = 28.4 g, measured at 312 pulses.
-        command(Program::Open, 0);
-        command(Program::Armed, 0, 360);
-        control.update({scale::Link::Ready, 500, millis()});
-        f.step(doseKeys[0]);
-        const auto id = f.tare();
-        auto report = [&](int weight, unsigned pulses, unsigned ms) {
-            testMillis += ms;
-            f.flow(pulses);
-            control.update({scale::Link::Ready, weight, millis(), id});
-            f.step();
-            f.save();
-        };
+        const auto report = startProgram();
         report(270, 300, 100);
         for (int weight = 271; weight < 360; ++weight)
             report(weight, 1, 100);
