@@ -113,7 +113,7 @@ async def transfer(client, image, signature):
 
 
 async def upload(image, signature, address):
-    # The fixed 64-byte target at 0x120 must fit in the image (FirmwareUpdateSession.h).
+    # The fixed 64-byte target at 0x120 must fit in the image (src/ota/UpdateSession.h).
     if not 0x160 <= len(image) <= 0xffffffff:
         raise ValueError("Invalid firmware image size")
     device = await BleakScanner.find_device_by_address(address, timeout=30)

@@ -4,7 +4,7 @@
 #include <cstddef>
 
 // The machine config sets these; they are not build options.
-#if defined(GROUP_ONE_ACTIVE) || defined(GROUP_TWO_ACTIVE) || defined(FLOWMETERS_ACTIVE)
+#if defined(GROUP_TWO_ACTIVE) || defined(FLOWMETERS_ACTIVE)
 #error "Set group heads and flowmeters in the machine config under config/machines/, not with -D"
 #endif
 
@@ -18,10 +18,8 @@ constexpr MachineConfig machineConfig = rancilio_s27::config;
 constexpr MachineConfig machineConfig = la_cimbali_m29_select::config;
 #endif
 
-static_assert(machineConfig.groupOneActive || machineConfig.groupTwoActive, "A machine needs at least one group");
-
 #define FLOWMETERS_ACTIVE (machineConfig.hasFlowMeters)
 
-// Physical group numbers, in keypad priority order. Expand only installed hardware in constructors.
-constexpr int firstGroup = GROUP_ONE_ACTIVE ? 1 : 2;
-constexpr std::size_t groupCount = GROUP_ONE_ACTIVE + GROUP_TWO_ACTIVE;
+// Every machine has group one. Group two's input, state handling, valve and flow meter
+// are compiled in only where the machine config sets GROUP_TWO_ACTIVE.
+constexpr std::size_t groupCount = 1 + GROUP_TWO_ACTIVE;

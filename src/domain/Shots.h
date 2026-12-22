@@ -1,0 +1,111 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <stdint.h>
+
+#include "utils/Bytes.h"
+
+// The last shots, kept in flash and read over BLE (docs/firmware.md).
+namespace shots
+{
+constexpr unsigned capacity = 20;
+constexpr unsigned recordSize = 30;
+// Shorter extractions are flushes, not shots.
+constexpr uint32_t minimumMs = 5000;
+constexpr int16_t unknownWeight = INT16_MIN;
+using Id = uint64_t; // Zero means no stable ID is available.
+
+enum class Outcome : uint8_t { Target, Stopped, Aborted };
+constexpr uint8_t ByWeight = 1;
+constexpr uint8_t Programming = 2;
+
+struct Record
+{
+    uint32_t seq = 0; // Zero marks an empty slot.
+    uint32_t unixTime = 0;
+    uint16_t boot = 0;
+    uint32_t uptime = 0;
+    uint8_t group = 0;
+    uint8_t button = 0;
+    uint8_t outcome = 0;
+    uint8_t flags = 0;
+    // The duration in tenths of a second and the target weight in tenths of a gram.
+    uint16_t durationTenths = 0;
+    uint16_t pulses = 0;
+    uint16_t targetPulses = 0;
+    uint16_t targetTenths = 0;
+    int16_t weight = unknownWeight;
+    int16_t correction = 0;
+    Id id = 0;
+};
+
+using Bytes = std::array<uint8_t, recordSize>;
+using StoredBytes = std::array<uint8_t, recordSize + sizeof(Id)>;
+
+// Slot seq % capacity holds each shot.
+struct Log
+{
+    std::array<Record, capacity> records{};
+};
+
+inline Bytes encode(const Record &r)
+{
+    using bytes::put;
+    Bytes encoded{};
+    uint8_t *out = encoded.data();
+    put(out, r.seq);
+    put(out, r.unixTime);
+    put(out, r.boot);
+    put(out, r.uptime);
+    for (uint8_t value : {r.group, r.button, r.outcome, r.flags})
+        put(out, value);
+    for (uint16_t value : {r.durationTenths, r.pulses, r.targetPulses, r.targetTenths})
+        put(out, value);
+    put(out, r.weight);
+    put(out, r.correction);
+    return encoded;
+}
+
+inline bool decodeStored(const StoredBytes &stored, unsigned slot, Record &r)
+{
+    using bytes::get;
+    const uint8_t *in = stored.data();
+    r.seq = get<uint32_t>(in);
+    r.unixTime = get<uint32_t>(in);
+    r.boot = get<uint16_t>(in);
+    r.uptime = get<uint32_t>(in);
+    r.group = get<uint8_t>(in);
+    r.button = get<uint8_t>(in);
+    r.outcome = get<uint8_t>(in);
+    r.flags = get<uint8_t>(in);
+    r.durationTenths = get<uint16_t>(in);
+    r.pulses = get<uint16_t>(in);
+    r.targetPulses = get<uint16_t>(in);
+    r.targetTenths = get<uint16_t>(in);
+    r.weight = get<int16_t>(in);
+    r.correction = get<int16_t>(in);
+    r.id = get<Id>(in);
+    return r.seq && r.seq % capacity == slot && (r.id >> 32) != 0 && uint32_t(r.id) != 0;
+}
+
+// NVS replaces the summary and its ID together. Keep the 30-byte wire format unchanged.
+inline StoredBytes encodeStored(const Record &record)
+{
+    StoredBytes stored{};
+    const auto summary = encode(record);
+    auto *out = std::copy(summary.begin(), summary.end(), stored.begin());
+    bytes::put(out, record.id);
+    return stored;
+}
+
+// The seq of the latest shot, 0 for an empty log.
+inline uint32_t newest(const Log &log)
+{
+    uint32_t seq = 0;
+    for (const auto &record : log.records)
+        seq = std::max(seq, record.seq);
+    return seq;
+}
+
+} // namespace shots

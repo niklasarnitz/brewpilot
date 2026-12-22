@@ -11,7 +11,7 @@ public:
 
     void setup();
 
-    void setEnabled(bool newState, const DigitalOutput::Permit *permit = nullptr);
+    void setEnabled(bool newState);
 
     bool isEnabled() const;
 

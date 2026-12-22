@@ -1,8 +1,9 @@
 #include "Lan.h"
 #include "LanCommands.h"
 #include "Log.h"
-#include "ble/Ble.h"
-#include "network/ReleaseService.h"
+#include "protocol/Published.h"
+#include "ota/ReleaseService.h"
+#include "utils/Hex.h"
 #include <esp_https_server.h>
 #include <esp_random.h>
 #include <esp_timer.h>
@@ -162,12 +163,7 @@ bool generate(Identity &identity)
 
 void encodeBearer(const Identity &identity, std::array<char, 65> &bearer)
 {
-    constexpr char hex[] = "0123456789abcdef";
-    for (size_t i = 0; i < identity.secret.size(); ++i)
-    {
-        bearer[2 * i] = hex[identity.secret[i] >> 4];
-        bearer[2 * i + 1] = hex[identity.secret[i] & 15];
-    }
+    hex::encode(identity.secret.data(), identity.secret.size(), bearer.data());
     bearer.back() = '\0';
 }
 
@@ -314,7 +310,7 @@ esp_err_t firmwareCheck(httpd_req_t *request)
     if (!authorizedEmptyRequest(request))
         return ESP_FAIL;
 
-    // Receipt does not guarantee a scan.
+    // Receipt does not guarantee a check.
     releaseService::lanCheck();
     httpd_resp_set_status(request, "202 Accepted");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");

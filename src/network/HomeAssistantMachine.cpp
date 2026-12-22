@@ -1,148 +1,167 @@
 #include "network/HomeAssistantMachine.h"
 
-#include "network/Maintenance.h"
+#include "Log.h"
+#include "network/HomeAssistantDetails.h"
 #include "network/Network.h"
+#include "protocol/Machine.h"
 #include "state/StateHandler.h"
 #include <algorithm>
+#include <iterator>
 
 namespace homeAssistant
 {
-void processCommand(VolumetricsHelper &settings, StateHandler &state, PreferenceHelper &store,
-                    bool waterOperationBlocked, bool externalEditAllowed)
+namespace
 {
-    network::Command command;
-    if (!network::takeCommand(command))
-        return;
-    using Kind = network::Command::Kind;
+using Kind = network::Command::Kind;
+using protocol::Result;
+
+const char *commandName(Kind kind)
+{
+    constexpr const char *names[]{
+        "None", "Weight target", "Pulse target", "Cleaning setting", "Reset all usage", "Reset group usage",
+        "Reset group counter", "Reset machine counter", "Reset cleaning count", "Clear diagnostics", "Dose name",
+        "Timed target", "Program by weight", "Calibration", "Scale assignment", "Dose mode", "Machine name",
+        "Hot water duration", "Clear target", "Cancel"};
+    static_assert(std::size(names) == size_t(Kind::CancelArm) + 1);
+    return size_t(kind) < std::size(names) ? names[size_t(kind)] : "Unknown command";
+}
+
+Result saved(bool success) { return success ? Result::Ok : Result::Storage; }
+
+Result editCleaning(const network::Command &command, CleaningControl &control)
+{
+    cleaning::Settings values;
+    values.*cleaning::fields[command.index] = command.value;
+    return Result(control.edit(1u << command.index, values, false));
+}
+
+Result assignScale(const network::Command &command, ScaleControl &control, PreferenceHelper &store)
+{
+    scale::Identity primary{{}, uint8_t(command.text[6]), scale::Driver(command.text[7])};
+    std::copy_n(command.text.begin(), primary.address.size(), primary.address.begin());
+    auto secondary = control.secondaryIdentity();
+    if constexpr (groupCount == 2)
+    {
+        if (command.index == 1)
+        {
+            secondary = command.value ? std::optional(primary) : std::nullopt;
+            // The shared setter rejects an empty primary before touching either assignment.
+            primary = control.scaleIdentity().value_or(scale::Identity{});
+        }
+    }
+    return Result(control.setScaleAssignments(primary, secondary, false, store));
+}
+
+Result execute(const network::Command &command, MachineSettings &settings, StateHandler &state, PreferenceHelper &store,
+               bool waterOperationBlocked, bool externalEditAllowed)
+{
     auto &control = settings.scale;
     if (command.kind == Kind::CancelArm)
     {
-        if (!waterOperationBlocked)
-        {
-            control.disarmCalibration(control.calibrationTarget());
-            control.disarmTeaching();
-        }
-        return;
+        if (waterOperationBlocked)
+            return Result::Busy;
+        control.disarmCalibration(control.calibrationTarget());
+        control.disarmTeaching();
+        return Result::Ok;
     }
     if (!externalEditAllowed)
-        return;
+        return Result::Busy;
     auto &dose = settings.dose;
+    auto &counters = state.usageCounters();
     const auto preset = Preset(command.index);
     switch (command.kind)
     {
     case Kind::Target:
-        dose.setTarget(preset, DoseMode::BrewByWeight, command.value, false);
-        break;
+        return Result(dose.setTarget(preset, DoseMode::BrewByWeight, command.value, false));
     case Kind::Dose:
-        dose.setTarget(preset, DoseMode::Volumetric, command.value, false);
-        break;
+        return Result(dose.setTarget(preset, DoseMode::Volumetric, command.value, false));
     case Kind::TimedDose:
-        dose.setTarget(preset, DoseMode::Timed, command.value, false);
-        break;
+        return Result(dose.setTarget(preset, DoseMode::Timed, command.value, false));
     case Kind::ClearTarget:
-        if (command.value == dose.editRevision())
-            dose.clearTarget(preset, false);
-        break;
+        return command.value == dose.editRevision() ? Result(dose.clearTarget(preset, false)) : Result::Stale;
     case Kind::ConfirmMode:
-        if (command.value == dose.editRevision())
-            dose.setMode(DoseMode(command.index), true, false);
-        break;
+        return command.value == dose.editRevision() ? Result(dose.setMode(DoseMode(command.index), false)) : Result::Stale;
     case Kind::Cleaning:
-    {
-        cleaning::Settings values;
-        values.*cleaning::fields[command.index] = command.value;
-        settings.editCleaning(1u << command.index, values, false);
-    }
-    break;
+        return editCleaning(command, settings.cleaning);
     case Kind::ResetAll:
-        state.usageCounters().resetAll();
-        break;
+        counters.resetAll();
+        return Result::Ok;
     case Kind::ResetGroup:
-        state.usageCounters().resetGroup(command.index);
-        break;
+        return saved(counters.resetGroup(command.index));
     case Kind::ResetGroupCounter:
-        state.usageCounters().reset(command.index, usage::Group(command.value));
-        break;
+        return saved(counters.reset(command.index, usage::Group(command.value)));
     case Kind::ResetMachineCounter:
-        state.usageCounters().reset(usage::Machine(command.index));
-        break;
+        return saved(counters.reset(usage::Machine(command.index)));
     case Kind::ResetCleaning:
-        state.usageCounters().resetCleaning(command.index);
-        break;
+        return saved(counters.resetCleaning(command.index));
     case Kind::ClearDiagnostics:
         diagnostics::journal.clear();
-        break;
+        return Result::Ok;
     case Kind::DoseName:
     case Kind::MachineName:
     {
         const auto end = std::find(command.text.begin(), command.text.end(), '\0');
         const std::string_view name(command.text.data(), size_t(end - command.text.begin()));
-        if (command.kind == Kind::MachineName)
-            network::setDisplayName(name);
-        else
-            dose.setName(preset, name, false);
-        break;
+        return command.kind == Kind::MachineName ? saved(network::setDisplayName(name))
+                                                 : Result(dose.setName(preset, name, false));
     }
     case Kind::TeaTime:
-        settings.writeTeaWaterSetting(command.value);
-        break;
+        return Result(settings.tea.setDuration(command.value, false));
     case Kind::ProgramWeight:
-        if (dose.ready() && dose.settings().mode != DoseMode::BrewByWeight)
-        {
-            // Both transitions enforce the same scale reservation; Armed also requires Open.
-            settings.teach(scale::Program::Open, 0, false);
-            settings.teach(scale::Program::Armed, command.value, false);
-        }
-        break;
+        if (!dose.ready())
+            return Result::Storage;
+        if (dose.settings().mode == DoseMode::BrewByWeight)
+            return Result::Invalid;
+        // Both transitions enforce the same scale reservation; Armed also requires Open.
+        dose.teach(scale::Program::Open, 0, false);
+        return Result(dose.teach(scale::Program::Armed, uint16_t(command.value), false));
     case Kind::Calibrate:
-        control.calibrate(1, command.index);
-        break;
+        return Result(control.calibrate(true, command.index));
     case Kind::AssignScale:
-    {
-        scale::Identity primary{{}, uint8_t(command.text[6]), scale::Driver(command.text[7])};
-        std::copy_n(command.text.begin(), primary.address.size(), primary.address.begin());
-        auto secondary = control.secondaryIdentity();
-        if constexpr (groupCount == 2)
-        {
-            if (command.index == 1)
-            {
-                secondary = command.value ? std::optional(primary) : std::nullopt;
-                // The shared setter rejects an empty primary before touching either assignment.
-                primary = control.scaleIdentity().value_or(scale::Identity{});
-            }
-        }
-        control.setScaleAssignments(primary, secondary, false, store);
-        break;
-    }
+        return assignScale(command, control, store);
     default:
-        break; // An unrecognized ingress command cannot become a preset write.
+        return Result::Invalid; // An unrecognized ingress command cannot become a preset write.
     }
 }
+} // namespace
 
-void publishMaintenance(const VolumetricsHelper &settings, StateHandler &state, const scale::Activity &activity)
+void processCommand(MachineSettings &settings, StateHandler &state, PreferenceHelper &store,
+                    bool waterOperationBlocked, bool externalEditAllowed)
 {
-    if (!network::maintenanceRequested())
+    network::Command command;
+    if (!network::takeCommand(command))
+        return;
+    const auto result = execute(command, settings, state, store, waterOperationBlocked, externalEditAllowed);
+    // Home Assistant shows the unchanged value again; only the log can say why.
+    constexpr const char *reasons[]{"", "machine busy", "storage error", "not possible now", "confirmation outdated"};
+    if (result != Result::Ok)
+        appLog("MQTT", "%s refused: %s", commandName(command.kind), reasons[unsigned(result)]);
+}
+
+void publishDetails(const MachineSettings &settings, StateHandler &state, const scale::Activity &activity)
+{
+    if (!network::detailsRequested())
         return;
     const auto &control = settings.scale;
-    static Maintenance maintenance;
-    maintenance.settings = settings.cleaning();
-    maintenance.cleaningStorage = settings.cleaningStorage();
-    maintenance.cleaning = state.cleaningStatus();
-    maintenance.usage = state.usageCounters().values();
-    maintenance.health = diagnostics::health();
-    maintenance.diagnostics = diagnostics::journal.entries();
-    maintenance.doses = settings.dose.settings();
-    maintenance.scale = control.scaleIdentity();
-    maintenance.program = activity.teaching;
-    maintenance.calibration = control.calibrationState();
-    maintenance.teaMs = settings.getTeaWaterSetting();
-    maintenance.secondaryScale = control.secondaryIdentity();
-    maintenance.calibrationGroup = uint8_t(control.calibrationTarget());
-    for (int group = firstGroup; group < int(firstGroup + groupCount); ++group)
+    static Details details;
+    details.settings = settings.cleaning.settings();
+    details.cleaningStorage = settings.cleaning.storage();
+    details.cleaning = state.cleaningStatus();
+    details.usage = state.usageCounters().values();
+    details.health = diagnostics::health(state);
+    details.diagnostics = diagnostics::journal.entries();
+    details.doses = settings.dose.settings();
+    details.scale = control.scaleIdentity();
+    details.program = activity.teaching;
+    details.calibration = control.calibrationState();
+    details.teaMs = settings.tea.duration();
+    details.secondaryScale = control.secondaryIdentity();
+    details.calibrationGroup = uint8_t(control.calibrationTarget());
+    for (int group = 1; group <= int(groupCount); ++group)
     {
         const auto &reading = activity.groups[group - 1];
-        maintenance.groupScales[group - 1] = {reading.link, reading.tenths == INT32_MIN ? shots::unknownWeight : reading.tenths};
+        details.groupScales[group - 1] = {reading.link, reading.tenths == INT32_MIN ? shots::unknownWeight : reading.tenths};
     }
-    network::publishMaintenance(maintenance);
+    network::publishDetails(details);
 }
 }

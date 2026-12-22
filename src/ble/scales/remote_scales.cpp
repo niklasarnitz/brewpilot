@@ -13,20 +13,13 @@ std::mutex clientsMutex;
 RemoteScales::RemoteScales(const DiscoveredDevice& discovered) : device(discovered) {}
 
 void RemoteScales::setWeight(float newWeight) {
-  float previousWeight = weight;
-  weight = newWeight;
-
   if (closing || weightCallback == nullptr) {
-    return;
-  }
-  if (weightCallbackOnlyChanges && previousWeight == newWeight) {
     return;
   }
   weightCallback(newWeight);
 }
 
-void RemoteScales::setWeightUpdatedCallback(std::function<void(float)> callback, bool onlyChanges) {
-  weightCallbackOnlyChanges = onlyChanges;
+void RemoteScales::setWeightUpdatedCallback(std::function<void(float)> callback) {
   weightCallback = std::move(callback);
 }
 

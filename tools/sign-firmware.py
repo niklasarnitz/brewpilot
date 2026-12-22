@@ -4,12 +4,12 @@
 Usage: sign-firmware.py [--require-key] IMAGE.bin...
 
 Writes IMAGE.bin.sig next to each image: an ECDSA P-256 signature over the SHA-256 of the whole image, as 64 raw
-bytes (r, then s). The firmware accepts an update only with this signature (src/ble/FirmwareUpdate.cpp).
+bytes (r, then s). The firmware accepts an update only with this signature (src/ota/FirmwareUpdate.cpp).
 
 The private key is a PEM, taken from the environment variable FIRMWARE_SIGNING_KEY (the PEM text, as in the
 GitHub secret) or, when that is unset or empty, from ~/.brewpilot-keys/firmware-signing-key.pem. Without a key
 the images stay unsigned: the tool says so and removes an old .sig, unless --require-key makes that an error.
-The tool refuses a key whose public half is not the one compiled into the firmware (src/ble/FirmwareSigningKey.h).
+The tool refuses a key whose public half is not the one compiled into the firmware (src/ota/SigningKey.h).
 The key is never printed or written anywhere.
 
 Needs the openssl command (LibreSSL from macOS works too).
@@ -22,7 +22,7 @@ from pathlib import Path
 
 KEY_VARIABLE = "FIRMWARE_SIGNING_KEY"
 KEY_FILE = Path.home() / ".brewpilot-keys" / "firmware-signing-key.pem"
-KEY_HEADER = Path("src/ble/FirmwareSigningKey.h")
+KEY_HEADER = Path("src/ota/SigningKey.h")
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -107,7 +107,7 @@ def firmware_public_key(root=ROOT):
 
 
 def sign_images(images, key, root=ROOT):
-    """Writes IMAGE.sig for every image; root is the project with src/ble/FirmwareSigningKey.h."""
+    """Writes IMAGE.sig for every image; root is the project with src/ota/SigningKey.h."""
     if public_key(key) != firmware_public_key(root):
         raise SigningError(f"The signing key does not belong to the public key in {KEY_HEADER}; "
                            "the firmware would refuse these images.")

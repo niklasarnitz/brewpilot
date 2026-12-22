@@ -216,7 +216,7 @@ void backflushCombinations(int group)
 void stopPriority(int group)
 {
     StateMachineFixture machine;
-    require(machine.volumes.dose.setTarget(Preset(Event::RIGHT_SINGLE_ESPRESSO), DoseMode::Volumetric, 19, false) == 0,
+    require(machine.volumes.dose.setTarget(Preset(Event::RIGHT_SINGLE_ESPRESSO), DoseMode::Volumetric, 19, false) == CommandResult::Ok,
             "post-Stop dose must have a nonzero configured target");
     ButtonFixture buttons(group);
     auto step = [&](Event expected) {
