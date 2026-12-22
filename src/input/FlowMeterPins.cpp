@@ -32,5 +32,6 @@ bool startFlowMeters(StateHandler &machine)
         return false;
     if constexpr (GROUP_TWO_ACTIVE)
         return attach(pins::GROUP_TWO_FLOW_METER, machine.flowMeter(2));
-    return true;
+    else
+        return true;
 }

@@ -447,8 +447,7 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
         return Result::Ok;
     case Operation::ScaleActivity:
         if (size) return Result::Invalid;
-        for (const auto byte : telemetry::encodeActivity(machine.settings.scale.activity(
-                 machine.settings.scaleEnabled() && !machine.state.snapshot().updatingFirmware)))
+        for (const auto byte : telemetry::encodeActivity(machine.settings.scale.activity(machine.state.scaleWanted())))
             out.put(byte);
         return Result::Ok;
     default:

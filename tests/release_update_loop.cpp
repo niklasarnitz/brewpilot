@@ -257,7 +257,7 @@ int main(int argc, char **argv)
 {
     releaseService::persist(true, true); // Machine loop can precede any network or NVS access here.
     const std::string_view scenario = argc > 1 ? argv[1] : "";
-    if (argc > 1 && scenario != "lan-check")
+    if (argc > 1 && scenario != "lan-check" && scenario != "broken-manifest")
     {
         bool recorded = false;
         if (argc == 4)
@@ -409,7 +409,7 @@ int main(int argc, char **argv)
         assert(check(compatible).find(R"("check_status":"transport")") != std::string::npos);
         fake::httpComplete = [] { return true; };
         assert(check(padded(8193)).find(R"("check_status":"format")") != std::string::npos);
-        assert(statusContains(R"("latest_version":null)"));
+        assert(statusContains(R"("latest_version":"v1.0.0")") && statusContains(R"("check_failed":true)")); // Still the installed one.
         check(padded(8192));
         assert(statusContains(R"("latest_version":"v1.1.0")") && statusContains(R"("check_failed":false)"));
         return 0;

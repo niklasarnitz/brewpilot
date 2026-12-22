@@ -28,6 +28,13 @@ const char *commandName(Kind kind)
 
 Result saved(bool success) { return success ? Result::Ok : Result::Storage; }
 
+Result editCleaning(const network::Command &command, CleaningControl &control)
+{
+    cleaning::Settings values;
+    values.*cleaning::fields[command.index] = command.value;
+    return Result(control.edit(1u << command.index, values, false));
+}
+
 Result assignScale(const network::Command &command, ScaleControl &control, PreferenceHelper &store)
 {
     scale::Identity primary{{}, uint8_t(command.text[6]), scale::Driver(command.text[7])};
@@ -75,11 +82,7 @@ Result execute(const network::Command &command, MachineSettings &settings, State
     case Kind::ConfirmMode:
         return command.value == dose.editRevision() ? Result(dose.setMode(DoseMode(command.index), false)) : Result::Stale;
     case Kind::Cleaning:
-    {
-        cleaning::Settings values;
-        values.*cleaning::fields[command.index] = command.value;
-        return Result(settings.cleaning.edit(1u << command.index, values, false));
-    }
+        return editCleaning(command, settings.cleaning);
     case Kind::ResetAll:
         counters.resetAll();
         return Result::Ok;

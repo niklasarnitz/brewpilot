@@ -89,6 +89,8 @@ void StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
 
 bool StateHandler::idle() const { return !state.settingsBlockedByOperation() && !state.programming.busy(); }
 
+bool StateHandler::scaleWanted() const { return settings.scaleEnabled() && !state.updatingFirmware; }
+
 bool StateHandler::readyForFirmwareUpdate(bool requireSettledProbe) const
 {
     // The same physical conditions must hold for admission and for reboot during OTA.

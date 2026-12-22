@@ -115,16 +115,17 @@ static void processProtocolRequests(bool waterOperationBlocked, bool ownedAtStar
     lan::processCommands(machine());
 }
 
+static int armedGroup()
+{
+    const auto &control = machineSettings.scale;
+    return control.calibrationState() == doses::Calibration::Armed ? control.calibrationTarget() : 0;
+}
+
 // Reads the scale and keypad, decides, switches the outputs and saves finished work.
 static void runMachine()
 {
-    auto &control = machineSettings.scale;
-    const auto armedGroup = [&] {
-        return control.calibrationState() == doses::Calibration::Armed ? control.calibrationTarget() : 0;
-    };
     const int beforePoll = armedGroup();
-    // The radio belongs to the firmware update while one runs.
-    control.poll(machineSettings.scaleEnabled() && !state.updatingFirmware);
+    machineSettings.scale.poll(stateHandler.scaleWanted());
     inputHandler.readInputs(state, {beforePoll, armedGroup()}, machineSettings.dose.intent());
     stateHandler.handleState();
     stateHandler.applyOutputs(stateActor);
@@ -160,7 +161,7 @@ static void publish(const telemetry::Snapshot &snapshot)
 {
     const auto &dose = machineSettings.dose;
     const auto &doses = dose.settings();
-    const auto activity = machineSettings.scale.activity(machineSettings.scaleEnabled() && !state.updatingFirmware);
+    const auto activity = machineSettings.scale.activity(stateHandler.scaleWanted());
     const auto &log = shotHistory.entries();
     publishSnapshot({snapshot, doses.names, dose.editRevision(), activity, doses.mode, doses.targets,
                      log.records[shots::newest(log) % shots::capacity]});

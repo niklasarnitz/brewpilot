@@ -472,7 +472,7 @@ bool ScaleControl::Channel::begin(int group, GroupHeadButtonEvent button, uint32
     if (owner || saving() || link(now) != scale::Link::Ready || sample.interrupted)
         return false;
     const bool startsSession = control.startsArmedSession(button, group);
-    if ((!dose || button == GroupHeadButtonEvent::CONTINUOUS) && !startsSession)
+    if (!dose && !startsSession)
         return false;
     owner = group;
     interrupted = false;
