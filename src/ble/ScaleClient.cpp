@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace scale
 {
@@ -227,7 +228,7 @@ std::unique_ptr<RemoteScales> Client::connectMatched(bool &connected)
     Driver selectedDriver;
     {
         const std::lock_guard lock(discovery.mutex);
-        peer.swap(entry.peer);
+        peer = std::exchange(entry.peer, std::nullopt);
         // The worker is busy, so this slot cannot be reassigned between scanning and connecting.
         selectedDriver = entry.selection->driver;
     }
