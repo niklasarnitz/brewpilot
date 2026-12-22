@@ -1,6 +1,7 @@
 #include "protocol/Machine.h"
 
 #include "Health.h"
+#include "ble/ScaleClient.h"
 #include "state/StateHandler.h"
 #include "storage/Diagnostics.h"
 #include <algorithm>
@@ -51,14 +52,18 @@ uint32_t doseRevision(const DoseControl &dose, uint32_t sessionToken)
 
 constexpr size_t identitySize = 8;
 
+void putIdentity(Writer out, const scale::Identity &identity)
+{
+    for (const auto byte : identity.address)
+        out.put(byte);
+    out.put(identity.addressType);
+    out.put(uint8_t(identity.driver));
+}
+
 void putIdentity(Writer out, const std::optional<scale::Identity> &identity)
 {
     out.put(uint8_t(identity.has_value()));
-    if (!identity) return;
-    for (const auto byte : identity->address)
-        out.put(byte);
-    out.put(identity->addressType);
-    out.put(uint8_t(identity->driver));
+    if (identity) putIdentity(out, *identity);
 }
 
 scale::Identity getIdentity(const uint8_t *data)
@@ -414,6 +419,22 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
     }
 }
 
+Result searchScales(const Machine &machine, Writer out)
+{
+    static_assert(replyHeader + 1 + sizeof(scale::SearchResults::scales) + std::tuple_size_v<decltype(scale::SearchResults::scales)> <= replyLimit);
+    if (const auto result = Result(machine.settings.scale.search(machine.busy)); result != Result::Ok)
+        return result;
+    const auto results = scale::searchResults();
+    out.put(uint8_t(results.count));
+    for (unsigned i = 0; i < results.count; ++i)
+    {
+        const auto &[identity, name] = results.scales[i];
+        putIdentity(out, identity);
+        out.text({name.data(), size_t(std::find(name.begin(), name.end(), '\0') - name.begin())});
+    }
+    return Result::Ok;
+}
+
 Result dispatch(const Machine &machine, const Request &request, uint32_t sessionToken, Writer out)
 {
     const auto operation = Operation(request.bytes[1]);
@@ -455,6 +476,9 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
         for (const auto byte : telemetry::encodeActivity(machine.settings.activity(machine.state.snapshot().updatingFirmware)))
             out.put(byte);
         return Result::Ok;
+    case Operation::SearchScales:
+        // Starts the radio, so an observer without a session cannot use it.
+        return size || !sessionToken ? Result::Invalid : searchScales(machine, out);
     default:
         return sessionToken ? write(machine, operation, data, size, revision) : Result::Invalid;
     }

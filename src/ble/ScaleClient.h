@@ -11,6 +11,10 @@ void startClient(bool dual = false);
 bool selectClientScale(std::optional<Identity> selection);
 bool selectClientScale(ClientSlot slot, std::optional<Identity> selection);
 bool selectClientScales(std::optional<Identity> primary, std::optional<Identity> secondary);
+// List supported scales by advertised name, starting from an empty list. Disable polling meanwhile:
+// a connected scale does not advertise. Searching never connects to a scale or changes the selection.
+void searchClient(bool enabled);
+SearchResults searchResults();
 // Synchronously revoke the current reading and any water still depending on it.
 void invalidateScale(ClientSlot slot = ClientSlot::Primary);
 void cancelTare(ClientSlot slot);

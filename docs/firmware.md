@@ -162,7 +162,9 @@ Programmieren weist die Firmware Änderungen ab.
 
 ### Bezug mit Bluetooth-Waage
 
-Unter **Scale assignment** Marke, BLE-Adresse und Adresstyp der Waage eintragen.
+Die Waage einschalten, unter **Scale assignment** auf **Search for scales** tippen
+und die gefundene Waage mit **Pair** koppeln. Die Suche erkennt Acaia, Bookoo und
+Felicita; währenddessen ist eine bereits gekoppelte Waage kurz getrennt.
 Der ESP32 verbindet sich auch nach Neustart nur mit zugewiesenen Waagen. Die
 Waage auf Gramm stellen und andere Verbindungen zu ihr trennen. Acaia muss die
 Einheit Gramm per BLE bestätigen.

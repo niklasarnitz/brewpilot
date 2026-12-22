@@ -32,8 +32,9 @@ Keep these differences when updating upstream:
   invalidates the stream. Wake the explicitly assigned Arc even if it advertises no name.
 - The scanner, factory, plugin registry, LRU cache, logging, timer commands and
   reconnect branches are removed. `ScaleClient.cpp` scans only when an identity
-  is assigned. The address bytes and type must both match; the assignment
-  specifies the driver. Advertised names do not select a device or driver.
+  is assigned or a client searches. The address bytes and type must both match; the assignment
+  specifies the driver. Advertised names only identify scales and their driver
+  in an explicit search, which lists them for the user to assign.
   The scale must present a stable address to NimBLE across reconnects.
 
 Compare against the pinned source before updating. Run `tools/test-firmware.sh`

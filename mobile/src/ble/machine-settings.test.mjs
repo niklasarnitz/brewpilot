@@ -6,7 +6,7 @@ import {
 } from '../lib/machine-commands.ts';
 import {
   decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
-  machineCommands, parseScaleAddress, formatScaleAddress, parseTarget, readEvents, readDiagnosticTotals, decodeScaleActivity,
+  machineCommands, formatScaleAddress, sameScale, parseTarget, readEvents, readDiagnosticTotals, decodeScaleActivity,
   selectScaleObservation,
 } from './machine-settings.ts';
 import { eventTitle, settingsFaults } from '../lib/diagnostic-events.ts';
@@ -109,6 +109,22 @@ test('scale assignment reads preserve group order and reject malformed identitie
   }
 });
 
+test('a found scale can be paired with the identity the machine reported', async () => {
+  const calls = [];
+  const commands = machineCommands(async (op, payload) => {
+    calls.push([op, Buffer.from(payload)]);
+    return op === 22 ? Uint8Array.of(2, ...hex('563412efcdab0101'), ...text('BOOKOO_SC 1'), ...hex('563412efcdab0002'), ...text('')) : new Uint8Array();
+  });
+  const [bookoo, unnamed] = await commands.searchScales();
+  assert.deepEqual(bookoo, { address: [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab], addressType: 1, driver: 1, name: 'BOOKOO_SC 1' });
+  await commands.setScale(bookoo);
+  assert.deepEqual(calls, [[22, hex('')], [11, hex('563412efcdab0101')]]);
+  assert.equal(sameScale(bookoo, { ...bookoo, driver: 0 }), true);
+  assert.equal(sameScale(bookoo, unnamed), false);
+  assert.equal(sameScale(bookoo, { ...bookoo, address: [1, ...bookoo.address.slice(1)] }), false);
+  assert.equal(sameScale(bookoo, undefined), false);
+});
+
 test('scale assignment writes send only the groups being edited unless replacing the pair', async () => {
   const calls = [];
   const assignments = hex('01 563412efcdab0102 01 0708090a0b0c0300');
@@ -188,7 +204,7 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   await commands.setName(3, 'é');
   await commands.setName(1, '   ');
   await commands.setCleaning({ pumpMs: 10000, pauseMs: 0, cycles: 255, reminderEvery: 0 });
-  const address = parseScaleAddress('ab:cd:ef:12:34:56');
+  const address = [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab];
   assert.equal(formatScaleAddress(address), 'AB:CD:EF:12:34:56');
   await commands.setScale({ address, addressType: 1, driver: 2 });
   await commands.reset({ scope: 'groupCounter', group: 2, counter: 8 });
@@ -210,7 +226,6 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   assert.throws(() => commands.setTea(0), MachineInputError);
   assert.throws(() => commands.reset({ scope: 'cleaning', group: 0 }), MachineInputError);
   assert.equal(calls.length, 14);
-  assert.equal(parseScaleAddress('00:00:00:00:00:00'), undefined);
   assert.equal(parseTarget('25,3', 1), 253);
   assert.equal(parseTarget('100.1', 1), undefined);
   assert.equal(parseTarget('', 2), 0);

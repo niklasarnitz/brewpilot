@@ -160,6 +160,10 @@ scale::Sample scale::pollClient(bool enabled, uint32_t tare, bool)
     return enabled ? scaleSample : scale::Sample{Link::Off, 0, 0};
 }
 void scale::cancelTare(ClientSlot) {}
+bool scaleSearching = false;
+scale::SearchResults scaleResults;
+void scale::searchClient(bool enabled) { scaleSearching = enabled; }
+scale::SearchResults scale::searchResults() { return scaleResults; }
 scale::Sample scale::pollClient(ClientSlot slot, bool enabled, uint32_t tare, bool)
 {
     require(slot == ClientSlot::Secondary, "legacy poll handles primary");
@@ -1768,6 +1772,25 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, VolumetricsHelp
     require(testBlobWrites == writes, "an identical assignment does not write flash");
     loop();
     require(scaleWanted, "an identical assignment does not reconnect");
+    require(control.search(true) == 1 && !scaleSearching, "active water or OTA blocks a scale search");
+    require(control.search(false) == 0 && scaleSearching, "an idle machine can search for scales");
+    loop();
+    require(scaleSearching && !scaleWanted, "a search disconnects the paired scale so that it advertises");
+    testMillis += scale::searchLeaseMs - 100;
+    require(control.search(false) == 0, "another request extends the search");
+    testMillis += scale::searchLeaseMs - 100;
+    loop();
+    require(scaleSearching && !scaleWanted, "the search lasts until its latest request expires");
+    testMillis += 100;
+    loop();
+    require(!scaleSearching && scaleWanted, "an abandoned search ends and the paired scale reconnects");
+    require(control.search(false) == 0, "search again");
+    updating = true;
+    loop();
+    require(!scaleSearching && !scaleWanted, "a firmware update takes the radio from a search");
+    updating = false;
+    loop();
+    require(scaleWanted, "the paired scale returns after the update");
     auto changed = bootScale;
     changed.addressType = 1;
     require(control.setScaleAssignments(changed, std::nullopt, true, rebootStore) == 1, "the same bytes with a different address type are a change");
@@ -1789,8 +1812,10 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, VolumetricsHelp
         require(scaleWanted && matches(radioIdentity, bootScale) && matches(control.scaleIdentity(), bootScale),
                 "the last saved assignment survives a failed write");
     }
+    require(control.search(false) == 0, "search for a replacement");
     const uint32_t handoffAt = millis();
     require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == 0, "explicit reassignment saves the new identity");
+    require(!scaleSearching, "pairing ends the search");
     scaleClosingPolls = 4;
     scaleSample = {scale::Link::Ready, 194, millis()};
     const auto handoffErrors = [&] { return journal.entries().totals[unsigned(Code::ScaleHandoffTimeout)].count; };

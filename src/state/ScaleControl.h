@@ -91,6 +91,8 @@ private:
     std::optional<scale::Identity> selection;
     std::optional<scale::Identity> secondarySelection;
     std::optional<uint32_t> selectionSince;
+    std::optional<uint32_t> searchedAt;
+    bool editBlocked(bool busy) const;
     PreferenceHelper::Read selectionRead = PreferenceHelper::Read::Missing;
     uint32_t selectionLoadAttempt = 0;
     std::array<Channel, groupCount> channels;
@@ -122,6 +124,9 @@ public:
     // Loop task only. Pass busy for active operations, OTA and the pass that stops them.
     uint8_t setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
                                 bool busy, PreferenceHelper &preferences);
+    // Start a search or keep it running; returns the BLE result code. The assigned scales stay disconnected until it ends.
+    uint8_t search(bool busy);
+    void endSearch();
     const std::optional<scale::Identity> &scaleIdentity() const;
     const std::optional<scale::Identity> &secondaryIdentity() const;
     Channel &forGroup(int group);

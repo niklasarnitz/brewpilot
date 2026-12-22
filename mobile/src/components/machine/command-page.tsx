@@ -13,6 +13,7 @@ import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-com
 
 export type CommandForm<T> = Readonly<{
   data: T;
+  commands: MachineCommands;
   blocked: boolean;
   readVersion: number;
   run: (write: (commands: MachineCommands) => Promise<void>) => void;
@@ -127,7 +128,7 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
       {!!error && <Text accessibilityRole="alert" tone="error">{error}</Text>}
       {commands ? (
         <>
-          {ready && <Content data={loaded.data} readVersion={loaded.version} blocked={pending || busy} run={(change) => void write(change)} />}
+          {ready && <Content data={loaded.data} commands={commands} readVersion={loaded.version} blocked={pending || busy} run={(change) => void write(change)} />}
           {pending && <Text variant="detail" tone="muted" accessibilityLiveRegion="polite">Reading machine values…</Text>}
           <Action label="Refresh" off={pending} run={refresh} />
         </>

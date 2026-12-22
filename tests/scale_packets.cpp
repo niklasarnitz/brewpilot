@@ -396,10 +396,78 @@ static void scanAndSelection()
     assert(!client && !scan.isScanning());
 }
 
+static void searchContracts()
+{
+    const auto names = [] {
+        std::vector<std::string> list;
+        const auto results = scale::searchResults();
+        for (unsigned i = 0; i < results.count; ++i)
+        {
+            const auto &name = results.scales[i].name;
+            list.emplace_back(name.begin(), std::find(name.begin(), name.end(), '\0'));
+        }
+        return list;
+    };
+    using Names = std::vector<std::string>;
+    const auto searching = [] { return scan.isScanning() && scan.active; };
+
+    pollClient(true);
+    runUntil([] { return scan.isScanning(); });
+    assert(!scan.active);
+    pollClient(false);
+    scale::searchClient(true); // Interrupts the passive scan for the saved scale.
+    fake::step();
+    assert(!scan.isScanning());
+    runUntil(searching);
+    advertise("Kitchen TV", other);
+    advertise("", other);
+    advertise("My BOOKOO_SC", other);
+    advertise("BOOKOO_SC", other, false);
+    assert(names().empty());
+    advertise("BOOKOO_SC 123456", primary);
+    advertise("BOOKOO_SC 123456", primary);
+    advertise("felicita arc\x7f", other);
+    advertise("Lunar\xff hidden", publicAlias);
+    assert((names() == Names{"BOOKOO_SC 123456", "felicita arc", "Lunar"}));
+    const auto results = scale::searchResults();
+    assert((results.scales[0].identity == scale::Identity{primary.bytes, primary.type, Driver::Bookoo}));
+    assert((results.scales[1].identity == scale::Identity{other.bytes, other.type, Driver::Felicita}));
+    assert((results.scales[2].identity == scale::Identity{publicAlias.bytes, publicAlias.type, Driver::Acaia}));
+    fake::step();
+    scale::searchClient(true); // Renewing a search keeps its results.
+    assert(searching() && !client); // Finding the saved scale does not connect to it.
+    assert(selectClientScale(results.scales[0].identity)); // Pairing need not wait for the scan.
+    scan.stop(); // The search outlives one scan window.
+    fake::step();
+    runUntil(searching);
+    assert(names().size() == 3);
+    scale::searchClient(false);
+    fake::step();
+    assert(!scan.isScanning() && !client);
+
+    scale::searchClient(true);
+    assert(names().empty());
+    runUntil(searching);
+    auto address = other;
+    for (const char *name : {"ACAIA with a very long name", "Pearl", "Pyxis", "Cinco", "Proch", "Lunar", "Acaia"})
+    {
+        ++address.bytes[0];
+        advertise(name, address);
+    }
+    assert((names() == Names{"ACAIA with a very lo", "Pearl", "Pyxis", "Cinco", "Proch", "Lunar"}));
+    scale::searchClient(false);
+    fake::step();
+    connectScale("BOOKOO_SC", "0FFE", "FF11", "FF12");
+    pollClient(false);
+    runUntil([] { return !client; });
+    assign(Driver::Acaia);
+}
+
 int main()
 {
     driverContracts();
     scanAndSelection();
+    searchContracts();
     uint8_t grams[] = {0xef, 0xdd, 8, 3, 90, 2, 5, 90};
     uint8_t ounces[] = {0xef, 0xdd, 8, 3, 90, 5, 8, 90};
     uint8_t weight[] = {0xef, 0xdd, 0x0c, 8, 5, 0xd2, 4, 0, 0, 1, 0, 0xdb, 9};
