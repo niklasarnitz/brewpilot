@@ -7,7 +7,7 @@
 #include "state/State.h"
 #include "state/TeaStateHandler.h"
 #include "storage/UsageCounters.h"
-#include "storage/VolumetricsHelper.h"
+#include "storage/MachineSettings.h"
 
 class StateActor;
 
@@ -15,7 +15,7 @@ class StateHandler
 {
 private:
     State &state;
-    VolumetricsHelper &volumes;
+    MachineSettings &settings;
     ShotHistory &history;
     usage::Counters counters;
     BoilerStateHandler boilerStateHandler;
@@ -23,7 +23,7 @@ private:
     TeaStateHandler teaStateHandler;
 
 public:
-    StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper, ShotHistory &history);
+    StateHandler(State &state, const ButtonEvent &buttonEvent, MachineSettings &machineSettings, ShotHistory &history);
 
     // Claims the boiler probe pins. Call once from setup().
     void setup();

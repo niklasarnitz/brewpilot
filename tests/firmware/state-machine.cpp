@@ -33,7 +33,7 @@ void bleTelemetry()
     if constexpr (GROUP_TWO_ACTIVE)
         machine.pulses(2, 0x345);
     testProbe = 1001;
-    machine.volumes.writeTeaWaterSetting(3000);
+    machine.volumes.tea.setDuration(3000, false);
     machine.tick(Event::NONE, Event::NONE, true);
     const Frame expected = bool(GROUP_TWO_ACTIVE)
         ? Frame{2, 0xff, 0, 3, 0, 0, 0, 2, 2, 1, 0x34, 0x12, 0x45, 3, 255, 255, 0x78, 0x56, 0x34, 0x12}
@@ -75,7 +75,7 @@ void outputStateMatrix()
     {
         StateMachineFixture machine;
         testProbe = mask & 1 ? 1001 : 0;
-        machine.volumes.writeTeaWaterSetting(3000);
+        machine.volumes.tea.setDuration(3000, false);
         machine.tick();
         machine.tick(mask & 2 ? Event::CONTINUOUS : Event::NONE, mask & 4 ? Event::CONTINUOUS : Event::NONE, mask & 8);
         machine.handler.applyOutputs(machine.actor);
@@ -125,7 +125,7 @@ void simultaneousProgrammingHasOneOwner()
     StateMachineFixture machine;
     machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 9, false);
     machine.volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 15, false);
-    machine.volumes.writeTeaWaterSetting(3000);
+    machine.volumes.tea.setDuration(3000, false);
     machine.selectProgramming();
     machine.tick(Event::LEFT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO, true);
     require(machine.state.programming.keypad() == ProgrammingTarget::GROUP_ONE,
@@ -140,7 +140,7 @@ void simultaneousProgrammingHasOneOwner()
             "owner stop must leave programming and unrelated tea must keep its timer");
     require(pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 11 &&
                 pulseTarget(machine.volumes, Event::RIGHT_DOUBLE_ESPRESSO) == 15 &&
-                machine.volumes.getTeaWaterSetting() == 3000,
+                machine.volumes.tea.duration() == 3000,
             "simultaneous drinks must not overwrite each other's settings");
 
     StateMachineFixture pending;
@@ -223,7 +223,7 @@ void teaAndGroupProgrammingAreExclusive()
         {
             StateMachineFixture machine;
             machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 5, false);
-            machine.volumes.writeTeaWaterSetting(3000);
+            machine.volumes.tea.setDuration(3000, false);
             machine.selectProgramming(group);
             const auto owner = group == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO;
             if (learning)
@@ -237,7 +237,7 @@ void teaAndGroupProgrammingAreExclusive()
             require(machine.state.programming.keypad() == owner && machine.state.outputs().tea,
                     "Tea hold cannot steal a waiting or learning group's programming session");
             machine.tick(Event::NONE, Event::NONE, false, 1000);
-            require(!machine.state.outputs().tea && machine.volumes.getTeaWaterSetting() == 3000 &&
+            require(!machine.state.outputs().tea && machine.volumes.tea.duration() == 3000 &&
                         machine.state.programming.keypad() == owner,
                     "Tea remains normally timed while a group owns programming");
             machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE,
@@ -251,7 +251,7 @@ void teaAndGroupProgrammingAreExclusive()
     {
         StateMachineFixture machine;
         machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 5, false);
-        machine.volumes.writeTeaWaterSetting(3000);
+        machine.volumes.tea.setDuration(3000, false);
         machine.tick(Event::NONE, Event::NONE, false, 2000, true);
         if (learning)
             machine.tick(Event::NONE, Event::NONE, true);
@@ -271,7 +271,7 @@ void teaAndGroupProgrammingAreExclusive()
         machine.tick(Event::NONE, Event::NONE, true, 4100);
         require(machine.state.programming.keypad() == ProgrammingTarget::NONE &&
                     !machine.state.outputs().tea &&
-                    machine.volumes.getTeaWaterSetting() == (learning ? 4250 : 4100),
+                    machine.volumes.tea.duration() == (learning ? 4250 : 4100),
                 "Tea can save and release ownership after competing group holds");
         const int lastGroup = activeGroups[std::size(activeGroups) - 1];
         machine.selectProgramming(lastGroup);

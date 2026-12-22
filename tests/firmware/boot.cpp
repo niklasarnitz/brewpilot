@@ -171,7 +171,7 @@ void publishHistory(const shots::Log &log) { publishedHistory = log; }
 // Firmware entry points and globals from src/main.cpp.
 extern State state;
 extern StateHandler stateHandler;
-extern VolumetricsHelper volumetricsHelper;
+extern MachineSettings machineSettings;
 void setup();
 void loop();
 
@@ -202,7 +202,7 @@ void sendCommands(std::initializer_list<network::Command> commands)
 void homeAssistantMaintenance(PreferenceHelper &store)
 {
     auto &counters = stateHandler.usageCounters();
-    auto &control = volumetricsHelper.scale;
+    auto &control = machineSettings.scale;
     using diagnostics::Code;
     using diagnostics::journal;
     const auto command = [](const char *key, const char *value = "PRESS") {
@@ -243,7 +243,7 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     require(!maintenance.diagnostics.size && !maintenance.diagnostics.totals[unsigned(Code::NoFlow)].count,
             "diagnostic clear removes the event ring and aggregates");
 
-    auto &dose = volumetricsHelper.dose;
+    auto &dose = machineSettings.dose;
     const auto oldTargets = dose.settings().targets;
     command("tea_ms", "731");
     require(maintenance.teaMs == 731 && testStorage.at("T_M") == 731, "HA stores a duration without opening the water valve");
@@ -337,7 +337,7 @@ void homeAssistantMaintenance(PreferenceHelper &store)
                 "clearing the second assignment keeps the current primary");
     }
     const auto stale = std::to_string(dose.editRevision());
-    require(volumetricsHelper.dose.setTarget(Preset(0), DoseMode::Volumetric, 849, false) == 0, "a keypad edit changes the dose revision");
+    require(machineSettings.dose.setTarget(Preset(0), DoseMode::Volumetric, 849, false) == CommandResult::Ok, "a keypad edit changes the dose revision");
     const auto bytesBefore = testBlobs.at("DOSE_CFG");
     networkCommand = {network::Command::Kind(255), 0, 97};
     loop();
@@ -362,7 +362,7 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     command("clear_target_right_double", edited.c_str());
     require(maintenance.doses.targets == DoseValues{6312, 0, 0, 0}, "fresh confirmation clears only the selected slot");
     command("cancel_arm");
-    require(control.program(scale::Program::Open, 0) == 0, "the local user can open the weight program");
+    require(control.program(scale::Program::Open, 0) == CommandResult::Ok, "the local user can open the weight program");
     command("cancel_arm");
     require(maintenance.program == scale::Program::Idle, "HA can cancel an open program before it arms");
     command("program_weight", "26.4");
@@ -382,7 +382,9 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     loop();
     const auto weightRevision = std::to_string(dose.editRevision());
     command("confirm_mode_timed", weightRevision.c_str());
-    dose.storageUnavailable();
+    testFailOpen = true;
+    dose.load();
+    testFailOpen = false;
     command("program_weight", "26.4");
     require(maintenance.program == scale::Program::Idle, "unavailable settings block arming");
 }
@@ -393,7 +395,7 @@ void calibrationTransitions()
 {
     enum class End { Silence, Disconnect, Interrupted, Cancel, Expire };
     using Calibration = doses::Calibration;
-    auto &control = volumetricsHelper.scale;
+    auto &control = machineSettings.scale;
     for (int group : activeGroups)
     for (auto end : {End::Silence, End::Disconnect, End::Interrupted, End::Cancel, End::Expire})
     for (int prior = end == End::Cancel ? 1 : 0; prior <= 2; ++prior)
@@ -476,7 +478,7 @@ void tareTransitions()
     for (int loss : {9, 10, 11, 22}) // Allow a new 100 ms zero interval in the control case.
     {
         auto &key = panelKeys[group - 1][stopKey];
-        auto &control = volumetricsHelper.scale;
+        auto &control = machineSettings.scale;
         calibrate(1, group);
         scaleSample = {scale::Link::Ready, 1250, millis()};
         loop();
@@ -516,7 +518,7 @@ struct ScaleRig
 {
     const int group;
     const int valve = group == 1 ? 4 : 2;
-    ScaleControl &control = volumetricsHelper.scale;
+    ScaleControl &control = machineSettings.scale;
 
     void report(int tenths, uint32_t token = 0, bool gap = false)
     {
@@ -852,13 +854,13 @@ struct RestoreReadHook
 
 void assignDualScales(PreferenceHelper &store, const scale::Identity &left, const scale::Identity &right)
 {
-    auto &control = volumetricsHelper.scale;
+    auto &control = machineSettings.scale;
     auto duplicate = right;
     duplicate.driver = left.driver;
-    require(control.setScaleAssignments(right, duplicate, false, store) == 3, "one peer cannot serve two independent slots");
+    require(control.setScaleAssignments(right, duplicate, false, store) == CommandResult::Invalid, "one peer cannot serve two independent slots");
     duplicate.addressType = 255;
-    require(control.setScaleAssignments(right, duplicate, false, store) == 3, "the second identity must be valid independently");
-    require(control.setScaleAssignments(left, right, false, store) == 0, "save the pair");
+    require(control.setScaleAssignments(right, duplicate, false, store) == CommandResult::Invalid, "the second identity must be valid independently");
+    require(control.setScaleAssignments(left, right, false, store) == CommandResult::Ok, "save the pair");
     const auto saved = testBlobs.at("SCALE_ID");
     scale::Identity loaded{};
     std::optional<scale::Identity> second;
@@ -878,17 +880,17 @@ void assignDualScales(PreferenceHelper &store, const scale::Identity &left, cons
     loop();
     loop();
     const auto writes = testBlobWrites;
-    require(control.setScaleAssignments(left, right, false, store) == 0 && testBlobWrites == writes,
+    require(control.setScaleAssignments(left, right, false, store) == CommandResult::Ok && testBlobWrites == writes,
             "saving the same pair does not write or reconnect");
     testFailWrite = true;
-    require(control.setScaleAssignments(right, left, false, store) == 2 && testBlobs.at("SCALE_ID") == saved,
+    require(control.setScaleAssignments(right, left, false, store) == CommandResult::StorageError && testBlobs.at("SCALE_ID") == saved,
             "failed assignment replacement keeps the old pair");
     testFailWrite = false;
     loop();
     require(scaleWanted && secondScaleWanted && matches(radioIdentity, left) && matches(secondRadioIdentity, right),
             "the loop starts both saved peers");
-    auto &dose = volumetricsHelper.dose;
-    require(dose.setTarget(Preset(0), DoseMode::BrewByWeight, 150, false) == 0 && dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == 0,
+    auto &dose = machineSettings.dose;
+    require(dose.setTarget(Preset(0), DoseMode::BrewByWeight, 150, false) == CommandResult::Ok && dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == CommandResult::Ok,
             "reset both correction windows for the test button");
 }
 
@@ -938,7 +940,7 @@ void DualScaleRig::openBoth()
 
 void DualScaleRig::ordinaryShots()
 {
-    auto &control = volumetricsHelper.scale;
+    auto &control = machineSettings.scale;
     const auto seq = [] { return shots::newest(publishedHistory); };
     const auto record = [](uint32_t seq) { return publishedHistory.records[seq % shots::capacity]; };
     auto before = seq();
@@ -1004,7 +1006,7 @@ void DualScaleRig::ordinaryShots()
             "the healthy shot settles while the recovered shot records its closing weight");
     testMillis += 600;
     weigh(100 - l + 8, 100 - r + 10);
-    const auto &secondaryCorrection = volumetricsHelper.dose.settings().corrections[1][0];
+    const auto &secondaryCorrection = machineSettings.dose.settings().corrections[1][0];
     require(secondaryCorrection.offsetTenths(rightCutoff) == r, "the interrupted secondary shot cannot teach its correction");
 
     openBoth();
@@ -1031,9 +1033,9 @@ void DualScaleRig::ordinaryShots()
 
 void DualScaleRig::calibrationCutoff()
 {
-    auto &control = volumetricsHelper.scale;
+    auto &control = machineSettings.scale;
     const auto settings = testBlobs.at("DOSE_CFG");
-    require(control.calibrate(1, 2) == 0, "arm the secondary calibration");
+    require(control.calibrate(1, 2) == CommandResult::Ok, "arm the secondary calibration");
     leftTare = rightTare = 0;
     panelKeys[0][0] = panelKeys[panelGroups - 1][stopKey] = true;
     weigh(1100, 900, 20);
@@ -1057,9 +1059,9 @@ void DualScaleRig::calibrationCutoff()
 
 void DualScaleRig::timedLearning()
 {
-    auto &dose = volumetricsHelper.dose;
-    require(dose.setMode(DoseMode::Timed, false) == 0 &&
-                dose.setTargets(DoseMode::Timed, {345, 0, 0, 0}) == 0,
+    auto &dose = machineSettings.dose;
+    require(dose.setMode(DoseMode::Timed, false) == CommandResult::Ok &&
+                dose.setTargets(DoseMode::Timed, {345, 0, 0, 0}) == CommandResult::Ok,
             "switch both heads to Timed mode and give the competing key a preset");
     teach(1);
     loop();
@@ -1134,11 +1136,11 @@ void DualScaleRig::timedLearning()
 
 void timedLiveWeights()
 {
-    auto &dose = volumetricsHelper.dose;
-    auto &control = volumetricsHelper.scale;
-    require(dose.setTargets(DoseMode::Timed, {4000, 0, 0, 0}) == 0, "set a normal Timed dose for live sampling");
+    auto &dose = machineSettings.dose;
+    auto &control = machineSettings.scale;
+    require(dose.setTargets(DoseMode::Timed, {4000, 0, 0, 0}) == CommandResult::Ok, "set a normal Timed dose for live sampling");
     // Open keeps the scale connected without arming it to take over the next dose.
-    require(control.program(scale::Program::Open, 0) == 0, "connect the scale without arming a weight dose");
+    require(control.program(scale::Program::Open, 0) == CommandResult::Ok, "connect the scale without arming a weight dose");
     const auto weigh = [](int tenths, uint32_t age = 0) {
         scaleSample = {scale::Link::Ready, tenths, millis() - age};
         loop();
@@ -1165,15 +1167,15 @@ void timedLiveWeights()
     expectWeight(42, shots::unknownWeight, scale::staleAfterMs);
     ScaleRig{1}.key(stopKey, true);
     ScaleRig{1}.key(stopKey, false);
-    require(control.program(scale::Program::Idle, 0) == 0 && !live.active(), "stop the Timed dose and close the session");
+    require(control.program(scale::Program::Idle, 0) == CommandResult::Ok && !live.active(), "stop the Timed dose and close the session");
 }
 
 void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const scale::Identity &right)
 {
-    auto &control = volumetricsHelper.scale;
+    auto &control = machineSettings.scale;
     if constexpr (groupCount == 1)
     {
-        require(control.setScaleAssignments(left, right, false, store) == 3, "S27 cannot assign two scales");
+        require(control.setScaleAssignments(left, right, false, store) == CommandResult::Invalid, "S27 cannot assign two scales");
         scale::Identity ignored{};
         std::optional<scale::Identity> second;
         require(store.writeScaleIdentity(left, right) && store.readScaleIdentity(ignored, second) == PreferenceHelper::Read::Unreadable,
@@ -1190,7 +1192,7 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     require(control.forGroup(1).liveWeight(millis()) == 143 && control.forGroup(2).liveWeight(millis()) == 257,
             "both channels have distinct fresh readings immediately before the swap");
     scaleClosingPolls = 1;
-    require(control.setScaleAssignments(right, left, false, store) == 0, "swap assignments as a pair");
+    require(control.setScaleAssignments(right, left, false, store) == CommandResult::Ok, "swap assignments as a pair");
     require(control.forGroup(1).liveWeight(millis()) == shots::unknownWeight &&
                 control.forGroup(2).liveWeight(millis()) == shots::unknownWeight,
             "live sampling cannot use the old peer readings during a scale handoff");
@@ -1203,8 +1205,8 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     rig.timedLearning();
     timedLiveWeights();
 
-    require(volumetricsHelper.dose.setMode(DoseMode::BrewByWeight, false) == 0, "return to Brew for the shared radio check");
-    require(control.setScaleAssignments(right, std::nullopt, false, store) == 0, "restore the shared assignment");
+    require(machineSettings.dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Ok, "return to Brew for the shared radio check");
+    require(control.setScaleAssignments(right, std::nullopt, false, store) == CommandResult::Ok, "restore the shared assignment");
     loop();
     loop();
     require(scaleWanted && !secondScaleWanted && !secondRadioIdentity, "shared assignment enables only one radio");
@@ -1315,7 +1317,7 @@ void checkBootAndHardware(PreferenceHelper &bootStore, diagnostics::Journal &pre
     }
     interruptFailure = InterruptFailure::None;
     setup();
-    require(matches(volumetricsHelper.scale.scaleIdentity(), bootScale) && !radioIdentity,
+    require(matches(machineSettings.scale.scaleIdentity(), bootScale) && !radioIdentity,
             "boot restores the persisted identity before handing it to the radio");
     const auto offline = diagnostics::health();
     require(offline.resetReason == ESP_RST_POWERON && offline.boot == 6 && offline.wifiRssi == 0 &&
@@ -1357,7 +1359,7 @@ void checkBootAndHardware(PreferenceHelper &bootStore, diagnostics::Journal &pre
     for (int pin : relays)
         require(testPinModes[pin] == OUTPUT && testPins[pin] == outputOff,
                 "all installed valves and the pump must be inactive on boot");
-    require(pulseTarget(volumetricsHelper, Event::LEFT_SINGLE_ESPRESSO) == 3,
+    require(pulseTarget(machineSettings, Event::LEFT_SINGLE_ESPRESSO) == 3,
             "boot must restore the stored dose before the first loop");
     require(testPinModes[16] == INPUT && (testPinModes[35] == INPUT) == bool(GROUP_TWO_ACTIVE),
             "setup must configure the flow meter input of each active group only");
@@ -1443,15 +1445,15 @@ void checkPanelDebounceAndBusyEdits()
             "a physical group two dose must start through the firmware loop exactly when group two exists");
     releasePanel();
     networkCommand = acceptanceCleaningCommand();
-    machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
+    machineRequest = doseTargets(machineSettings.dose, {10, 20, 30, 40});
     loop();
-    require(volumetricsHelper.cleaning().cycles != 255 && commandResult() == Result::Busy && storedDoses(3, 4, 5, 6),
+    require(machineSettings.cleaning.settings().cycles != 255 && commandResult() == Result::Busy && storedDoses(3, 4, 5, 6),
             "an active dose must reject network cleaning and BLE target changes");
     sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
     require(published.mode == DoseMode::Volumetric &&
                 storedDoses(3, 4, 5, 6) && !testStorage.count("SCALE"),
             "an active dose must reject Home Assistant settings");
-    volumetricsHelper.queueLearnedDose(Preset::LeftDouble, 44);
+    machineSettings.queueLearnedDose(Preset::LeftDouble, 44);
     teach(1);
     loop();
     teach(2, 180);
@@ -1506,22 +1508,22 @@ void checkSharedCommandSessions(protocol::Reply &lanReply)
     loop();
     loop();
     testMillis += 2000;
-    machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
+    machineRequest = doseTargets(machineSettings.dose, {10, 20, 30, 40});
     loop();
     require(state.programming.keypad() == ProgrammingTarget::TEA && commandResult() == Result::Busy,
             "entering programming must block a simultaneous scale change");
     releasePanel();
-    machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
+    machineRequest = doseTargets(machineSettings.dose, {10, 20, 30, 40});
     loop();
     require(commandResult() == Result::Busy && storedDoses(3, 44, 5, 6), "selection must block dose changes");
     sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
     require(storedDoses(3, 44, 5, 6) && published.mode == DoseMode::Volumetric &&
                 !testStorage.count("SCALE"),
             "Home Assistant settings must wait while programming is selected");
-    const auto previousCycles = volumetricsHelper.cleaning().cycles;
+    const auto previousCycles = machineSettings.cleaning.settings().cycles;
     networkCommand = acceptanceCleaningCommand();
     loop();
-    require(volumetricsHelper.cleaning().cycles == previousCycles && previousCycles != 255,
+    require(machineSettings.cleaning.settings().cycles == previousCycles && previousCycles != 255,
             "a cleaning command cannot change the count while programming owns the panel");
     machineRequest = {{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
     require(!lan::submit(17, machineRequest), "LAN cannot claim commands before HTTPS starts");
@@ -1563,7 +1565,7 @@ void checkSharedCommandSessions(protocol::Reply &lanReply)
     readBoth({{protocol::version, uint8_t(protocol::Operation::Live), 17, 0, 0, 0, 4, 0, 0, 0, 1}, 27});
     checkNamespace(44);
 
-    volumetricsHelper.programming.release(ProgrammingTarget::TEA);
+    machineSettings.programming.release(ProgrammingTarget::TEA);
     networkCommand = acceptanceCleaningCommand();
     const protocol::Request readSettings{{protocol::version, uint8_t(protocol::Operation::Settings), 17, 0, 0, 0, 5}, 10};
     machineRequest = readSettings;
@@ -1597,27 +1599,27 @@ void checkSharedCommandSessions(protocol::Reply &lanReply)
     require(lan::receive(lanReply) && !lanReply.bytes[10], "passive reads do not invalidate a pending revision-bound edit");
 
     const protocol::Request writeTea{{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 7, 0, 0, 0, 12, 3}, 14};
-    const auto oldTea = volumetricsHelper.getTeaWaterSetting();
+    const auto oldTea = machineSettings.tea.duration();
     auto observerWrite = writeTea;
     observerWrite.bytes[2] = 0;
     require(lan::submit(17, observerWrite), "the machine loop checks authorization to write from the request token");
     loop();
     require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Invalid) &&
-                volumetricsHelper.getTeaWaterSetting() == oldTea,
+                machineSettings.tea.duration() == oldTea,
             "a token-zero write cannot change a setting even with an editing session open");
     require(lan::submit(17, writeTea), "the authenticated LAN write enters the machine handoff");
     lan::enableCommands(false);
     loop();
-    require(!lan::receive(lanReply) && volumetricsHelper.getTeaWaterSetting() == oldTea,
+    require(!lan::receive(lanReply) && machineSettings.tea.duration() == oldTea,
             "Wi-Fi teardown discards an unclaimed write");
     lan::enableCommands(true);
     loop();
-    require(!lan::receive(lanReply) && volumetricsHelper.getTeaWaterSetting() == oldTea,
+    require(!lan::receive(lanReply) && machineSettings.tea.duration() == oldTea,
             "restarting HTTPS leaves the machine idle until a new request arrives");
     require(lan::submit(18, writeTea), "an old envelope can arrive after reopening the LAN session");
     loop();
     require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Stale) &&
-                volumetricsHelper.getTeaWaterSetting() == oldTea,
+                machineSettings.tea.duration() == oldTea,
             "the old envelope cannot mutate settings in the new session");
     auto freshWrite = writeTea;
     freshWrite.bytes[2] = 18;
@@ -1635,7 +1637,7 @@ void checkSharedCommandSessions(protocol::Reply &lanReply)
     };
     loop();
     testBeforeFlashCommit = nullptr;
-    require(claimed && volumetricsHelper.getTeaWaterSetting() == 780 && testStorage.at("T_M") == 780,
+    require(claimed && machineSettings.tea.duration() == 780 && testStorage.at("T_M") == 780,
             "the real shared dispatcher persists a claimed LAN write even if HTTP timed out");
     auto nextRead = readSettings;
     nextRead.bytes[2] = 18;
@@ -1647,12 +1649,12 @@ void checkSharedCommandSessions(protocol::Reply &lanReply)
     lan::enableCommands(false);
 }
 
-void checkIdleEditsAndOta(VolumetricsHelper &reboot, protocol::Reply &lanReply)
+void checkIdleEditsAndOta(MachineSettings &reboot, protocol::Reply &lanReply)
 {
     reboot.setup();
-    require(volumetricsHelper.cleaning().cycles == 255 && reboot.cleaning().cycles == 255,
+    require(machineSettings.cleaning.settings().cycles == 255 && reboot.cleaning.settings().cycles == 255,
             "the HA cycle edit reaches RAM and flash without truncation when idle");
-    machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
+    machineRequest = doseTargets(machineSettings.dose, {10, 20, 30, 40});
     loop();
     require(commandResult() == Result::Ok && storedDoses(10, 20, 30, 40) &&
                 published.targets[0] == 10,
@@ -1691,7 +1693,7 @@ void checkIdleEditsAndOta(VolumetricsHelper &reboot, protocol::Reply &lanReply)
     bleUpdate = true;
     teach(1);
     lan::enableCommands(true);
-    require(lan::submit(41, doseTargets(volumetricsHelper.dose, {51, 52, 53, 54})), "queue a competing LAN edit");
+    require(lan::submit(41, doseTargets(machineSettings.dose, {51, 52, 53, 54})), "queue a competing LAN edit");
     loop();
     require(dosesBusy && !commandsBusy && commandResult() == Result::Ok && lan::receive(lanReply) &&
                 lanReply.bytes[protocol::headerSize] == uint8_t(Result::Busy) && storedDoses(10, 20, 30, 77),
@@ -1707,42 +1709,42 @@ void checkIdleEditsAndOta(VolumetricsHelper &reboot, protocol::Reply &lanReply)
     require(!scaleWanted, "volumetric mode releases the scale after the session is canceled");
 }
 
-void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, VolumetricsHelper &reboot)
+void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings &reboot)
 {
-    auto &control = volumetricsHelper.scale;
-    require(volumetricsHelper.dose.setMode(DoseMode::BrewByWeight, false) == 0, "change the mode internally");
-    machineRequest = doseTargets(volumetricsHelper.dose, {100, 110, 120, 130});
+    auto &control = machineSettings.scale;
+    require(machineSettings.dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Ok, "change the mode internally");
+    machineRequest = doseTargets(machineSettings.dose, {100, 110, 120, 130});
     loop();
     require(scaleWanted && !networkPaused, "a migrated or confirmed weight mode keeps the scale available");
     auto invalid = replacementScale;
     invalid.addressType = 4;
-    require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == 3, "unknown address types cannot replace the assignment");
+    require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == CommandResult::Invalid, "unknown address types cannot replace the assignment");
     invalid = replacementScale;
     invalid.driver = static_cast<scale::Driver>(255);
-    require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == 3, "unknown drivers cannot replace the assignment");
+    require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == CommandResult::Invalid, "unknown drivers cannot replace the assignment");
     invalid = replacementScale;
     invalid.address = {};
-    require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == 3, "zero is not an assignable BLE address");
+    require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == CommandResult::Invalid, "zero is not an assignable BLE address");
     const auto writes = testBlobWrites;
-    require(control.setScaleAssignments(bootScale, std::nullopt, false, rebootStore) == 0, "an identical assignment succeeds as a no-op");
+    require(control.setScaleAssignments(bootScale, std::nullopt, false, rebootStore) == CommandResult::Ok, "an identical assignment succeeds as a no-op");
     require(testBlobWrites == writes, "an identical assignment does not write flash");
     loop();
     require(scaleWanted, "an identical assignment does not reconnect");
     auto changed = bootScale;
     changed.addressType = 1;
-    require(control.setScaleAssignments(changed, std::nullopt, true, rebootStore) == 1, "the same bytes with a different address type are a change");
+    require(control.setScaleAssignments(changed, std::nullopt, true, rebootStore) == CommandResult::Busy, "the same bytes with a different address type are a change");
     changed = bootScale;
     changed.driver = scale::Driver::Bookoo;
-    require(control.setScaleAssignments(changed, std::nullopt, true, rebootStore) == 1, "a different driver for the same peer is a change");
-    require(control.setScaleAssignments(replacementScale, std::nullopt, true, rebootStore) == 1, "active water or OTA blocks reassignment");
-    require(volumetricsHelper.programming.claim(ProgrammingTarget::TEA), "reserve programming while testing reassignment");
-    require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == 1, "a programming reservation blocks reassignment");
-    volumetricsHelper.programming.release(ProgrammingTarget::TEA);
+    require(control.setScaleAssignments(changed, std::nullopt, true, rebootStore) == CommandResult::Busy, "a different driver for the same peer is a change");
+    require(control.setScaleAssignments(replacementScale, std::nullopt, true, rebootStore) == CommandResult::Busy, "active water or OTA blocks reassignment");
+    require(machineSettings.programming.claim(ProgrammingTarget::TEA), "reserve programming while testing reassignment");
+    require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::Busy, "a programming reservation blocks reassignment");
+    machineSettings.programming.release(ProgrammingTarget::TEA);
     for (bool failOpen : {true, false})
     {
         testFailOpen = failOpen;
         testFailWriteKey = "SCALE_ID";
-        require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == 2, "a failed NVS save cannot activate a replacement");
+        require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::StorageError, "a failed NVS save cannot activate a replacement");
         testFailOpen = false;
         testFailWriteKey.clear();
         loop();
@@ -1750,7 +1752,7 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, VolumetricsHelp
                 "the last saved assignment survives a failed write");
     }
     const uint32_t handoffAt = millis();
-    require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == 0, "explicit reassignment saves the new identity");
+    require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::Ok, "explicit reassignment saves the new identity");
     scaleClosingPolls = 4;
     scaleSample = {scale::Link::Ready, 194, millis()};
     const auto handoffErrors = [&] { return journal.entries().totals[unsigned(Code::ScaleHandoffTimeout)].count; };
@@ -1791,7 +1793,7 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, VolumetricsHelp
             testBlobs["SCALE_ID"].pop_back();
         else
             testBlobs["SCALE_ID"][fault] = 99;
-        VolumetricsHelper unassigned(rebootStore);
+        MachineSettings unassigned(rebootStore);
         unassigned.setup();
         require(unassigned.dose.settings().mode == DoseMode::BrewByWeight && !unassigned.scale.scaleIdentity(),
                 "a missing, truncated or unsupported assignment does not change the dose mode or select a scale");
@@ -1802,7 +1804,7 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, VolumetricsHelp
                     log.events[0].context == uint8_t(diagnostics::Setting::Scale),
                 "a missing identity is normal, but a corrupt record journals a scale settings fault");
         if (fault == 8)
-            require(unassigned.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == 0 &&
+            require(unassigned.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::Ok &&
                         !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
                     "an explicit assignment replaces the corrupt identity and clears the fault");
         testStorage["SCALE_ID"] = savedIdentity.size();
@@ -1811,7 +1813,7 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, VolumetricsHelp
     for (bool bootFailure : {true, false})
     {
         journal.clear();
-        VolumetricsHelper retry(rebootStore);
+        MachineSettings retry(rebootStore);
         const uint32_t attemptedAt = millis();
         testFailOpen = true;
         if (bootFailure)
@@ -1821,7 +1823,7 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, VolumetricsHelp
         testFailOpen = false;
         require(!retry.scale.scaleIdentity() && (journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
                 "an unavailable NVS handle is diagnosed, not treated as an absent assignment");
-        require(retry.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == 2 &&
+        require(retry.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::StorageError &&
                     testBlobs.at("SCALE_ID") == savedIdentity,
                 "an assignment cannot discard an unseen saved selection even after the store opens again");
         ButtonEvent retryButtons{};
@@ -1858,7 +1860,7 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, VolumetricsHelp
 
 void checkWeightDosingAndCalibration(PreferenceHelper &rebootStore)
 {
-    auto &control = volumetricsHelper.scale;
+    auto &control = machineSettings.scale;
     updating = true;
     loop();
     require(!scaleWanted && networkPaused, "OTA takes the radio from an enabled scale");
@@ -1876,9 +1878,9 @@ void checkWeightDosingAndCalibration(PreferenceHelper &rebootStore)
     releasePanel();
     for (int i = 0; i < 3; ++i)
         weigh(1250);
-    const auto tare = volumetricsHelper.scale.forGroup(1).tareRequest();
+    const auto tare = machineSettings.scale.forGroup(1).tareRequest();
     require(tare && !state.groupOne.open(), "a weight dose tares the scale before water flows");
-    require(control.setScaleAssignments(bootScale, std::nullopt, false, rebootStore) == 1, "a tare keeps its original assignment");
+    require(control.setScaleAssignments(bootScale, std::nullopt, false, rebootStore) == CommandResult::Busy, "a tare keeps its original assignment");
     for (int i = 0; i < 12; ++i)
         weigh(0, tare);
     require(state.groupOne.open(), "a stable zero opens the valve");
@@ -1887,7 +1889,7 @@ void checkWeightDosingAndCalibration(PreferenceHelper &rebootStore)
     weigh(100, tare);
     require(!state.groupOne.open() && shots::newest(publishedHistory) == shotsBefore,
             "the valve closes at the target, but the shot waits for the drip");
-    require(control.setScaleAssignments(bootScale, std::nullopt, false, rebootStore) == 1, "a pending weight result keeps its original assignment");
+    require(control.setScaleAssignments(bootScale, std::nullopt, false, rebootStore) == CommandResult::Busy, "a pending weight result keeps its original assignment");
     weigh(101, tare);
     testMillis += 1500;
     weigh(101, tare);
@@ -1903,11 +1905,11 @@ void checkWeightDosingAndCalibration(PreferenceHelper &rebootStore)
     sharedScaleLiveWeights();
     if constexpr (groupCount == 1)
     {
-        require(volumetricsHelper.dose.setMode(DoseMode::Timed, false) == 0, "switch to Timed for live weight boundaries");
+        require(machineSettings.dose.setMode(DoseMode::Timed, false) == CommandResult::Ok, "switch to Timed for live weight boundaries");
         timedLiveWeights();
     }
-    require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, false) == 0, "confirm return to volumetric mode");
-    require(volumetricsHelper.dose.setTarget(Preset(0), DoseMode::Volumetric, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
+    require(machineSettings.dose.setMode(DoseMode::Volumetric, false) == CommandResult::Ok, "confirm return to volumetric mode");
+    require(machineSettings.dose.setTarget(Preset(0), DoseMode::Volumetric, 10, false) == CommandResult::Ok, "reprogram the diagnostic dose after the mode change");
     learningRecovery();
     cancelLearningPour();
     testRssi = 0; // The Wi-Fi adapter is offline and contributes no commands.
@@ -1966,7 +1968,7 @@ void checkWeightDosingAndCalibration(PreferenceHelper &rebootStore)
     panelKeys[0][stopKey] = true;
     for (int i = 0; i < 20; ++i)
         weigh(0);
-    const auto calibrationTare = volumetricsHelper.scale.forGroup(1).tareRequest();
+    const auto calibrationTare = machineSettings.scale.forGroup(1).tareRequest();
     require(calibrationTare && testPins[4] == outputOff, "even a pre-tared calibration needs a fresh tare before pouring");
     releasePanel();
     for (int i = 0; i < 12; ++i)
@@ -2082,18 +2084,18 @@ void checkMaintenanceStorage(PreferenceHelper &bootStore)
     homeAssistantMaintenance(bootStore);
 
     const auto savedCleaning = testBlobs.at("CLEANING");
-    const auto previousCycles = volumetricsHelper.cleaning().cycles;
+    const auto previousCycles = machineSettings.cleaning.settings().cycles;
     networkCommand = {network::Command::Kind::Cleaning, 2, 29};
     testFailOpen = true;
     sampleMaintenance = true;
     loop();
     testFailOpen = false;
-    require(maintenance.cleaningStorage == cleaning::Storage::Unavailable &&
+    require(maintenance.cleaningStorage == RecordState::Unavailable &&
                 testBlobs.at("CLEANING") == savedCleaning,
             "an unsuccessful save removes confirmed HA readback without changing the record");
     testMillis += 5000;
     loop();
-    require(volumetricsHelper.cleaning().cycles == previousCycles && previousCycles,
+    require(machineSettings.cleaning.settings().cycles == previousCycles && previousCycles,
             "the live HA count returns after idle storage recovery");
 }
 } // namespace
@@ -2113,7 +2115,7 @@ void testFirmwareBoot()
         protocol::Reply lanReply;
         checkSharedCommandSessions(lanReply);
         PreferenceHelper rebootStore;
-        VolumetricsHelper reboot{rebootStore};
+        MachineSettings reboot{rebootStore};
         checkIdleEditsAndOta(reboot, lanReply);
         checkScaleAssignmentRecovery(rebootStore, reboot);
         checkWeightDosingAndCalibration(rebootStore);
@@ -2282,9 +2284,9 @@ void trafficDuringStop()
 
     require(lan::submit(62, cleaning(62, 4, 183)), "a fresh write enters the LAN mailbox on the next idle pass");
     loop();
-    require(!lanIdentityPending && lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Ok) && volumetricsHelper.cleaning().cycles == 183 &&
-                volumetricsHelper.cleaning().pumpMs == 10000 && volumetricsHelper.cleaning().pauseMs == 5000 &&
-                volumetricsHelper.cleaning().reminderEvery == 100,
+    require(!lanIdentityPending && lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Ok) && machineSettings.cleaning.settings().cycles == 183 &&
+                machineSettings.cleaning.settings().pumpMs == 10000 && machineSettings.cleaning.settings().pauseMs == 5000 &&
+                machineSettings.cleaning.settings().reminderEvery == 100,
             "the same LAN write succeeds with a fresh ID once idle");
     require(lan::submit(62, cleaning(62, 5, 3)), "restore the original cycle count through the same client");
     loop();
@@ -2298,7 +2300,7 @@ void trafficDuringStop()
     require(lan::submit(63, rejected), "the old envelope may reach the new session");
     loop();
     require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Stale) &&
-                volumetricsHelper.getTeaWaterSetting() == 617 && volumetricsHelper.cleaning().cycles == 3,
+                machineSettings.tea.duration() == 617 && machineSettings.cleaning.settings().cycles == 3,
             "replayed and stale commands must not write once the machine becomes idle");
     lan::enableCommands(false);
     testRssi = 0;
@@ -2336,7 +2338,7 @@ void testIntegratedAcceptance()
     shotSlotsWritable = false; // The boot adapter reports an image still on probation.
     setup();
     scans(8);
-    const auto &loaded = volumetricsHelper.dose.settings();
+    const auto &loaded = machineSettings.dose.settings();
     require(updateReady && diagnostics::health().wifiRssi == 0, "the machine reports full-boiler idle readiness to the OTA adapter offline");
     require(loaded.mode == DoseMode::Volumetric && loaded.targets == DoseValues{7, 0, 0, 19} &&
                 testBlobs.at("SHOT_NAMESPACE") == historyNamespace && shots::newest(publishedHistory) == 7 &&
@@ -2360,7 +2362,7 @@ void testIntegratedAcceptance()
                 testBlobs.at("SHOT07") == oldShot &&
                 !testBlobs.count("SHOT08") && !testBlobs.count("SHOT09") && shots::newest(publishedHistory) == 9,
             "probation keeps the old image's data intact while the new shot history advances in RAM");
-    VolumetricsHelper reloaded{store};
+    MachineSettings reloaded{store};
     reloaded.setup();
     ShotHistory reloadedHistory;
     reloadedHistory.load(store);
@@ -2395,9 +2397,9 @@ void testWeightUpgradeAcceptance()
             "seed the current weight snapshot without assigning a scale");
     setup();
     scans(3);
-    const auto &dose = volumetricsHelper.dose.settings();
+    const auto &dose = machineSettings.dose.settings();
     require(dose.mode == DoseMode::BrewByWeight && dose.targets == DoseValues{360, 0, 0, 221} &&
-                !volumetricsHelper.scale.scaleIdentity(),
+                !machineSettings.scale.scaleIdentity(),
             "loading Brew by Weight keeps targets but does not infer a scale assignment");
     ScaleRig rig{1};
     rig.key(0, true, 20);
@@ -2422,7 +2424,7 @@ void testWeightUpgradeAcceptance()
     }
     machineRequest = assign;
     scans(3);
-    VolumetricsHelper reloaded{store};
+    MachineSettings reloaded{store};
     reloaded.setup();
     require(machineReply.size == 11 && machineReply.bytes[10] == uint8_t(protocol::Result::Ok) &&
                 matches(reloaded.scale.scaleIdentity(), {{6, 5, 4, 3, 2, 1}, 0, scale::Driver::Acaia}) &&

@@ -1,5 +1,31 @@
 #include "DoseSettings.h"
 
+#include <algorithm>
+
+bool isPreset(Preset preset) { return unsigned(preset) < unsigned(Preset::None); }
+
+bool validDoseWeight(uint32_t tenths)
+{
+    return tenths >= minDoseWeightTenths && tenths <= maxDoseWeightTenths;
+}
+
+bool DoseSettings::validTargets(DoseMode mode, const DoseValues &targets)
+{
+    return mode <= DoseMode::Timed && (mode != DoseMode::BrewByWeight ||
+        std::all_of(targets.begin(), targets.end(), [](uint32_t value) { return !value || validDoseWeight(value); }));
+}
+
+void DoseSettings::keepCorrections(const DoseSettings &before, bool repair)
+{
+    corrections = {};
+    if (repair || before.mode != mode)
+        return;
+    for (unsigned i = 0; i < targets.size(); ++i)
+        if (targets[i] == before.targets[i])
+            for (unsigned group = 0; group < corrections.size(); ++group)
+                corrections[group][i] = before.corrections[group][i];
+}
+
 bool DoseSettings::validName(std::string_view name)
 {
     if (name.size() > DoseNames::value_type{}.size())

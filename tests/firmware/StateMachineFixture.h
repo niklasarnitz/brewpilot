@@ -29,7 +29,7 @@ inline void require(bool condition, const char *message)
         throw std::runtime_error(message);
 }
 
-inline uint32_t pulseTarget(const VolumetricsHelper &volumes, Event key)
+inline uint32_t pulseTarget(const MachineSettings &volumes, Event key)
 {
     const auto &settings = volumes.dose.settings();
     const auto preset = presetFor(key);
@@ -63,7 +63,7 @@ struct StateMachineFixture
     }
 
     PreferenceHelper preferences;
-    VolumetricsHelper volumes{preferences};
+    MachineSettings volumes{preferences};
     State state{volumes.programming};
     ButtonEvent events{};
     ShotHistory history;
@@ -74,6 +74,7 @@ struct StateMachineFixture
     {
         testStorage.clear();
         testBlobs.clear();
+        diagnostics::journal.setBoot(0); // Blank storage has numbered no boot.
         testFailOpen = testFailWrite = false;
         testMillis = 1;
         testProbe = 0;
@@ -98,8 +99,8 @@ struct StateMachineFixture
 
     void enableWeight(const DoseValues &targets)
     {
-        require(volumes.dose.setMode(DoseMode::BrewByWeight, false) == 0, "confirm weight dosing");
-        require(volumes.dose.setTargets(DoseMode::BrewByWeight, targets) == 0, "program the active weight targets");
+        require(volumes.dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Ok, "confirm weight dosing");
+        require(volumes.dose.setTargets(DoseMode::BrewByWeight, targets) == CommandResult::Ok, "program the active weight targets");
     }
 
     void pulses(int group, unsigned count)

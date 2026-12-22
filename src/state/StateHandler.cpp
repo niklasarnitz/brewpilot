@@ -4,16 +4,16 @@
 
 #include "output/StateActor.h"
 
-StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper,
+StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, MachineSettings &machineSettings,
                            ShotHistory &history)
-    : state(state), volumes(volumetricsHelper), history(history), boilerStateHandler(state),
+    : state(state), settings(machineSettings), history(history), boilerStateHandler(state),
       groups{
-          {state.groupOne, buttonEvent.groupOne, volumetricsHelper, history, counters, 1},
+          {state.groupOne, buttonEvent.groupOne, machineSettings, history, counters, 1},
 #if GROUP_TWO_ACTIVE
-          {state.groupTwo, buttonEvent.groupTwo, volumetricsHelper, history, counters, 2},
+          {state.groupTwo, buttonEvent.groupTwo, machineSettings, history, counters, 2},
 #endif
       },
-      teaStateHandler(buttonEvent, state, volumetricsHelper) {}
+      teaStateHandler(buttonEvent, state, machineSettings) {}
 
 void StateHandler::setup()
 {
@@ -35,8 +35,8 @@ void StateHandler::handleState()
         for (auto &group : groups)
             group.stop();
         teaStateHandler.stop();
-        if (volumes.scale.reservesProgramming())
-            volumes.scale.finishSession(false);
+        if (settings.scale.reservesProgramming())
+            settings.scale.finishSession(false);
         return;
     }
     for (size_t i = 0; i < groupCount; ++i)
@@ -67,14 +67,14 @@ bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
     const bool canSaveCompletedWork = waterOff && !state.updatingFirmware;
     if (canSaveCompletedWork)
     {
-        volumes.saveLearnedSettings();
+        settings.saveLearned();
         for (auto &group : groups)
             group.releaseSavedDose();
     }
     std::array<std::optional<int16_t>, 2> weights{};
     for (size_t i = 0; i < groupCount; ++i)
     {
-        const auto &channel = volumes.scale.forGroup(int(i) + 1);
+        const auto &channel = settings.scale.forGroup(int(i) + 1);
         if (channel.settled()) weights[i] = channel.lastShotWeight();
     }
     const bool committed = history.commit(weights);
@@ -82,12 +82,7 @@ bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
     // A reserved learning result may save after cutoff. Settings maintenance waits for the reservation to end.
     const bool canMaintainSettings = !state.settingsBlockedByOperation() && !state.programming.busy();
     if (canMaintainSettings)
-    {
-        volumes.recoverSettings();
-        volumes.scale.recoverSelection(preferences);
-        volumes.dose.recover();
-        volumes.dose.persistCorrection();
-    }
+        settings.maintain();
     counters.persist(preferences, canMaintainSettings);
     return committed || restored;
 }
@@ -127,7 +122,7 @@ const shots::LiveShot &StateHandler::liveShot(int group) const
 
 cleaning::Status StateHandler::cleaningStatus() const
 {
-    cleaning::Status status{volumes.cleaning().reminderEvery, counters.values().sinceCleaning, {}, false, counters.countsReliable()};
+    cleaning::Status status{settings.cleaning.settings().reminderEvery, counters.values().sinceCleaning, {}, false, counters.countsReliable()};
     for (size_t i = 0; i < groupCount; ++i)
         status.reminder[i] = status.reminderEvery != 0 && status.sinceCleaning[i] >= status.reminderEvery;
     if constexpr (GROUP_TWO_ACTIVE)

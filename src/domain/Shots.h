@@ -46,7 +46,6 @@ using StoredBytes = std::array<uint8_t, recordSize + sizeof(Id)>;
 // Slot seq % capacity holds each shot.
 struct Log
 {
-    uint16_t boot = 0;
     std::array<Record, capacity> records{};
 };
 

@@ -458,7 +458,7 @@ void maintenanceState(const Maintenance &snapshot, std::string &json, std::strin
     Json fields{json};
     fields.text("machine_name", displayName);
     fields.available("tea_ms", snapshot.teaMs != 0, snapshot.teaMs);
-    const bool cleaningReady = snapshot.cleaningStorage == cleaning::Storage::Ready;
+    const bool cleaningReady = snapshot.cleaningStorage == RecordState::Ready;
     for (size_t i = 0; i < std::size(cleaningControls); ++i)
         fields.available(cleaningControls[i].label.key, cleaningReady, snapshot.settings.*cleaning::fields[i]);
     fields.binary("cleaning_settings_unreliable", !cleaningReady);

@@ -261,7 +261,7 @@ static void testMaintenance(const char *device)
     snapshot.groupScales[0].tenths = shots::unknownWeight;
     homeAssistant::maintenanceState(snapshot, state);
     assert(state.find(R"("group1_scale_weight":null)") != std::string::npos);
-    snapshot.cleaningStorage = cleaning::Storage::Unavailable;
+    snapshot.cleaningStorage = RecordState::Unavailable;
     homeAssistant::maintenanceState(snapshot, state);
     for (auto expected : {R"("cleaning_cycles":null)", R"("cleaning_pause_ms":null)",
                           R"("cleaning_settings_unreliable":"ON")"})

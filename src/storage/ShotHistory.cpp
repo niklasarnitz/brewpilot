@@ -10,7 +10,6 @@ namespace
 {
 using diagnostics::Code;
 using diagnostics::journal;
-constexpr int64_t retryMicros = 5000000;
 }
 
 void ShotHistory::load(PreferenceHelper &preferences)
@@ -18,7 +17,7 @@ void ShotHistory::load(PreferenceHelper &preferences)
     if (!preferences.open())
     {
         journal.condition(Code::HistoryUnreadable, 0, true);
-        retryLoadAt = esp_timer_get_time() + retryMicros;
+        loadRetry.start();
         return;
     }
     using Read = PreferenceHelper::Read;
@@ -41,62 +40,60 @@ void ShotHistory::load(PreferenceHelper &preferences)
             unreadableSlots |= bit;
         }
     }
-    if (!epoch && !retryIdentityAt)
-        reserveIdentity(preferences);
-    if (!syncNamespace && !retryNamespaceAt)
+    if (!boot && !bootRetry.pending())
+        reserveBoot(preferences);
+    if (!syncNamespace && !namespaceRetry.pending())
         loadNamespace(preferences);
-    uint32_t boot = 0;
-    const auto status = preferences.readULong(PreferenceKey::BootCount, boot);
-    const bool bootUnreadable = status == Read::Unreadable || status == Read::Unavailable;
-    journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::ShotBoot), bootUnreadable);
-    if (bootUnreadable)
-        boot = log.records[shots::newest(log) % shots::capacity].boot;
-    log.boot = uint16_t(boot + 1);
     preferences.close();
     journal.condition(Code::HistoryUnreadable, 0, unreadableSlots != 0, int32_t(unreadableSlots));
     if (unreadableSlots)
     {
         // The hidden record may own the newest sequence. Don't allocate sequences
         // or overwrite slots until all records can be accounted for.
-        retryLoadAt = esp_timer_get_time() + retryMicros;
+        loadRetry.start();
         return;
     }
-    retryLoadAt = 0;
-    if (!bootUnreadable)
-        preferences.setULong(PreferenceKey::BootCount, log.boot);
+    loadRetry.clear();
 }
 
-void ShotHistory::reserveIdentity(PreferenceHelper &preferences)
+void ShotHistory::reserveBoot(PreferenceHelper &preferences)
 {
-    uint32_t highestStoredEpoch = 0;
+    uint32_t highestStored = 0;
     for (const auto &record : log.records)
-        highestStoredEpoch = std::max(highestStoredEpoch, uint32_t(record.id >> 32));
+        highestStored = std::max(highestStored, uint32_t(record.id >> 32));
     using Read = PreferenceHelper::Read;
-    const auto status = preferences.reserveShotEpoch(epoch, highestStoredEpoch, unreadableSlots != 0);
+    const auto status = preferences.reserveBoot(boot, journal.entries().boot, highestStored, unreadableSlots != 0);
     const bool saved = status == Read::Loaded;
-    if (saved)
-        serial = 0;
     constexpr auto context = uint8_t(diagnostics::Setting::ShotIdentity);
     journal.condition(Code::SettingsUnreadable, context, status == Read::Unreadable);
     journal.condition(Code::SettingsWrite, context, status == Read::Unavailable);
-    retryIdentityAt = saved ? 0 : esp_timer_get_time() + retryMicros;
+    if (saved)
+    {
+        journal.setBoot(boot);
+        bootRetry.clear();
+    }
+    else
+        bootRetry.start();
 }
 
 void ShotHistory::loadNamespace(PreferenceHelper &preferences)
 {
     using Read = PreferenceHelper::Read;
-    const auto status = preferences.loadHistoryNamespace(syncNamespace, epoch != 0);
+    const auto status = preferences.loadHistoryNamespace(syncNamespace, boot != 0);
     constexpr auto context = uint8_t(diagnostics::Setting::ShotNamespace);
     journal.condition(Code::SettingsUnreadable, context, status == Read::Unreadable);
     journal.condition(Code::SettingsWrite, context, status == Read::Unavailable);
-    retryNamespaceAt = syncNamespace ? 0 : esp_timer_get_time() + retryMicros;
+    if (syncNamespace)
+        namespaceRetry.clear();
+    else
+        namespaceRetry.start();
 }
 
 shots::Id ShotHistory::startShot()
 {
-    if (!epoch || serial == shotsPerEpoch)
+    if (!boot)
         return 0;
-    return (shots::Id(epoch) << 32) | ++serial;
+    return (shots::Id(boot) << 32) | ++serial;
 }
 
 void ShotHistory::submit(shots::Record record, bool awaitingWeight, uint64_t closedAt, time_t now)
@@ -139,7 +136,7 @@ bool ShotHistory::commit(const std::array<std::optional<int16_t>, 2> &weights)
         settled = true;
     }
     while (ready < count && pending[ready].settled) ++ready;
-    return !retryLoadAt && appendReady();
+    return !loadRetry.pending() && appendReady();
 }
 
 bool ShotHistory::appendReady()
@@ -152,10 +149,10 @@ bool ShotHistory::appendReady()
             record.id = startShot();
         if (!record.id)
             break;
-        record.boot = log.boot;
+        record.boot = uint16_t(record.id >> 32);
         record.seq = shots::newest(log) + 1;
         log.records[record.seq % shots::capacity] = record;
-        saveAt[record.seq % shots::capacity] = -1;
+        unsaved[record.seq % shots::capacity].start(0);
         appLog("SHOT", "Group %d: shot %" PRIu32 " recorded, %u.%u s, %u pulses", record.group, record.seq,
                record.durationTenths / 10, record.durationTenths % 10, record.pulses);
     }
@@ -167,36 +164,35 @@ bool ShotHistory::appendReady()
     return true;
 }
 
-void ShotHistory::retryMetadata(PreferenceHelper &preferences, int64_t now)
+void ShotHistory::retryMetadata(PreferenceHelper &preferences)
 {
-    const bool reserve = (retryIdentityAt || serial == shotsPerEpoch) && now >= retryIdentityAt;
-    const bool reloadNamespace = retryNamespaceAt && now >= retryNamespaceAt;
+    const bool reserve = bootRetry.due();
+    const bool reloadNamespace = namespaceRetry.due();
     if (!reserve && !reloadNamespace)
         return;
     if (preferences.open())
     {
-        if (reserve) reserveIdentity(preferences);
+        if (reserve) reserveBoot(preferences);
         if (reloadNamespace) loadNamespace(preferences);
         preferences.close();
     }
     else
     {
-        if (reserve) retryIdentityAt = now + retryMicros;
-        if (reloadNamespace) retryNamespaceAt = now + retryMicros;
+        if (reserve) bootRetry.start();
+        if (reloadNamespace) namespaceRetry.start();
     }
 }
 
 bool ShotHistory::save(PreferenceHelper &preferences, bool writeSlots)
 {
-    const auto now = esp_timer_get_time();
-    retryMetadata(preferences, now);
-    const bool recovering = retryLoadAt != 0;
+    retryMetadata(preferences);
+    const bool recovering = loadRetry.pending();
     if (recovering)
     {
-        if (now < retryLoadAt)
+        if (!loadRetry.due())
             return false;
         load(preferences);
-        if (retryLoadAt)
+        if (loadRetry.pending())
             return false;
     }
     const bool committed = appendReady();
@@ -209,19 +205,22 @@ bool ShotHistory::save(PreferenceHelper &preferences, bool writeSlots)
     for (unsigned i = 1; i <= shots::capacity; ++i)
     {
         const unsigned slot = (newest % shots::capacity + i) % shots::capacity;
-        if (!saveAt[slot] || now < saveAt[slot])
+        if (!unsaved[slot].due())
             continue;
         const auto &record = log.records[slot];
         const bool saved = preferences.writeShot(slot, shots::encodeStored(record));
         journal.condition(Code::HistoryWrite, uint8_t(slot), !saved);
-        saveAt[slot] = saved ? 0 : now + retryMicros;
+        if (saved)
+            unsaved[slot].clear();
+        else
+            unsaved[slot].start();
         appLog("SHOT", "Shot %" PRIu32 " %s", record.seq, saved ? "saved" : "NOT saved");
         break;
     }
     return changed;
 }
 
-bool ShotHistory::storageFault() const { return retryLoadAt != 0 || retryIdentityAt != 0 || retryNamespaceAt != 0; }
+bool ShotHistory::storageFault() const { return loadRetry.pending() || bootRetry.pending() || namespaceRetry.pending(); }
 
 uint64_t ShotHistory::historyNamespace() const { return syncNamespace; }
 

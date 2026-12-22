@@ -5,6 +5,7 @@
 
 #include "domain/Shots.h"
 #include "storage/PreferenceHelper.h"
+#include "storage/RetryDelay.h"
 
 class ShotHistory
 {
@@ -14,26 +15,23 @@ class ShotHistory
     struct Pending { shots::Record record; bool settled; };
     std::array<Pending, shots::capacity> pending{};
     unsigned count = 0, ready = 0;
-    int64_t retryLoadAt = 0;
-    int64_t retryIdentityAt = 0;
-    int64_t retryNamespaceAt = 0;
+    RetryDelay loadRetry, bootRetry, namespaceRetry;
     uint64_t syncNamespace = 0;
-    uint32_t epoch = 0;
+    uint32_t boot = 0; // Zero until reserved. The upper half of every shot ID.
     uint32_t serial = 0;
-    void reserveIdentity(PreferenceHelper &preferences);
+    void reserveBoot(PreferenceHelper &preferences);
     void loadNamespace(PreferenceHelper &preferences);
-    void retryMetadata(PreferenceHelper &preferences, int64_t now);
+    void retryMetadata(PreferenceHelper &preferences);
     // A slot known to exist stays suspect until it reads successfully, even if NVS drops it.
     uint32_t unreadableSlots = 0;
     bool appendReady();
-    // Zero is clean, -1 is newly committed, otherwise a retry deadline in esp_timer microseconds.
-    std::array<int64_t, shots::capacity> saveAt{};
+    // Slots not yet in flash, and when to write them.
+    std::array<RetryDelay, shots::capacity> unsaved{};
 
 public:
-    static constexpr uint32_t shotsPerEpoch = UINT16_MAX;
-    // Reads the stored shots and counts this boot.
+    // Reads the stored shots and numbers this boot, for the journal too.
     void load(PreferenceHelper &preferences);
-    // Machine task, at applied valve opening. Zero when no range has been reserved.
+    // Machine task, at applied valve opening. Zero until the boot has a number.
     shots::Id startShot();
     // The applied valve closure supplies uptime. A wall clock before 2023-11-14 is not a date.
     void submit(shots::Record record, bool awaitingWeight, uint64_t closedAt, time_t now = time(nullptr));

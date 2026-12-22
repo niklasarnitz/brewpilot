@@ -77,7 +77,7 @@ OTA_SIGNATURE_CHECK="$build_dir/ota_signature" python3 -m unittest discover -s "
 # shellcheck disable=SC2086
 "$compiler" $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I "$project_dir/src" "$project_dir/tests/dose_decisions.cpp" "$project_dir/src/input/Preset.cpp" \
-    "$project_dir/src/storage/DoseDecisions.cpp" "$project_dir/src/state/RollingCorrection.cpp" -o "$build_dir/dose_decisions"
+    "$project_dir/src/storage/DoseSettings.cpp" "$project_dir/src/state/RollingCorrection.cpp" -o "$build_dir/dose_decisions"
 "$build_dir/dose_decisions"
 scales="$project_dir/src/ble/scales"
 # shellcheck disable=SC2086

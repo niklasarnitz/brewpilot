@@ -11,11 +11,11 @@
 #include "state/State.h"
 #include "storage/ShotHistory.h"
 #include "storage/UsageCounters.h"
-#include "storage/VolumetricsHelper.h"
+#include "storage/MachineSettings.h"
 
 class GroupHeadStateHandler
 {
-    VolumetricsHelper &volumetricsHelper;
+    MachineSettings &machineSettings;
     ShotHistory &history;
     usage::Counters &counters;
     const GroupHeadButtonEvent &event;
@@ -48,7 +48,7 @@ class GroupHeadStateHandler
     std::optional<int16_t> releasedWeight;
 
 public:
-    GroupHeadStateHandler(GroupState &group, const GroupHeadButtonEvent &event, VolumetricsHelper &volumetricsHelper,
+    GroupHeadStateHandler(GroupState &group, const GroupHeadButtonEvent &event, MachineSettings &machineSettings,
                           ShotHistory &history, usage::Counters &counters, int groupNumber);
 
     struct Input { FlowMeter::Sample flow; bool requiresScale; };

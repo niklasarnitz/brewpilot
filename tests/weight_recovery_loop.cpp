@@ -37,7 +37,7 @@ void publishHistory(const shots::Log &log) { history = log; }
 
 void setup();
 void loop();
-extern VolumetricsHelper volumetricsHelper;
+extern MachineSettings machineSettings;
 extern PreferenceHelper preferenceHelper;
 
 namespace
@@ -250,7 +250,7 @@ void ordinaryStops(int group)
 
 void lostLearningCup(int group, unsigned button)
 {
-    auto &control = volumetricsHelper.scale;
+    auto &control = machineSettings.scale;
     pour(group, button);
     report(-30);
     require(!testPins[valve(group)] && !testPins[pump], "learning and calibration cut water on the next pass");
@@ -263,10 +263,10 @@ int main() try
     testDigitalReadHook = readPanelPin;
     require(preferenceHelper.writeScaleIdentity({assigned.bytes, assigned.type, scale::Driver::Bookoo}), "persist scale assignment");
     setup();
-    auto &control = volumetricsHelper.scale;
-    auto &dose = volumetricsHelper.dose;
-    require(dose.setMode(DoseMode::BrewByWeight, false) == 0 &&
-            dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == 0, "enable the ordinary weight dose");
+    auto &control = machineSettings.scale;
+    auto &dose = machineSettings.dose;
+    require(dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Ok &&
+            dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == CommandResult::Ok, "enable the ordinary weight dose");
     loop(); // Hand off the stored assignment while radio polling is disabled.
     loop();
     connect();
@@ -282,11 +282,11 @@ int main() try
         overflowingAndInterrupted(group);
         ordinaryStops(group);
     }
-    require(dose.setMode(DoseMode::Volumetric, false) == 0, "switch to volumetric learning");
-    volumetricsHelper.teach(scale::Program::Open, 0, false);
-    volumetricsHelper.teach(scale::Program::Armed, 180, false);
+    require(dose.setMode(DoseMode::Volumetric, false) == CommandResult::Ok, "switch to volumetric learning");
+    machineSettings.dose.teach(scale::Program::Open, 0, false);
+    machineSettings.dose.teach(scale::Program::Armed, 180, false);
     lostLearningCup(activeGroups.front(), 0);
-    require(control.calibrate(1, activeGroups.front()) == 0, "arm flow calibration");
+    require(control.calibrate(1, activeGroups.front()) == CommandResult::Ok, "arm flow calibration");
     lostLearningCup(activeGroups.front(), stopKey);
     client->disconnect();
     stepUntil([] { return !client; });

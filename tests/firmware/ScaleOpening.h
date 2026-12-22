@@ -8,11 +8,11 @@ inline uint32_t prepareScaleOpening(StateMachineFixture &m, int group, bool cali
 {
     auto &control = m.volumes.scale;
     if (calibration)
-        require(control.calibrate(1, group) == 0, "arm calibration");
+        require(control.calibrate(1, group) == CommandResult::Ok, "arm calibration");
     else
     {
-        require(m.volumes.dose.setMode(DoseMode::BrewByWeight, false) == 0, "enable weight dosing");
-        require(m.volumes.dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == 0, "set the weight target");
+        require(m.volumes.dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Ok, "enable weight dosing");
+        require(m.volumes.dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == CommandResult::Ok, "set the weight target");
     }
     reportScale(control, {scale::Link::Ready, 500, millis()});
     const auto key = calibration ? Event::CONTINUOUS : Event::LEFT_SINGLE_ESPRESSO;

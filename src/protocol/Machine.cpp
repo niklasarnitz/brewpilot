@@ -12,8 +12,8 @@ namespace
 {
 constexpr size_t replyHeader = headerSize + 1;
 constexpr size_t textLimit = 48;
-static_assert(Result(DoseControl::Ok) == Result::Ok && Result(DoseControl::Busy) == Result::Busy &&
-              Result(DoseControl::StorageError) == Result::Storage && Result(DoseControl::Invalid) == Result::Invalid);
+static_assert(Result(CommandResult::Ok) == Result::Ok && Result(CommandResult::Busy) == Result::Busy &&
+              Result(CommandResult::StorageError) == Result::Storage && Result(CommandResult::Invalid) == Result::Invalid);
 
 struct Writer
 {
@@ -70,22 +70,22 @@ scale::Identity getIdentity(const uint8_t *data)
     return identity;
 }
 
-void settings(const VolumetricsHelper &volumes, uint32_t revision, Writer out)
+void settings(const MachineSettings &volumes, uint32_t revision, Writer out)
 {
     static_assert(replyHeader + 6 + sizeof(DoseValues) + sizeof(DoseSettings::names) + 4 + 1 + 5 * 4 + 9 <= replyLimit);
     const auto &dose = volumes.dose;
     const auto &doses = dose.settings();
     out.put(revision);
     out.put(uint8_t(doses.mode));
-    out.put(uint8_t(dose.storageState()));
+    out.put(uint8_t(dose.storage()));
     for (const auto value : doses.targets)
         out.put(value);
     for (const auto &name : doses.names)
         out.text({name.data(), size_t(std::find(name.begin(), name.end(), '\0') - name.begin())});
-    out.put(uint8_t(volumes.cleaningStorage()));
+    out.put(uint8_t(volumes.cleaning.storage()));
     for (const auto field : cleaning::fields)
-        out.put(volumes.cleaning().*field);
-    out.put(volumes.getTeaWaterSetting());
+        out.put(volumes.cleaning.settings().*field);
+    out.put(volumes.tea.duration());
     putIdentity(out, volumes.scale.scaleIdentity());
 }
 
@@ -289,12 +289,7 @@ Result setTea(const Machine &machine, const uint8_t *in, size_t size)
 {
     if (size != 4)
         return Result::Invalid;
-    const auto milliseconds = bytes::get<uint32_t>(in);
-    if (!milliseconds)
-        return Result::Invalid;
-    if (machine.busy)
-        return Result::Busy;
-    return machine.settings.writeTeaWaterSetting(milliseconds) ? Result::Ok : Result::Storage;
+    return Result(machine.settings.tea.setDuration(bytes::get<uint32_t>(in), machine.busy));
 }
 
 Result repairDoses(const Machine &machine, const uint8_t *in, size_t size, uint32_t revision)
@@ -355,8 +350,8 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         ++in;
         const cleaning::Settings next{bytes::get<uint32_t>(in), bytes::get<uint32_t>(in),
                                       bytes::get<uint32_t>(in), bytes::get<uint32_t>(in)};
-        return Result(repair ? machine.settings.repairCleaning(next, machine.busy) :
-                               machine.settings.editCleaning(data[0], next, machine.busy));
+        return Result(repair ? machine.settings.cleaning.repair(next, machine.busy) :
+                               machine.settings.cleaning.edit(data[0], next, machine.busy));
     }
     case Operation::SetTea:
         return setTea(machine, data, size);
@@ -392,7 +387,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
             return Result::Ok;
         }
         constexpr Program commands[]{Program::Idle, Program::Open, Program::Armed};
-        return Result(machine.settings.teach(commands[data[0]], weight, machine.scaleStartBlocked));
+        return Result(dose.teach(commands[data[0]], weight, machine.scaleStartBlocked));
     }
     case Operation::Calibrate:
     {
@@ -452,7 +447,8 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
         return Result::Ok;
     case Operation::ScaleActivity:
         if (size) return Result::Invalid;
-        for (const auto byte : telemetry::encodeActivity(machine.settings.activity(machine.state.snapshot().updatingFirmware)))
+        for (const auto byte : telemetry::encodeActivity(machine.settings.scale.activity(
+                 machine.settings.scaleEnabled() && !machine.state.snapshot().updatingFirmware)))
             out.put(byte);
         return Result::Ok;
     default:

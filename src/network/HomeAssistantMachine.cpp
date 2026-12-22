@@ -7,7 +7,7 @@
 
 namespace homeAssistant
 {
-void processCommand(VolumetricsHelper &settings, StateHandler &state, PreferenceHelper &store,
+void processCommand(MachineSettings &settings, StateHandler &state, PreferenceHelper &store,
                     bool waterOperationBlocked, bool externalEditAllowed)
 {
     network::Command command;
@@ -51,7 +51,7 @@ void processCommand(VolumetricsHelper &settings, StateHandler &state, Preference
     {
         cleaning::Settings values;
         values.*cleaning::fields[command.index] = command.value;
-        settings.editCleaning(1u << command.index, values, false);
+        settings.cleaning.edit(1u << command.index, values, false);
     }
     break;
     case Kind::ResetAll:
@@ -84,18 +84,18 @@ void processCommand(VolumetricsHelper &settings, StateHandler &state, Preference
         break;
     }
     case Kind::TeaTime:
-        settings.writeTeaWaterSetting(command.value);
+        settings.tea.setDuration(command.value, false);
         break;
     case Kind::ProgramWeight:
         if (dose.ready() && dose.settings().mode != DoseMode::BrewByWeight)
         {
             // Both transitions enforce the same scale reservation; Armed also requires Open.
-            settings.teach(scale::Program::Open, 0, false);
-            settings.teach(scale::Program::Armed, command.value, false);
+            dose.teach(scale::Program::Open, 0, false);
+            dose.teach(scale::Program::Armed, command.value, false);
         }
         break;
     case Kind::Calibrate:
-        control.calibrate(1, command.index);
+        control.calibrate(true, command.index);
         break;
     case Kind::AssignScale:
     {
@@ -119,14 +119,14 @@ void processCommand(VolumetricsHelper &settings, StateHandler &state, Preference
     }
 }
 
-void publishMaintenance(const VolumetricsHelper &settings, StateHandler &state, const scale::Activity &activity)
+void publishMaintenance(const MachineSettings &settings, StateHandler &state, const scale::Activity &activity)
 {
     if (!network::maintenanceRequested())
         return;
     const auto &control = settings.scale;
     static Maintenance maintenance;
-    maintenance.settings = settings.cleaning();
-    maintenance.cleaningStorage = settings.cleaningStorage();
+    maintenance.settings = settings.cleaning.settings();
+    maintenance.cleaningStorage = settings.cleaning.storage();
     maintenance.cleaning = state.cleaningStatus();
     maintenance.usage = state.usageCounters().values();
     maintenance.health = diagnostics::health();
@@ -135,7 +135,7 @@ void publishMaintenance(const VolumetricsHelper &settings, StateHandler &state, 
     maintenance.scale = control.scaleIdentity();
     maintenance.program = activity.teaching;
     maintenance.calibration = control.calibrationState();
-    maintenance.teaMs = settings.getTeaWaterSetting();
+    maintenance.teaMs = settings.tea.duration();
     maintenance.secondaryScale = control.secondaryIdentity();
     maintenance.calibrationGroup = uint8_t(control.calibrationTarget());
     for (int group = 1; group <= int(groupCount); ++group)

@@ -167,7 +167,7 @@ struct Oracle
         }
         for (unsigned i = 0; i < 4; ++i)
             require(pulseTarget(machine.volumes, Event(i)) == doses[i], "shared dose");
-        require(machine.volumes.getTeaWaterSetting() == teaMs, "tea duration");
+        require(machine.volumes.tea.duration() == teaMs, "tea duration");
         const auto &r = machineConfig.relayConfig;
         require(testPins[pins::RELAY_GROUP_ONE] == (one != r.groupOneInverted), "group 1 relay");
         require(testPins[pins::RELAY_GROUP_TWO] == (two != r.groupTwoInverted), "group 2 relay");
@@ -183,8 +183,8 @@ void replay(std::initializer_list<Step> steps)
     Oracle model;
     for (unsigned i = 0; i < 4; ++i)
         if (model.doses[i]) machine.volumes.dose.setTarget(Preset(unsigned(Event(i))), DoseMode::Volumetric, model.doses[i], false);
-    machine.volumes.writeTeaWaterSetting(model.teaMs);
-    machine.volumes.editCleaning(4, {10000, 5000, 2, 100}, false);
+    machine.volumes.tea.setDuration(model.teaMs, false);
+    machine.volumes.cleaning.edit(4, {10000, 5000, 2, 100}, false);
     unsigned tick = 0;
     try
     {

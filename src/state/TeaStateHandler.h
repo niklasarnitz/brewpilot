@@ -4,7 +4,7 @@
 
 #include "input/ButtonEvents.h"
 #include "state/State.h"
-#include "storage/VolumetricsHelper.h"
+#include "storage/MachineSettings.h"
 
 class TeaStateHandler
 {
@@ -12,7 +12,7 @@ private:
     const ButtonEvent &buttons;
     bool &isExtractingTeaWater;
 
-    VolumetricsHelper &volumetricsHelper;
+    MachineSettings &machineSettings;
 
     bool wasReleased = true;
     bool stopOnly = false;
@@ -22,7 +22,7 @@ private:
     uint64_t elapsed = 0;
 
 public:
-    TeaStateHandler(const ButtonEvent &buttons, State &state, VolumetricsHelper &volumetricsHelper);
+    TeaStateHandler(const ButtonEvent &buttons, State &state, MachineSettings &machineSettings);
 
     void stop();
     void handleState(uint32_t now);

@@ -30,7 +30,7 @@
 #include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
 #include "storage/ShotHistory.h"
-#include "storage/VolumetricsHelper.h"
+#include "storage/MachineSettings.h"
 
 #if defined(ARDUINO_ARCH_ESP32) && !defined(BREWPILOT_FIRMWARE_VERSION)
 #include <BrewPilotFirmwareVersion.h>
@@ -38,11 +38,11 @@ const char build::version[] = BREWPILOT_FIRMWARE_VERSION;
 #endif
 
 PreferenceHelper preferenceHelper;
-VolumetricsHelper volumetricsHelper(preferenceHelper);
+MachineSettings machineSettings(preferenceHelper);
 ShotHistory shotHistory;
 ButtonEvent buttonEvent{};
-State state{volumetricsHelper.programming};
-StateHandler stateHandler(state, buttonEvent, volumetricsHelper, shotHistory);
+State state{machineSettings.programming};
+StateHandler stateHandler(state, buttonEvent, machineSettings, shotHistory);
 StateActor stateActor;
 InputHandler inputHandler(buttonEvent);
 static bool machineReady = false;
@@ -148,7 +148,7 @@ void setup()
     }
 
     // Load Volumetric Settings
-    volumetricsHelper.setup();
+    machineSettings.setup();
     shotHistory.load(preferenceHelper);
     stateHandler.usageCounters().load(preferenceHelper);
     startSerialLog();
@@ -161,9 +161,9 @@ static void processProtocolRequests(bool waterOperationBlocked, bool ownedAtStar
 {
     const auto machine = [&] {
         const bool programming = ownedAtStart || state.programming.busy();
-        return protocol::Machine{volumetricsHelper, stateHandler, shotHistory, preferenceHelper,
+        return protocol::Machine{machineSettings, stateHandler, shotHistory, preferenceHelper,
                                  waterOperationBlocked || programming,
-                                 waterOperationBlocked || (programming && !volumetricsHelper.scale.reservesProgramming())};
+                                 waterOperationBlocked || (programming && !machineSettings.scale.reservesProgramming())};
     };
     static protocol::Session bleSession;
     protocol::Request request;
@@ -191,15 +191,15 @@ void loop()
                                                   releaseService::directRestartAllowed());
     const bool blockedBeforeDecision = state.settingsBlockedByOperation();
     const bool wasProgramming = state.programming.busy();
-    auto &control = volumetricsHelper.scale;
-    auto &dose = volumetricsHelper.dose;
+    auto &control = machineSettings.scale;
+    auto &dose = machineSettings.dose;
     const auto armedGroup = [](const ScaleControl &scale) {
         return scale.calibrationState() == doses::Calibration::Armed ? scale.calibrationTarget() : 0;
     };
     const int beforePoll = armedGroup(control);
     // The radio belongs to the firmware update while one runs.
-    control.poll(volumetricsHelper.scaleEnabled() && !state.updatingFirmware);
-    inputHandler.readInputs(state, {beforePoll, armedGroup(control)}, volumetricsHelper.dose.intent());
+    control.poll(machineSettings.scaleEnabled() && !state.updatingFirmware);
+    inputHandler.readInputs(state, {beforePoll, armedGroup(control)}, machineSettings.dose.intent());
     stateHandler.handleState();
     stateHandler.applyOutputs(stateActor);
     if (stateHandler.persist(preferenceHelper, firmwareUpdate::canWriteNewShotSlots()))
@@ -211,7 +211,7 @@ void loop()
     network::pause(firmwareUpdate::needsBleRadio());
     network::processSettings(!externalEditAllowed());
     network::setCommandBusy(operationBlocksEdits, programming());
-    homeAssistant::processCommand(volumetricsHelper, stateHandler, preferenceHelper,
+    homeAssistant::processCommand(machineSettings, stateHandler, preferenceHelper,
                                   operationBlocksEdits, externalEditAllowed());
     processProtocolRequests(operationBlocksEdits, wasProgramming);
     network::setCommandBusy(state.settingsBlockedByOperation(), state.programming.busy());
@@ -226,11 +226,11 @@ void loop()
         journal.condition(Code::NoFlow, 1, snapshot.one.noFlow, snapshot.one.current);
     if constexpr (FLOWMETERS_ACTIVE && GROUP_TWO_ACTIVE)
         journal.condition(Code::NoFlow, 2, snapshot.two.noFlow, snapshot.two.current);
-    const auto activity = volumetricsHelper.activity(state.updatingFirmware);
+    const auto activity = control.activity(machineSettings.scaleEnabled() && !state.updatingFirmware);
     publishSnapshot({snapshot, dose.settings().names,
                      dose.editRevision(),
                      activity, dose.settings().mode, dose.settings().targets});
-    homeAssistant::publishMaintenance(volumetricsHelper, stateHandler, activity);
+    homeAssistant::publishMaintenance(machineSettings, stateHandler, activity);
     journal.persist(preferenceHelper, idle);
     if (idle)
         lan::persistIdentity();

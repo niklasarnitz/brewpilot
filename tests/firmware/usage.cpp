@@ -31,7 +31,7 @@ void usageDispensing()
     c.load(m.preferences);
     m.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 5, false);
     m.volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 9, false);
-    m.volumes.editCleaning(4, {10000, 5000, 2, 100}, false);
+    m.volumes.cleaning.edit(4, {10000, 5000, 2, 100}, false);
     m.volumes.queueLearnedTea(500);
     m.save();
 
@@ -312,6 +312,7 @@ void usageLoadRetry()
         require(!c.countsReliable() && testBlobs.at("USAGE") == baseline,
                 "a wash and even a full usage reset wait for the stored cleaning baseline while NVS is unavailable");
         testFailReadKey.clear();
+        testMillis += 5000;
         c.sample(10000, false, false, false);
         c.persist(m.preferences, true);
         reboot.load(m.preferences);
@@ -331,6 +332,7 @@ void usageLoadRetry()
     c.sample(5000, false, true, 43);
     testFailReadKey.clear();
     c.persist(m.preferences, true);
+    testMillis += 5000;
     c.sample(300000, false, false, 0);
     c.persist(m.preferences, true);
     require(!c.countsReliable() && !c.resetCleaning(1) && testBlobs.at("USAGE") == unsupported,
@@ -341,6 +343,7 @@ void usageLoadRetry()
     require(!c.countsReliable() && testBlobs.at("USAGE") == unsupported,
             "authorizing a full repair does not make counts reliable until the replacement commits");
     testFailWriteKey.clear();
+    testMillis += 5000;
     c.sample(305000, false, false, 0);
     c.persist(m.preferences, true);
     reboot.load(m.preferences);
@@ -354,6 +357,7 @@ void usageLoadRetry()
     c.resetAll();
     c.extraction(1, uint8_t(Group::Continuous), false, 5000);
     testFailReadKey.clear();
+    testMillis += 5000;
     c.sample(5000, false, false, 0);
     c.persist(m.preferences, true);
     reboot.load(m.preferences);
@@ -461,10 +465,10 @@ void usageWeightOutcomes()
     key(Event::CONTINUOUS);
     expect(4, 3, "only STOP closes and counts this preset");
 
-    require(m.volumes.dose.setMode(DoseMode::Volumetric, false) == 0, "program a volumetric dose by weight");
+    require(m.volumes.dose.setMode(DoseMode::Volumetric, false) == CommandResult::Ok, "program a volumetric dose by weight");
     const auto learn = [&](unsigned pulses) {
-        m.volumes.teach(scale::Program::Open, 0, false);
-        m.volumes.teach(scale::Program::Armed, 181, false);
+        m.volumes.dose.teach(scale::Program::Open, 0, false);
+        m.volumes.dose.teach(scale::Program::Armed, 181, false);
         open();
         m.pulses(group, pulses);
         reading(181);
@@ -496,7 +500,7 @@ void usageConcurrentOperations()
         const usage::Record baseline{1, {{}, {}, {8, 13}}};
         require(m.preferences.writeUsage(baseline), "seed different counters for overlapping washes");
         c.load(m.preferences);
-        m.volumes.editCleaning(4, {10000, 5000, 1, 100}, false);
+        m.volumes.cleaning.edit(4, {10000, 5000, 1, 100}, false);
         m.tick(Event::AUTO_BACKFLUSH);
         require(!m.handler.cleaningStatus().concurrentBrewing, "washing alone is not concurrent brewing");
         m.tick(Event::NONE, Event::AUTO_BACKFLUSH, false, 200);

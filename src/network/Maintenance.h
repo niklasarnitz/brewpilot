@@ -2,12 +2,13 @@
 
 #include "Health.h"
 #include "domain/Doses.h"
+#include "domain/RecordState.h"
 #include "domain/Scale.h"
+#include "domain/Usage.h"
 #include "network/Command.h"
 #include "storage/CleaningSettings.h"
 #include "storage/Diagnostics.h"
 #include "storage/DoseSettings.h"
-#include "storage/UsageCounters.h"
 #include <functional>
 #include <optional>
 #include <string>
@@ -31,7 +32,7 @@ struct Maintenance
     std::optional<scale::Identity> secondaryScale{};
     uint8_t calibrationGroup = 0;
     uint32_t teaMs = 0;
-    cleaning::Storage cleaningStorage = cleaning::Storage::Ready;
+    RecordState cleaningStorage = RecordState::Ready;
 };
 
 using PublishConfig = std::function<bool(const char *, const char *)>;

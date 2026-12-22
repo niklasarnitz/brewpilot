@@ -15,7 +15,6 @@ namespace
 {
 constexpr uint32_t format = 2;
 constexpr int64_t writeIntervalUs = 60'000'000;
-constexpr int64_t firstRetryUs = 5'000'000;
 constexpr int64_t maxRetryUs = 300'000'000;
 std::atomic clockSynchronized{false};
 constexpr struct { Source source; Severity severity; } kinds[] = {
@@ -61,11 +60,11 @@ void Journal::begin(PreferenceHelper &store, int resetReason, const char *firmwa
         resetReason == ESP_RST_CPU_LOCKUP)
         record(Code::AbnormalReset, 0, resetReason);
     std::snprintf(log.firmware, sizeof(log.firmware), "%s", firmware);
-    load(store, esp_timer_get_time());
+    load(store);
     dirty = true;
 }
 
-void Journal::load(PreferenceHelper &store, int64_t now)
+void Journal::load(PreferenceHelper &store)
 {
     using Read = PreferenceHelper::Read;
     Log stored{};
@@ -76,14 +75,14 @@ void Journal::load(PreferenceHelper &store, int64_t now)
         loadState = read == Read::Unavailable ? LoadState::Retry : LoadState::Blocked;
         condition(Code::JournalUnreadable, 0, true);
         if (loadState == LoadState::Retry)
-            delayRetry(now);
+            delayRetry();
         return;
     }
 
     loadState = LoadState::Ready;
     retryDelayUs = 0;
     condition(Code::JournalUnreadable, 0, false);
-    log.boot = stored.boot + 1;
+    log.boot = std::max(log.boot, stored.boot + 1);
 
     // Rebase this boot's stamps before prepending the tail of the older window.
     for (size_t i = 0; i < log.size; ++i)
@@ -121,10 +120,10 @@ void Journal::load(PreferenceHelper &store, int64_t now)
     }
 }
 
-void Journal::delayRetry(int64_t now)
+void Journal::delayRetry()
 {
-    retryDelayUs = retryDelayUs ? std::min(retryDelayUs * 2, maxRetryUs) : firstRetryUs;
-    nextWriteAt = now + retryDelayUs;
+    retryDelayUs = retryDelayUs ? std::min(retryDelayUs * 2, maxRetryUs) : RetryDelay::interval;
+    nextWrite.start(retryDelayUs);
 }
 
 void Journal::record(Code code, uint8_t context, int32_t measurement, time_t now)
@@ -162,6 +161,23 @@ void Journal::condition(Code code, uint8_t context, bool present, int32_t measur
     }
 }
 
+void Journal::setBoot(uint32_t boot)
+{
+    const auto renumber = [this, boot](Stamp &stamp) {
+        if (stamp.boot == log.boot)
+            stamp.boot = boot;
+    };
+    for (size_t i = 0; i < log.size; ++i)
+        renumber(log.events[i].at);
+    for (auto &total : log.totals)
+        if (total.count)
+        {
+            renumber(total.first);
+            renumber(total.last);
+        }
+    log.boot = boot;
+}
+
 void Journal::clear()
 {
     log.size = 0;
@@ -169,21 +185,19 @@ void Journal::clear()
     log.totals = {};
     // Explicit clear bypasses normal batching. A failed save still backs off.
     // Allow replacement of an unreadable journal, without clearing live condition latches.
-    nextWriteAt = retryDelayUs = 0;
+    nextWrite.clear();
+    retryDelayUs = 0;
     loadState = LoadState::Ready;
     dirty = true;
 }
 
 void Journal::persist(PreferenceHelper &store, bool idle)
 {
-    if (!idle || !dirty || loadState == LoadState::Blocked)
-        return;
-    const auto now = esp_timer_get_time();
-    if (now < nextWriteAt)
+    if (!idle || !dirty || loadState == LoadState::Blocked || (nextWrite.pending() && !nextWrite.due()))
         return;
     if (loadState == LoadState::Retry)
     {
-        load(store, now);
+        load(store);
         if (loadState != LoadState::Ready)
             return;
     }
@@ -193,10 +207,10 @@ void Journal::persist(PreferenceHelper &store, bool idle)
     {
         condition(Code::JournalUnreadable, 0, false);
         retryDelayUs = 0;
-        nextWriteAt = now + writeIntervalUs;
+        nextWrite.start(writeIntervalUs);
     }
     else
-        delayRetry(now);
+        delayRetry();
     dirty = !saved;
 }
 

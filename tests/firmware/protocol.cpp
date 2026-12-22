@@ -77,7 +77,7 @@ void wireCleaning()
     request.size = (sizeof(golden) - 1) / 2;
     for (size_t i = 0; i < request.size; ++i)
         request.bytes[i] = std::stoi(std::string(golden + i * 2, 2), nullptr, 16);
-    require(client.send(request).bytes[headerSize] == uint8_t(Result::Ok) && volumes.cleaning().cycles == 255,
+    require(client.send(request).bytes[headerSize] == uint8_t(Result::Ok) && volumes.cleaning.settings().cycles == 255,
             "app's masked cleaning command reaches firmware with the full cycle count");
     client.id = 1;
     auto edit = words({0, 321, 0, 0});
@@ -87,7 +87,7 @@ void wireCleaning()
     client.call(Op::SetCleaning, edit, Result::Invalid);
     edit[0] = 2;
     client.call(Op::SetCleaning, edit);
-    require(state() == 0 && volumes.cleaning().pauseMs == 321 && volumes.cleaning().cycles == 255,
+    require(state() == 0 && volumes.cleaning.settings().pauseMs == 321 && volumes.cleaning.settings().cycles == 255,
             "a second partial edit preserves the first edit and ignores unselected values");
 
     const auto saved = testBlobs.at("CLEANING");
@@ -112,7 +112,7 @@ void wireCleaning()
     client.call(Op::RepairCleaning, repair, Result::Busy);
     client.busy = false;
     client.call(Op::RepairCleaning, repair);
-    require(state() == 0 && volumes.cleaning().pumpMs == 7654 && volumes.cleaning().reminderEvery == 9,
+    require(state() == 0 && volumes.cleaning.settings().pumpMs == 7654 && volumes.cleaning.settings().reminderEvery == 9,
             "confirmed replacement repairs the setting and restores reliable readback");
 }
 
@@ -140,7 +140,7 @@ void wireSettings(Client &client)
     client.call(Op::SetTargets, words({client.revision(), 180, 0, 0, 0}), Result::Busy);
     client.f.volumes.programming.release(ProgrammingTarget::TEA);
     reportScale(control, {scale::Link::Ready, 0, millis()});
-    require(control.begin(1, Event::LEFT_SINGLE_ESPRESSO, millis(), true), "reserve the scale for tare");
+    require(control.begin(1, Event::LEFT_SINGLE_ESPRESSO, millis(), ScaleControl::WeightDose{360, 0}), "reserve the scale for tare");
     client.call(Op::SetTargets, words({client.revision(), 180, 0, 0, 0}), Result::Busy);
     control.release(1);
     for (const Bytes &invalid : {Bytes{}, Bytes{4, 'X'}, Bytes{0, 0}, Bytes{0, 0x7f}, Bytes{0, 0xc0, 0x80},
@@ -163,7 +163,7 @@ void wireSettings(Client &client)
             "timed settings carry the milliseconds and preserve UTF-8 names across a mode change");
     client.call(Op::SetName, {2});
     client.call(Op::SetTea, words({1313}));
-    require(client.f.volumes.getTeaWaterSetting() == 1313, "tea settings reach the machine");
+    require(client.f.volumes.tea.duration() == 1313, "tea settings reach the machine");
     client.busy = true;
     client.call(Op::SetTea, words({3000}), Result::Busy);
     client.call(Op::SetTargets, words({client.revision(), 2, 3, 4, 5}), Result::Busy);
@@ -198,7 +198,9 @@ void wireSettings(Client &client)
     client.call(Op::Calibrate, {2, 1});
     require(client.call(Op::ScaleActivity)[2] == 0, "disarm releases an unused calibration");
 
-    dose.storageUnavailable();
+    testFailOpen = true;
+    dose.load();
+    testFailOpen = false;
     require(client.call(Op::Settings)[5] == 2 && initial[5] == 0,
             "temporary loss and loaded settings have distinct wire states");
     mode = words({client.revision()});
@@ -212,9 +214,7 @@ void wireSettings(Client &client)
     repair.insert(repair.end(), {0, 2, 'O', 'K', 0, 0});
     client.call(Op::RepairDoses, repair, Result::Storage);
     testBlobs["DOSE_CFG"] = {7};
-    require(client.f.preferences.open(), "open the dose store");
     dose.load();
-    client.f.preferences.close();
     require(client.call(Op::Settings)[5] == 1, "an unreadable snapshot offers confirmed repair");
     client.call(Op::RepairDoses, repair, Result::Stale);
     const auto corruptRevision = words({client.revision()});
@@ -264,12 +264,12 @@ void doseConfirmationsAfterReboot()
 {
     Client before;
     before.f.volumes.setup();
-    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 57, false) == 0, "store the first non-default target");
+    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 57, false) == CommandResult::Ok, "store the first non-default target");
     const auto oldRevision = before.revision();
     auto switchMode = words({oldRevision});
     switchMode.insert(switchMode.end(), {2, 1});
     const auto replaceTargets = words({oldRevision, 81, 0, 73, 0});
-    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 92, false) == 0, "another writer changes the target before reboot");
+    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 92, false) == CommandResult::Ok, "another writer changes the target before reboot");
     const auto savedStorage = testStorage;
     const auto savedBlobs = testBlobs;
     Client reboot;
@@ -322,9 +322,9 @@ void wireScaleAssignments(Client &client)
         dual[2] = 123;
         dual.insert(dual.begin(), 1);
         require(client.call(Op::ScaleAssignments) == dual, "primary-only writes retain the committed secondary");
-        ScaleControl reboot{client.f.volumes.programming};
-        reboot.loadSelection(client.f.preferences);
-        require(reboot.secondaryIdentity() && reboot.secondaryIdentity()->address[0] == 7,
+        MachineSettings reboot{client.f.preferences};
+        reboot.setup();
+        require(reboot.scale.secondaryIdentity() && reboot.scale.secondaryIdentity()->address[0] == 7,
                 "dual assignment persists across restart");
 
         secondaryEdit[1] = 6;
@@ -536,6 +536,7 @@ void namespaceRecovery()
             "the next idle retry republishes the original namespace and clears the access fault");
     testStorage.clear();
     testBlobs.clear();
+    journal.setBoot(0);
     ShotHistory erased;
     erased.load(f.preferences);
     require(erased.historyNamespace() && erased.historyNamespace() != beforeErase && erased.startShot() == 0x100000001,

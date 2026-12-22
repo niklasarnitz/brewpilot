@@ -21,7 +21,6 @@ enum class PreferenceKey
     TeaWaterMilliseconds,
     PulsesPerLitreGroupOne,
     PulsesPerLitreGroupTwo,
-    BootCount,
 };
 
 class PreferenceHelper
@@ -37,6 +36,7 @@ private:
         Read readFailure(const char *key, int error);
         Read readSnapshot(const char *key, void *record, size_t size, size_t *actual = nullptr);
         Read readULong(const char *key, uint32_t &value);
+        Read readDoseSettings(DoseSettings &settings);
         Read readDoseRecord(DoseSettings &settings);
         Read readCleaningRecord(cleaning::Settings &settings);
         Read readDoseMarker();
@@ -68,11 +68,12 @@ public:
     Read readScaleIdentity(scale::Identity &identity, std::optional<scale::Identity> &secondary);
     bool writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary = std::nullopt);
 
-    // Reads and epoch reservation need an open handle; a slot write opens its own.
+    // Shot reads and boot reservation need an open handle; a slot write opens its own.
     Read readShot(unsigned slot, shots::Record &record);
     bool writeShot(unsigned slot, const shots::StoredBytes &bytes);
-    Read reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredEpoch, bool unreadableSlots);
-    Read loadHistoryNamespace(uint64_t &value, bool epochReserved);
+    // Numbers this boot, at least atLeast and above every stored shot.
+    Read reserveBoot(uint32_t &boot, uint32_t atLeast, uint32_t highestStored, bool unreadableSlots);
+    Read loadHistoryNamespace(uint64_t &value, bool bootReserved);
 
     bool setULong(PreferenceKey key, uint32_t value);
 
