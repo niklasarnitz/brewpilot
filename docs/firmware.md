@@ -560,6 +560,30 @@ Er schreibt außerdem `firmware.json` mit Version, Größen und Signaturen. Masc
 lesen diese Datei aus dem Release, das GitHub als „Latest“ führt. Der Workflow
 setzt deshalb nach jedem Release ohne `fw-v`-Tag das neueste stabile
 Firmware-Release wieder auf „Latest“.
+Vor dem Paketieren liest der Workflow die Metadaten stabiler Firmware-Releases
+über `gh api --paginate --slurp`: Tag, Release-Text, Namen und Größen der `.bin`-
+Assets sowie passende `.bin.sig`-Assets. Alte Releases benötigen kein Manifest;
+unsignierte Images werden übersprungen. `tools/package-firmware.py --collect-history
+TAG RELEASES_JSON HISTORIE_JSON` behält ältere signierte Images für entfallene
+Maschinen oder PCB-Revisionen sowie kleinere Images für kleinere OTA-Slots.
+Pro Ziel bleiben nur Images erhalten, die für mindestens eine Slotgröße die
+neueste passende Version sind, unter Berücksichtigung des aktuellen Builds.
+Erst danach lädt das Werkzeug ausschließlich die erhaltenen 64-Byte-Signaturen
+mit `gh api` über ihre Asset-API-URLs, niemals alte Binärdateien. Der Netzwerkschritt
+hat keinen Build-Signierschlüssel. Der getrennte Signierschritt arbeitet ohne
+Netzwerk; sein optionaler dritter Parameter
+`tools/package-firmware.py TAG AUSGABE HISTORIE_JSON` liest die gesammelten Daten.
+Es werden keine alten Kataloge zusammengeführt: gelöschte Releases oder Assets
+tauchen im nächsten Katalog nicht mehr auf. Tags, Hinweise, Größen und Signaturen
+der erhaltenen Images gehören weiterhin zum ursprünglichen Release.
+Diese alten Assets dürfen deshalb nicht gelöscht werden. Bei mehr als 8 KiB
+bricht das Paketieren ab, statt unterstützte Ziele still zu entfernen.
+Die Maschine liest weiterhin nur eine Datei und wählt daraus die neueste
+passende stabile Version oberhalb ihrer installierten Version. Das bisherige
+Format bleibt auf oberster Ebene erhalten; optionale `releases` ergänzen ältere
+Einträge. Alte Firmware ohne diese Erweiterung sieht weiterhin nur den obersten
+Eintrag. Das [Discovery-Format](machine-protocol.md#firmware-discovery-and-home-assistant-status)
+zeigt ein Beispiel für v1 → v2, wenn v3 die PCB-Revision nicht mehr unterstützt.
 Ohne Schlüssel (zum Beispiel ein Pull Request aus einem Fork) baut die Firmware
 trotzdem, schreibt `UNSIGNED` ins Log und löscht eine alte `.sig`; ein solches
 Image lässt sich nur per USB flashen. Von Hand signiert

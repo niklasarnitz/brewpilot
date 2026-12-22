@@ -70,15 +70,12 @@ bool upgrades(std::string_view tag, std::string_view running)
 }
 
 const cJSON *get(const cJSON *object, const char *key) { return cJSON_GetObjectItemCaseSensitive(object, key); }
-} // namespace
 
-bool parseManifest(const std::string &json, const RunningImage &running, std::optional<Release> &newer)
+bool considerRelease(const cJSON *object, const RunningImage &running, std::optional<Release> &newer)
 {
-    newer.reset();
-    const std::unique_ptr<cJSON, decltype(&cJSON_Delete)> root(cJSON_ParseWithOpts(json.c_str(), nullptr, true), cJSON_Delete);
-    const auto *tag = get(root.get(), "tag");
-    const auto *notes = get(root.get(), "notes");
-    const auto *images = get(root.get(), "images");
+    const auto *tag = get(object, "tag");
+    const auto *notes = get(object, "notes");
+    const auto *images = get(object, "images");
     if (!cJSON_IsString(tag) || !cJSON_IsString(notes) || !cJSON_IsObject(images))
         return false;
     if (!upgrades(tag->valuestring, running.version))
@@ -88,7 +85,7 @@ bool parseManifest(const std::string &json, const RunningImage &running, std::op
     name.append(running.machine).append("-pcb-").append(running.pcb).append("-").append(tag->valuestring).append(".bin");
     const auto *image = get(images, name.c_str());
     if (!image)
-        return true; // This release dropped support for this machine or board.
+        return true; // Another catalog entry may still support this machine and board.
     const auto *size = get(image, "size");
     const auto *signature = get(image, "signature");
     Release release{tag->valuestring, notes->valuestring, std::string(downloads).append(tag->valuestring).append("/").append(name), 0, {}};
@@ -97,8 +94,30 @@ bool parseManifest(const std::string &json, const RunningImage &running, std::op
         !hex::decode(signature->valuestring, release.signature.data(), release.signature.size()))
         return false;
     release.imageSize = uint32_t(size->valuedouble);
-    if (release.imageSize <= running.slotCapacity)
+    if (release.imageSize <= running.slotCapacity &&
+        (!newer || upgrades(release.tag, std::string_view(newer->tag).substr(3))))
         newer = std::move(release);
+    return true;
+}
+} // namespace
+
+bool parseManifest(const std::string &json, const RunningImage &running, std::optional<Release> &newer)
+{
+    newer.reset();
+    const std::unique_ptr<cJSON, decltype(&cJSON_Delete)> root(cJSON_ParseWithOpts(json.c_str(), nullptr, true), cJSON_Delete);
+    std::optional<Release> selected;
+    if (!considerRelease(root.get(), running, selected))
+        return false;
+    const auto *releases = get(root.get(), "releases");
+    if (releases)
+    {
+        if (!cJSON_IsArray(releases))
+            return false;
+        for (const auto *entry = releases->child; entry; entry = entry->next)
+            if (!considerRelease(entry, running, selected))
+                return false;
+    }
+    newer = std::move(selected);
     return true;
 }
 } // namespace ota

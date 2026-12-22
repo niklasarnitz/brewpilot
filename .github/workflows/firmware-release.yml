@@ -35,12 +35,21 @@ jobs:
           test "$(git describe --tags --match 'fw-v*' --always --dirty)" = "$TAG"
           python -m pip install --only-binary :all: --require-hashes -r .github/firmware-requirements.txt
           pio run
+      - name: Collect signed compatible images from stable release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # No build signing key in this network step. Only retained 64-byte signatures are downloaded,
+        # never historical binaries or manifests. Missing/unsigned assets are not OTA candidates.
+        run: |
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > "$RUNNER_TEMP/firmware-releases.json"
+          python tools/package-firmware.py --collect-history "$TAG" "$RUNNER_TEMP/firmware-releases.json" "$RUNNER_TEMP/firmware-history.json"
       - name: Package and sign OTA images by embedded target
         # Fails without the key: a release without signatures could not be installed over Bluetooth.
         env:
           FIRMWARE_SIGNING_KEY: ${{ secrets.FIRMWARE_SIGNING_KEY }}
           RELEASE_NOTES: ${{ github.event.release.body }}
-        run: python tools/package-firmware.py "$TAG" "$RUNNER_TEMP/firmware"
+        run: python tools/package-firmware.py "$TAG" "$RUNNER_TEMP/firmware" "$RUNNER_TEMP/firmware-history.json"
       - uses: actions/upload-artifact@v4
         with:
           name: firmware

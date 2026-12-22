@@ -55,6 +55,12 @@ std::string manifestFor(std::string_view tag, const std::string &name, const std
            R"(":{"size":)" + size + R"(,"signature":")" + signature + R"("}}})";
 }
 
+std::string withHistory(std::string current, const std::string &history)
+{
+    current.pop_back();
+    return current + R"(,"releases":[)" + history + "]}";
+}
+
 const std::string image = imageName(build::machine, "0.3", "fw-v1.1.0");
 const std::string compatible = manifestFor("fw-v1.1.0", image, "1024", [] {
     std::string digits;
@@ -135,6 +141,24 @@ void testManifest()
     assert(parse(manifestFor("fw-v2.0.0", name, "352"), "v1.0.0", 351) && !newer); // One byte above the slot.
     for (const auto &[machine, pcb] : {std::pair{"la-cimbali-m29-select", "0.3"}, std::pair{"rancilio-s27", "0.30"}})
         assert(parse(manifestFor("fw-v2.0.0", name), "v1.0.0", 4096, machine, pcb) && !newer);
+
+    auto v2 = manifestFor("fw-v2.0.0", name, "352", signature);
+    v2.replace(v2.find("Release notes"), std::strlen("Release notes"), "Older PCB notes");
+    const auto v3Dropped = manifestFor("fw-v3.0.0", imageName("rancilio-s27", "0.4", "fw-v3.0.0"));
+    assert(parse(withHistory(v3Dropped, v2), "v1.0.0", 352));
+    assert(newer && newer->tag == "fw-v2.0.0" && newer->notes == "Older PCB notes" &&
+           newer->signature[0] == 0x0f && newer->imageSize == 352 &&
+           newer->imageUrl == "https://github.com/niklasarnitz/brewpilot/releases/download/fw-v2.0.0/" + name);
+    assert(parse(withHistory(v3Dropped, v2), "v2.0.0", 352) && !newer);
+    const auto v3 = manifestFor("fw-v3.0.0", imageName("rancilio-s27", "0.3", "fw-v3.0.0"), "1024");
+    assert(parse(withHistory(v3, v2), "v1.0.0", 352) && newer && newer->tag == "fw-v2.0.0");
+    assert(parse(withHistory(v3, v2), "v1.0.0", 1024) && newer && newer->tag == "fw-v3.0.0");
+    assert(parse(withHistory(v3Dropped, v2 + "," + v3), "v1.0.0", 1024) && newer && newer->tag == "fw-v3.0.0");
+    assert(parse(withHistory(v3Dropped, v3 + "," + v2), "v1.0.0", 1024) && newer && newer->tag == "fw-v3.0.0");
+    assert(!parse(withHistory(v3, v2 + ",null"), "v1.0.0") && !newer);
+    for (const auto *wrongHistory : {"{}", "null", "[{}]"})
+        assert(!parse(v3.substr(0, v3.size() - 1) + R"(,"releases":)" + wrongHistory + "}", "v1.0.0") && !newer);
+    assert(parse(withHistory(v3, ""), "v1.0.0", 1024) && newer && newer->tag == "fw-v3.0.0");
 
     for (const auto *size : {"351", "4294967296", "352.5", "\"352\"", "null"})
         assert(!parse(manifestFor("fw-v2.0.0", name, size)) && !newer);
@@ -439,7 +463,8 @@ int main(int argc, char **argv)
     poll();
     releaseService::mqttCheck();
     assert(haContains(R"("command_status":"busy")"));
-    serve(compatible);
+    // The latest release dropped this PCB. The real check and install must use the older asset and signature.
+    serve(withHistory(manifestFor("fw-v3.0.0", imageName(build::machine, "0.4", "fw-v3.0.0")), compatible));
     runWorker();
     assert(statusContains(R"("latest_version":"v1.1.0")") && statusContains(R"("ready":true)"));
     releaseService::setMachineReady(true, true); // Stable samples from the machine loop do not change the epoch.

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,10 @@ SIGNATURE_CHECK = os.environ.get("OTA_SIGNATURE_CHECK")
 spec = importlib.util.spec_from_file_location("sign_firmware", SIGN_SCRIPT)
 signer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(signer)
+
+spec = importlib.util.spec_from_file_location("package_firmware", ROOT / "tools/package-firmware.py")
+packager = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(packager)
 
 
 def throwaway_key():
@@ -99,6 +104,124 @@ class BuildFirmwareTests(unittest.TestCase):
 
 
 class ReleaseFirmwareTests(unittest.TestCase):
+    def test_carries_forward_compatible_releases_when_a_target_is_dropped_or_outgrows_a_slot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pem, point = throwaway_key()
+            firmware_root(root, point)
+            env = {**keyless_env(root), 'FIRMWARE_SIGNING_KEY': pem}
+            history = root / 'history.json'
+            releases = []
+            signatures = {}
+            image = root / '.pio/build/board/firmware.bin'
+            image.parent.mkdir(parents=True)
+            (root / 'platformio.ini').write_text('[env:board]\n')
+
+            def package(version, pcb, size):
+                target = f'BrewPilot image: machine=rancilio-s27 pcb={pcb}'.encode()
+                image.write_bytes((bytes(0x120) + target.ljust(64, b'\0')).ljust(size, b'x'))
+                output = root / version
+                with patch.object(packager.subprocess, 'run', side_effect=lambda args, **kwargs:
+                                  subprocess.CompletedProcess(args, 0, signatures[args[2]])):
+                    collected = packager.collect_history(version, [releases], {('rancilio-s27', pcb): size})
+                history.write_text(json.dumps(collected))
+                subprocess.run([sys.executable, str(ROOT / 'tools/package-firmware.py'), version,
+                                str(output), str(history)], cwd=root,
+                               env={**env, 'RELEASE_NOTES': f'Notes for {version}'},
+                               check=True, capture_output=True)
+                manifest = json.loads((output / 'firmware.json').read_text())
+                assets = []
+                for binary in output.glob('*.bin'):
+                    url = f'https://api.github.com/repos/owner/repo/releases/assets/{len(signatures)}'
+                    signatures[url] = Path(f'{binary}.sig').read_bytes()
+                    assets.extend([{'name': binary.name, 'size': binary.stat().st_size},
+                                   {'name': binary.name + '.sig', 'size': 64, 'url': url}])
+                releases.append({'tag_name': version, 'body': f'Notes for {version}',
+                                 'draft': False, 'prerelease': False, 'assets': assets})
+                return manifest
+
+            v1 = package('fw-v1.0.0', '0.3', 400)
+            v2 = package('fw-v2.0.0', '0.3', 500)
+            v3 = package('fw-v3.0.0', '0.4', 600)
+            self.assertEqual(v3['releases'], [
+                {key: v2[key] for key in ('tag', 'notes', 'images')}, v1])
+            # A larger v4 must retain v3 for its smaller slots, as well as the dropped board.
+            v4 = package('fw-v4.0.0', '0.4', 700)
+            self.assertEqual([item['tag'] for item in v4['releases']],
+                             ['fw-v3.0.0', 'fw-v2.0.0', 'fw-v1.0.0'])
+            # A newer, smaller image dominates all older images of that target, not other PCBs.
+            v5 = package('fw-v5.0.0', '0.4', 550)
+            self.assertEqual([item['tag'] for item in v5['releases']], ['fw-v2.0.0', 'fw-v1.0.0'])
+            self.assertEqual(v5['releases'][0]['images'], v2['images'])
+            self.assertLessEqual(len((root / 'fw-v5.0.0/firmware.json').read_bytes()), 8192)
+
+            # Every dropped PCB still matters. Do not truncate history to make the catalog fit.
+            for index in range(40):
+                name = f'BrewPilot-rancilio-s27-pcb-9.{index}-fw-v0.0.{index}.bin'
+                url = f'https://api.github.com/repos/owner/repo/releases/assets/{len(signatures)}'
+                signatures[url] = bytes(64)
+                releases.append({'tag_name': f'fw-v0.0.{index}', 'body': 'Old board', 'draft': False,
+                                 'prerelease': False, 'assets': [{'name': name, 'size': 400},
+                                                               {'name': name + '.sig', 'size': 64, 'url': url}]})
+            with self.assertRaises(subprocess.CalledProcessError) as failure:
+                package('fw-v6.0.0', '0.4', 550)
+            self.assertIn(b'above 8 KiB', failure.exception.stderr)
+            self.assertFalse((root / 'fw-v6.0.0/firmware.json').exists())
+
+    def test_metadata_history_downloads_only_retained_signatures_across_pages_without_a_key(self):
+        def release(tag, pcb, size, asset_id, **flags):
+            name = f'BrewPilot-rancilio-s27-pcb-{pcb}-{tag}.bin'
+            return {'tag_name': tag, 'body': 'Notes $(must not run) "quoted"', 'draft': False,
+                    'prerelease': False, 'assets': [{'name': name, 'size': size},
+                    {'name': name + '.sig', 'size': 64,
+                     'url': f'https://api.github.com/repos/owner/repo/releases/assets/{asset_id}'}], **flags}
+
+        pages = [[release('fw-v9.0.0', '0.3', 600, 9), release('fw-v2.0.0', '0.3', 600, 2)],
+                 [release('fw-v8.0.0', '0.3', 400, 8), release('fw-v9.0.0', '0.4', 700, 94),
+                  release('fw-v11.0.0', '0.3', 352, 11), release('fw-v10.0.1-rc.1', '0.3', 352, 12),
+                  release('fw-v7.0.0', '0.5', 400, 7, draft=True),
+                  release('fw-v6.0.0', '0.5', 400, 6, prerelease=True),
+                  release('fw-v5.0.0', '0.6', 400, 5, assets=[{'name': 'firmware.bin', 'size': 400}])]]
+        unsigned = release('fw-v9.1.0', '0.3', 352, 91)
+        unsigned['assets'].pop()  # An unsigned newer image must not hide a signed older one.
+        pages[0].append(unsigned)
+        wrong_size = release('fw-v9.2.0', '0.3', 352, 92)
+        wrong_size['assets'][1]['size'] = 63
+        pages[0].append(wrong_size)
+        with patch.object(packager.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'a' * 64)) as get, \
+                patch.object(packager.signer, 'find_key', side_effect=AssertionError('network step read signing key')):
+            collected = packager.collect_history('fw-v10.0.0', pages, {('rancilio-s27', '0.4'): 500})
+        self.assertEqual([item['tag'] for item in collected['releases']], ['fw-v9.0.0', 'fw-v8.0.0'])
+        self.assertEqual([call.args[0] for call in get.call_args_list], [
+            ['gh', 'api', f'https://api.github.com/repos/owner/repo/releases/assets/{asset_id}',
+             '-H', 'Accept: application/octet-stream'] for asset_id in (9, 8)])
+        for item in collected['releases']:
+            self.assertEqual(item['notes'], 'Notes $(must not run) "quoted"')
+            self.assertEqual(next(iter(item['images'].values()))['signature'], (b'a' * 64).hex())
+        # Deleted releases and their assets disappear with the live inventory; no stale catalog is merged.
+        with patch.object(packager.subprocess, 'run') as get:
+            self.assertEqual(packager.collect_history('fw-v10.0.0', [[]], {})['releases'], [])
+            self.assertEqual(packager.collect_history('fw-v10.0.0-rc.1', pages, {})['releases'], [])
+            get.assert_not_called()
+
+    def test_metadata_history_rejects_wrong_signature_lengths_and_foreign_asset_urls(self):
+        release = {'tag_name': 'fw-v2.0.0', 'body': None, 'draft': False, 'prerelease': False, 'assets': [
+            {'name': 'BrewPilot-rancilio-s27-pcb-0.3-fw-v2.0.0.bin', 'size': 400},
+            {'name': 'BrewPilot-rancilio-s27-pcb-0.3-fw-v2.0.0.bin.sig', 'size': 64,
+             'url': 'https://api.github.com/repos/owner/repo/releases/assets/2'}]}
+        for signature in (bytes(63), bytes(65)):
+            with patch.object(packager.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, signature)):
+                with self.assertRaisesRegex(ValueError, '64-byte detached signature'):
+                    packager.collect_history('fw-v3.0.0', [[release]], {})
+        with patch.object(packager.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, ['gh', 'api'])):
+            with self.assertRaises(subprocess.CalledProcessError):
+                packager.collect_history('fw-v3.0.0', [[release]], {})
+        release['assets'][1]['url'] = 'https://example.com/$(untrusted)'
+        with patch.object(packager.subprocess, 'run') as get:
+            with self.assertRaisesRegex(ValueError, 'Invalid GitHub signature asset URL'):
+                packager.collect_history('fw-v3.0.0', [[release]], {})
+            get.assert_not_called()
+
     def test_packages_only_complete_machine_revision_sets(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
