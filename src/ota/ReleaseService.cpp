@@ -1,6 +1,6 @@
-#include "network/ReleaseService.h"
+#include "ota/ReleaseService.h"
 #include "network/HomeAssistantUpdate.h"
-#include "ble/FirmwareUpdate.h"
+#include "ota/FirmwareUpdate.h"
 #include "config/BuildIdentity.h"
 
 #include <algorithm>

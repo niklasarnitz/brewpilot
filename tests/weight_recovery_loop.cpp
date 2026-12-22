@@ -4,7 +4,7 @@
 #include "ble/ScaleClient.h"
 #include "network/Lan.h"
 #include "network/Network.h"
-#include "network/ReleaseService.h"
+#include "ota/ReleaseService.h"
 #include "storage/Diagnostics.h"
 #include <NimBLEDevice.h>
 #include <esp_timer.h>

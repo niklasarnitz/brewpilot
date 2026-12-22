@@ -7,7 +7,7 @@
 #include "network/LanCommands.h"
 #include "network/Maintenance.h"
 #include "network/Network.h"
-#include "network/ReleaseService.h"
+#include "ota/ReleaseService.h"
 #include "state/BoilerStateHandler.h"
 #include "storage/Diagnostics.h"
 #include <algorithm>
@@ -54,7 +54,7 @@ static protocol::Request commandFrame(Operation operation, std::initializer_list
     static uint32_t id = 0;
     protocol::Request request{{protocol::version, uint8_t(operation), 41}, protocol::headerSize + bytes.size()};
     auto *out = request.bytes.data() + 6;
-    shots::put(out, ++id);
+    bytes::put(out, ++id);
     std::copy(bytes.begin(), bytes.end(), out);
     return request;
 }
@@ -73,8 +73,8 @@ static protocol::Request doseTargets(const DoseControl &dose, DoseValues targets
 {
     auto request = commandFrame(Operation::SetTargets);
     auto *out = request.bytes.data() + protocol::headerSize;
-    shots::put(out, uint32_t(41) ^ dose.editRevision());
-    for (auto target : targets) shots::put(out, target);
+    bytes::put(out, uint32_t(41) ^ dose.editRevision());
+    for (auto target : targets) bytes::put(out, target);
     request.size += 20;
     return request;
 }
@@ -1592,7 +1592,7 @@ void checkSharedCommandSessions(protocol::Reply &lanReply)
         require(lanReply.size >= minimumSize, "the reply includes the new namespace and the existing fields");
         const auto *payload = lanReply.bytes.data() + 11;
         const auto &saved = testBlobs.at("SHOT_NAMESPACE");
-        require(saved.size() == 8 && shots::get<uint64_t>(payload) &&
+        require(saved.size() == 8 && bytes::get<uint64_t>(payload) &&
                     std::equal(saved.begin(), saved.end(), lanReply.bytes.begin() + 11,
                                [](char stored, uint8_t wire) { return uint8_t(stored) == wire; }),
                 "both links publish the durable history namespace");
@@ -2407,7 +2407,7 @@ void testIntegratedAcceptance()
     const auto *storedNamespace = reinterpret_cast<const uint8_t *>(historyNamespace.data());
     require(reloaded.dose.settings().targets == DoseValues{7, 0, 0, 19} &&
                 !reloaded.scale.scaleIdentity() &&
-                reloadedHistory.historyNamespace() == shots::get<uint64_t>(storedNamespace) &&
+                reloadedHistory.historyNamespace() == bytes::get<uint64_t>(storedNamespace) &&
                 shots::newest(reloadedHistory.entries()) == 7 && reloadedHistory.entries().records[7].id == old.id,
             "fresh readers load the current doses and durable history without seeing unconfirmed RAM shots");
     shotSlotsWritable = true;

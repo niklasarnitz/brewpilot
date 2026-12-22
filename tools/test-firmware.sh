@@ -70,7 +70,7 @@ fi
 # shellcheck disable=SC2086 # The flags are lists.
 "$compiler" $profile_flags -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     $mbedtls_cflags -I "$project_dir/src" \
-    "$project_dir/src/ble/FirmwareSignature.cpp" "$project_dir/tests/ota_signature.cpp" \
+    "$project_dir/src/ota/Signature.cpp" "$project_dir/tests/ota_signature.cpp" \
     $mbedtls_ldflags -o "$build_dir/ota_signature"
 OTA_SIGNATURE_CHECK="$build_dir/ota_signature" python3 -m unittest discover -s "$project_dir/tests"
 # This decision target has only application headers: no Arduino, radio, or NVS doubles.
@@ -91,10 +91,10 @@ scales="$project_dir/src/ble/scales"
 unity="$project_dir/tests/vendor/unity"
 # The host loop links test doubles for the ESP32 radio and flash adapters.
 sources=$(find "$project_dir/src" -name '*.cpp' \
-    ! -path '*/ble/Ble.cpp' ! -path '*/ble/FirmwareUpdate.cpp' ! -path '*/ble/FirmwareSignature.cpp' \
+    ! -path '*/ble/Ble.cpp' ! -path '*/ota/FirmwareUpdate.cpp' ! -path '*/ota/Signature.cpp' \
     ! -path '*/ble/ScaleClient.cpp' \
     ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' ! -path '*/network/Lan.cpp' \
-    ! -path '*/network/ReleaseService.cpp' ! -path '*/network/GitHubFirmware.cpp' | LC_ALL=C sort)
+    ! -path '*/ota/ReleaseService.cpp' ! -path '*/ota/GitHubFirmware.cpp' | LC_ALL=C sort)
 firmware_tests=$(find "$project_dir/tests/firmware" -name '*.cpp' ! -name 'AcceptanceNetwork.cpp' | LC_ALL=C sort)
 "${CC:-cc}" -std=c99 -DUNITY_EXCLUDE_SETJMP_H -c "$unity/unity.c" -o "$build_dir/unity.o"
 
@@ -116,7 +116,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     export LLVM_PROFILE_FILE="$out/%m-%p.profraw"
     # shellcheck disable=SC2086
     adapter firmware_update_loop $mbedtls_cflags -I "$project_dir/tests/ota" -include "$project_dir/tests/ota/SignatureFaults.h" \
-        "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/src/ble/FirmwareSignature.cpp" $mbedtls_ldflags
+        "$project_dir/src/ota/FirmwareUpdate.cpp" "$project_dir/src/ota/Signature.cpp" $mbedtls_ldflags
     # The default run covers a pending image. Each other boot needs fresh static state.
     for boot in download usb factory valid read-error mark-error no-slot; do
         "$out/firmware_update_loop" "$boot"
@@ -128,13 +128,13 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         "$project_dir/src/protocol/Envelope.cpp" -lmbedx509 $mbedtls_ldflags
     adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -idirafter "$project_dir/tests/ble" \
         "$project_dir/src/network/Network.cpp" "$project_dir/src/network/Maintenance.cpp" "$project_dir/src/storage/DoseSettings.cpp" \
-        "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/network/FirmwareReleases.cpp"
+        "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/ota/FirmwareReleases.cpp"
     # shellcheck disable=SC2086 # The include path is passed as part of the adapter flags.
     adapter release_update_loop -pthread -I "$project_dir/tests/release" -I "$project_dir/tests/ota" \
         -I "$project_dir/tests/firmware" -isystem "$cjson_include" \
         "-DBREWPILOT_RELEASE_FIXTURE=\"$project_dir/tests/release/fixtures/github-page-1.json\"" \
-        "$project_dir/src/network/ReleaseService.cpp" "$project_dir/src/network/GitHubFirmware.cpp" \
-        "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/network/FirmwareReleases.cpp" \
+        "$project_dir/src/ota/ReleaseService.cpp" "$project_dir/src/ota/GitHubFirmware.cpp" \
+        "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/ota/FirmwareReleases.cpp" \
         "-L$cjson_prefix/lib" -lcjson
     "$out/release_update_loop" lan-check
     "$out/release_update_loop" reboot
@@ -200,7 +200,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         -DTEST_OTA_MACHINE_LOOP -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
         $mbedtls_cflags -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
         "$project_dir/tests/firmware/boot.cpp" "$project_dir/tests/firmware/PanelModel.cpp" \
-        "$project_dir/src/ble/FirmwareUpdate.cpp" "$project_dir/src/ble/FirmwareSignature.cpp" \
+        "$project_dir/src/ota/FirmwareUpdate.cpp" "$project_dir/src/ota/Signature.cpp" \
         $mbedtls_ldflags -o "$out/ota_machine_loop"
     IFS='
 '

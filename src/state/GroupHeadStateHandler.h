@@ -2,8 +2,8 @@
 
 #include <optional>
 #include <stdint.h>
-#include "ble/Shots.h"
-#include "ble/Telemetry.h"
+#include "domain/Shots.h"
+#include "protocol/Telemetry.h"
 
 #include "input/ButtonEvents.h"
 #include "state/FlowMeter.h"

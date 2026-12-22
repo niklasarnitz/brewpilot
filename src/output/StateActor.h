@@ -1,7 +1,7 @@
 #pragma once
 
 #include "config/SelectedMachine.h"
-#include "ble/Scale.h"
+#include "domain/Scale.h"
 #include "drivers/Relay.h"
 #include "drivers/Solenoid.h"
 #include "state/FlowMeter.h"

@@ -18,7 +18,7 @@
 #include "network/LanCommands.h"
 #include "network/HomeAssistantMachine.h"
 #include "network/Network.h"
-#include "network/ReleaseService.h"
+#include "ota/ReleaseService.h"
 #include "config/BoardPins.h"
 #include "config/BuildIdentity.h"
 #include "config/SelectedMachine.h"

@@ -3,7 +3,7 @@
 #include <time.h>
 #include <optional>
 
-#include "ble/Shots.h"
+#include "domain/Shots.h"
 #include "storage/PreferenceHelper.h"
 
 class ShotHistory

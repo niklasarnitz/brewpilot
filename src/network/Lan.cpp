@@ -2,7 +2,7 @@
 #include "LanCommands.h"
 #include "Log.h"
 #include "ble/Ble.h"
-#include "network/ReleaseService.h"
+#include "ota/ReleaseService.h"
 #include <esp_https_server.h>
 #include <esp_random.h>
 #include <esp_timer.h>

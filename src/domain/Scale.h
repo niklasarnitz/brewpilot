@@ -73,7 +73,7 @@ inline ReadingValidity &readingValidity(ClientSlot slot)
 
 // A one-time program-by-weight session started from the app. It is never saved.
 enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed };
-// An open or armed session of program by weight or calibration (ble/Doses.h) ends unused after two minutes.
+// An open or armed session of program by weight or calibration (domain/Doses.h) ends unused after two minutes.
 constexpr uint32_t sessionTimeoutMs = 120000;
 enum class Result : uint8_t { Ok = 0, Busy = 1, StorageError = 2, Invalid = 3 };
 enum class Phase : uint8_t { Idle, Taring, Running, Settling };

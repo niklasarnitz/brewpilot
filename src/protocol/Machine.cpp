@@ -22,7 +22,7 @@ struct Writer
     template <typename T> void put(T value)
     {
         auto *out = reply.bytes.data() + reply.size;
-        shots::put(out, value);
+        bytes::put(out, value);
         reply.size += sizeof(value);
     }
 
@@ -38,7 +38,7 @@ struct Writer
 uint32_t word(const Request &request, size_t offset)
 {
     const auto *in = request.bytes.data() + offset;
-    return shots::get<uint32_t>(in);
+    return bytes::get<uint32_t>(in);
 }
 
 bool installed(unsigned group) { return group >= unsigned(firstGroup) && group < firstGroup + groupCount; }
@@ -244,11 +244,11 @@ Result setTargets(const Machine &machine, const uint8_t *in, size_t size, uint32
     auto &dose = machine.settings.dose;
     if (size != 20)
         return Result::Invalid;
-    if (shots::get<uint32_t>(in) != revision)
+    if (bytes::get<uint32_t>(in) != revision)
         return Result::Stale;
     DoseValues values{};
     for (auto &value : values)
-        value = shots::get<uint32_t>(in);
+        value = bytes::get<uint32_t>(in);
     return Result(dose.setTargets(dose.settings().mode, values, machine.busy));
 }
 
@@ -289,7 +289,7 @@ Result setTea(const Machine &machine, const uint8_t *in, size_t size)
 {
     if (size != 4)
         return Result::Invalid;
-    const auto milliseconds = shots::get<uint32_t>(in);
+    const auto milliseconds = bytes::get<uint32_t>(in);
     if (!milliseconds)
         return Result::Invalid;
     if (machine.busy)
@@ -302,13 +302,13 @@ Result repairDoses(const Machine &machine, const uint8_t *in, size_t size, uint3
     if (size < 26 || in[5] != 1)
         return Result::Invalid;
     const auto *end = in + size;
-    if (shots::get<uint32_t>(in) != revision)
+    if (bytes::get<uint32_t>(in) != revision)
         return Result::Stale;
     DoseSettings next;
     next.mode = DoseMode(*in++);
     ++in;
     for (auto &value : next.targets)
-        value = shots::get<uint32_t>(in);
+        value = bytes::get<uint32_t>(in);
     for (auto &name : next.names)
     {
         if (in == end)
@@ -334,7 +334,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
     case Operation::SetMode:
         if (size != 6 || data[5] != 1)
             return Result::Invalid;
-        if (shots::get<uint32_t>(in) != revision)
+        if (bytes::get<uint32_t>(in) != revision)
             return Result::Stale;
         return Result(dose.setMode(DoseMode(data[4]), true, machine.busy));
     case Operation::SetTargets:
@@ -353,8 +353,8 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         if (size != 17 || (repair && data[0] != 1))
             return Result::Invalid;
         ++in;
-        const cleaning::Settings next{shots::get<uint32_t>(in), shots::get<uint32_t>(in),
-                                      shots::get<uint32_t>(in), shots::get<uint32_t>(in)};
+        const cleaning::Settings next{bytes::get<uint32_t>(in), bytes::get<uint32_t>(in),
+                                      bytes::get<uint32_t>(in), bytes::get<uint32_t>(in)};
         return Result(repair ? machine.settings.repairCleaning(next, machine.busy) :
                                machine.settings.editCleaning(data[0], next, machine.busy));
     }
@@ -383,7 +383,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         if (size != 3 || data[0] > 3)
             return Result::Invalid;
         ++in;
-        const auto weight = shots::get<uint16_t>(in);
+        const auto weight = bytes::get<uint16_t>(in);
         if (data[0] != 2 && weight)
             return Result::Invalid;
         if (data[0] == 3)
@@ -442,8 +442,8 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
     {
         if (size != 17) return Result::Invalid;
         const auto *in = data + 1;
-        const auto id = shots::get<shots::Id>(in);
-        return live(machine, data[0], id, shots::get<uint64_t>(in), out);
+        const auto id = bytes::get<shots::Id>(in);
+        return live(machine, data[0], id, bytes::get<uint64_t>(in), out);
     }
     case Operation::ScaleAssignments:
         if (size) return Result::Invalid;

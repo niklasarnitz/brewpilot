@@ -1,4 +1,4 @@
-#include "FirmwareSignature.h"
+#include "ota/Signature.h"
 
 #include <mbedtls/ecdsa.h>
 #include <mbedtls/bignum.h>

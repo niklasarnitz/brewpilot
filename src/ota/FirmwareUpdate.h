@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FirmwareUpdateSession.h"
+#include "ota/UpdateSession.h"
 
 class NimBLECharacteristic;
 

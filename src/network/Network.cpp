@@ -6,9 +6,10 @@
 #include "Log.h"
 #include "ble/Ble.h"
 #include "ble/NimBLE.h"
-#include "network/ReleaseService.h"
+#include "ota/ReleaseService.h"
 #include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
+#include <atomic>
 #include <algorithm>
 #include <WiFi.h>
 #include <cstdio>

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Scale.h"
-#include "Shots.h"
+#include "domain/Scale.h"
+#include "domain/Shots.h"
 #include "config/BuildIdentity.h"
 #include <algorithm>
 #include <array>
@@ -69,12 +69,12 @@ inline std::array<uint8_t, 20> encodeActivity(const scale::Activity &activity)
     std::array<uint8_t, 20> bytes{1, uint8_t(activity.teaching), activity.calibration, activity.calibrationGroup};
     auto *out = bytes.data() + 4;
     for (auto value : activity.pulsesPerLitre)
-        shots::put(out, value);
+        bytes::put(out, value);
     for (const auto &group : activity.groups)
     {
         *out++ = uint8_t(group.link);
         *out++ = uint8_t(group.phase);
-        shots::put(out, group.tenths);
+        bytes::put(out, group.tenths);
     }
     return bytes;
 }
@@ -87,8 +87,8 @@ inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime)
                                   s.one.cycle, s.two.cycle, model};
     auto *out = bytes.data() + 8;
     for (uint32_t pulses : {s.one.current, s.one.target, s.two.current, s.two.target})
-        shots::put(out, uint16_t(std::min<uint32_t>(pulses, UINT16_MAX)));
-    shots::put(out, uptime);
+        bytes::put(out, uint16_t(std::min<uint32_t>(pulses, UINT16_MAX)));
+    bytes::put(out, uptime);
     return bytes;
 }
 } // namespace telemetry

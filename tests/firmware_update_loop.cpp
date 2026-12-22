@@ -1,13 +1,13 @@
 // The Arduino loop must never wait on BLE: notify() waits for the NimBLE host lock, and the
 // update lock is held while flash erases. The stubs throw WouldBlock where real code would wait.
-#include "ble/FirmwareUpdate.h"
+#include "ota/FirmwareUpdate.h"
 #include "Log.h"
 #include "TestSigner.h"
-#include "ble/FirmwareSignature.h"
-#include "ble/FirmwareUpdateSession.h"
+#include "ota/Signature.h"
+#include "ota/UpdateSession.h"
 #include <NimBLEDevice.h>
 #include <Update.h>
-#include <ble/FirmwareSigningKey.h>
+#include <ota/SigningKey.h>
 #include <array>
 #include <cstdio>
 #include <cstdlib>

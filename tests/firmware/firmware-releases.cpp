@@ -1,5 +1,5 @@
 #include "Scenarios.h"
-#include "network/FirmwareReleases.h"
+#include "ota/FirmwareReleases.h"
 
 #include <stdexcept>
 

@@ -59,7 +59,7 @@ protected:
 };
 
 // Checks that the image was signed by the firmware key: ECDSA P-256 over the SHA-256 of the whole image.
-// FirmwareSignature.cpp backs it with mbedTLS; tests substitute their own.
+// Signature.cpp backs it with mbedTLS; tests substitute their own.
 class Verifier
 {
 public:

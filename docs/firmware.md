@@ -547,7 +547,7 @@ falscher Signatur bricht sie das Update mit Ergebnis 11 „falsche Signatur“ a
 alte Firmware läuft weiter, und nichts wird zum Booten ausgewählt. Das gilt für
 ein verändertes Image, für eine Signatur eines anderen Images und für eine
 Signatur eines anderen Schlüssels. Der öffentliche Schlüssel steht in
-`src/ble/FirmwareSigningKey.h` und ist einkompiliert.
+`src/ota/SigningKey.h` und ist einkompiliert.
 
 Jeder Build wird signiert: `pio run`, `./tools/build-firmware.sh` und das
 Release-Paket erzeugen `<Image>.sig`. Der private Schlüssel (PEM) kommt aus der

@@ -1,8 +1,8 @@
-#include "FirmwareUpdate.h"
+#include "ota/FirmwareUpdate.h"
 #include "Log.h"
 
 #include <Arduino.h>
-#include "NimBLE.h"
+#include "ble/NimBLE.h"
 #include <Update.h>
 #include <atomic>
 #include <charconv>
@@ -18,9 +18,9 @@
 #include <string_view>
 #include <type_traits>
 
-#include "FirmwareSignature.h"
+#include "ota/Signature.h"
 #include "config/BuildIdentity.h"
-#include <ble/FirmwareSigningKey.h>
+#include <ota/SigningKey.h>
 
 #if !defined(CONFIG_APP_ROLLBACK_ENABLE)
 #error "Firmware updates need a framework built with CONFIG_APP_ROLLBACK_ENABLE"

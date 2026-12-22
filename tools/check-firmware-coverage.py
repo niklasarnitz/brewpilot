@@ -16,8 +16,8 @@ data = json.load(sys.stdin)['data'][0]
 # Require the executable headers even when a test binary is accidentally dropped.
 sources = {p.relative_to(src) for p in src.rglob('*')
            if p.suffix in {'.h', '.hpp', '.cpp', '.c', '.cc', '.ino'} and p.resolve().is_relative_to(src)}
-protocol = {Path('ble') / name for name in ('FirmwareUpdateSession.h', 'Scale.h', 'Shots.h', 'Telemetry.h')}
-protocol.update(map(Path, ('network/HomeAssistant.h', 'network/Settings.h', 'ble/scales/remote_scales.h')))
+protocol = set(map(Path, ('ota/UpdateSession.h', 'domain/Scale.h', 'domain/Shots.h', 'protocol/Telemetry.h', 'utils/Bytes.h',
+                          'network/HomeAssistant.h', 'network/Settings.h', 'ble/scales/remote_scales.h')))
 headers = {p for p in sources if p.suffix in {'.h', '.hpp'}} - protocol
 
 # Match LLVM's checkout aliases, but only use paths from the local source inventory for reads.

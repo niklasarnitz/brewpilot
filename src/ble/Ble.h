@@ -1,10 +1,10 @@
 #pragma once
 
-#include "Doses.h"
-#include "Shots.h"
-#include "FirmwareUpdate.h"
+#include "domain/Doses.h"
+#include "domain/Shots.h"
+#include "ota/FirmwareUpdate.h"
 #include "ScaleClient.h"
-#include "Telemetry.h"
+#include "protocol/Telemetry.h"
 #include "protocol/Machine.h"
 #include "storage/DoseSettings.h"
 

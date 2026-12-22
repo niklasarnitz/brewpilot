@@ -5,8 +5,8 @@
 #include <string_view>
 
 #include <Preferences.h>
-#include "ble/Scale.h"
-#include "ble/Shots.h"
+#include "domain/Scale.h"
+#include "domain/Shots.h"
 #include "network/Packet.h"
 #include "storage/DoseSettings.h"
 #include <optional>

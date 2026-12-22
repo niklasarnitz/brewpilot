@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FirmwareUpdateSession.h"
+#include "ota/UpdateSession.h"
 
 #include <mbedtls/ecp.h>
 #include <mbedtls/md.h>

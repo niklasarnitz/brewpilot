@@ -1,7 +1,7 @@
 #pragma once
 
-#include "ble/FirmwareUpdateSession.h"
-#include "network/FirmwareReleases.h"
+#include "ota/UpdateSession.h"
+#include "ota/FirmwareReleases.h"
 
 #include <functional>
 

@@ -8,7 +8,7 @@
 #include <semaphore>
 #include <thread>
 #include <deque>
-#include "ble/Scale.h"
+#include "domain/Scale.h"
 
 #ifdef BREWPILOT_TEST_RADIO_LOOP
 #include "../firmware/Arduino.h"

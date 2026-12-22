@@ -1,7 +1,7 @@
 #include "state/ScaleControl.h"
 #include "Log.h"
 #include "ble/ScaleClient.h"
-#include "ble/Shots.h"
+#include "domain/Shots.h"
 #include "storage/Diagnostics.h"
 #include "storage/DoseControl.h"
 

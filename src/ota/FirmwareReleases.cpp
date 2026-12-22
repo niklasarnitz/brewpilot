@@ -1,5 +1,5 @@
-#include "network/FirmwareReleases.h"
-#include "ble/FirmwareUpdateSession.h"
+#include "ota/FirmwareReleases.h"
+#include "ota/UpdateSession.h"
 
 #include <algorithm>
 #include <charconv>

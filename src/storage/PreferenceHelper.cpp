@@ -447,14 +447,14 @@ PreferenceHelper::Read PreferenceHelper::loadHistoryNamespace(uint64_t &value, b
         const uint64_t high = esp_random();
         candidate = (high << 32) | esp_random();
         auto *out = bytes.data();
-        shots::put(out, candidate);
+        bytes::put(out, candidate);
         if (!candidate || preferences.putBytes(shotNamespaceKey, bytes.data(), bytes.size()) != bytes.size())
             return Read::Unavailable;
     }
     else
     {
         const auto *in = bytes.data();
-        candidate = shots::get<uint64_t>(in);
+        candidate = bytes::get<uint64_t>(in);
         if (!candidate)
             return Read::Unreadable;
     }

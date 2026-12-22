@@ -1,7 +1,7 @@
 #include "storage/DoseControl.h"
 
 #include "Log.h"
-#include "ble/Scale.h"
+#include "domain/Scale.h"
 #include "state/ScaleControl.h"
 #include "storage/Diagnostics.h"
 #include <Arduino.h>

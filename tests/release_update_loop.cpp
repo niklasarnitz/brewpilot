@@ -1,5 +1,5 @@
-#include "network/ReleaseService.h"
-#include "ble/FirmwareUpdate.h"
+#include "ota/ReleaseService.h"
+#include "ota/FirmwareUpdate.h"
 #include "config/BuildIdentity.h"
 #include <Arduino.h>
 #include <Preferences.h>

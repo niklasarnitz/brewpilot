@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Scale.h"
+#include "domain/Scale.h"
 #include <optional>
 
 namespace scale

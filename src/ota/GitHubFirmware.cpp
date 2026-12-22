@@ -1,4 +1,4 @@
-#include "network/GitHubFirmware.h"
+#include "ota/GitHubFirmware.h"
 
 #include <algorithm>
 #include <cJSON.h>

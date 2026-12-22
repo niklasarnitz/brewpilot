@@ -30,7 +30,7 @@ def throwaway_key():
 
 def firmware_root(directory, point):
     """A project directory whose firmware public key is `point`."""
-    header = directory / "src" / "ble" / "FirmwareSigningKey.h"
+    header = directory / "src" / "ota" / "SigningKey.h"
     header.parent.mkdir(parents=True)
     header.write_text("inline constexpr uint8_t signingKey[65] = {%s};\n" % ", ".join(f"0x{b:02x}" for b in point))
     return directory

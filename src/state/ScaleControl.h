@@ -1,7 +1,7 @@
 #pragma once
 
-#include "ble/Doses.h"
-#include "ble/Scale.h"
+#include "domain/Doses.h"
+#include "domain/Scale.h"
 #include "config/SelectedMachine.h"
 #include "input/ButtonEvents.h"
 #include "state/State.h"

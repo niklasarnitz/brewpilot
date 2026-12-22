@@ -1,9 +1,9 @@
 #pragma once
 
-#include "ble/Doses.h"
-#include "ble/Scale.h"
-#include "ble/Shots.h"
-#include "ble/Telemetry.h"
+#include "domain/Doses.h"
+#include "domain/Scale.h"
+#include "domain/Shots.h"
+#include "protocol/Telemetry.h"
 #include "config/SelectedMachine.h"
 #include "network/Maintenance.h"
 #include <ctime>

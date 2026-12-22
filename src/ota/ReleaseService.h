@@ -1,6 +1,6 @@
 #pragma once
 
-#include "network/GitHubFirmware.h"
+#include "ota/GitHubFirmware.h"
 
 namespace releaseService
 {

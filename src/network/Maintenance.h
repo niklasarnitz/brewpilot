@@ -1,8 +1,8 @@
 #pragma once
 
 #include "Health.h"
-#include "ble/Doses.h"
-#include "ble/Scale.h"
+#include "domain/Doses.h"
+#include "domain/Scale.h"
 #include "network/Command.h"
 #include "storage/CleaningSettings.h"
 #include "storage/Diagnostics.h"

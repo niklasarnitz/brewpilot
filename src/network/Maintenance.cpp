@@ -1,5 +1,5 @@
 #include "Maintenance.h"
-#include "ble/Shots.h"
+#include "domain/Shots.h"
 #include "config/BuildIdentity.h"
 #include "config/SelectedMachine.h"
 #include <algorithm>

@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <stdint.h>
-#include <type_traits>
+
+#include "utils/Bytes.h"
 
 // The last shots, kept in flash and read over BLE (docs/firmware.md).
 namespace shots
@@ -49,25 +50,11 @@ struct Log
     std::array<Record, capacity> records{};
 };
 
-template <typename T> void put(uint8_t *&out, T value)
-{
-    using Bits = std::make_unsigned_t<T>;
-    for (unsigned i = 0; i < sizeof(T); ++i)
-        *out++ = uint8_t(Bits(value) >> (8 * i));
-}
-
-template <typename T> T get(const uint8_t *&in)
-{
-    std::make_unsigned_t<T> value = 0;
-    for (unsigned i = 0; i < sizeof(T); ++i)
-        value |= std::make_unsigned_t<T>(*in++) << (8 * i);
-    return T(value);
-}
-
 inline Bytes encode(const Record &r)
 {
-    Bytes bytes{};
-    uint8_t *out = bytes.data();
+    using bytes::put;
+    Bytes encoded{};
+    uint8_t *out = encoded.data();
     put(out, r.seq);
     put(out, r.unixTime);
     put(out, r.boot);
@@ -78,12 +65,13 @@ inline Bytes encode(const Record &r)
         put(out, value);
     put(out, r.weight);
     put(out, r.correction);
-    return bytes;
+    return encoded;
 }
 
-inline bool decodeStored(const StoredBytes &bytes, unsigned slot, Record &r)
+inline bool decodeStored(const StoredBytes &stored, unsigned slot, Record &r)
 {
-    const uint8_t *in = bytes.data();
+    using bytes::get;
+    const uint8_t *in = stored.data();
     r.seq = get<uint32_t>(in);
     r.unixTime = get<uint32_t>(in);
     r.boot = get<uint16_t>(in);
@@ -102,14 +90,14 @@ inline bool decodeStored(const StoredBytes &bytes, unsigned slot, Record &r)
     return r.seq && r.seq % capacity == slot && (r.id >> 32) != 0 && uint32_t(r.id) != 0;
 }
 
-// NVS replaces the legacy summary and its ID together. Keep the 30-byte wire format unchanged.
+// NVS replaces the summary and its ID together. Keep the 30-byte wire format unchanged.
 inline StoredBytes encodeStored(const Record &record)
 {
-    StoredBytes bytes{};
-    const auto legacy = encode(record);
-    auto *out = std::copy(legacy.begin(), legacy.end(), bytes.begin());
-    put(out, record.id);
-    return bytes;
+    StoredBytes stored{};
+    const auto summary = encode(record);
+    auto *out = std::copy(summary.begin(), summary.end(), stored.begin());
+    bytes::put(out, record.id);
+    return stored;
 }
 
 // The seq of the latest shot, 0 for an empty log.

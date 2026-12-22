@@ -40,7 +40,7 @@ if args.check == 'tidy':
         ['src/network/Network.cpp', 'src/network/Maintenance.cpp', '--', '-Itests/network', '-Itests/ota',
          '-idirafter', 'tests/ble', *flags],
         ['src/network/Lan.cpp', 'src/network/LanCommands.cpp', '--', '-Itests/lan', *mbedtls, *flags],
-        ['src/ble/FirmwareSignature.cpp', 'src/ble/FirmwareUpdate.cpp', '--',
+        ['src/ota/Signature.cpp', 'src/ota/FirmwareUpdate.cpp', '--',
          '-Itests/ota', *mbedtls, *flags],
     ]
     results = [subprocess.run([*tidy, *group]).returncode for group in groups]

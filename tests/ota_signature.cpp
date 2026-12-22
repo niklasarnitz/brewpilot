@@ -1,11 +1,11 @@
-// Runs the firmware's real signature check (src/ble/FirmwareSignature.cpp, mbedTLS) on a signature file.
+// Runs the firmware's real signature check (src/ota/Signature.cpp, mbedTLS) on a signature file.
 // Usage: ota_signature (--embedded | PUBLIC_KEY_HEX) IMAGE SIGNATURE
 // Exit 0: the signature is valid for the image, and the same check refuses a copy of the image with one bit
 // changed. Exit 1: the signature is not valid. Anything else: the check itself misbehaved.
-// --embedded uses the key compiled into the firmware (src/ble/FirmwareSigningKey.h); PUBLIC_KEY_HEX is a
+// --embedded uses the key compiled into the firmware (src/ota/SigningKey.h); PUBLIC_KEY_HEX is a
 // 65-byte uncompressed point, for the throwaway keys of the tests.
-#include "ble/FirmwareSignature.h"
-#include <ble/FirmwareSigningKey.h>
+#include "ota/Signature.h"
+#include <ota/SigningKey.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
