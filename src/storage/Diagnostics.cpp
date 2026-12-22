@@ -161,6 +161,8 @@ void Journal::condition(Code code, uint8_t context, bool present, int32_t measur
     }
 }
 
+bool Journal::awaitingBaseline() const { return loadState == LoadState::Retry; }
+
 void Journal::setBoot(uint32_t boot)
 {
     const auto renumber = [this, boot](Stamp &stamp) {

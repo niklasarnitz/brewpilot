@@ -58,6 +58,12 @@ void ShotHistory::load(PreferenceHelper &preferences)
 
 void ShotHistory::reserveBoot(PreferenceHelper &preferences)
 {
+    // A late journal read can raise the boot number. Published shot IDs cannot be renumbered.
+    if (journal.awaitingBaseline())
+    {
+        bootRetry.start();
+        return;
+    }
     uint32_t highestStored = 0;
     for (const auto &record : log.records)
         highestStored = std::max(highestStored, uint32_t(record.id >> 32));

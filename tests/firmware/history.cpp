@@ -74,6 +74,28 @@ void closureOrder()
 
 namespace
 {
+void delayedJournalRecovery()
+{
+    using namespace diagnostics;
+    StateMachineFixture m;
+    journal.begin(m.preferences, ESP_RST_POWERON, "previous");
+    journal.setBoot(12);
+    journal.persist(m.preferences, true);
+    testStorage["SHOT_EPOCH"] = 3;
+    testFailReadKey = "DIAG";
+    journal.begin(m.preferences, ESP_RST_POWERON, "current");
+    testFailReadKey.clear();
+    m.history.load(m.preferences);
+    require(!m.history.startShot() && testStorage.at("SHOT_EPOCH") == 3,
+            "do not issue IDs before the previous journal can supply the boot number");
+    testMillis += 5000;
+    journal.persist(m.preferences, true);
+    m.history.save(m.preferences);
+    require(journal.entries().boot == 13 && journal.entries().events[0].at.boot == 13 &&
+                testStorage.at("SHOT_EPOCH") == 13 && m.history.startShot() == (shots::Id(13) << 32) + 1,
+            "a recovered journal and the first shot agree even when the journal was ahead");
+}
+
 void startupHistoryRecovery()
 {
     using namespace diagnostics;
@@ -655,6 +677,7 @@ void shotHistoryRecords()
     closureOrder();
     interruptedLearningTimeline();
     sharedScaleStopAndReclaim();
+    delayedJournalRecovery();
     startupHistoryRecovery();
     shotEpochPowerCuts();
     shotEpochFailureAndRecovery();

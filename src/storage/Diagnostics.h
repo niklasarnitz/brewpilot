@@ -95,6 +95,7 @@ public:
     void begin(PreferenceHelper &store, int resetReason, const char *firmware);
     void record(Code code, uint8_t context = 0, int32_t measurement = 0, time_t now = synchronizedTime());
     void condition(Code code, uint8_t context, bool present, int32_t measurement = 0);
+    bool awaitingBaseline() const;
     // Replaces the provisional number of this boot once the shot history has reserved one.
     void setBoot(uint32_t boot);
     void clear();
