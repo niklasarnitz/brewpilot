@@ -67,17 +67,30 @@ export type Cleaning = { pumpMs: number; pauseMs: number; cycles: number; remind
 const doseStates = ['loaded', 'unreadable', 'unavailable'] as const;
 const cleaningStates = ['ready', 'unreadable', 'unavailable'] as const;
 
-function readIdentity(r: Reader): ScaleIdentity | undefined {
-  if (!r.flag()) return;
+export type FoundScale = ScaleIdentity & { name: string };
+
+function readIdentity(r: Reader): ScaleIdentity {
   const address = Array.from({ length: 6 }, () => r.byte());
   if (!address.some(Boolean)) return invalid();
   return { address, addressType: r.byte(3), driver: r.byte(2) };
 }
 
+const readAssignment = (r: Reader) => r.flag() ? readIdentity(r) : undefined;
+
+export function decodeFoundScales(bytes: Uint8Array): FoundScale[] {
+  const r = new Reader(bytes);
+  const count = r.byte();
+  return r.end(Array.from({ length: count }, () => ({ ...readIdentity(r), name: r.text(20) })));
+}
+
+export function sameScale(a?: ScaleIdentity, b?: ScaleIdentity) {
+  return !!a && !!b && a.addressType === b.addressType && a.address.every((byte, i) => byte === b.address[i]);
+}
+
 export function decodeScaleAssignments(bytes: Uint8Array) {
   const r = new Reader(bytes);
-  const primary = readIdentity(r);
-  const secondary = readIdentity(r);
+  const primary = readAssignment(r);
+  const secondary = readAssignment(r);
   if (secondary && !primary) return invalid();
   return r.end({ primary, secondary });
 }
@@ -93,7 +106,7 @@ export function decodeSettings(bytes: Uint8Array) {
   const cleaning = { pumpMs: r.u32(), pauseMs: r.u32(), cycles: r.u32(), reminderEvery: r.u32() };
   if (!cleaning.pumpMs || cleaning.cycles < 1 || cleaning.cycles > 255) invalid();
   const teaMs = r.u32();
-  const scale = readIdentity(r);
+  const scale = readAssignment(r);
   return r.end({ revision, mode, doseState, targets, names, cleaningState, cleaning, teaMs, scale });
 }
 
@@ -199,13 +212,6 @@ export function parseTarget(text: string, mode: number) {
   return tenths >= 10 && tenths <= 1000 ? tenths : undefined;
 }
 
-export function parseScaleAddress(text: string) {
-  const value = text.trim();
-  if (!/^(?:[\da-f]{2}:){5}[\da-f]{2}$/i.test(value)) return undefined;
-  const address = value.split(':').map((byte) => Number.parseInt(byte, 16)).reverse();
-  return address.some(Boolean) ? address : undefined;
-}
-
 export function formatScaleAddress(address: readonly number[]) {
   return Array.from(address).reverse().map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(':');
 }
@@ -244,7 +250,7 @@ function ordinal(value: number, min: number, max: number) {
 }
 
 function identityBytes({ address, addressType, driver }: ScaleIdentity) {
-  if (address.length !== 6 || !address.some(Boolean)) throw new MachineInputError('Enter a Bluetooth address.');
+  if (address.length !== 6 || !address.some(Boolean)) throw new MachineInputError('Select a scale.');
   return [...address.map((byte) => ordinal(byte, 0, 255)), ordinal(addressType, 0, 3), ordinal(driver, 0, 2)];
 }
 
@@ -306,6 +312,9 @@ export function machineCommands(request: MachineRequest) {
       else if (secondary) bytes.push(1, ...identityBytes(secondary));
       return write(op.setScale, bytes);
     },
+    removeScales: () => write(op.setScale, []),
+    // Each request keeps the machine searching for five more seconds and lists the scales found so far.
+    searchScales: async () => decodeFoundScales(await read(op.searchScales)),
     setSecondaryScale: (secondary: ScaleIdentity | null) =>
       write(op.setSecondaryScale, secondary ? [1, ...identityBytes(secondary)] : [0]),
     reset: (reset: CounterReset) => write(op.reset, resetBytes(reset)),

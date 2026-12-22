@@ -30,6 +30,20 @@ constexpr bool samePeer(const Identity &left, const Identity &right)
     return left.address == right.address && left.addressType == right.addressType;
 }
 
+// A supported scale heard during a search. The name is printable ASCII, padded with zeros.
+struct Found
+{
+    Identity identity;
+    std::array<char, 20> name;
+};
+struct SearchResults
+{
+    std::array<Found, 6> scales{};
+    unsigned count = 0;
+};
+// Each client request keeps a search alive this long, so it ends by itself when the client leaves.
+constexpr uint32_t searchLeaseMs = 5000;
+
 constexpr uint32_t staleAfterMs = 1000;
 constexpr int32_t minimumTenths = -20;
 // A tare counts as done within this many tenths of zero, and a settling weight may jitter this much.

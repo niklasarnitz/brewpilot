@@ -70,6 +70,8 @@ void loop()
 
     auto &scale = machineSettings.scale;
     const int beforePoll = scale.armedCalibrationGroup();
+    if (state.updatingFirmware)
+        scale.endSearch(); // The radio belongs to the update.
     scale.poll(stateHandler.scaleWanted());
     inputHandler.readInputs(state, {beforePoll, scale.armedCalibrationGroup()}, machineSettings.dose.intent());
     stateHandler.handleState();

@@ -24,7 +24,7 @@ Encode all integers little endian. The request header is `u8 version=2, u8 opera
 | 8 Set targets | `u32 dose revision`, four `u32` targets | Empty |
 | 9 Set name | `u8 button` (0–3) then UTF-8 name to the end of the request | Empty |
 | 10 Edit cleaning | `u8 field mask, u32 pump ms, u32 pause ms, u32 cycles, u32 reminder interval` | Empty |
-| 11 Set scale | Primary identity only (preserve secondary), primary identity + `u8 0` (clear secondary), or primary identity + `u8 1` + secondary identity (replace both) | Empty |
+| 11 Set scale | Primary identity only (preserve secondary), primary identity + `u8 0` (clear secondary), primary identity + `u8 1` + secondary identity (replace both), or empty (remove both) | Empty |
 | 12 Reset counters | `u8 scope, u8 group, u8 counter, u8 confirmation=1` | Empty |
 | 13 Clear diagnostics | `u8 confirmation=1` | Empty |
 | 14 Repair doses | `u32 dose revision, u8 mode, u8 confirmation=1`, four `u32` targets, four length-prefixed names | Empty |
@@ -35,6 +35,7 @@ Encode all integers little endian. The request header is `u8 version=2, u8 opera
 | 19 Teach | `u8 command, u16 target tenths`: 0 cancel, 1 open, 2 arm, 3 disarm | Empty |
 | 20 Calibrate | `u8 command, u8 installed meter group`: 0 cancel, 1 arm, 2 disarm | Empty |
 | 21 Set secondary scale | M29 only: `u8 0` to clear, or `u8 1` + secondary identity to replace | Empty |
+| 22 Search scales | Empty | `u8 count` (0–6), then for each scale its eight identity bytes and length-prefixed advertised name (printable ASCII, at most 20 bytes) |
 
 Strings carry a `u8` byte length unless stated otherwise. Names are at most 32 UTF-8 bytes and empty clears the name. Targets use pulses, tenths of a gram or milliseconds depending on mode; zero is unset. A confirmed mode change clears targets and corrections while retaining names. Counter scopes 0–4 are one group counter, one machine counter, all counters in a group, one group's cleaning count, and all usage counters excluding cleaning. Unused group and counter fields must be zero. Counter resets and diagnostic clears update RAM and schedule persistence through their existing idle-write policies.
 
@@ -44,7 +45,7 @@ Cleaning state `0` is reliable, including defaults for a confirmed absent `CLEAN
 
 Diagnostics events (op 4 kind 0) are a mutable index scan. Insertion at capacity or a clear can shift the events between reads without changing the count. Treat each scan as best effort: rescan from index zero, merge by stamp and event contents, and do not infer completeness from an unchanged count. History (op 5) also scans a changing ring; rescan from slot zero and deduplicate by durable identity rather than slot.
 
-Each scale identity is six address bytes in NimBLE order, `u8 address type, u8 driver`. Op 11 accepts exactly 8, 9 or 17 bytes as described above. To swap a pair, send both assignments in one 17-byte request; firmware saves the pair atomically. To edit Group 2 alone, use op 21: the machine merges the change with its current primary on the machine task and rejects the edit if no primary is assigned. One assignment is shared across an M29; with two, primary serves group 1 and secondary serves group 2. A shared scale contributes live weight only to the group that owns it. S27 rejects a secondary. The encrypted BLE read/notify characteristic `6E40000E-B5A3-F393-E0A9-E50E24DCCA9E` and passive LAN op 18 return the same frame. The app checks this frame before accepting the transport. The retired scale settings, dose and history characteristics are not registered.
+Each scale identity is six address bytes in NimBLE order, `u8 address type, u8 driver`. Op 11 accepts exactly 0, 8, 9 or 17 bytes as described above. To swap a pair, send both assignments in one 17-byte request; firmware saves the pair atomically. To edit Group 2 alone, use op 21: the machine merges the change with its current primary on the machine task and rejects the edit if no primary is assigned. One assignment is shared across an M29; with two, primary serves group 1 and secondary serves group 2. A shared scale contributes live weight only to the group that owns it. S27 rejects a secondary. Op 22 needs a command session. The first request starts a search with an empty list; each further request returns the scales found so far and keeps the search running for another five seconds. Repeat it about once a second and stop to end the search. Assigned scales are disconnected during a search so that they advertise too, and reconnect when it ends. An assignment or a firmware update ends it early. The search recognizes Acaia, Bookoo and Felicita scales by advertised name and never connects to or assigns one. It returns busy under the same conditions as an assignment. The encrypted BLE read/notify characteristic `6E40000E-B5A3-F393-E0A9-E50E24DCCA9E` and passive LAN op 18 return the same frame. The app checks this frame before accepting the transport. The retired scale settings, dose and history characteristics are not registered.
 
 | Offset | Field |
 | ---: | --- |

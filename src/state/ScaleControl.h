@@ -95,6 +95,8 @@ private:
     std::optional<scale::Identity> selection;
     std::optional<scale::Identity> secondarySelection;
     std::optional<uint32_t> selectionSince;
+    std::optional<uint32_t> searchedAt;
+    bool editBlocked(bool busy) const;
     StoredRecord selectionRecord{diagnostics::Setting::Scale};
     std::array<Channel, groupCount> channels;
     unsigned channelIndex(int group) const;
@@ -130,6 +132,11 @@ public:
     // Loop task only. Pass busy for active operations, OTA and the pass that stops them.
     CommandResult setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
                                       bool busy, PreferenceHelper &preferences);
+    // Forgets every assigned scale.
+    CommandResult clearScaleAssignments(bool busy, PreferenceHelper &preferences);
+    // Start a search or keep it running. The assigned scales stay disconnected until it ends.
+    CommandResult search(bool busy);
+    void endSearch();
     const std::optional<scale::Identity> &scaleIdentity() const;
     const std::optional<scale::Identity> &secondaryIdentity() const;
     Channel &forGroup(int group);

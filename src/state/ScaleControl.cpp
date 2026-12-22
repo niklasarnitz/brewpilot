@@ -88,6 +88,23 @@ void ScaleControl::saveCalibration(PreferenceHelper &preferences, const Learned 
     finishSession(saved);
 }
 
+bool ScaleControl::editBlocked(bool busy) const { return busy || anyActive() || reservation.busy() || !settled(); }
+
+CommandResult ScaleControl::search(bool busy)
+{
+    if (editBlocked(busy))
+        return CommandResult::Busy;
+    searchedAt = millis();
+    scale::searchClient(true);
+    return CommandResult::Ok;
+}
+
+void ScaleControl::endSearch()
+{
+    searchedAt.reset();
+    scale::searchClient(false);
+}
+
 CommandResult ScaleControl::setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
                                           bool busy, PreferenceHelper &preferences)
 {
@@ -107,7 +124,7 @@ CommandResult ScaleControl::setScaleAssignments(const scale::Identity &primary, 
         else if (secondarySelection == secondary)
             return CommandResult::Ok;
     }
-    if (busy || anyActive() || reservation.busy() || !settled())
+    if (editBlocked(busy))
         return CommandResult::Busy;
     if (selectionRecord.state() == RecordState::Unavailable)
         return CommandResult::StorageError; // A group-specific edit cannot replace an assignment we could not read.
@@ -116,10 +133,33 @@ CommandResult ScaleControl::setScaleAssignments(const scale::Identity &primary, 
         journal.record(Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
         return CommandResult::StorageError;
     }
+    endSearch();
     selection = primary;
     secondarySelection = secondary;
     selectionSince = millis();
     selectionRecord.loaded(Read::Loaded);
+    return CommandResult::Ok;
+}
+
+CommandResult ScaleControl::clearScaleAssignments(bool busy, PreferenceHelper &preferences)
+{
+    // An unreadable record has no selection, but it is still there to remove.
+    if (!selection && selectionRecord.ready())
+        return CommandResult::Ok;
+    if (editBlocked(busy))
+        return CommandResult::Busy;
+    if (selectionRecord.state() == RecordState::Unavailable)
+        return CommandResult::StorageError; // The assignment would return with the next successful read.
+    if (!preferences.removeScaleIdentity())
+    {
+        journal.record(Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
+        return CommandResult::StorageError;
+    }
+    endSearch();
+    selection.reset();
+    secondarySelection.reset();
+    selectionSince = millis();
+    selectionRecord.loaded(Read::Missing);
     return CommandResult::Ok;
 }
 
@@ -139,7 +179,9 @@ ScaleControl::Channel &ScaleControl::forGroup(int group) { return channels[chann
 
 void ScaleControl::poll(bool enabled)
 {
-    const bool connect = enabled && selection && !selectionSince.has_value();
+    if (searchedAt && uint32_t(millis() - *searchedAt) >= scale::searchLeaseMs)
+        endSearch();
+    const bool connect = enabled && selection && !selectionSince && !searchedAt;
     auto &primary = channels.front();
     primary.update(scale::pollClient(primary.slot, connect, primary.tareRequest()));
     if constexpr (groupCount == 2)

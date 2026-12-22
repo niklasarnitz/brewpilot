@@ -389,6 +389,15 @@ bool PreferenceHelper::writeScaleIdentity(const scale::Identity &identity, std::
     return writeBlob(scaleIdentityKey, &record, secondary ? sizeof(record) : sharedScaleSize);
 }
 
+bool PreferenceHelper::removeScaleIdentity()
+{
+    if (!open())
+        return false;
+    const bool removed = preferences.remove(scaleIdentityKey);
+    close();
+    return removed;
+}
+
 namespace
 {
 // SHOT00 to SHOT19.

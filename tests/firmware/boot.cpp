@@ -166,6 +166,10 @@ bool scale::selectClientScales(std::optional<Identity> identity, std::optional<I
     return true;
 }
 void scale::cancelTare(ClientSlot) {}
+bool scaleSearching = false;
+scale::SearchResults scaleResults;
+void scale::searchClient(bool enabled) { scaleSearching = enabled; }
+scale::SearchResults scale::searchResults() { return scaleResults; }
 scale::Sample scale::pollClient(ClientSlot slot, bool enabled, uint32_t tare)
 {
     const bool primary = slot == ClientSlot::Primary;
@@ -1793,6 +1797,25 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings
     require(testBlobWrites == writes, "an identical assignment does not write flash");
     loop();
     require(scaleWanted, "an identical assignment does not reconnect");
+    require(control.search(true) == CommandResult::Busy && !scaleSearching, "active water or OTA blocks a scale search");
+    require(control.search(false) == CommandResult::Ok && scaleSearching, "an idle machine can search for scales");
+    loop();
+    require(scaleSearching && !scaleWanted, "a search disconnects the paired scale so that it advertises");
+    testMillis += scale::searchLeaseMs - 100;
+    require(control.search(false) == CommandResult::Ok, "another request extends the search");
+    testMillis += scale::searchLeaseMs - 100;
+    loop();
+    require(scaleSearching && !scaleWanted, "the search lasts until its latest request expires");
+    testMillis += 100;
+    loop();
+    require(!scaleSearching && scaleWanted, "an abandoned search ends and the paired scale reconnects");
+    require(control.search(false) == CommandResult::Ok, "search again");
+    updating = true;
+    loop();
+    require(!scaleSearching && !scaleWanted, "a firmware update takes the radio from a search");
+    updating = false;
+    loop();
+    require(scaleWanted, "the paired scale returns after the update");
     auto changed = bootScale;
     changed.addressType = 1;
     require(control.setScaleAssignments(changed, std::nullopt, true, rebootStore) == CommandResult::Busy, "the same bytes with a different address type are a change");
@@ -1814,8 +1837,10 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings
         require(scaleWanted && matches(radioIdentity, bootScale) && matches(control.scaleIdentity(), bootScale),
                 "the last saved assignment survives a failed write");
     }
+    require(control.search(false) == CommandResult::Ok, "search for a replacement");
     const uint32_t handoffAt = millis();
     require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::Ok, "explicit reassignment saves the new identity");
+    require(!scaleSearching, "pairing ends the search");
     scaleClosingPolls = 4;
     scaleSample = {scale::Link::Ready, 194, millis()};
     const auto handoffErrors = [&] { return journal.entries().totals[unsigned(Code::ScaleHandoffTimeout)].count; };
@@ -1841,6 +1866,24 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings
     require(matches(reboot.scale.scaleIdentity(), replacementScale), "a new controller loads the replacement from flash");
 
     const auto savedIdentity = testBlobs.at("SCALE_ID");
+    require(control.clearScaleAssignments(true, rebootStore) == CommandResult::Busy, "active water or OTA blocks removing the scale");
+    testFailWriteKey = "SCALE_ID";
+    require(control.clearScaleAssignments(false, rebootStore) == CommandResult::StorageError && matches(control.scaleIdentity(), replacementScale),
+            "a failed removal keeps the scale");
+    testFailWriteKey.clear();
+    testFailOpen = true;
+    require(control.clearScaleAssignments(false, rebootStore) == CommandResult::StorageError, "removal needs open storage");
+    testFailOpen = false;
+    require(control.clearScaleAssignments(false, rebootStore) == CommandResult::Ok && !control.scaleIdentity() && !testBlobs.count("SCALE_ID"),
+            "removing the scale clears it from flash");
+    loop();
+    loop();
+    require(!scaleWanted && !radioIdentity, "the machine lets go of a removed scale");
+    require(control.clearScaleAssignments(true, rebootStore) == CommandResult::Ok, "without a scale there is nothing to remove");
+    require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::Ok, "pair the scale again");
+    loop();
+    loop();
+    require(scaleWanted && matches(radioIdentity, replacementScale), "a scale paired after a removal connects");
     constexpr auto scaleContext = uint32_t{1} << unsigned(diagnostics::Setting::Scale);
     for (int fault : {-2, -1, 0, 7, 8})
     {
@@ -1866,6 +1909,10 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings
         require(fault == -2 ? log.size == 0 : log.size == 1 && log.events[0].code == Code::SettingsUnreadable &&
                     log.events[0].context == uint8_t(diagnostics::Setting::Scale),
                 "a missing identity is normal, but a corrupt record journals a scale settings fault");
+        if (fault == 7)
+            require(unassigned.scale.clearScaleAssignments(false, rebootStore) == CommandResult::Ok && !testBlobs.count("SCALE_ID") &&
+                        !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
+                    "removing the scale also discards a corrupt identity and clears the fault");
         if (fault == 8)
             require(unassigned.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::Ok &&
                         !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
@@ -1889,6 +1936,9 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings
         require(retry.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::StorageError &&
                     testBlobs.at("SCALE_ID") == savedIdentity,
                 "an assignment cannot discard an unseen saved selection even after the store opens again");
+        require(retry.scale.clearScaleAssignments(false, rebootStore) == CommandResult::StorageError &&
+                    testBlobs.at("SCALE_ID") == savedIdentity,
+                "a removal is not confirmed while a saved selection is still unseen");
         ButtonEvent retryButtons{};
         State retryState{retry.programming};
         ShotHistory retryHistory;

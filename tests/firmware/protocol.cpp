@@ -4,6 +4,8 @@
 #include <esp_random.h>
 #include <vector>
 
+extern scale::SearchResults scaleResults;
+
 namespace
 {
 using namespace protocol;
@@ -176,6 +178,23 @@ void wireSettings(Client &client)
     const auto assigned = client.call(Op::Settings);
     require(Bytes(assigned.end() - 9, assigned.end()) == Bytes{1, 1, 2, 3, 44, 55, 66, 0, uint8_t(scale::Driver::Acaia)},
             "settings read back only the committed BLE scale identity");
+    client.call(Op::SetScale);
+    require(client.call(Op::ScaleAssignments) == Bytes{0, 0}, "an empty assignment removes the scale");
+    client.call(Op::SetScale, {1, 2, 3, 44, 55, 66, 0, uint8_t(scale::Driver::Acaia)});
+
+    scaleResults = {{{{{{6, 5, 4, 3, 2, 1}, 1, scale::Driver::Bookoo}, {'B', 'O', 'O'}}}}, 1};
+    require(client.call(Op::SearchScales) == Bytes{1, 6, 5, 4, 3, 2, 1, 1, uint8_t(scale::Driver::Bookoo), 3, 'B', 'O', 'O'},
+            "a search lists identities that can be sent back as an assignment");
+    client.call(Op::SearchScales, {1}, Result::Invalid);
+    client.busy = true;
+    client.call(Op::SearchScales, {}, Result::Busy);
+    client.busy = false;
+    auto observer = client.packet(Op::SearchScales);
+    std::fill_n(observer.bytes.begin() + 2, 4, uint8_t(0));
+    require(observe({client.f.volumes, client.f.handler, client.f.history, client.f.preferences, false}, observer)
+                    .bytes[headerSize] == uint8_t(Result::Invalid),
+            "a read without a session cannot start the radio");
+    client.f.volumes.scale.endSearch();
 
     client.call(Op::ScaleActivity, {0}, Result::Invalid);
     for (const Bytes &invalid : {Bytes{1, 0}, Bytes{4, 0, 0}, Bytes{1, 181, 0}})

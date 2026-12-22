@@ -7,8 +7,12 @@
 #include "scales/felicitaScale.h"
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <mutex>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace scale
 {
@@ -20,6 +24,18 @@ constexpr int32_t noReading = INT32_MIN;
 bool lostLoad(int32_t previous, int32_t current)
 {
     return previous > 1 && current <= 1;
+}
+
+std::optional<Driver> driverFor(std::string name)
+{
+    for (char &c : name)
+        c = char(std::toupper(static_cast<unsigned char>(c)));
+    const std::string_view upper(name);
+    for (const std::string_view prefix : {"ACAIA", "LUNAR", "PEARL", "PYXIS", "CINCO", "PROCH"})
+        if (upper.starts_with(prefix)) return Driver::Acaia;
+    if (upper.starts_with("BOOKOO_SC")) return Driver::Bookoo;
+    if (upper.starts_with("FELICITA")) return Driver::Felicita;
+    return std::nullopt;
 }
 
 class Discovery : public NimBLEScanCallbacks
@@ -52,23 +68,28 @@ public:
     static Slot primarySlot;
     static Slot secondarySlot;
     bool scanning = false;
+    bool searching = false;
+    SearchResults results;
 
     bool needsScan() const
     {
+        if (searching) return true;
         // Yield the radio to a matched worker once its old handle is gone.
         return !primarySlot.matched() && !secondarySlot.matched() &&
                (primarySlot.searching() || secondarySlot.searching());
     }
 
-    void scanOnce(NimBLEScan &scan)
+    void scanOnce(NimBLEScan &scan, bool search)
     {
+        // Matching a saved scale only needs its address. A name can be in the scan response.
+        scan.setActiveScan(search);
         if (scan.start(5000))
         {
             while (scan.isScanning())
             {
                 {
                     const std::lock_guard lock(mutex);
-                    if (!needsScan()) break;
+                    if (!needsScan() || searching != search) break;
                 }
                 vTaskDelay(pdMS_TO_TICKS(20));
             }
@@ -78,6 +99,21 @@ public:
         scanning = false;
     }
 
+    void remember(const NimBLEAddress &address, const std::string &name)
+    {
+        const auto driver = driverFor(name);
+        if (!driver || results.count == results.scales.size()) return;
+        Found found{{{}, address.getType(), *driver}, {}};
+        std::copy_n(address.getVal(), found.identity.address.size(), found.identity.address.begin());
+        const auto end = results.scales.begin() + results.count;
+        if (std::any_of(results.scales.begin(), end,
+                        [&found](const Found &known) { return samePeer(known.identity, found.identity); }))
+            return;
+        const auto printable = std::find_if(name.begin(), name.end(), [](char c) { return c < ' ' || c > '~'; });
+        std::copy_n(name.begin(), std::min(size_t(printable - name.begin()), found.name.size()), found.name.begin());
+        results.scales[results.count++] = found;
+    }
+
     void onResult(const NimBLEAdvertisedDevice *device) override
     {
         const std::lock_guard lock(mutex);
@@ -85,6 +121,7 @@ public:
         const auto address = device->getAddress();
         primarySlot.capture(address, device);
         secondarySlot.capture(address, device);
+        if (searching) remember(address, device->getName());
     }
 };
 
@@ -191,7 +228,7 @@ std::unique_ptr<RemoteScales> Client::connectMatched(bool &connected)
     Driver selectedDriver;
     {
         const std::lock_guard lock(discovery.mutex);
-        peer.swap(entry.peer);
+        peer = std::exchange(entry.peer, std::nullopt);
         // The worker is busy, so this slot cannot be reassigned between scanning and connecting.
         selectedDriver = entry.selection->driver;
     }
@@ -264,6 +301,7 @@ void Client::run()
             if (!closing->cleanupPending()) closing.reset();
         }
         bool attempt;
+        bool search;
         bool connected = false;
         std::unique_ptr<RemoteScales> driver;
         {
@@ -274,10 +312,12 @@ void Client::run()
                 entry.ready = !closing;
                 attempt = radio.owns_lock() && entry.ready && entry.waiting();
                 busy = attempt || closing != nullptr;
-                scan = attempt && discovery.needsScan();
+                // A search never uses this slot, so its selection can change meanwhile.
+                search = radio.owns_lock() && discovery.searching;
+                scan = search || (attempt && discovery.needsScan());
                 if (scan) discovery.scanning = true;
             }
-            if (scan) discovery.scanOnce(*NimBLEDevice::getScan());
+            if (scan) discovery.scanOnce(*NimBLEDevice::getScan(), search);
             if (attempt) driver = connectMatched(connected);
         }
         // Release the scanner lease before streaming or retiring a controller link.
@@ -287,7 +327,7 @@ void Client::run()
             if (driver->cleanupPending()) closing = std::move(driver);
         }
         // Back off after an attempt so the other worker can take the scanner.
-        vTaskDelay(pdMS_TO_TICKS(!attempt && !closing ? 100 : 500));
+        vTaskDelay(pdMS_TO_TICKS(!attempt && !search && !closing ? 100 : 500));
     }
 }
 
@@ -382,7 +422,6 @@ void startClient(bool dual)
     auto *scan = NimBLEDevice::getScan();
     // A scale seen before it disconnected must be eligible again in the same scan.
     scan->setScanCallbacks(&discovery, true);
-    scan->setActiveScan(false); // Only the address and connectability matter.
     scan->setInterval(100);
     scan->setWindow(40);
     scan->setMaxResults(0);
@@ -393,6 +432,19 @@ void startClient(bool dual)
 bool selectClientScales(std::optional<Identity> first, std::optional<Identity> second)
 {
     return primary.selectPair(first, secondary, second);
+}
+
+void searchClient(bool enabled)
+{
+    const std::lock_guard lock(discovery.mutex);
+    if (enabled && !discovery.searching) discovery.results = {};
+    discovery.searching = enabled;
+}
+
+SearchResults searchResults()
+{
+    const std::lock_guard lock(discovery.mutex);
+    return discovery.results;
 }
 
 namespace

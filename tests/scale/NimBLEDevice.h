@@ -48,7 +48,8 @@ struct NimBLEScan
     bool failStart = false;
     bool duplicates = false;
     void setScanCallbacks(NimBLEScanCallbacks *cb, bool repeat = false) { callbacks = cb; duplicates = repeat; }
-    void setActiveScan(bool) {}
+    bool active = false;
+    void setActiveScan(bool on) { assert(!scanning); active = on; }
     void setInterval(uint16_t) {}
     void setWindow(uint16_t) {}
     void setMaxResults(int) {}

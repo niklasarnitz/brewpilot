@@ -67,6 +67,7 @@ public:
     bool writeDoseCorrection(const DoseSettings &settings);
     Read readScaleIdentity(scale::Identity &identity, std::optional<scale::Identity> &secondary);
     bool writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary = std::nullopt);
+    bool removeScaleIdentity();
 
     // Shot reads and boot reservation need an open handle; a slot write opens its own.
     Read readShot(unsigned slot, shots::Record &record);
