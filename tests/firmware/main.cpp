@@ -67,6 +67,24 @@ void failedStoragePreservesSettings()
     require(rebootVolumes.getTeaWaterSetting() == 4500, "an unacknowledged write can still survive reboot");
     require(log.size == 5 && log.events[4].code == Code::SettingsWrite && log.events[4].context == uint8_t(Setting::Tea),
             "an unacknowledged write records a settings error even when the value reaches storage");
+
+    const struct { PreferenceKey key; const char *name; Setting setting; } scalars[] = {
+        {PreferenceKey::TeaWaterMilliseconds, "T_M", Setting::Tea},
+        {PreferenceKey::PulsesPerLitreGroupOne, "FM_PPL_1", Setting::CalibrationOne},
+        {PreferenceKey::PulsesPerLitreGroupTwo, "FM_PPL_2", Setting::CalibrationTwo},
+        {PreferenceKey::BootCount, "BOOTS", Setting::ShotBoot},
+    };
+    for (const auto &[key, name, setting] : scalars)
+    {
+        require(machine.preferences.setULong(key, 37) && testStorage.at(name) == 37, "seed the scalar NVS key");
+        const auto before = log.size;
+        testFailWriteKey = name;
+        const bool saved = machine.preferences.setULong(key, 92);
+        testFailWriteKey.clear();
+        require(!saved && testStorage.at(name) == 37, "a failed scalar write preserves the saved value");
+        require(log.size == before + 1 && log.events[before].code == Code::SettingsWrite &&
+                    log.events[before].context == uint8_t(setting), name);
+    }
 }
 
 void programmingDoesNotCaptureOtherDrinks()

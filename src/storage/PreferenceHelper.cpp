@@ -476,29 +476,39 @@ PreferenceHelper::Read PreferenceHelper::loadHistoryNamespace(uint64_t &value, b
     return Read::Loaded;
 }
 
-// The on-flash name of a key, or nullptr for PreferenceKey::INVALID.
-const char *PreferenceHelper::toString(PreferenceKey key) const
+namespace
+{
+using diagnostics::Setting;
+
+struct ScalarSetting
+{
+    const char *name;
+    Setting context;
+};
+
+ScalarSetting scalarSetting(PreferenceKey key)
 {
     switch (key)
     {
     case PreferenceKey::TeaWaterMilliseconds:
-        return "T_M";
+        return {"T_M", Setting::Tea};
     case PreferenceKey::PulsesPerLitreGroupOne:
-        return "FM_PPL_1";
+        return {"FM_PPL_1", Setting::CalibrationOne};
     case PreferenceKey::PulsesPerLitreGroupTwo:
-        return "FM_PPL_2";
+        return {"FM_PPL_2", Setting::CalibrationTwo};
     case PreferenceKey::BootCount:
-        return "BOOTS";
+        return {"BOOTS", Setting::ShotBoot};
     case PreferenceKey::INVALID:
         break;
     }
 
-    return nullptr;
+    return {};
 }
+} // namespace
 
 bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
 {
-    const char *name = toString(key);
+    const auto [name, context] = scalarSetting(key);
     if (name == nullptr)
     {
         appLog("NVS", "Invalid write key");
@@ -513,10 +523,7 @@ bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
     }
     if (!saved)
     {
-        using diagnostics::Setting;
-        constexpr Setting contexts[]{Setting::Tea, Setting::Backflush, Setting::CalibrationOne,
-                                     Setting::CalibrationTwo, Setting::ShotBoot};
-        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(contexts[unsigned(key) - 1]));
+        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(context));
         appLog("NVS", "Write not confirmed: %s", name);
     }
     return saved;
@@ -524,7 +531,7 @@ bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
 
 PreferenceHelper::Read PreferenceHelper::readULong(PreferenceKey key, uint32_t &value)
 {
-    const char *name = toString(key);
+    const char *name = scalarSetting(key).name;
     if (name == nullptr)
     {
         appLog("NVS", "Invalid read key");
