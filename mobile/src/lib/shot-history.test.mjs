@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { createShotHistory } from './shot-history.ts';
+import { applyShotChanges, createShotHistory } from './shot-history.ts';
 import { MachineCommandRejected } from './machine-commands.ts';
 import { readLiveSamples, readShotSummaries } from './shot-protocol.ts';
 import { shotSync } from './shot-sync.ts';
@@ -152,6 +152,13 @@ test('resume live pages through handover and rediscover only the group whose sho
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const store = await createShotHistory(adapter(db));
+  let visible = await store.load('hardware-a');
+  let updates = 0;
+  t.after(store.subscribe((id, changes) => {
+    if (id !== 'hardware-a') return;
+    visible = applyShotChanges(visible, changes);
+    updates++;
+  }));
   const sync = shotSync('hardware-a', store);
   const { signal } = new AbortController();
   const a = 0xfedcba9876543210n;
@@ -172,6 +179,8 @@ test('resume live pages through handover and rediscover only the group whose sho
   assert.equal((await sync.livePage(ble, 1, signal)).more, true);
   await sync.livePage(ble, 2, signal);
   const partial = await store.load('hardware-a');
+  assert.deepEqual(visible, partial);
+  assert.equal(updates, 1); // No visible row for the sub-five-second group 2 capture.
   assert.deepEqual(partial.map(({ key, incomplete }) => [key, incomplete]), [[keyFor(a), true]]);
 
   const disconnected = new Error('Link lost');
@@ -194,8 +203,9 @@ test('resume live pages through handover and rediscover only the group whose sho
     slots.push(payload[0]);
     return payload[0] === 0 ? summaries(6, [a, b, d], 1) : summaries(20);
   };
-  assert.deepEqual(await sync.history(history, signal), { changed: true, fault: true });
+  assert.deepEqual(await sync.history(history, signal), { fault: true });
   const shots = await store.load('hardware-a');
+  assert.deepEqual(visible, shots);
   assert.equal(shots[0].time, 1765700000000);
   assert.deepEqual(shots.find((shot) => shot.id === a.toString()).curve, [
     { index: '9007199254740993', t: 5400, pulses: 1080, grams: -1.3 },
@@ -207,12 +217,15 @@ test('resume live pages through handover and rediscover only the group whose sho
     { index: '0', t: 0, pulses: 0, grams: -1.3 }, { index: '1', t: 250, pulses: 50, grams: -1.3 },
   ]);
   assert.equal(shots.find((shot) => shot.id === d.toString()).curve, undefined);
-  assert.deepEqual(await sync.history(history, signal), { changed: false, fault: true });
+  const beforeRepeat = visible;
+  assert.deepEqual(await sync.history(history, signal), { fault: true });
+  assert.equal(visible, beforeRepeat); // Identical summaries publish nothing.
   assert.deepEqual(slots, [0, 6, 0, 6]);
   await sync.livePage(exchange(livePage(c, false, 1n, 2n, [2750])), 1, signal);
   await store.remove('hardware-a', keyFor(a));
-  assert.deepEqual(await sync.history(history, signal), { changed: false, fault: true });
-  assert.deepEqual((await store.load('hardware-a')).map((shot) => shot.id), [d.toString(), b.toString()]);
+  assert.deepEqual(await sync.history(history, signal), { fault: true });
+  assert.deepEqual(visible, await store.load('hardware-a'));
+  assert.deepEqual(visible.map((shot) => shot.id), [d.toString(), b.toString()]);
 });
 
 test('reject malformed history pages and live cursors', async () => {
@@ -247,6 +260,10 @@ test('erase with reused IDs restarts every cursor and isolates prior curves and 
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const store = await createShotHistory(adapter(db));
+  let visible = await store.load('hardware-a');
+  t.after(store.subscribe((id, changes) => {
+    if (id === 'hardware-a') visible = applyShotChanges(visible, changes);
+  }));
   const sync = shotSync('hardware-a', store);
   const { signal } = new AbortController();
   const a = BigInt(summary.id);
@@ -260,6 +277,8 @@ test('erase with reused IDs restarts every cursor and isolates prior curves and 
   };
   await sync.livePage(live(namespace, a, [0, 5250]), 1, signal);
   await sync.livePage(live(namespace, b, [0, 5400]), 2, signal);
+  assert.deepEqual(visible, await store.load('hardware-a'));
+  assert.deepEqual(visible.map(({ group }) => group).sort(), [1, 2]);
   await sync.history(async () => summaries(20, [a, b]), signal);
   await store.remove('hardware-a', keyFor(b));
 
@@ -281,12 +300,46 @@ test('erase with reused IDs restarts every cursor and isolates prior curves and 
   let rows = new Map((await store.load('hardware-a')).map((row) => [row.key, row]));
   assert.equal(rows.get(keyFor(a, nextNamespace)).incomplete, true);
   await sync.history(async () => summaries(20, [a, b], 0, nextNamespace), signal);
-  rows = new Map((await store.load('hardware-a')).map((row) => [row.key, row]));
+  assert.deepEqual(visible, await store.load('hardware-a'));
+  rows = new Map(visible.map((row) => [row.key, row]));
   assert.equal(rows.size, 3);
   assert.deepEqual(rows.get(keyFor(a)).curve.map(({ t }) => t), [0, 5250]);
   assert.deepEqual(rows.get(keyFor(a, nextNamespace)).curve.map(({ t }) => t), [0, 5500, 6000]);
   assert.equal(rows.get(keyFor(b, nextNamespace)).outcome, 0);
   assert.ok(!rows.has(keyFor(b)));
+});
+
+test('committed deltas from concurrent groups, a late summary and deletion agree with a full load', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = await createShotHistory(adapter(db));
+  const machine = 'hardware-a';
+  const a = { id: '19', group: 1, start: 10000, curve: [{ t: 5500, pulses: 83, grams: null }] };
+  const b = { id: '2', group: 2, start: 8000, curve: [{ t: 6500, pulses: 101, grams: 12.7 }] };
+  await store.merge(machine, namespace, [a]);
+  let visible = await store.load(machine);
+  t.after(store.subscribe((owner, changes) => {
+    if (owner === machine) visible = applyShotChanges(visible, changes);
+  }));
+  const finalA = { ...summary, id: a.id, time: 100, group: 1 };
+  await Promise.all([
+    store.merge(machine, namespace, [b]),
+    store.merge(machine, namespace, [finalA]),
+    store.merge('hardware-b', namespace, [{ ...summary, id: a.id, time: 99999 }]),
+  ]);
+  assert.deepEqual(visible, await store.load(machine));
+  assert.deepEqual(visible.map(({ key, time }) => [key, time]), [[keyFor(b.id), 14500], [keyFor(a.id), 100]]);
+  await Promise.all([
+    store.discardCapture(machine, namespace, a.id), // A late capture cleanup cannot erase a summary.
+    store.remove(machine, keyFor(b.id)),
+    store.merge(machine, namespace, [{ ...summary, id: b.id, group: 2, time: 20000 }]),
+  ]);
+  assert.deepEqual(visible, await store.load(machine));
+  assert.deepEqual(visible.map(({ key }) => key), [keyFor(a.id)]);
+  await store.merge(machine, nextNamespace, [b]);
+  await store.discardCapture(machine, nextNamespace, b.id);
+  assert.deepEqual(visible, await store.load(machine));
+  assert.deepEqual(visible.map(({ key }) => key), [keyFor(a.id)]);
 });
 
 test('a reopened capture merges a retained suffix, uses its observed time and can be deleted before settlement', async (t) => {
