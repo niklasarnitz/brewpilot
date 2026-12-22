@@ -43,6 +43,7 @@ export default function FirmwareSettings() {
     );
   return (
     <SettingsScroll>
+      <Stack.Screen options={{ headerShown: true, gestureEnabled: true }} />
       <Card className="gap-1">
         <Text variant="headline">{snapshot?.model}</Text>
         {installed && <Text selectable variant="detail" tone="muted">Installed {installed}</Text>}

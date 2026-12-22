@@ -14,6 +14,10 @@ export const op = {
 type Transport = 'lan' | 'ble';
 export type MachineRequest = (operation: number, payload: Uint8Array, forEdit?: boolean) => Promise<Uint8Array>;
 
+export function commandAvailability(available: readonly Transport[], locked: boolean) {
+  return { transport: available.at(0), commandsOnline: available.length > 0 && !locked };
+}
+
 const reads = new Set<number>([op.settings, op.health, op.counters, op.diagnostics,
   op.shotHistory, op.liveSamples, op.scaleAssignments, op.scaleActivity]);
 

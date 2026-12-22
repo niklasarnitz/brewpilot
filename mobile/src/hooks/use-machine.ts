@@ -22,9 +22,9 @@ import {
   Snapshot,
 } from '@/ble/protocol';
 import { bleRecovery } from '@/lib/ble-recovery';
-import { bootedAfterTransfer, installFailure } from '@/lib/ble-install';
+import { bleInstall } from '@/lib/ble-install';
 import { confirmChange } from '@/lib/confirm-change';
-import { machineCommands, type MachineRequest } from '@/lib/machine-commands';
+import { commandAvailability, machineCommands, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
 import {
   bleAdvertisedId, gattAuthorizationRejected, hardwareId, LanEnrollmentRejected,
@@ -65,7 +65,6 @@ export function useMachine() {
   const [request, changeRequest] = useState<Request>();
   const [nearby, setNearby] = useState<ReturnType<Discovery['list']>>([]);
   const [available, setAvailable] = useState<Transport[]>([]);
-  const transport = available.at(0); // LAN, then BLE.
   const [wifiFirmware, setWifiFirmware] = useState<{
     id: string;
     selection: Request;
@@ -81,7 +80,11 @@ export function useMachine() {
     Board & { name: string; infoReadAt: number; install?: (release: Release) => Promise<void> }
   >();
   const [updating, setUpdating] = useState<UpdateProgress & { version: string }>();
-  const pendingInstall = useRef<{ id: string; version: string; transferStartedAt: number }>(undefined);
+  const [installNotice, setInstallNotice] = useState('');
+  const [installation] = useState(() => bleInstall((failure) => {
+    setUpdating(undefined);
+    setInstallNotice(failure);
+  }));
   const [mqtt, setMqtt] = useState<NetworkStatus>();
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
@@ -92,7 +95,7 @@ export function useMachine() {
     return Promise.reject(new Error('No command connection to the selected machine'));
   }, [request]);
   const machineId = request && 'id' in request ? request.id : undefined;
-  const commandsOnline = available.length > 0 && !updating;
+  const { transport, commandsOnline } = commandAvailability(available, !!updating);
   const shotHistory = useShotHistory(machineId, commandsOnline ? send : undefined, snapshot);
   const [settings, setSettings] = useState<MachineSettings>();
   const [activity, setActivity] = useState<ReturnType<typeof decodeScaleActivity>>();
@@ -104,17 +107,7 @@ export function useMachine() {
     endCalibration: (group: number) => machineSettings(send).calibrate('disarm', group),
   }), [send]);
 
-  useEffect(() => {
-    if (updating?.phase !== 'installed') return;
-    const attempt = pendingInstall.current;
-    const timeout = setTimeout(() => {
-      if (!attempt || pendingInstall.current !== attempt) return;
-      pendingInstall.current = undefined;
-      setUpdating(undefined);
-      setNotice(installFailure(attempt.version));
-    }, 90000);
-    return () => clearTimeout(timeout);
-  }, [updating]);
+  useEffect(() => installation.cancel, [installation]);
 
   useEffect(() => {
     if (!commandsOnline) return;
@@ -164,7 +157,8 @@ export function useMachine() {
     setLines([]);
     setHasLogs(false);
     setBoard(undefined);
-    pendingInstall.current = undefined;
+    installation.cancel();
+    setInstallNotice('');
     setUpdating(undefined);
     setMqtt(undefined);
     setSettings(undefined);
@@ -239,9 +233,8 @@ export function useMachine() {
         return;
       }
       setReconnecting(false);
-      const installAttempt = pendingInstall.current;
-      if (installAttempt) finishInstall(installAttempt);
-      else setNotice(enrollmentUnreadable ? enrollmentWarning : message);
+      if (selection) installation.exhausted(selection.id);
+      setNotice(enrollmentUnreadable ? enrollmentWarning : message);
       setNearby([]);
       setSettings(undefined);
       setSnapshot(undefined);
@@ -280,14 +273,6 @@ export function useMachine() {
       outageTimer = undefined;
       setReconnecting(false);
       if (source === 'lan' || !lanReady) setSnapshot(state);
-    }
-
-    function finishInstall(attempt: NonNullable<typeof pendingInstall.current>, running?: string) {
-      if (!open() || pendingInstall.current !== attempt || attempt.id !== selection?.id) return;
-      pendingInstall.current = undefined;
-      setUpdating(undefined);
-      const failure = installFailure(attempt.version, running);
-      if (failure) setNotice(failure);
     }
 
     function dropLan() {
@@ -348,13 +333,14 @@ export function useMachine() {
         const link = lanConnection(target.id, address, credential, signal.signal);
         let checkingInstall = false;
         async function checkInstall(state: Snapshot, requestedAt: number) {
-          const attempt = pendingInstall.current;
-          if (!attempt || attempt.id !== target.id || checkingInstall ||
-              !bootedAfterTransfer(attempt.transferStartedAt, requestedAt, state.uptime)) return;
+          if (checkingInstall) return;
           checkingInstall = true;
-          const health = await machineSettings(link.commands).health().catch(() => undefined);
-          if (!signal.signal.aborted && health) finishInstall(attempt, health.firmware);
-          checkingInstall = false;
+          try {
+            await installation.verifyLan(target.id, requestedAt, state.uptime, signal.signal,
+              async () => (await machineSettings(link.commands).health()).firmware);
+          } finally {
+            checkingInstall = false;
+          }
         }
         try {
           const requestedAt = performance.now();
@@ -464,7 +450,7 @@ export function useMachine() {
         setMqtt((old) => old && { ...old, link: null, tlsIssue: undefined });
         if (!lanReady) setActivityFresh(false);
         setBoard((old) => old && { ...old, install: undefined });
-        if (!installed && !pendingInstall.current) setUpdating(undefined);
+        if (!installed && !installation.pending) setUpdating(undefined);
         if (lanReady) return;
         if (!selection) {
           setNotice(message);
@@ -487,6 +473,7 @@ export function useMachine() {
       }
 
       async function transfer(device: Device, info: Board, release: Release) {
+        setInstallNotice('');
         setUpdating({ phase: 'download', version: release.version });
         const download = new AbortController();
         const stop = () => download.abort();
@@ -514,7 +501,7 @@ export function useMachine() {
             (progress) => {
               if (!active) return;
               if (progress.phase === 'installed' && selection) {
-                pendingInstall.current = { id: selection.id, version: release.version, transferStartedAt };
+                installation.wait({ id: selection.id, version: release.version, transferStartedAt });
               }
               setUpdating({ ...progress, version: release.version });
             },
@@ -555,6 +542,7 @@ export function useMachine() {
           if (!active) return;
           const hasInfo = characteristics.some((item) => item.uuid.toLowerCase() === infoId && item.isReadable);
           let info: Board | undefined;
+          const installAtInfoRead = installation.pending;
           const infoReadAt = performance.now();
           if (hasInfo) {
             try {
@@ -696,11 +684,8 @@ export function useMachine() {
                 }
                 acceptStatus(state, 'ble', name);
                 if (firstStatus) {
-                  const attempt = pendingInstall.current;
-                  if (attempt) {
-                    if (bootedAfterTransfer(attempt.transferStartedAt, statusRequestedAt, initialStatus.uptime))
-                      finishInstall(attempt, info?.firmware);
-                  } else setUpdating(undefined);
+                  if (info && peerId === selection?.id)
+                    installation.verifyBle(installAtInfoRead, peerId, info.firmware, statusRequestedAt, initialStatus.uptime);
                   if (manager) void prepareLan(device, manager, peerId);
                 }
                 if (!transferring) deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
@@ -800,7 +785,7 @@ export function useMachine() {
       clearTimeout(outageTimer);
       bluetooth.stop();
     };
-  }, [request]);
+  }, [request, installation]);
 
   const currentBalance = settings && activity && {
     ...selectScaleObservation(activity),
@@ -848,9 +833,10 @@ export function useMachine() {
     removeShot: shotHistory.remove,
     removeLegacyShot: removeArchivedShot,
     live: shotHistory.live,
-    notice,
+    notice: installNotice || notice,
+    installNotice,
     reconnecting,
-    dismiss: () => setNotice(''),
+    dismiss: () => { setInstallNotice(''); setNotice(''); },
     lines,
     connection: request,
     // Mutations throw UncertainMachineWrite if the reply is lost;
