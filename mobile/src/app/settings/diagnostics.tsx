@@ -4,7 +4,8 @@ import {
   type DiagnosticEvent, type MachineCommands, type MachineHealth, diagnosticCodes, diagnosticSources,
   machineCommands, readEvents,
 } from '@/ble/machine-settings';
-import { Choice, CommandPage, type CommandForm, confirmChange } from '@/components/machine/command-page';
+import { Choice, CommandPage, type CommandForm } from '@/components/machine/command-page';
+import { confirmChange } from '@/lib/confirm-change';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';

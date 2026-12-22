@@ -5,6 +5,7 @@ import { ShotChart } from '@/components/shot-chart';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
+import { confirmChange } from '@/lib/confirm-change';
 import { pulseCount, shotAmount, shotOutcome, shotTime, shotTitle, tenths } from '@/lib/shot-format';
 import { loadShots } from '@/lib/shot-store';
 import type { Shot } from '@/lib/shots';
@@ -51,15 +52,12 @@ function Details({ shot, remove }: Readonly<{
       return BigInt(sample.index) !== BigInt(previous.index) + 1n;
     }));
   function confirmRemoval(id: string) {
-    Alert.alert('Delete shot?', 'This removes the shot and its curve from this phone only.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => {
-        void remove?.(id).then(
-          () => router.back(),
-          () => Alert.alert('Could not delete this shot. Please try again.'),
-        );
-      } },
-    ]);
+    confirmChange('Delete shot?', 'This removes the shot and its curve from this phone only.', 'Delete', () => {
+      void remove?.(id).then(
+        () => router.back(),
+        () => Alert.alert('Could not delete this shot. Please try again.'),
+      );
+    });
   }
   const pulseControl = shot.targetPulses ? 'Flow meter' : 'No pulse target';
   const control = shot.byWeight ? 'Weight' : pulseControl;

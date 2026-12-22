@@ -29,13 +29,13 @@ if args.check == 'tidy':
             '--header-filter=(^|/)src/', '--checks=-*,clang-analyzer-*,concurrency-*,'
             'bugprone-use-after-move,bugprone-infinite-loop,bugprone-sizeof-expression,'
             'bugprone-suspicious-memset-usage']
-    flags = ['-std=c++17', *profile, '-Itests/firmware', '-Isrc']
+    flags = ['-std=c++20', *profile, '-Itests/firmware', '-Isrc']
     prefix = os.environ.get('MBEDTLS_PREFIX')
     if not prefix and not Path('/usr/include/mbedtls/ecdsa.h').exists() and shutil.which('brew'):
         prefix = subprocess.check_output(['brew', '--prefix', 'mbedtls@3'], text=True).strip()
     mbedtls = ['-isystem', Path(prefix, 'include')] if prefix else []
     groups = [
-        [*sorted(Path('src').glob('*.cpp')), *core, '--', *flags],
+        [*sorted(Path('src').glob('*.cpp')), *core, *sorted(Path('src/protocol').glob('*.cpp')), '--', *flags],
         [*scales, '--', *scale_flags],
         ['src/network/Network.cpp', 'src/network/Maintenance.cpp', '--', '-Itests/network', '-Itests/ota',
          '-idirafter', 'tests/ble', *flags],

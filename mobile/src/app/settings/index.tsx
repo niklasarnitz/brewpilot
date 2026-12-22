@@ -1,5 +1,5 @@
 import { use } from 'react';
-import { Alert, Platform, Pressable, ScrollView } from 'react-native';
+import { Platform, Pressable, ScrollView } from 'react-native';
 import { Host, Icon } from '@expo/ui';
 import { router, type Href } from 'expo-router';
 import { doseModeLabels, networkStatus } from '@/ble/protocol';
@@ -9,6 +9,7 @@ import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
+import { confirmChange } from '@/lib/confirm-change';
 import { useColors } from '@/theme/colors';
 
 type Row = { title: string; value: string; href: Href; highlight?: boolean };
@@ -46,10 +47,8 @@ export default function Settings() {
     });
 
   function disconnect() {
-    Alert.alert('Disconnect from machine?', 'You can reconnect from the start screen.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Disconnect', style: 'destructive', onPress: () => setRequest() },
-    ]);
+    confirmChange('Disconnect from machine?', 'You can reconnect from the start screen.',
+      'Disconnect', () => setRequest());
   }
 
   return (

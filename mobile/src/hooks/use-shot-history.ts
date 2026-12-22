@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { buttons, type Snapshot } from '@/ble/protocol';
 import type { LiveShot, Shot } from '@/lib/shots';
+import { applyShotChanges } from '@/lib/shot-history';
 import { openShotHistory } from '@/lib/shot-store';
 import type { MachineRequest } from '@/lib/machine-commands';
 import { shotSync } from '@/lib/shot-sync';
@@ -24,11 +25,11 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
     let fault = false;
     let loaded = false;
     let sync: ReturnType<typeof shotSync> | undefined;
+    let unsubscribe: (() => void) | undefined;
 
     async function pollLivePages(sync: ReturnType<typeof shotSync>, request: MachineRequest, snapshot?: Snapshot) {
       let delay = 1000;
       let issue = '';
-      let changed = false;
       for (const [index, group] of (snapshot?.groups ?? []).entries()) {
         if (!group.enabled) continue;
         try {
@@ -39,23 +40,21 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
             scanAt = 0;
             scanDelay = 2000;
           }
-          changed ||= result.changed;
         } catch {
           issue = 'Some live samples could not be read. The app will retry.';
         }
       }
-      return { delay, issue, changed };
+      return { delay, issue };
     }
 
     async function pollMachineHistory(sync: ReturnType<typeof shotSync>, request?: MachineRequest, snapshot?: Snapshot) {
-      if (!request) return { delay: 1000, issue: '', changed: false, live: [] };
+      if (!request) return { delay: 1000, issue: '', live: [] };
 
-      let { delay, issue, changed } = await pollLivePages(sync, request, snapshot);
+      let { delay, issue } = await pollLivePages(sync, request, snapshot);
       if (Date.now() >= scanAt) {
         try {
           const result = await sync.history(request, signal);
           fault = result.fault;
-          changed ||= result.changed;
           // Check for summaries delayed by settlement, then back off when the machine is idle.
           scanAt = Date.now() + scanDelay;
           scanDelay = Math.min(120_000, scanDelay * 2);
@@ -64,7 +63,7 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
           issue = 'Could not sync shot history. The app will retry.';
         }
       }
-      return { delay, issue, changed, live: liveShots(sync.windows, snapshot) };
+      return { delay, issue, live: liveShots(sync.windows, snapshot) };
     }
 
     async function poll() {
@@ -73,6 +72,10 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
         const store = await openShotHistory();
         signal.throwIfAborted();
         sync ??= shotSync(id, store);
+        unsubscribe ??= store.subscribe((owner, changes) => {
+          if (owner !== id || signal.aborted || !loaded) return;
+          setState((old) => old?.machineId === id ? { ...old, shots: applyShotChanges(old.shots, changes) } : old);
+        });
         if (!loaded) {
           const shots = await store.load(id);
           signal.throwIfAborted();
@@ -89,14 +92,13 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
         }
         const update = await pollMachineHistory(sync, request, snapshot);
         delay = update.delay;
-        const { changed, live } = update;
-        const shots = changed ? await store.load(id) : undefined;
+        const { live } = update;
         if (!signal.aborted) {
           const issue = fault ? 'The machine could not read all of its saved shots.' : update.issue;
           setState((old) => {
-            if (old?.machineId !== id) return { machineId: id, shots: shots ?? [], live, issue };
-            if (!shots && !live.length && !old.live.length && issue === old.issue) return old;
-            return { ...old, shots: shots ?? old.shots, live, issue };
+            if (old?.machineId !== id) return old;
+            if (!live.length && !old.live.length && issue === old.issue) return old;
+            return { ...old, live, issue };
           });
         }
       } catch {
@@ -113,6 +115,7 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
     void poll();
     return () => {
       abort.abort();
+      unsubscribe?.();
       clearTimeout(timer);
     };
   }, [machineId]);
@@ -122,11 +125,7 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
     shots: selected?.shots ?? [],
     live: request ? selected?.live ?? [] : [],
     issue: selected?.issue ?? '',
-    remove: machineId ? async (id: string) => {
-      await (await openShotHistory()).remove(machineId, id);
-      setState((old) => old?.machineId === machineId
-        ? { ...old, shots: old.shots.filter((shot) => shot.key !== id) } : old);
-    } : undefined,
+    remove: machineId ? async (id: string) => (await openShotHistory()).remove(machineId, id) : undefined,
   };
 }
 

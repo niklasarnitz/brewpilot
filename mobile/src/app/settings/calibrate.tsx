@@ -1,11 +1,11 @@
 import { use, useEffect, useRef, useState } from 'react';
-import { ScrollView } from 'react-native';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { errorText } from '@/ble/protocol';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { ShotChart } from '@/components/shot-chart';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
@@ -79,10 +79,7 @@ export default function Calibrate() {
 
   const perLitre = dosing?.perLitre[group - 1];
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
-    >
+    <SettingsScroll>
       <Stack.Screen
         options={{
           title: `Calibrate group ${group}`,
@@ -182,6 +179,6 @@ export default function Calibrate() {
           <Action label="Calibrate again" off={sending} run={() => void send('arm')} />
         </>
       )}
-    </ScrollView>
+    </SettingsScroll>
   );
 }

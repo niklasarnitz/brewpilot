@@ -81,6 +81,11 @@ bool releaseHeapAvailable()
            heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) >= 36 * 1024;
 }
 
+bool settledForReleaseWork()
+{
+    return !(readiness.load() & (busy | sampling)) && releaseHeapAvailable();
+}
+
 struct Admission
 {
     uint32_t machine;
@@ -210,6 +215,12 @@ struct Service
     int64_t lanExpiresAt = 0;
     std::string requestId;
 
+    void clearTickets()
+    {
+        mqttTicket.clear();
+        lanTicket.clear();
+    }
+
     void syncBroker()
     {
         const auto epoch = brokerEpoch.load();
@@ -244,14 +255,13 @@ struct Service
         }
         mqttCheckPending = false;
         lanCheckPending = false;
-        mqttTicket.clear();
-        lanTicket.clear();
+        clearTickets();
         return true;
     }
 
     bool canCheck() const
     {
-        return wifi && !working && !work.install && !(readiness.load() & (busy | sampling)) && releaseHeapAvailable();
+        return wifi && !working && !work.install && settledForReleaseWork();
     }
 
     std::string_view requestCheck(bool &pending) const
@@ -299,8 +309,7 @@ struct Service
             failedChecks = 0;
         else
         {
-            mqttTicket.clear();
-            lanTicket.clear();
+            clearTickets();
             const unsigned base = result == ScanResult::Transport ? 120 : 900;
             checkAfter = std::max(checkAfter, now + std::min(3600u, base << failedChecks));
             failedChecks = std::min(failedChecks + 1, 5u);
@@ -431,7 +440,7 @@ std::string lanStatus()
 {
     auto &updates = service();
     std::lock_guard lock(updates.lock);
-    const bool settled = !(readiness.load() & (busy | sampling)) && releaseHeapAvailable();
+    const bool settled = settledForReleaseWork();
     const bool ready = updates.controller.ready(updates.internet, settled);
     updates.expireLanTicket();
     if (ready && updates.lanTicket.empty())
@@ -474,8 +483,7 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
     {
         ++wifiEpoch;
         updates.internet = false;
-        updates.mqttTicket.clear();
-        updates.lanTicket.clear();
+        updates.clearTickets();
         if (!updates.working && updates.work.scan)
         {
             updates.work.requests = 0; // The last batch was already charged.
@@ -521,8 +529,7 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
             updates.work.admission = {readiness.load(), wifiEpoch.load(), std::nullopt};
             updates.work.requests = 0;
             updates.work.scanResult = ScanResult::Transport;
-            updates.mqttTicket.clear();
-            updates.lanTicket.clear();
+            updates.clearTickets();
             if (mqttCheck)
                 updates.commandStatus = "accepted";
             updates.launch();
@@ -535,7 +542,7 @@ Publication mqttStatus()
     auto &updates = service();
     std::lock_guard lock(updates.lock);
     updates.syncBroker();
-    const bool settled = !(readiness.load() & (busy | sampling)) && releaseHeapAvailable();
+    const bool settled = settledForReleaseWork();
     if (updates.controller.ready(updates.internet, true) && updates.mqttTicket.empty())
         updates.mqttTicket = freshTicket();
 

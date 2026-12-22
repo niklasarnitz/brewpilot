@@ -2,11 +2,6 @@ type Transport = 'lan' | 'ble';
 
 type RememberedMachine = Readonly<{ id: string; name?: string }>;
 
-type Selection = Readonly<{
-  machines: readonly RememberedMachine[];
-  lastSelectedId?: string;
-}>;
-
 type Endpoint = Readonly<{
   transport: Transport;
   address: string;
@@ -22,10 +17,9 @@ type Machine = {
   endpoints: Partial<Record<Transport, Sighting>>;
 };
 
-export function machineDiscovery(saved: Selection = { machines: [] }) {
+export function machineDiscovery(saved: readonly RememberedMachine[] = []) {
   const machines = new Map<string, Machine>();
   const claims = { lan: new Map<string, Sighting>(), ble: new Map<string, Sighting>() };
-  let lastSelectedId = saved.lastSelectedId;
 
   function getMachine(id: string) {
     let machine = machines.get(id);
@@ -36,8 +30,7 @@ export function machineDiscovery(saved: Selection = { machines: [] }) {
     return machine;
   }
 
-  for (const { id, name } of saved.machines) getMachine(id).name = name;
-  if (lastSelectedId) getMachine(lastSelectedId);
+  for (const { id, name } of saved) getMachine(id).name = name;
 
   function describe(machine: Machine, now: number) {
     const endpoints: Endpoint[] = [];
@@ -71,21 +64,6 @@ export function machineDiscovery(saved: Selection = { machines: [] }) {
 
     list(now: number) {
       return Array.from(machines.values(), (machine) => describe(machine, now));
-    },
-
-    select(id: string) {
-      if (machines.has(id)) lastSelectedId = id;
-    },
-
-    reconnect(now: number) {
-      const machine = lastSelectedId ? machines.get(lastSelectedId) : undefined;
-      if (!machine) return undefined;
-      const target = describe(machine, now);
-      return target.endpoints.length ? target : undefined;
-    },
-
-    remember(): Selection {
-      return { machines: Array.from(machines.values(), ({ id, name }) => ({ id, name })), lastSelectedId };
     },
   };
 }

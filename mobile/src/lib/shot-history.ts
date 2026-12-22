@@ -5,6 +5,8 @@ import type { Sample, Shot } from '@/lib/shots';
 export type IdentifiedShot = Omit<Shot, 'key'> & { id: string; start?: number };
 export type ShotCapture = { id: string; curve: Sample[]; group?: number; button?: number; start?: number };
 type Entry = IdentifiedShot | ShotCapture;
+type Changes = ReadonlyMap<string, Shot | undefined>;
+type Listener = (machineId: string, changes: Changes) => void;
 
 // Keep the same table so unnamespaced rows remain readable without ever matching a new reply.
 const storedId = (namespace: bigint, id: string) => `${namespace}:${id}`;
@@ -61,6 +63,29 @@ function captureRow(key: string, capture: ShotCapture): Shot | undefined {
   };
 }
 
+function visibleShot(key: string, entry: Entry | null) {
+  if (!entry) return undefined;
+  return 'outcome' in entry ? { ...entry, key } : captureRow(key, entry);
+}
+
+function compareShots(a: Shot, b: Shot) {
+  return (b.time ?? -1) - (a.time ?? -1) || (b.boot ?? 0) - (a.boot ?? 0) ||
+    (b.seq ?? 0) - (a.seq ?? 0) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+}
+
+export function applyShotChanges(shots: readonly Shot[], changes: Changes) {
+  const updated = [...changes.values()].filter((shot) => shot !== undefined).sort(compareShots);
+  const next: Shot[] = [];
+  let index = 0;
+  for (const shot of shots) {
+    if (changes.has(shot.key)) continue;
+    while (index < updated.length && compareShots(updated[index], shot) < 0) next.push(updated[index++]);
+    next.push(shot);
+  }
+  while (index < updated.length) next.push(updated[index++]);
+  return next;
+}
+
 export async function createShotHistory(database: Pick<
   SQLiteDatabase, 'execAsync' | 'getAllAsync' | 'withExclusiveTransactionAsync'
 >) {
@@ -75,35 +100,40 @@ export async function createShotHistory(database: Pick<
     );
   `);
 
-  let writes: Promise<unknown> = Promise.resolve();
-  function write<T>(job: () => Promise<T>) {
-    const next = writes.then(job);
-    writes = next.catch(() => undefined);
+  const listeners = new Set<Listener>();
+  function publish(machineId: string, changes: Changes) {
+    if (changes.size) for (const listen of listeners) listen(machineId, changes);
+  }
+
+  let tail: Promise<unknown> = Promise.resolve();
+  function serialize<T>(job: () => Promise<T>) {
+    const next = tail.then(job);
+    tail = next.catch(() => undefined);
     return next;
   }
 
   return {
-    async load(machineId: string) {
-      const rows = await database.getAllAsync<{ key: string; data: string }>(
-        'SELECT shot_id AS key, data FROM shot_history WHERE machine_id = ?', machineId,
-      );
-      return rows.flatMap(({ key, data }) => {
-        const entry = JSON.parse(data) as Entry | null;
-        if (!entry) return [];
-        if ('outcome' in entry) return [{ ...entry, key }];
-        const capture = captureRow(key, entry);
-        return capture ? [capture] : [];
-      }).sort(
-        (a, b) => (b.time ?? -1) - (a.time ?? -1) || (b.boot ?? 0) - (a.boot ?? 0) ||
-          (b.seq ?? 0) - (a.seq ?? 0),
-      );
+    subscribe(listener: Listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+
+    load(machineId: string) {
+      // A full read and subsequent notifications must follow the same commit order.
+      return serialize(async () => {
+        const rows = await database.getAllAsync<{ key: string; data: string }>(
+          'SELECT shot_id AS key, data FROM shot_history WHERE machine_id = ?', machineId,
+        );
+        return rows.flatMap(({ key, data }) => visibleShot(key, JSON.parse(data) as Entry | null) ?? [])
+          .sort(compareShots);
+      });
     },
 
     // Merge a delta, never replace the local history with the controller's bounded window.
     merge(machineId: string, namespace: bigint, incoming: readonly Entry[]) {
-      if (!incoming.length) return Promise.resolve(false);
-      return write(async () => {
-        let changed = false;
+      if (!incoming.length) return Promise.resolve();
+      return serialize(async () => {
+        const changes = new Map<string, Shot | undefined>();
         await database.withExclusiveTransactionAsync(async (tx) => {
           for (const shot of incoming) {
             const key = storedId(namespace, shot.id);
@@ -119,28 +149,38 @@ export async function createShotHistory(database: Pick<
               INSERT INTO shot_history (machine_id, shot_id, data) VALUES (?, ?, ?)
               ON CONFLICT (machine_id, shot_id) DO UPDATE SET data = excluded.data
             `, machineId, key, data);
-            changed ||= 'outcome' in merged || (merged.curve.at(-1)?.t ?? 0) >= 5000;
+            const visible = visibleShot(key, JSON.parse(data) as Entry);
+            if (visible || (saved && visibleShot(key, saved))) changes.set(key, visible);
           }
         });
-        return changed;
+        publish(machineId, changes);
       });
     },
 
     remove(machineId: string, shotId: string) {
-      return write(() => database.withExclusiveTransactionAsync(async (tx) => {
-        await tx.runAsync(`
-          UPDATE shot_history SET data = 'null' WHERE machine_id = ? AND shot_id = ?
-        `, machineId, shotId);
-      }));
+      return serialize(async () => {
+        await database.withExclusiveTransactionAsync(async (tx) => {
+          await tx.runAsync(`
+            UPDATE shot_history SET data = 'null' WHERE machine_id = ? AND shot_id = ?
+          `, machineId, shotId);
+        });
+        publish(machineId, new Map([[shotId, undefined]]));
+      });
     },
 
     discardCapture(machineId: string, namespace: bigint, shotId: string) {
-      return write(() => database.withExclusiveTransactionAsync(async (tx) => {
-        await tx.runAsync(`
-          DELETE FROM shot_history WHERE machine_id = ? AND shot_id = ?
-          AND data <> 'null' AND json_type(data, '$.outcome') IS NULL
-        `, machineId, storedId(namespace, shotId));
-      }));
+      const key = storedId(namespace, shotId);
+      return serialize(async () => {
+        let removed = 0;
+        await database.withExclusiveTransactionAsync(async (tx) => {
+          const result = await tx.runAsync(`
+            DELETE FROM shot_history WHERE machine_id = ? AND shot_id = ?
+            AND data <> 'null' AND json_type(data, '$.outcome') IS NULL
+          `, machineId, key);
+          removed = result.changes;
+        });
+        if (removed) publish(machineId, new Map([[key, undefined]]));
+      });
     },
   };
 }

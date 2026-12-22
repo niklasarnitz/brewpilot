@@ -1,5 +1,5 @@
 // Machine-command OK payloads only; the transport owns pairing, framing and request IDs.
-import type { MachineRequest } from '@/lib/machine-commands';
+import { op, type MachineRequest } from '../lib/machine-commands.ts';
 
 export const groupCounters = [
   'Left single', 'Left double', 'Right single', 'Right double', 'Continuous',
@@ -272,53 +272,53 @@ export function machineCommands(request: MachineRequest) {
     if ((await read(op, bytes)).length !== 0) invalid();
   };
   return {
-    settings: async () => decodeSettings(await read(1)),
-    settingsForEdit: async () => decodeSettings(await request(1, new Uint8Array(0), true)),
-    health: async () => decodeHealth(await read(2)),
-    counters: async () => decodeCounters(await read(3)),
-    event: async (index: number) => decodeEvent(await read(4, [0, ordinal(index, 0, 19)]), index),
-    total: async (code: number) => decodeDiagnosticTotal(await read(4, [1, ordinal(code, 0, diagnosticCodes.length - 1)])),
-    scaleAssignments: async () => decodeScaleAssignments(await read(16)),
-    scaleActivity: async () => decodeScaleActivity(await read(18)),
+    settings: async () => decodeSettings(await read(op.settings)),
+    settingsForEdit: async () => decodeSettings(await request(op.settings, new Uint8Array(0), true)),
+    health: async () => decodeHealth(await read(op.health)),
+    counters: async () => decodeCounters(await read(op.counters)),
+    event: async (index: number) => decodeEvent(await read(op.diagnostics, [0, ordinal(index, 0, 19)]), index),
+    total: async (code: number) => decodeDiagnosticTotal(await read(op.diagnostics, [1, ordinal(code, 0, diagnosticCodes.length - 1)])),
+    scaleAssignments: async () => decodeScaleAssignments(await read(op.scaleAssignments)),
+    scaleActivity: async () => decodeScaleActivity(await read(op.scaleActivity)),
     teach: (command: TeachingCommand, tenths = 0) => {
       const target = command === 'arm' ? ordinal(tenths, 10, 1000) : 0;
-      return write(19, [teachingCommands[command], target & 255, target >>> 8]);
+      return write(op.teach, [teachingCommands[command], target & 255, target >>> 8]);
     },
     calibrate: (command: 'cancel' | 'arm' | 'disarm', group: number) =>
-      write(20, [{ cancel: 0, arm: 1, disarm: 2 }[command], ordinal(group, 1, 2)]),
-    setMode: (revision: number, mode: number) => write(7, [...word(revision), modeByte(mode), 1]),
-    setTargets: (revision: number, targets: readonly number[]) => write(8, [...word(revision), ...targetBytes(targets)]),
-    setName: (button: number, name: string) => write(9, [ordinal(button, 0, 3), ...nameBytes(name)]),
+      write(op.calibrate, [{ cancel: 0, arm: 1, disarm: 2 }[command], ordinal(group, 1, 2)]),
+    setMode: (revision: number, mode: number) => write(op.setMode, [...word(revision), modeByte(mode), 1]),
+    setTargets: (revision: number, targets: readonly number[]) => write(op.setTargets, [...word(revision), ...targetBytes(targets)]),
+    setName: (button: number, name: string) => write(op.setName, [ordinal(button, 0, 3), ...nameBytes(name)]),
     setCleaning: (values: Partial<Cleaning>) => {
       const mask = cleaningFields.reduce((bits, key, index) => bits | (values[key] === undefined ? 0 : 1 << index), 0);
       if (!mask) throw new MachineInputError('Change at least one cleaning setting.');
-      return write(10, [mask, ...cleaningWords(values)]);
+      return write(op.setCleaning, [mask, ...cleaningWords(values)]);
     },
     repairCleaning: (values: Cleaning) => {
       if (cleaningFields.some((key) => values[key] === undefined))
         throw new MachineInputError('Enter all four cleaning settings.');
-      return write(17, [1, ...cleaningWords(values)]);
+      return write(op.repairCleaning, [1, ...cleaningWords(values)]);
     },
     setScale: (primary: ScaleIdentity, secondary?: ScaleIdentity | null) => {
       const bytes = identityBytes(primary);
       // Only an explicit null unassigns group 2. Omission preserves the firmware's current assignment.
       if (secondary === null) bytes.push(0);
       else if (secondary) bytes.push(1, ...identityBytes(secondary));
-      return write(11, bytes);
+      return write(op.setScale, bytes);
     },
     setSecondaryScale: (secondary: ScaleIdentity | null) =>
-      write(21, secondary ? [1, ...identityBytes(secondary)] : [0]),
-    reset: (reset: CounterReset) => write(12, resetBytes(reset)),
-    clearDiagnostics: () => write(13, [1]),
+      write(op.setSecondaryScale, secondary ? [1, ...identityBytes(secondary)] : [0]),
+    reset: (reset: CounterReset) => write(op.reset, resetBytes(reset)),
+    clearDiagnostics: () => write(op.clearDiagnostics, [1]),
     repairDoses: (revision: number, mode: number, targets: readonly number[], names: readonly string[]) => {
       if (names.length !== 4) throw new MachineInputError('Enter four dose names.');
       const encoded = names.flatMap((name) => {
         const bytes = nameBytes(name);
         return [bytes.length, ...bytes];
       });
-      return write(14, [...word(revision), modeByte(mode), 1, ...targetBytes(targets), ...encoded]);
+      return write(op.repairDoses, [...word(revision), modeByte(mode), 1, ...targetBytes(targets), ...encoded]);
     },
-    setTea: (teaMs: number) => write(15, word(ordinal(teaMs, 1, 0xffffffff))),
+    setTea: (teaMs: number) => write(op.setTea, word(ordinal(teaMs, 1, 0xffffffff))),
   };
 }
 

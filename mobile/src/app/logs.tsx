@@ -1,12 +1,12 @@
 import { use, useCallback, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Pressable,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import { confirmChange } from '@/lib/confirm-change';
 import { Choice } from '@/components/machine/command-page';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { TabHeader } from '@/components/machine/tab-header';
@@ -48,10 +48,10 @@ export default function Console() {
     list.current?.scrollToEnd({ animated: true });
   }
   function confirmClear() {
-    Alert.alert('Clear logs?', 'This removes the lines shown in the app.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Clear', style: 'destructive', onPress: () => { setPaused(undefined); clear(); } },
-    ]);
+    confirmChange('Clear logs?', 'This removes the lines shown in the app.', 'Clear', () => {
+      setPaused(undefined);
+      clear();
+    });
   }
 
   return (

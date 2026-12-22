@@ -48,13 +48,12 @@ export function shotSync(machineId: string, store: Store) {
     // A completed or backlogged ring does not say when these samples were taken.
     const start = continuing?.start ??
       (page.active && !more && delta.length ? Date.now() - elapsed : undefined);
-    let changed = false;
     const closed = page.id !== 0n && !page.active && (!continuing || continuing.active);
     if (page.id && !page.active && !more && elapsed < 5000 && (closed || delta.length)) {
       await store.discardCapture(machineId, page.namespace, page.id.toString());
     } else if (delta.length) {
       const id = page.id.toString();
-      changed = await store.merge(machineId, page.namespace, [{ id, group, button, start, curve: delta }]);
+      await store.merge(machineId, page.namespace, [{ id, group, button, start, curve: delta }]);
     }
     windows.set(group, {
       id: page.id,
@@ -63,7 +62,7 @@ export function shotSync(machineId: string, store: Store) {
       start,
       curve,
     });
-    return { changed, refresh: switched || closed || (!continuing && !!previous?.active), more };
+    return { refresh: switched || closed || (!continuing && !!previous?.active), more };
   }
 
   return {
@@ -83,13 +82,13 @@ export function shotSync(machineId: string, store: Store) {
           bootTimes.set(record.boot, window.start + record.duration * 100 - record.uptime * 1000);
         }
       }
-      const changed = await store.merge(machineId, namespace, records.map(({ unix, ...shot }) => {
+      await store.merge(machineId, namespace, records.map(({ unix, ...shot }) => {
         if (unix) return { ...shot, time: unix * 1000 };
         const boot = bootTimes.get(shot.boot);
         return boot === undefined ? { ...shot, time: null }
           : { ...shot, time: boot + shot.uptime * 1000, estimatedTime: true };
       }));
-      return { changed, fault };
+      return { fault };
     },
   };
 }

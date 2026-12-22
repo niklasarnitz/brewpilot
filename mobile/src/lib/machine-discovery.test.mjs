@@ -17,24 +17,20 @@ test('BLE and LAN merge by hardware ID even when machines share a name', () => {
     },
     { id: 'b', name: 'BrewPilot', endpoints: [{ transport: 'lan', address: '10.0.0.9', expiresAt: 25 }] },
   ]);
-  assert.equal(discovery.reconnect(4), undefined);
 });
 
-test('reconnect drops a superseded LAN address and falls back at the current address expiry', () => {
+test('the endpoint list drops a superseded LAN address and falls back at expiry', () => {
   const discovery = machineDiscovery();
   discovery.observe({ id: 'a', name: 'Renamed', transport: 'lan', address: '10.0.0.8', observedAt: 8, expiresAt: 20 });
   discovery.observe({ id: 'a', name: 'Old name', transport: 'lan', address: '10.0.0.7', observedAt: 2, expiresAt: 35 });
   discovery.observe({ id: 'a', name: 'Old name', transport: 'ble', address: 'radio-a', observedAt: 5, expiresAt: 30 });
-  discovery.select('a');
-
-  assert.deepEqual(discovery.reconnect(19), {
+  assert.deepEqual(discovery.list(19)[0], {
     id: 'a', name: 'Renamed', endpoints: [
       { transport: 'lan', address: '10.0.0.8', expiresAt: 20 },
       { transport: 'ble', address: 'radio-a', expiresAt: 30 },
     ],
   });
-  assert.deepEqual(discovery.reconnect(20)?.endpoints, [{ transport: 'ble', address: 'radio-a', expiresAt: 30 }]);
-  assert.equal(discovery.reconnect(30), undefined);
+  assert.deepEqual(discovery.list(20)[0].endpoints, [{ transport: 'ble', address: 'radio-a', expiresAt: 30 }]);
   assert.deepEqual(discovery.list(30), [{ id: 'a', name: 'Renamed', endpoints: [] }]);
 });
 
@@ -44,27 +40,21 @@ test('LAN address reuse invalidates the previous owner even after the new claim 
   discovery.observe({ id: 'b', transport: 'lan', address: '10.0.0.7', observedAt: 8, expiresAt: 20 });
   discovery.observe({ id: 'a', transport: 'lan', address: '10.0.0.7', observedAt: 5, expiresAt: 30 });
 
-  discovery.select('b');
-  assert.deepEqual(discovery.reconnect(19)?.endpoints, [{ transport: 'lan', address: '10.0.0.7', expiresAt: 20 }]);
-  discovery.select('a');
-  assert.equal(discovery.reconnect(19), undefined);
-  assert.equal(discovery.reconnect(21), undefined);
+  const endpoints = (id, now) => discovery.list(now).find((item) => item.id === id).endpoints;
+  assert.deepEqual(endpoints('b', 19), [{ transport: 'lan', address: '10.0.0.7', expiresAt: 20 }]);
+  assert.deepEqual(endpoints('a', 19), []);
+  assert.deepEqual(endpoints('a', 21), []);
+  assert.deepEqual(endpoints('b', 21), []);
   discovery.observe({ id: 'a', transport: 'lan', address: '10.0.0.7', observedAt: 22, expiresAt: 35 });
-  assert.deepEqual(discovery.reconnect(22)?.endpoints, [{ transport: 'lan', address: '10.0.0.7', expiresAt: 35 }]);
+  assert.deepEqual(endpoints('a', 22), [{ transport: 'lan', address: '10.0.0.7', expiresAt: 35 }]);
 });
 
-test('restoring the last selection waits for its ID, without persisting old endpoints', () => {
-  const discovery = machineDiscovery();
-  discovery.observe({ id: 'a', name: 'BrewPilot', transport: 'ble', address: 'old-radio', observedAt: 1, expiresAt: 30 });
-  discovery.select('a');
-  const saved = JSON.parse(JSON.stringify(discovery.remember()));
-  assert.deepEqual(saved, { machines: [{ id: 'a', name: 'BrewPilot' }], lastSelectedId: 'a' });
-
-  const restarted = machineDiscovery(saved);
+test('remembered machines have no endpoints until rediscovered by ID', () => {
+  const restarted = machineDiscovery([{ id: 'a', name: 'BrewPilot' }]);
   restarted.observe({ id: 'b', name: 'BrewPilot', transport: 'lan', address: '10.0.0.9', observedAt: 2, expiresAt: 30 });
-  assert.equal(restarted.reconnect(3), undefined);
+  assert.deepEqual(restarted.list(3)[0], { id: 'a', name: 'BrewPilot', endpoints: [] });
   restarted.observe({ id: 'a', name: 'Kitchen', transport: 'ble', address: 'new-radio', observedAt: 4, expiresAt: 30 });
-  assert.deepEqual(restarted.reconnect(5), {
+  assert.deepEqual(restarted.list(5)[0], {
     id: 'a', name: 'Kitchen', endpoints: [{ transport: 'ble', address: 'new-radio', expiresAt: 30 }],
   });
 });

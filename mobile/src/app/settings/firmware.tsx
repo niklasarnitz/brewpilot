@@ -1,14 +1,16 @@
 import { use, useState } from 'react';
-import { Alert, ScrollView } from 'react-native';
+import { Alert } from 'react-native';
 import { Stack } from 'expo-router';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { Installation } from '@/components/update-progress';
 import { MachineContext } from '@/context/machine';
 import type { useLanFirmware } from '@/hooks/use-lan-firmware';
 import { isBusy } from '@/lib/activities';
 import { appBuild } from '@/lib/app-build';
+import { confirmChange } from '@/lib/confirm-change';
 import { FirmwareHttpError } from '@/lib/lan-firmware';
 
 export default function FirmwareSettings() {
@@ -32,18 +34,16 @@ export default function FirmwareSettings() {
 
   const development = board && !/^v\d+\.\d+\.\d+$/.test(board.firmware);
   const installed = lanFirmware.state?.installed || board?.firmware;
-  if (updating && release)
+  if (updating)
     return (
       <>
         <Stack.Screen options={{ headerShown: false, gestureEnabled: false }} />
-        <Installation progress={updating} version={release.version} />
+        <Installation progress={updating} version={updating.version} />
       </>
     );
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
-    >
+    <SettingsScroll>
+      <Stack.Screen options={{ headerShown: true, gestureEnabled: true }} />
       <Card className="gap-1">
         <Text variant="headline">{snapshot?.model}</Text>
         {installed && <Text selectable variant="detail" tone="muted">Installed {installed}</Text>}
@@ -96,7 +96,7 @@ export default function FirmwareSettings() {
           run={check}
         />
       )}
-    </ScrollView>
+    </SettingsScroll>
   );
 }
 
@@ -149,11 +149,9 @@ function WifiFirmware({ busy }: Readonly<{ busy: boolean }>) {
       {attempt && <Text variant="detail" tone="muted">{messages[attempt.stage]}</Text>}
       {offer && (
         <Action primary label={`Install ${offer.version} over Wi-Fi`} off={busy} run={() => {
-          Alert.alert(`Install ${offer.version} over Wi-Fi?`,
-            'The machine will download this version and restart. Keep it powered on.', [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Install over Wi-Fi', onPress: () => void submit() },
-            ]);
+          confirmChange(`Install ${offer.version} over Wi-Fi?`,
+            'The machine will download this version and restart. Keep it powered on.',
+            'Install over Wi-Fi', () => void submit(), { destructive: false });
         }} />
       )}
       {state && (

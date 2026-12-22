@@ -146,11 +146,16 @@ void Controller::finishInstall(ota::Result result)
 
 std::string Controller::stateJson() const
 {
-    std::string json = R"({"installed_version":)";
+    const auto latest = available ? std::string_view(available->tag).substr(3) : std::string_view(installed);
+    const auto notes = available ? boundedText(available->notes, 255) : std::string_view{};
+    std::string json;
+    // Allow for the fixed fields and URL prefix; escape-heavy notes can still grow the buffer.
+    json.reserve(160 + installed.size() + latest.size() + notes.size() + (available ? available->tag.size() : 0));
+    json = R"({"installed_version":)";
     quote(json, installed).append(R"(,"latest_version":)");
-    quote(json, available ? std::string_view(available->tag).substr(3) : std::string_view(installed));
+    quote(json, latest);
     json += R"(,"release_summary":)";
-    quote(json, available ? boundedText(available->notes, 255) : std::string_view{}).append(R"(,"release_url":)");
+    quote(json, notes).append(R"(,"release_url":)");
     quote(json, available ? std::string(releasesUrl).append("/tag/").append(available->tag) : releasesUrl);
     json += R"(,"update_percentage":)";
     if (phase == Phase::Restarting)
@@ -165,7 +170,9 @@ std::string Controller::stateJson() const
 std::string Controller::attributesJson(bool online, bool settled, bool reportBootSelection) const
 {
     constexpr const char *phases[] = {"idle", "checking", "installing", "restarting", "idle"};
-    std::string json = R"({"phase":)";
+    std::string json;
+    json.reserve(80);
+    json = R"({"phase":)";
     quote(json, phases[unsigned(phase)]).append(R"(,"ready":)");
     json += ready(online, settled) ? "true" : "false";
     json += R"(,"check_failed":)";

@@ -44,7 +44,7 @@ private:
         bool markDoseSettings(bool replaceUnreadable = false);
     } preferences;
 
-    const char *toString(PreferenceKey key) const;
+    bool writeBlob(const char *key, const void *data, size_t size);
 
 public:
     static network::Packet readNetwork(Read *result = nullptr);
