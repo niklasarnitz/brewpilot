@@ -54,6 +54,7 @@ public:
     struct Input { FlowMeter::Sample flow; bool requiresScale; };
     Input sample() const;
     void handleState(Input input, uint32_t now);
+    void checkOpening();
     // After driving the valve, on every pass it is open and on the pass that closed it.
     void outputsApplied(FlowMeter::Sample flow, bool open);
     void releaseSavedDose();

@@ -144,6 +144,7 @@ Sample Client::reading(Link link, int32_t tenths, uint32_t at, uint32_t tareId)
 
 void Client::publish(Sample sample)
 {
+    const std::lock_guard lock(openingMutex);
     if (!xQueueSend(samples.load(), &sample, 0))
         overflow = true;
 }
@@ -213,12 +214,10 @@ std::unique_ptr<RemoteScales> Client::connectMatched(bool &connected)
     lastWeight = noReading;
     publish(reading(Link::Connecting));
     driver->setDisconnectCallback([this] {
-        {
-            const std::lock_guard lock(discovery.mutex);
-            // Listen on a scan already in progress, even before this worker retires its handle.
-            entry.disconnected = true;
-        }
         publish(reading(Link::Scanning));
+        const std::lock_guard lock(discovery.mutex);
+        // Listen on a scan already in progress, even before this worker retires its handle.
+        entry.disconnected = true;
     });
     // Unchanged readings are also proof that the scale is still reporting.
     driver->setWeightUpdatedCallback([this](float grams) { reportWeight(grams); });
@@ -402,6 +401,13 @@ Client &client(ClientSlot slot) { return slot == ClientSlot::Primary ? primary :
 } // namespace
 
 void cancelTare(ClientSlot slot) { client(slot).cancelTare(); }
+
+bool confirmZero(ClientSlot slot, uint32_t tareId)
+{
+    const auto sample = pollClient(slot, true);
+    return sample.link == Link::Ready && !sample.interrupted && sample.tareId == tareId &&
+           uint32_t(millis() - sample.at) < staleAfterMs && sample.low >= -zeroTenths && sample.high <= zeroTenths;
+}
 
 Sample pollClient(ClientSlot slot, bool enabled, uint32_t tareId) { return client(slot).poll(enabled, tareId); }
 } // namespace scale

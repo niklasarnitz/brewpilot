@@ -166,6 +166,8 @@ bool scale::selectClientScales(std::optional<Identity> identity, std::optional<I
     return true;
 }
 void scale::cancelTare(ClientSlot) {}
+static bool zeroConfirmed = true;
+bool scale::confirmZero(ClientSlot, uint32_t) { return zeroConfirmed; }
 scale::Sample scale::pollClient(ClientSlot slot, bool enabled, uint32_t tare)
 {
     const bool primary = slot == ClientSlot::Primary;
@@ -608,6 +610,15 @@ void weightRecovery()
         testMillis += 100;
         rig.report(0, token, true);
         require(!rig.control.forGroup(rig.group).activeGroup() && !testPins[5], "new connection cannot complete the previous tare");
+
+        token = rig.tare(0);
+        rig.report(0, token);
+        testMillis += 100;
+        zeroConfirmed = false;
+        rig.report(0, token);
+        zeroConfirmed = true;
+        require(!rig.control.anyActive() && !testPins[5] && seq() == beforeTare,
+                "a lost zero at relay application cancels the dose without recording a shot");
 
         // Train a 1-tenth correction on group two as well. Group one's boot shot already trained it.
         if (group == 2)

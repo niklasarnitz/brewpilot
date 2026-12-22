@@ -247,6 +247,7 @@ bool ScaleControl::enabled() const
 }
 
 uint32_t ScaleControl::Channel::tareRequest() const { return taring ? tareId : 0; }
+bool ScaleControl::Channel::confirmZero() const { return scale::confirmZero(slot, tareId); }
 
 bool ScaleControl::startsArmedSession(GroupHeadButtonEvent dose, int group) const
 {

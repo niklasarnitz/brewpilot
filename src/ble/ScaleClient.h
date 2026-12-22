@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/Scale.h"
+#include <mutex>
 #include <optional>
 
 namespace scale
@@ -10,5 +11,8 @@ void startClient(bool dual);
 // Use only the first slot for a shared scale. A BLE address cannot occupy both slots, regardless of driver.
 bool selectClientScales(std::optional<Identity> first, std::optional<Identity> second);
 void cancelTare(ClientSlot slot);
+// Hold from the final zero check through relay application. Radio callbacks only publish samples.
+inline std::mutex openingMutex;
+bool confirmZero(ClientSlot slot, uint32_t tareId);
 Sample pollClient(ClientSlot slot, bool enabled, uint32_t tareId = 0);
 } // namespace scale

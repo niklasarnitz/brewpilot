@@ -39,6 +39,7 @@ public:
         uint16_t lastShotTarget() const;
         int16_t lastShotCorrection() const;
         uint32_t tareRequest() const;
+        bool confirmZero() const;
         int16_t liveWeight(uint32_t now) const;
         void confirmClosure(uint32_t now, uint32_t pulses);
         Progress progress(Preset preset, uint32_t pulses, uint32_t now);

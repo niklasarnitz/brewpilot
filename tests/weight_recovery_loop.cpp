@@ -269,6 +269,19 @@ int main() try
     loop(); // Hand off the stored assignment while radio polling is disabled.
     loop();
     connect();
+    startTare(1, 0);
+    report(0);
+    testMillis += 110;
+    testDigitalReadHook = [](int pin) {
+        require(!testPins[valve(1)], "disconnect between the final zero poll and relay application");
+        client->disconnect();
+        testDigitalReadHook = readPanelPin;
+        return readPanelPin(pin);
+    };
+    report(0);
+    require(!testPins[valve(1)] && !testPins[pump] && !control.anyActive(),
+            "only a pour that already opened may survive a disconnect");
+    connect();
     for (int group : activeGroups)
     {
         startTare(group, 0);

@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 
+#include "ble/ScaleClient.h"
 #include "output/StateActor.h"
 
 StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, MachineSettings &machineSettings,
@@ -50,7 +51,12 @@ void StateHandler::applyOutputs(StateActor &actor)
     for (size_t i = 0; i < groupCount; ++i)
         meters[i] = &groups[i].meter;
     StateActor::GroupFlow flows[groupCount];
-    actor.apply(state, meters, flows);
+    {
+        const std::lock_guard lock(scale::openingMutex);
+        for (auto &group : groups)
+            group.checkOpening();
+        actor.apply(state, meters, flows);
+    }
     for (size_t i = 0; i < groupCount; ++i)
         if (flows[i].sample)
             groups[i].outputsApplied(*flows[i].sample, flows[i].open);

@@ -77,6 +77,13 @@ void GroupHeadStateHandler::openShot(const ScaleControl::Channel &scale, FlowMet
     }
 }
 
+void GroupHeadStateHandler::checkOpening()
+{
+    const auto &scale = machineSettings.scale.forGroup(groupNumber);
+    if (!shot.group && group.open() && scale.owns(groupNumber) && !scale.confirmZero())
+        stop();
+}
+
 void GroupHeadStateHandler::outputsApplied(FlowMeter::Sample flow, bool open)
 {
     auto &scale = machineSettings.scale.forGroup(groupNumber);
