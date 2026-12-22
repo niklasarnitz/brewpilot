@@ -285,7 +285,7 @@ int httpd_req_recv(httpd_req_t *request, char *out, size_t length)
     if (fail == Failure::BodyRead)
         return -1;
     if (fail == Failure::SlowBody)
-        testMillis += 2000;
+        testMillis += 500; // Each fragment arrives in time, but the body as a whole does not.
     const auto count = std::min(size_t(3), length);
     assert(request->offset + count <= request->body.size());
     std::memcpy(out, request->body.data() + request->offset, count);
@@ -366,6 +366,7 @@ void testRoutes(const std::string &auth, const std::string &wrong)
         httpd_req_t interrupted{auth, ticket};
         fail = fault;
         assert(routes[4].handler(&interrupted) == ESP_FAIL && interrupted.result == HTTPD_408_REQ_TIMEOUT && !releaseInstalls);
+        assert(interrupted.offset == (fault == Failure::SlowBody ? 12 : 0));
     }
     fail = Failure::None;
     httpd_req_t install{auth, ticket};
@@ -402,6 +403,7 @@ void testRoutes(const std::string &auth, const std::string &wrong)
         httpd_req_t failure{auth, payload};
         fail = fault;
         assert(routes[1].handler(&failure) == ESP_FAIL && failure.result == HTTPD_408_REQ_TIMEOUT && !submitted);
+        assert(failure.offset == (fault == Failure::SlowBody ? 12 : 0));
     }
     fail = Failure::None;
     httpd_req_t command{auth, payload};

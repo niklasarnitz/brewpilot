@@ -206,12 +206,34 @@ esp_err_t unavailable(httpd_req_t *request)
     return ESP_FAIL;
 }
 
-esp_err_t openSession(httpd_req_t *request)
+bool authorizedEmptyRequest(httpd_req_t *request)
 {
     if (!authorized(request))
-        return reject(request, HTTPD_401_UNAUTHORIZED);
-    if (request->content_len)
-        return reject(request, HTTPD_400_BAD_REQUEST);
+        reject(request, HTTPD_401_UNAUTHORIZED);
+    else if (request->content_len)
+        reject(request, HTTPD_400_BAD_REQUEST);
+    else
+        return true;
+    return false;
+}
+
+bool readBody(httpd_req_t *request, char *out, size_t size)
+{
+    const auto started = xTaskGetTickCount();
+    for (size_t offset = 0; offset < size;)
+    {
+        const int count = httpd_req_recv(request, out + offset, size - offset);
+        if (count <= 0 || xTaskGetTickCount() - started >= pdMS_TO_TICKS(2000))
+            return false;
+        offset += size_t(count);
+    }
+    return true;
+}
+
+esp_err_t openSession(httpd_req_t *request)
+{
+    if (!authorizedEmptyRequest(request))
+        return ESP_FAIL;
     static uint32_t next = esp_random();
     if (++next == 0)
         ++next;
@@ -230,14 +252,8 @@ esp_err_t command(httpd_req_t *request)
         return reject(request, HTTPD_400_BAD_REQUEST);
     if (input.size > input.bytes.size())
         return reject(request, HTTPD_413_CONTENT_TOO_LARGE);
-    const auto reading = xTaskGetTickCount();
-    for (size_t offset = 0; offset < input.size;)
-    {
-        const int count = httpd_req_recv(request, reinterpret_cast<char *>(input.bytes.data() + offset), input.size - offset);
-        if (count <= 0 || xTaskGetTickCount() - reading >= pdMS_TO_TICKS(2000))
-            return reject(request, HTTPD_408_REQ_TIMEOUT);
-        offset += size_t(count);
-    }
+    if (!readBody(request, reinterpret_cast<char *>(input.bytes.data()), input.size))
+        return reject(request, HTTPD_408_REQ_TIMEOUT);
     if (!submit(sessionToken, input))
         return unavailable(request);
     const auto submitted = xTaskGetTickCount();
@@ -257,10 +273,8 @@ esp_err_t command(httpd_req_t *request)
 
 esp_err_t status(httpd_req_t *request)
 {
-    if (!authorized(request))
-        return reject(request, HTTPD_401_UNAUTHORIZED);
-    if (request->content_len)
-        return reject(request, HTTPD_400_BAD_REQUEST);
+    if (!authorizedEmptyRequest(request))
+        return ESP_FAIL;
     Published snapshot;
     if (!latestSnapshot(snapshot))
         return unavailable(request);
@@ -270,10 +284,8 @@ esp_err_t status(httpd_req_t *request)
 
 esp_err_t firmwareStatus(httpd_req_t *request)
 {
-    if (!authorized(request))
-        return reject(request, HTTPD_401_UNAUTHORIZED);
-    if (request->content_len)
-        return reject(request, HTTPD_400_BAD_REQUEST);
+    if (!authorizedEmptyRequest(request))
+        return ESP_FAIL;
     const auto json = releaseService::lanStatus();
     httpd_resp_set_type(request, "application/json");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
@@ -287,14 +299,8 @@ esp_err_t firmwareInstall(httpd_req_t *request)
     char ticket[releaseService::ticketSize];
     if (request->content_len != sizeof(ticket))
         return reject(request, HTTPD_400_BAD_REQUEST);
-    const auto started = xTaskGetTickCount();
-    for (size_t offset = 0; offset < sizeof(ticket);)
-    {
-        const int count = httpd_req_recv(request, ticket + offset, sizeof(ticket) - offset);
-        if (count <= 0 || xTaskGetTickCount() - started >= pdMS_TO_TICKS(2000))
-            return reject(request, HTTPD_408_REQ_TIMEOUT);
-        offset += size_t(count);
-    }
+    if (!readBody(request, ticket, sizeof(ticket)))
+        return reject(request, HTTPD_408_REQ_TIMEOUT);
     const std::string_view value(ticket, sizeof(ticket));
     if (value.find_first_not_of("0123456789abcdef") != std::string_view::npos)
         return reject(request, HTTPD_400_BAD_REQUEST);
@@ -305,10 +311,8 @@ esp_err_t firmwareInstall(httpd_req_t *request)
 
 esp_err_t firmwareCheck(httpd_req_t *request)
 {
-    if (!authorized(request))
-        return reject(request, HTTPD_401_UNAUTHORIZED);
-    if (request->content_len)
-        return reject(request, HTTPD_400_BAD_REQUEST);
+    if (!authorizedEmptyRequest(request))
+        return ESP_FAIL;
 
     // Receipt does not guarantee a scan.
     releaseService::lanCheck();
@@ -321,32 +325,29 @@ bool registerRoutes()
 {
     httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, noRoute);
     httpd_register_err_handler(server, HTTPD_405_METHOD_NOT_ALLOWED, noRoute);
-    httpd_uri_t route{};
-    route.uri = "/v3/session";
-    route.method = HTTP_POST;
-    route.handler = openSession;
-    if (httpd_register_uri_handler(server, &route) != ESP_OK)
-        return false;
-    route.uri = "/v3/command";
-    route.handler = command;
-    if (httpd_register_uri_handler(server, &route) != ESP_OK)
-        return false;
-    route.uri = "/v3/status";
-    route.method = HTTP_GET;
-    route.handler = status;
-    if (httpd_register_uri_handler(server, &route) != ESP_OK)
-        return false;
-    route.uri = "/v3/firmware";
-    route.handler = firmwareStatus;
-    if (httpd_register_uri_handler(server, &route) != ESP_OK)
-        return false;
-    route.method = HTTP_POST;
-    route.handler = firmwareInstall;
-    if (httpd_register_uri_handler(server, &route) != ESP_OK)
-        return false;
-    route.uri = "/v3/firmware/check";
-    route.handler = firmwareCheck;
-    return httpd_register_uri_handler(server, &route) == ESP_OK;
+    constexpr struct
+    {
+        const char *uri;
+        httpd_method_t method;
+        decltype(httpd_uri_t::handler) handler;
+    } routes[] = {
+        {"/v3/session", HTTP_POST, openSession},
+        {"/v3/command", HTTP_POST, command},
+        {"/v3/status", HTTP_GET, status},
+        {"/v3/firmware", HTTP_GET, firmwareStatus},
+        {"/v3/firmware", HTTP_POST, firmwareInstall},
+        {"/v3/firmware/check", HTTP_POST, firmwareCheck},
+    };
+    for (const auto &[uri, method, handler] : routes)
+    {
+        httpd_uri_t route{};
+        route.uri = uri;
+        route.method = method;
+        route.handler = handler;
+        if (httpd_register_uri_handler(server, &route) != ESP_OK)
+            return false;
+    }
+    return true;
 }
 
 void advertise(const char *name, const char *factoryId)

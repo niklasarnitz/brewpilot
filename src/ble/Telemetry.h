@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Scale.h"
+#include "Shots.h"
 #include "config/BuildIdentity.h"
 #include <algorithm>
 #include <array>
@@ -66,18 +67,14 @@ struct Snapshot
 inline std::array<uint8_t, 20> encodeActivity(const scale::Activity &activity)
 {
     std::array<uint8_t, 20> bytes{1, uint8_t(activity.teaching), activity.calibration, activity.calibrationGroup};
-    unsigned offset = 4;
+    auto *out = bytes.data() + 4;
     for (auto value : activity.pulsesPerLitre)
-    {
-        bytes[offset++] = uint8_t(value);
-        bytes[offset++] = uint8_t(value >> 8);
-    }
+        shots::put(out, value);
     for (const auto &group : activity.groups)
     {
-        bytes[offset++] = uint8_t(group.link);
-        bytes[offset++] = uint8_t(group.phase);
-        for (unsigned shift = 0; shift < 32; shift += 8)
-            bytes[offset++] = uint8_t(uint32_t(group.tenths) >> shift);
+        *out++ = uint8_t(group.link);
+        *out++ = uint8_t(group.phase);
+        shots::put(out, group.tenths);
     }
     return bytes;
 }
@@ -88,16 +85,10 @@ inline std::array<uint8_t, 20> encode(const Snapshot &s, uint32_t uptime)
                                           (unsigned(s.two.noFlow) << 6) | (unsigned(s.boilerFillWarning) << 7));
     std::array<uint8_t, 20> bytes{2, s.flags, s.one.button, s.two.button, targetAndWarnings,
                                   s.one.cycle, s.two.cycle, model};
-    unsigned offset = 8;
+    auto *out = bytes.data() + 8;
     for (uint32_t pulses : {s.one.current, s.one.target, s.two.current, s.two.target})
-    {
-        if (pulses > UINT16_MAX)
-            pulses = UINT16_MAX;
-        bytes[offset++] = uint8_t(pulses);
-        bytes[offset++] = uint8_t(pulses >> 8);
-    }
-    for (unsigned i = 0; i < 4; ++i)
-        bytes[16 + i] = uint8_t(uptime >> (8 * i));
+        shots::put(out, uint16_t(std::min<uint32_t>(pulses, UINT16_MAX)));
+    shots::put(out, uptime);
     return bytes;
 }
 } // namespace telemetry

@@ -1289,13 +1289,15 @@ void sharedScaleLiveWeights()
         continuous(true);
     require(!state.groupValveOpen(), "the manual test pours leave both valves closed");
 }
-} // namespace
 
-void testFirmwareBoot()
+using diagnostics::Code;
+using diagnostics::journal;
+using Kind = network::Command::Kind;
+constexpr scale::Identity bootScale{{0x21, 0x9d, 0xe2, 0x67, 0xd3, 0x74}, 0, scale::Driver::Acaia};
+constexpr scale::Identity replacementScale{{0x74, 0xd3, 0x67, 0xe2, 0x9d, 0x21}, 1, scale::Driver::Bookoo};
+
+void checkBootAndHardware(PreferenceHelper &bootStore, diagnostics::Journal &previous)
 {
-    using diagnostics::Code;
-    using diagnostics::journal;
-    RestoreReadHook restore;
     for (int pin = 0; pin < 64; ++pin)
         require(!testPinIsGpio[pin], "constructors of the global objects must not touch any pin");
     releasePanel();
@@ -1309,12 +1311,9 @@ void testFirmwareBoot()
         interrupt = {};
     testPinModes[16] = testPinModes[35] = -1;
 
-    PreferenceHelper bootStore;
     require(bootStore.writeDoseSettings({DoseMode::Volumetric, {3, 4, 5, 6}}) == PreferenceHelper::DoseWrite::Saved,
             "seed the stored presets for the next boot");
-    constexpr scale::Identity original{{0x21, 0x9d, 0xe2, 0x67, 0xd3, 0x74}, 0, scale::Driver::Acaia};
-    require(bootStore.writeScaleIdentity(original), "seed an assignment saved by the previous boot");
-    diagnostics::Journal previous;
+    require(bootStore.writeScaleIdentity(bootScale), "seed an assignment saved by the previous boot");
     previous.begin(bootStore, ESP_RST_POWERON, "previous-image");
     previous.persist(bootStore, true);
     testResetReason = ESP_RST_BROWNOUT;
@@ -1356,9 +1355,8 @@ void testFirmwareBoot()
     }
     interruptFailure = InterruptFailure::None;
     setup();
-    require(matches(volumetricsHelper.scale.scaleIdentity(), original) && !radioIdentity,
+    require(matches(volumetricsHelper.scale.scaleIdentity(), bootScale) && !radioIdentity,
             "boot restores the persisted identity before handing it to the radio");
-    const auto &diagnosticsLog = journal.entries();
     const auto offline = diagnostics::health();
     require(offline.resetReason == ESP_RST_POWERON && offline.boot == 6 && offline.wifiRssi == 0 &&
                 offline.freeHeap == 43800 && offline.minimumHeap == 32100 && !offline.probe.sampled &&
@@ -1419,7 +1417,10 @@ void testFirmwareBoot()
     {
         require(registrations == 0, "flowmeter-disabled setup must not register interrupts");
     }
+}
 
+void checkProbeAndOtaReadiness()
+{
     for (auto &group : panelKeys)
         group[0] = true;
     loop();
@@ -1444,11 +1445,14 @@ void testFirmwareBoot()
     }
     const auto probe = diagnostics::health().probe;
     require(probe.sampled && probe.status == ESP_OK && probe.raw == 0 &&
-                diagnosticsLog.totals[unsigned(Code::ProbeRead)].count == 1 && !journal.activeContexts(Code::ProbeRead),
+                journal.entries().totals[unsigned(Code::ProbeRead)].count == 1 && !journal.activeContexts(Code::ProbeRead),
             "ADC failure is recorded once until a valid sample clears it");
     releasePanel();
     loop();
+}
 
+void checkPanelDebounceAndBusyEdits()
+{
     const uint32_t before = testMillis;
     for (auto &group : panelKeys)
         group[0] = true;
@@ -1483,7 +1487,6 @@ void testFirmwareBoot()
     loop();
     require(published.cleaningCycles != 255 && commandResult() == Result::Busy && storedDoses(3, 4, 5, 6),
             "an active dose must reject network cleaning and BLE target changes");
-    using Kind = network::Command::Kind;
     sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
     require(published.mode == DoseMode::Volumetric &&
                 storedDoses(3, 4, 5, 6) && !testStorage.count("SCALE"),
@@ -1497,516 +1500,527 @@ void testFirmwareBoot()
             "a queued keypad result prevents arming while a valve delays persistence");
     teach(0);
     loop();
-    if constexpr (machineConfig.hasFlowMeters)
+}
+
+void checkVolumetricShotCompletion()
+{
+    const time_t clockBefore = time(nullptr);
+    testMillis += 5000; // Long enough to count as a shot.
+    for (int i = 0; i < 3; ++i)
+        testInterrupts[16].callback(testInterrupts[16].context);
+    networkCommand = {Kind::CancelArm};
+    loop();
+    require(!state.groupOne.open(), "GPIO16 callbacks must finish group one's dose");
+    if (machineConfig.groupTwoActive)
     {
-        const time_t clockBefore = time(nullptr);
-        testMillis += 5000; // Long enough to count as a shot.
+        require(state.groupTwo.open(), "GPIO16 callbacks must not advance group two");
+        require(shots::newest(publishedHistory) == 1 && !testStorage.count("SHOT01"),
+                "the finished shot is in the log, but not in flash while group two's valve is open");
         for (int i = 0; i < 3; ++i)
-            testInterrupts[16].callback(testInterrupts[16].context);
-        networkCommand = {Kind::CancelArm};
+            testInterrupts[35].callback(testInterrupts[35].context);
+        networkCommand = {Kind::Dose, 1, 999};
         loop();
-        require(!state.groupOne.open(), "GPIO16 callbacks must finish group one's dose");
-        if (machineConfig.groupTwoActive)
-        {
-            require(state.groupTwo.open(), "GPIO16 callbacks must not advance group two");
-            require(shots::newest(publishedHistory) == 1 && !testStorage.count("SHOT01"),
-                    "the finished shot is in the log, but not in flash while group two's valve is open");
-            for (int i = 0; i < 3; ++i)
-                testInterrupts[35].callback(testInterrupts[35].context);
-            networkCommand = {Kind::Dose, 1, 999};
-            loop();
-            require(!state.groupTwo.open(), "GPIO35 callbacks must finish group two's dose");
-        }
-        require(busyAtDequeue && !commandsBusy && storedDoses(3, 44, 5, 6),
-                "the final closure saves the reserved dose before reopening external admission");
-        const time_t clockAfter = time(nullptr);
-        const unsigned shotCount = 1 + machineConfig.groupTwoActive;
-        require(shots::newest(publishedHistory) == shotCount && testStorage.count("SHOT01") && !testStorage.count("SHOT02"),
-                "the last closure publishes all shots but writes only the oldest to flash");
-        loop();
-        require(testStorage.count("SHOT02") == machineConfig.groupTwoActive,
-                "the next idle pass persists the second group's shot");
-        for (unsigned seq = 1; seq <= shotCount; ++seq)
-        {
-            const auto &shot = publishedHistory.records[seq % shots::capacity];
-            require(shot.seq == seq && shot.unixTime >= clockBefore && shot.unixTime <= clockAfter,
-                    "loop() stamps each shot with the wall clock");
-        }
-        panelTea = true;
-        loop();
-        loop();
-        loop();
-        testMillis += 2000;
-        machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
-        loop();
-        require(state.programming.keypad() == ProgrammingTarget::TEA && commandResult() == Result::Busy,
-                "entering programming must block a simultaneous scale change");
-        releasePanel();
-        machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
-        loop();
-        require(commandResult() == Result::Busy && storedDoses(3, 44, 5, 6), "selection must block dose changes");
-        sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
-        require(storedDoses(3, 44, 5, 6) && published.mode == DoseMode::Volumetric &&
-                    !testStorage.count("SCALE"),
-                "Home Assistant settings must wait while programming is selected");
-        const auto previousCycles = published.cleaningCycles;
-        networkCommand = acceptanceCleaningCommand();
-        loop();
-        require(published.cleaningCycles == previousCycles && previousCycles != 255,
-                "a cleaning command cannot change the count while programming owns the panel");
-        machineRequest = {{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
-        require(!lan::submit(17, machineRequest), "LAN cannot claim commands before HTTPS starts");
-        lan::enableCommands(true);
-        require(lan::submit(17, machineRequest) && !lan::submit(17, machineRequest), "LAN admits only one pending envelope");
-        protocol::Reply lanReply;
-        require(!lan::receive(lanReply), "the network task cannot execute the shared command");
-        loop();
-        require(machineReply.bytes[10] == uint8_t(protocol::Result::Busy),
-                "the shared command channel blocks writes during keypad programming");
-        require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes,
-                "LAN and BLE validate busy writes identically, with separate sessions");
+        require(!state.groupTwo.open(), "GPIO35 callbacks must finish group two's dose");
+    }
+    require(busyAtDequeue && !commandsBusy && storedDoses(3, 44, 5, 6),
+            "the final closure saves the reserved dose before reopening external admission");
+    const time_t clockAfter = time(nullptr);
+    const unsigned shotCount = 1 + machineConfig.groupTwoActive;
+    require(shots::newest(publishedHistory) == shotCount && testStorage.count("SHOT01") && !testStorage.count("SHOT02"),
+            "the last closure publishes all shots but writes only the oldest to flash");
+    loop();
+    require(testStorage.count("SHOT02") == machineConfig.groupTwoActive,
+            "the next idle pass persists the second group's shot");
+    for (unsigned seq = 1; seq <= shotCount; ++seq)
+    {
+        const auto &shot = publishedHistory.records[seq % shots::capacity];
+        require(shot.seq == seq && shot.unixTime >= clockBefore && shot.unixTime <= clockAfter,
+                "loop() stamps each shot with the wall clock");
+    }
+}
 
-        const auto readBoth = [&](const protocol::Request &request) {
-            machineRequest = request;
-            require(lan::submit(17, request), "LAN admits the same read as BLE");
-            loop();
-            require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes &&
-                        lanReply.bytes[10] == uint8_t(protocol::Result::Ok),
-                    "LAN and BLE return the same successful read during keypad programming");
-        };
-        readBoth({{protocol::version, uint8_t(protocol::Operation::ScaleAssignments), 17, 0, 0, 0, 2}, 10});
-        constexpr uint8_t assignments[] = {1, 0x21, 0x9d, 0xe2, 0x67, 0xd3, 0x74, 0, uint8_t(scale::Driver::Acaia), 0};
-        require(lanReply.size == 11 + sizeof(assignments) &&
-                    std::equal(std::begin(assignments), std::end(assignments), lanReply.bytes.begin() + 11),
-                "op 16 reports the saved primary and absent secondary even while writes are blocked");
+void checkSharedCommandSessions(protocol::Reply &lanReply)
+{
+    panelTea = true;
+    loop();
+    loop();
+    loop();
+    testMillis += 2000;
+    machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
+    loop();
+    require(state.programming.keypad() == ProgrammingTarget::TEA && commandResult() == Result::Busy,
+            "entering programming must block a simultaneous scale change");
+    releasePanel();
+    machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
+    loop();
+    require(commandResult() == Result::Busy && storedDoses(3, 44, 5, 6), "selection must block dose changes");
+    sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
+    require(storedDoses(3, 44, 5, 6) && published.mode == DoseMode::Volumetric &&
+                !testStorage.count("SCALE"),
+            "Home Assistant settings must wait while programming is selected");
+    const auto previousCycles = published.cleaningCycles;
+    networkCommand = acceptanceCleaningCommand();
+    loop();
+    require(published.cleaningCycles == previousCycles && previousCycles != 255,
+            "a cleaning command cannot change the count while programming owns the panel");
+    machineRequest = {{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
+    require(!lan::submit(17, machineRequest), "LAN cannot claim commands before HTTPS starts");
+    lan::enableCommands(true);
+    require(lan::submit(17, machineRequest) && !lan::submit(17, machineRequest), "LAN admits only one pending envelope");
+    require(!lan::receive(lanReply), "the network task cannot execute the shared command");
+    loop();
+    require(machineReply.bytes[10] == uint8_t(protocol::Result::Busy),
+            "the shared command channel blocks writes during keypad programming");
+    require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes,
+            "LAN and BLE validate busy writes identically, with separate sessions");
 
-        const auto checkNamespace = [&](size_t minimumSize) {
-            require(lanReply.size >= minimumSize, "the reply includes the new namespace and the existing fields");
-            const auto *payload = lanReply.bytes.data() + 11;
-            const auto &saved = testBlobs.at("SHOT_NAMESPACE");
-            require(saved.size() == 8 && shots::get<uint64_t>(payload) &&
-                        std::equal(saved.begin(), saved.end(), lanReply.bytes.begin() + 11,
-                                   [](char stored, uint8_t wire) { return uint8_t(stored) == wire; }),
-                    "both links publish the durable history namespace");
-        };
-        readBoth({{protocol::version, uint8_t(protocol::Operation::History), 17, 0, 0, 0, 3}, 11});
-        checkNamespace(21);
-        require(lanReply.bytes[19] == 5, "the first namespaced history page scans five slots");
-        readBoth({{protocol::version, uint8_t(protocol::Operation::Live), 17, 0, 0, 0, 4, 0, 0, 0, firstGroup}, 27});
-        checkNamespace(44);
+    const auto readBoth = [&](const protocol::Request &request) {
+        machineRequest = request;
+        require(lan::submit(17, request), "LAN admits the same read as BLE");
+        loop();
+        require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes &&
+                    lanReply.bytes[10] == uint8_t(protocol::Result::Ok),
+                "LAN and BLE return the same successful read during keypad programming");
+    };
+    readBoth({{protocol::version, uint8_t(protocol::Operation::ScaleAssignments), 17, 0, 0, 0, 2}, 10});
+    constexpr uint8_t assignments[] = {1, 0x21, 0x9d, 0xe2, 0x67, 0xd3, 0x74, 0, uint8_t(scale::Driver::Acaia), 0};
+    require(lanReply.size == 11 + sizeof(assignments) &&
+                std::equal(std::begin(assignments), std::end(assignments), lanReply.bytes.begin() + 11),
+            "op 16 reports the saved primary and absent secondary even while writes are blocked");
 
-        volumetricsHelper.programming.release(ProgrammingTarget::TEA);
-        networkCommand = acceptanceCleaningCommand();
-        const protocol::Request readSettings{{protocol::version, uint8_t(protocol::Operation::Settings), 17, 0, 0, 0, 5}, 10};
-        machineRequest = readSettings;
-        require(lan::submit(17, readSettings), "LAN can queue the same read as BLE");
-        loop();
-        require(machineReply.size > 11 && machineReply.bytes[6] == 5 && !machineReply.bytes[10],
-                "the same session can read settings after programming");
-        require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes,
-                "LAN and BLE return the same real settings envelope");
-        const auto editSettings = lanReply;
-        auto observerSettings = readSettings;
-        observerSettings.bytes[2] = 0;
-        observerSettings.bytes[6] = 42;
-        require(lan::submit(17, observerSettings), "a second phone can read settings without a session");
-        loop();
-        require(lan::receive(lanReply) && lanReply.size == editSettings.size && lanReply.bytes[6] == 42 &&
-                    !lanReply.bytes[10] && std::all_of(lanReply.bytes.begin() + 11, lanReply.bytes.begin() + 15,
-                                                      [](uint8_t byte) { return byte == 0; }) &&
-                    std::equal(lanReply.bytes.begin() + 15, lanReply.bytes.begin() + lanReply.size, editSettings.bytes.begin() + 15),
-                "passive settings match the edit read without exposing its revision");
-        require(lan::submit(17, readSettings), "duplicate admission reaches the common dispatcher");
-        loop();
-        require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Duplicate),
-                "the observer cannot consume or reset the editing phone's request IDs");
+    const auto checkNamespace = [&](size_t minimumSize) {
+        require(lanReply.size >= minimumSize, "the reply includes the new namespace and the existing fields");
+        const auto *payload = lanReply.bytes.data() + 11;
+        const auto &saved = testBlobs.at("SHOT_NAMESPACE");
+        require(saved.size() == 8 && shots::get<uint64_t>(payload) &&
+                    std::equal(saved.begin(), saved.end(), lanReply.bytes.begin() + 11,
+                               [](char stored, uint8_t wire) { return uint8_t(stored) == wire; }),
+                "both links publish the durable history namespace");
+    };
+    readBoth({{protocol::version, uint8_t(protocol::Operation::History), 17, 0, 0, 0, 3}, 11});
+    checkNamespace(21);
+    require(lanReply.bytes[19] == 5, "the first namespaced history page scans five slots");
+    readBoth({{protocol::version, uint8_t(protocol::Operation::Live), 17, 0, 0, 0, 4, 0, 0, 0, firstGroup}, 27});
+    checkNamespace(44);
 
-        protocol::Request keepMode{{protocol::version, uint8_t(protocol::Operation::SetMode), 17, 0, 0, 0, 6}, 16};
-        std::copy_n(editSettings.bytes.begin() + 11, 5, keepMode.bytes.begin() + 10);
-        keepMode.bytes[15] = 1;
-        require(lan::submit(17, keepMode), "the first phone can submit the revision it read before the second phone polled");
-        loop();
-        require(lan::receive(lanReply) && !lanReply.bytes[10], "passive reads do not invalidate a pending revision-bound edit");
+    volumetricsHelper.programming.release(ProgrammingTarget::TEA);
+    networkCommand = acceptanceCleaningCommand();
+    const protocol::Request readSettings{{protocol::version, uint8_t(protocol::Operation::Settings), 17, 0, 0, 0, 5}, 10};
+    machineRequest = readSettings;
+    require(lan::submit(17, readSettings), "LAN can queue the same read as BLE");
+    loop();
+    require(machineReply.size > 11 && machineReply.bytes[6] == 5 && !machineReply.bytes[10],
+            "the same session can read settings after programming");
+    require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes,
+            "LAN and BLE return the same real settings envelope");
+    const auto editSettings = lanReply;
+    auto observerSettings = readSettings;
+    observerSettings.bytes[2] = 0;
+    observerSettings.bytes[6] = 42;
+    require(lan::submit(17, observerSettings), "a second phone can read settings without a session");
+    loop();
+    require(lan::receive(lanReply) && lanReply.size == editSettings.size && lanReply.bytes[6] == 42 &&
+                !lanReply.bytes[10] && std::all_of(lanReply.bytes.begin() + 11, lanReply.bytes.begin() + 15,
+                                                  [](uint8_t byte) { return byte == 0; }) &&
+                std::equal(lanReply.bytes.begin() + 15, lanReply.bytes.begin() + lanReply.size, editSettings.bytes.begin() + 15),
+            "passive settings match the edit read without exposing its revision");
+    require(lan::submit(17, readSettings), "duplicate admission reaches the common dispatcher");
+    loop();
+    require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Duplicate),
+            "the observer cannot consume or reset the editing phone's request IDs");
 
-        const protocol::Request writeTea{{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 7, 0, 0, 0, 12, 3}, 14};
-        const auto oldTea = volumetricsHelper.getTeaWaterSetting();
-        auto observerWrite = writeTea;
-        observerWrite.bytes[2] = 0;
-        require(lan::submit(17, observerWrite), "the machine loop checks authorization to write from the request token");
-        loop();
-        require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Invalid) &&
-                    volumetricsHelper.getTeaWaterSetting() == oldTea,
-                "a token-zero write cannot change a setting even with an editing session open");
-        require(lan::submit(17, writeTea), "the authenticated LAN write enters the machine handoff");
-        lan::enableCommands(false);
-        loop();
-        require(!lan::receive(lanReply) && volumetricsHelper.getTeaWaterSetting() == oldTea,
-                "Wi-Fi teardown discards an unclaimed write");
-        lan::enableCommands(true);
-        loop();
-        require(!lan::receive(lanReply) && volumetricsHelper.getTeaWaterSetting() == oldTea,
-                "restarting HTTPS leaves the machine idle until a new request arrives");
-        require(lan::submit(18, writeTea), "an old envelope can arrive after reopening the LAN session");
-        loop();
-        require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Stale) &&
-                    volumetricsHelper.getTeaWaterSetting() == oldTea,
-                "the old envelope cannot mutate settings in the new session");
-        auto freshWrite = writeTea;
-        freshWrite.bytes[2] = 18;
-        freshWrite.bytes[6] = 1;
-        require(lan::submit(18, freshWrite), "a new LAN session starts its IDs over");
-        static bool claimed;
-        claimed = false;
-        testBeforeFlashCommit = [](const char *key) {
-            if (std::string_view(key) != "T_M")
-                return;
-            claimed = true;
-            const protocol::Request next;
-            lan::dropPending(); // HTTP times out just before the machine commits the setting.
-            require(!lan::submit(18, next), "a timed-out write still owns the slot while claimed");
-        };
-        loop();
-        testBeforeFlashCommit = nullptr;
-        require(claimed && volumetricsHelper.getTeaWaterSetting() == 780 && testStorage.at("T_M") == 780,
-                "the real shared dispatcher persists a claimed LAN write even if HTTP timed out");
-        auto nextRead = readSettings;
-        nextRead.bytes[2] = 18;
-        nextRead.bytes[6] = 2;
-        require(lan::submit(18, nextRead) && !lan::receive(lanReply), "the next request cannot pick up the timed-out reply");
-        loop();
-        require(lan::receive(lanReply) && lanReply.size > 11 && lanReply.bytes[6] == 2 && !lanReply.bytes[10],
-                "the next LAN response is the new request's settings envelope");
-        lan::enableCommands(false);
-        PreferenceHelper rebootStore;
-        VolumetricsHelper reboot{rebootStore};
-        reboot.setup();
-        require(published.cleaningCycles == 255 && reboot.cleaning().cycles == 255,
-                "the HA cycle edit reaches MQTT state and flash without truncation when idle");
-        machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
-        loop();
-        require(commandResult() == Result::Ok && storedDoses(10, 20, 30, 40) &&
-                    published.targets[0] == 10,
-                "the idle loop must save and publish BLE dose changes");
-        networkCommand = {network::Command::Kind::Dose, 3, 77};
-        loop();
-        require(storedDoses(10, 20, 30, 77) &&
-                    published.targets[3] == 77,
-                "the idle loop must apply a Home Assistant dose change");
-        sendCommands({{Kind::Target, 1, 150}});
-        require(published.mode == DoseMode::Volumetric && storedDoses(10, 20, 30, 77),
-                "the idle Home Assistant weight edit cannot select a mode or change pulse targets");
+    protocol::Request keepMode{{protocol::version, uint8_t(protocol::Operation::SetMode), 17, 0, 0, 0, 6}, 16};
+    std::copy_n(editSettings.bytes.begin() + 11, 5, keepMode.bytes.begin() + 10);
+    keepMode.bytes[15] = 1;
+    require(lan::submit(17, keepMode), "the first phone can submit the revision it read before the second phone polled");
+    loop();
+    require(lan::receive(lanReply) && !lanReply.bytes[10], "passive reads do not invalidate a pending revision-bound edit");
 
-        updating = true;
-        teach(1);
-        loop();
-        require(commandResult() == Result::Busy && !state.programming.busy(), "OTA rejects a new program");
-        require(!scaleWanted && networkPaused, "BLE OTA takes the radio from the scale and the network");
-        bleUpdate = false;
-        lan::enableCommands(true);
-        machineRequest = {{protocol::version, uint8_t(protocol::Operation::SetTea), 29, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
-        require(lan::submit(29, machineRequest), "LAN can deliver a command during direct OTA");
-        loop();
-        require(commandsBusy && !scaleWanted && !networkPaused, "direct OTA locks operations and settings without pausing the network");
-        require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Busy) &&
-                    lanReply.bytes == machineReply.bytes,
-                "the same write returns Busy over authorized LAN and BLE sessions during direct OTA");
-        machineRequest = {{protocol::version, uint8_t(protocol::Operation::Health), 29, 0, 0, 0, 2}, 10};
-        require(lan::submit(29, machineRequest), "LAN can submit a health read during direct OTA");
-        loop();
-        require(lan::receive(lanReply) && lanReply.size > 11 && lanReply.bytes[10] == uint8_t(protocol::Result::Ok) &&
-                    lanReply.bytes == machineReply.bytes,
-                "read-only health remains available over both transports during direct OTA");
-        lan::enableCommands(false);
-        updating = false;
-        bleUpdate = true;
-        teach(1);
-        lan::enableCommands(true);
-        require(lan::submit(41, doseTargets(volumetricsHelper.dose, {51, 52, 53, 54})), "queue a competing LAN edit");
-        loop();
-        require(dosesBusy && !commandsBusy && commandResult() == Result::Ok && lan::receive(lanReply) &&
-                    lanReply.bytes[protocol::headerSize] == uint8_t(Result::Busy) && storedDoses(10, 20, 30, 77),
-                "an Open in the same pass immediately blocks the four-dose write");
-        lan::enableCommands(false);
-        teach(2, 180);
-        loop();
-        require(scaleWanted && matches(radioIdentity, original) && !networkPaused && published.activity.teaching == scale::Program::Armed,
-                "an open session uses the boot assignment, and the network resumes after OTA");
-        teach(0);
-        loop();
-        loop();
-        require(!scaleWanted, "volumetric mode releases the scale after the session is canceled");
+    const protocol::Request writeTea{{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 7, 0, 0, 0, 12, 3}, 14};
+    const auto oldTea = volumetricsHelper.getTeaWaterSetting();
+    auto observerWrite = writeTea;
+    observerWrite.bytes[2] = 0;
+    require(lan::submit(17, observerWrite), "the machine loop checks authorization to write from the request token");
+    loop();
+    require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Invalid) &&
+                volumetricsHelper.getTeaWaterSetting() == oldTea,
+            "a token-zero write cannot change a setting even with an editing session open");
+    require(lan::submit(17, writeTea), "the authenticated LAN write enters the machine handoff");
+    lan::enableCommands(false);
+    loop();
+    require(!lan::receive(lanReply) && volumetricsHelper.getTeaWaterSetting() == oldTea,
+            "Wi-Fi teardown discards an unclaimed write");
+    lan::enableCommands(true);
+    loop();
+    require(!lan::receive(lanReply) && volumetricsHelper.getTeaWaterSetting() == oldTea,
+            "restarting HTTPS leaves the machine idle until a new request arrives");
+    require(lan::submit(18, writeTea), "an old envelope can arrive after reopening the LAN session");
+    loop();
+    require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Stale) &&
+                volumetricsHelper.getTeaWaterSetting() == oldTea,
+            "the old envelope cannot mutate settings in the new session");
+    auto freshWrite = writeTea;
+    freshWrite.bytes[2] = 18;
+    freshWrite.bytes[6] = 1;
+    require(lan::submit(18, freshWrite), "a new LAN session starts its IDs over");
+    static bool claimed;
+    claimed = false;
+    testBeforeFlashCommit = [](const char *key) {
+        if (std::string_view(key) != "T_M")
+            return;
+        claimed = true;
+        const protocol::Request next;
+        lan::dropPending(); // HTTP times out just before the machine commits the setting.
+        require(!lan::submit(18, next), "a timed-out write still owns the slot while claimed");
+    };
+    loop();
+    testBeforeFlashCommit = nullptr;
+    require(claimed && volumetricsHelper.getTeaWaterSetting() == 780 && testStorage.at("T_M") == 780,
+            "the real shared dispatcher persists a claimed LAN write even if HTTP timed out");
+    auto nextRead = readSettings;
+    nextRead.bytes[2] = 18;
+    nextRead.bytes[6] = 2;
+    require(lan::submit(18, nextRead) && !lan::receive(lanReply), "the next request cannot pick up the timed-out reply");
+    loop();
+    require(lan::receive(lanReply) && lanReply.size > 11 && lanReply.bytes[6] == 2 && !lanReply.bytes[10],
+            "the next LAN response is the new request's settings envelope");
+    lan::enableCommands(false);
+}
 
-        // A weight shot enters the history only after the weight in the cup has settled.
-        auto &control = volumetricsHelper.scale;
-        require(volumetricsHelper.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "invoke the internal confirmed mode operation");
-        machineRequest = doseTargets(volumetricsHelper.dose, {100, 110, 120, 130});
-        loop();
-        require(scaleWanted && !networkPaused, "a migrated or confirmed weight mode keeps the scale available");
-        constexpr scale::Identity replacement{{0x74, 0xd3, 0x67, 0xe2, 0x9d, 0x21}, 1, scale::Driver::Bookoo};
-        auto invalid = replacement;
-        invalid.addressType = 4;
-        require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == 3, "unknown address types cannot replace the assignment");
-        invalid = replacement;
-        invalid.driver = static_cast<scale::Driver>(255);
-        require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == 3, "unknown drivers cannot replace the assignment");
-        invalid = replacement;
-        invalid.address = {};
-        require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == 3, "zero is not an assignable BLE address");
-        const auto writes = testBlobWrites;
-        require(control.setScaleAssignments(original, std::nullopt, false, rebootStore) == 0, "an identical assignment succeeds as a no-op");
-        require(testBlobWrites == writes, "an identical assignment does not write flash");
-        loop();
-        require(scaleWanted, "an identical assignment does not reconnect");
-        auto changed = original;
-        changed.addressType = 1;
-        require(control.setScaleAssignments(changed, std::nullopt, true, rebootStore) == 1, "the same bytes with a different address type are a change");
-        changed = original;
-        changed.driver = scale::Driver::Bookoo;
-        require(control.setScaleAssignments(changed, std::nullopt, true, rebootStore) == 1, "a different driver for the same peer is a change");
-        require(control.setScaleAssignments(replacement, std::nullopt, true, rebootStore) == 1, "active water or OTA blocks reassignment");
-        require(volumetricsHelper.programming.claim(ProgrammingTarget::TEA), "reserve programming while testing reassignment");
-        require(control.setScaleAssignments(replacement, std::nullopt, false, rebootStore) == 1, "a programming reservation blocks reassignment");
-        volumetricsHelper.programming.release(ProgrammingTarget::TEA);
-        for (bool failOpen : {true, false})
-        {
-            testFailOpen = failOpen;
-            testFailWriteKey = "SCALE_ID";
-            require(control.setScaleAssignments(replacement, std::nullopt, false, rebootStore) == 2, "a failed NVS save cannot activate a replacement");
-            testFailOpen = false;
-            testFailWriteKey.clear();
-            loop();
-            require(scaleWanted && matches(radioIdentity, original) && matches(control.scaleIdentity(), original),
-                    "the last saved assignment survives a failed write");
-        }
-        const uint32_t handoffAt = millis();
-        require(control.setScaleAssignments(replacement, std::nullopt, false, rebootStore) == 0, "explicit reassignment saves the new identity");
-        scaleClosingPolls = 4;
-        scaleSample = {scale::Link::Ready, 194, millis()};
-        const auto handoffErrors = [&] { return journal.entries().totals[unsigned(Code::ScaleHandoffTimeout)].count; };
-        const auto beforeHandoff = handoffErrors();
-        for (uint32_t elapsed : {0u, 9990u, 10000u, 12000u})
-        {
-            testMillis = handoffAt + elapsed;
-            sampleMaintenance = true;
-            loop();
-            require(!scaleWanted && matches(radioIdentity, original) && published.activity.groups[0].link != scale::Link::Ready,
-                    "the old peer stays disabled while its connection closes");
-            require(maintenance.groupScales[0].link == scale::Link::Off, "HA hides the outgoing peer during handoff");
-            require(control.forGroup(1).liveWeight(millis()) == shots::unknownWeight, "live shots also reject the outgoing peer's weight");
-            require(handoffErrors() == (elapsed >= 10000 ? beforeHandoff + 1 : beforeHandoff),
-                    "diagnose a stuck handoff once at ten seconds");
-        }
-        loop();
-        require(!scaleWanted && matches(radioIdentity, replacement) && !journal.activeContexts(Code::ScaleHandoffTimeout),
-                "retry installs the replacement with polling still disabled and clears the fault");
-        loop();
-        require(scaleWanted && published.activity.groups[0].link == scale::Link::Scanning, "resuming starts fresh, with no old reading");
-        reboot.setup();
-        require(matches(reboot.scale.scaleIdentity(), replacement), "a new controller loads the replacement from flash");
+void checkIdleEditsAndOta(VolumetricsHelper &reboot, protocol::Reply &lanReply)
+{
+    reboot.setup();
+    require(published.cleaningCycles == 255 && reboot.cleaning().cycles == 255,
+            "the HA cycle edit reaches MQTT state and flash without truncation when idle");
+    machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
+    loop();
+    require(commandResult() == Result::Ok && storedDoses(10, 20, 30, 40) &&
+                published.targets[0] == 10,
+            "the idle loop must save and publish BLE dose changes");
+    networkCommand = {network::Command::Kind::Dose, 3, 77};
+    loop();
+    require(storedDoses(10, 20, 30, 77) &&
+                published.targets[3] == 77,
+            "the idle loop must apply a Home Assistant dose change");
+    sendCommands({{Kind::Target, 1, 150}});
+    require(published.mode == DoseMode::Volumetric && storedDoses(10, 20, 30, 77),
+            "the idle Home Assistant weight edit cannot select a mode or change pulse targets");
 
-        const auto savedIdentity = testBlobs.at("SCALE_ID");
-        constexpr auto scaleContext = uint32_t{1} << unsigned(diagnostics::Setting::Scale);
-        for (int fault : {-2, -1, 0, 7, 8})
-        {
-            journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Scale), false);
-            journal.clear();
-            testBlobs["SCALE_ID"] = savedIdentity;
-            if (fault == -2)
-            {
-                testBlobs.erase("SCALE_ID");
-                testStorage.erase("SCALE_ID");
-            }
-            else if (fault == -1)
-                testBlobs["SCALE_ID"].pop_back();
-            else
-                testBlobs["SCALE_ID"][fault] = 99;
-            VolumetricsHelper unassigned(rebootStore);
-            unassigned.setup();
-            require(unassigned.dose.settings().mode == DoseMode::BrewByWeight && !unassigned.scale.scaleIdentity(),
-                    "a missing, truncated or unsupported assignment does not change the dose mode or select a scale");
-            unassigned.scale.poll(unassigned.scaleEnabled());
-            require(!scaleWanted, "there is no radio fallback in Brew mode without a saved identity");
-            const auto &log = journal.entries();
-            require(fault == -2 ? log.size == 0 : log.size == 1 && log.events[0].code == Code::SettingsUnreadable &&
-                        log.events[0].context == uint8_t(diagnostics::Setting::Scale),
-                    "a missing identity is normal, but a corrupt record journals a scale settings fault");
-            if (fault == 8)
-                require(unassigned.scale.setScaleAssignments(replacement, std::nullopt, false, rebootStore) == 0 &&
-                            !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
-                        "an explicit assignment replaces the corrupt identity and clears the fault");
-            testStorage["SCALE_ID"] = savedIdentity.size();
-        }
+    updating = true;
+    teach(1);
+    loop();
+    require(commandResult() == Result::Busy && !state.programming.busy(), "OTA rejects a new program");
+    require(!scaleWanted && networkPaused, "BLE OTA takes the radio from the scale and the network");
+    bleUpdate = false;
+    lan::enableCommands(true);
+    machineRequest = {{protocol::version, uint8_t(protocol::Operation::SetTea), 29, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
+    require(lan::submit(29, machineRequest), "LAN can deliver a command during direct OTA");
+    loop();
+    require(commandsBusy && !scaleWanted && !networkPaused, "direct OTA locks operations and settings without pausing the network");
+    require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Busy) &&
+                lanReply.bytes == machineReply.bytes,
+            "the same write returns Busy over authorized LAN and BLE sessions during direct OTA");
+    machineRequest = {{protocol::version, uint8_t(protocol::Operation::Health), 29, 0, 0, 0, 2}, 10};
+    require(lan::submit(29, machineRequest), "LAN can submit a health read during direct OTA");
+    loop();
+    require(lan::receive(lanReply) && lanReply.size > 11 && lanReply.bytes[10] == uint8_t(protocol::Result::Ok) &&
+                lanReply.bytes == machineReply.bytes,
+            "read-only health remains available over both transports during direct OTA");
+    lan::enableCommands(false);
+    updating = false;
+    bleUpdate = true;
+    teach(1);
+    lan::enableCommands(true);
+    require(lan::submit(41, doseTargets(volumetricsHelper.dose, {51, 52, 53, 54})), "queue a competing LAN edit");
+    loop();
+    require(dosesBusy && !commandsBusy && commandResult() == Result::Ok && lan::receive(lanReply) &&
+                lanReply.bytes[protocol::headerSize] == uint8_t(Result::Busy) && storedDoses(10, 20, 30, 77),
+            "an Open in the same pass immediately blocks the four-dose write");
+    lan::enableCommands(false);
+    teach(2, 180);
+    loop();
+    require(scaleWanted && matches(radioIdentity, bootScale) && !networkPaused && published.activity.teaching == scale::Program::Armed,
+            "an open session uses the boot assignment, and the network resumes after OTA");
+    teach(0);
+    loop();
+    loop();
+    require(!scaleWanted, "volumetric mode releases the scale after the session is canceled");
+}
+
+void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, VolumetricsHelper &reboot)
+{
+    auto &control = volumetricsHelper.scale;
+    require(volumetricsHelper.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "invoke the internal confirmed mode operation");
+    machineRequest = doseTargets(volumetricsHelper.dose, {100, 110, 120, 130});
+    loop();
+    require(scaleWanted && !networkPaused, "a migrated or confirmed weight mode keeps the scale available");
+    auto invalid = replacementScale;
+    invalid.addressType = 4;
+    require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == 3, "unknown address types cannot replace the assignment");
+    invalid = replacementScale;
+    invalid.driver = static_cast<scale::Driver>(255);
+    require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == 3, "unknown drivers cannot replace the assignment");
+    invalid = replacementScale;
+    invalid.address = {};
+    require(control.setScaleAssignments(invalid, std::nullopt, false, rebootStore) == 3, "zero is not an assignable BLE address");
+    const auto writes = testBlobWrites;
+    require(control.setScaleAssignments(bootScale, std::nullopt, false, rebootStore) == 0, "an identical assignment succeeds as a no-op");
+    require(testBlobWrites == writes, "an identical assignment does not write flash");
+    loop();
+    require(scaleWanted, "an identical assignment does not reconnect");
+    auto changed = bootScale;
+    changed.addressType = 1;
+    require(control.setScaleAssignments(changed, std::nullopt, true, rebootStore) == 1, "the same bytes with a different address type are a change");
+    changed = bootScale;
+    changed.driver = scale::Driver::Bookoo;
+    require(control.setScaleAssignments(changed, std::nullopt, true, rebootStore) == 1, "a different driver for the same peer is a change");
+    require(control.setScaleAssignments(replacementScale, std::nullopt, true, rebootStore) == 1, "active water or OTA blocks reassignment");
+    require(volumetricsHelper.programming.claim(ProgrammingTarget::TEA), "reserve programming while testing reassignment");
+    require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == 1, "a programming reservation blocks reassignment");
+    volumetricsHelper.programming.release(ProgrammingTarget::TEA);
+    for (bool failOpen : {true, false})
+    {
+        testFailOpen = failOpen;
+        testFailWriteKey = "SCALE_ID";
+        require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == 2, "a failed NVS save cannot activate a replacement");
+        testFailOpen = false;
+        testFailWriteKey.clear();
+        loop();
+        require(scaleWanted && matches(radioIdentity, bootScale) && matches(control.scaleIdentity(), bootScale),
+                "the last saved assignment survives a failed write");
+    }
+    const uint32_t handoffAt = millis();
+    require(control.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == 0, "explicit reassignment saves the new identity");
+    scaleClosingPolls = 4;
+    scaleSample = {scale::Link::Ready, 194, millis()};
+    const auto handoffErrors = [&] { return journal.entries().totals[unsigned(Code::ScaleHandoffTimeout)].count; };
+    const auto beforeHandoff = handoffErrors();
+    for (uint32_t elapsed : {0u, 9990u, 10000u, 12000u})
+    {
+        testMillis = handoffAt + elapsed;
+        sampleMaintenance = true;
+        loop();
+        require(!scaleWanted && matches(radioIdentity, bootScale) && published.activity.groups[0].link != scale::Link::Ready,
+                "the old peer stays disabled while its connection closes");
+        require(maintenance.groupScales[0].link == scale::Link::Off, "HA hides the outgoing peer during handoff");
+        require(control.forGroup(1).liveWeight(millis()) == shots::unknownWeight, "live shots also reject the outgoing peer's weight");
+        require(handoffErrors() == (elapsed >= 10000 ? beforeHandoff + 1 : beforeHandoff),
+                "diagnose a stuck handoff once at ten seconds");
+    }
+    loop();
+    require(!scaleWanted && matches(radioIdentity, replacementScale) && !journal.activeContexts(Code::ScaleHandoffTimeout),
+            "retry installs the replacement with polling still disabled and clears the fault");
+    loop();
+    require(scaleWanted && published.activity.groups[0].link == scale::Link::Scanning, "resuming starts fresh, with no old reading");
+    reboot.setup();
+    require(matches(reboot.scale.scaleIdentity(), replacementScale), "a new controller loads the replacement from flash");
+
+    const auto savedIdentity = testBlobs.at("SCALE_ID");
+    constexpr auto scaleContext = uint32_t{1} << unsigned(diagnostics::Setting::Scale);
+    for (int fault : {-2, -1, 0, 7, 8})
+    {
+        journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Scale), false);
+        journal.clear();
         testBlobs["SCALE_ID"] = savedIdentity;
-        for (bool bootFailure : {true, false})
+        if (fault == -2)
         {
-            journal.clear();
-            VolumetricsHelper retry(rebootStore);
-            const uint32_t attemptedAt = millis();
-            testFailOpen = true;
-            if (bootFailure)
-                retry.setup();
-            else
-                retry.scale.loadSelection(rebootStore);
-            testFailOpen = false;
-            require(!retry.scale.scaleIdentity() && (journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
-                    "an unavailable NVS handle is diagnosed, not treated as an absent assignment");
-            require(retry.scale.setScaleAssignments(replacement, std::nullopt, false, rebootStore) == 2 &&
-                        testBlobs.at("SCALE_ID") == savedIdentity,
-                    "an assignment cannot discard an unseen saved selection even after the store opens again");
-            ButtonEvent retryButtons{};
-            State retryState{retry.programming};
-            ShotHistory retryHistory;
-            StateHandler retryHandler(retryState, retryButtons, retry, retryHistory);
-            BoilerStateHandler boiler(retryState);
-            const auto previousProbe = testProbe;
-            testProbe = 3000;
-            boiler.handleState(attemptedAt + 4950);
-            testMillis = attemptedAt + 4999;
-            retryHandler.persist(rebootStore);
-            require(!retry.scale.scaleIdentity(), "the NVS retry waits for its interval");
-            testMillis += 1;
-            boiler.handleState(millis());
-            require(retryState.outputs().fill, "a dry probe starts filling at the retry deadline");
-            retryHandler.persist(rebootStore);
-            require(!retry.scale.scaleIdentity(), "the scale record is not retried while water is running");
-            testProbe = 0;
-            for (int i = 0; i < 2; ++i)
-            {
-                testMillis += 2100;
-                boiler.handleState(millis());
-                testMillis += 50;
-                boiler.handleState(millis());
-            }
-            testProbe = previousProbe;
-            require(!retryState.outputs().fill, "a wet probe ends the fill");
-            retryHandler.persist(rebootStore);
-            require(matches(retry.scale.scaleIdentity(), replacement) && !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
-                    "idle recovery loads the original assignment and clears its active storage fault");
+            testBlobs.erase("SCALE_ID");
+            testStorage.erase("SCALE_ID");
         }
-        updating = true;
+        else if (fault == -1)
+            testBlobs["SCALE_ID"].pop_back();
+        else
+            testBlobs["SCALE_ID"][fault] = 99;
+        VolumetricsHelper unassigned(rebootStore);
+        unassigned.setup();
+        require(unassigned.dose.settings().mode == DoseMode::BrewByWeight && !unassigned.scale.scaleIdentity(),
+                "a missing, truncated or unsupported assignment does not change the dose mode or select a scale");
+        unassigned.scale.poll(unassigned.scaleEnabled());
+        require(!scaleWanted, "there is no radio fallback in Brew mode without a saved identity");
+        const auto &log = journal.entries();
+        require(fault == -2 ? log.size == 0 : log.size == 1 && log.events[0].code == Code::SettingsUnreadable &&
+                    log.events[0].context == uint8_t(diagnostics::Setting::Scale),
+                "a missing identity is normal, but a corrupt record journals a scale settings fault");
+        if (fault == 8)
+            require(unassigned.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == 0 &&
+                        !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
+                    "an explicit assignment replaces the corrupt identity and clears the fault");
+        testStorage["SCALE_ID"] = savedIdentity.size();
+    }
+    testBlobs["SCALE_ID"] = savedIdentity;
+    for (bool bootFailure : {true, false})
+    {
+        journal.clear();
+        VolumetricsHelper retry(rebootStore);
+        const uint32_t attemptedAt = millis();
+        testFailOpen = true;
+        if (bootFailure)
+            retry.setup();
+        else
+            retry.scale.loadSelection(rebootStore);
+        testFailOpen = false;
+        require(!retry.scale.scaleIdentity() && (journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
+                "an unavailable NVS handle is diagnosed, not treated as an absent assignment");
+        require(retry.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == 2 &&
+                    testBlobs.at("SCALE_ID") == savedIdentity,
+                "an assignment cannot discard an unseen saved selection even after the store opens again");
+        ButtonEvent retryButtons{};
+        State retryState{retry.programming};
+        ShotHistory retryHistory;
+        StateHandler retryHandler(retryState, retryButtons, retry, retryHistory);
+        BoilerStateHandler boiler(retryState);
+        const auto previousProbe = testProbe;
+        testProbe = 3000;
+        boiler.handleState(attemptedAt + 4950);
+        testMillis = attemptedAt + 4999;
+        retryHandler.persist(rebootStore);
+        require(!retry.scale.scaleIdentity(), "the NVS retry waits for its interval");
+        testMillis += 1;
+        boiler.handleState(millis());
+        require(retryState.outputs().fill, "a dry probe starts filling at the retry deadline");
+        retryHandler.persist(rebootStore);
+        require(!retry.scale.scaleIdentity(), "the scale record is not retried while water is running");
+        testProbe = 0;
+        for (int i = 0; i < 2; ++i)
+        {
+            testMillis += 2100;
+            boiler.handleState(millis());
+            testMillis += 50;
+            boiler.handleState(millis());
+        }
+        testProbe = previousProbe;
+        require(!retryState.outputs().fill, "a wet probe ends the fill");
+        retryHandler.persist(rebootStore);
+        require(matches(retry.scale.scaleIdentity(), replacementScale) && !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
+                "idle recovery loads the original assignment and clears its active storage fault");
+    }
+}
+
+void checkWeightDosingAndCalibration(PreferenceHelper &rebootStore)
+{
+    auto &control = volumetricsHelper.scale;
+    updating = true;
+    loop();
+    require(!scaleWanted && networkPaused, "OTA takes the radio from an enabled scale");
+    updating = false;
+    for (int i = 0; i < 3; ++i)
+        loop(); // The panel needs a debounced release after OTA.
+    const auto weigh = [](int tenths, uint32_t tare = 0) {
+        scaleSample = {scale::Link::Ready, tenths, testMillis, tare};
         loop();
-        require(!scaleWanted && networkPaused, "OTA takes the radio from an enabled scale");
-        updating = false;
-        for (int i = 0; i < 3; ++i)
-            loop(); // The panel needs a debounced release after OTA.
-        const auto weigh = [](int tenths, uint32_t tare = 0) {
-            scaleSample = {scale::Link::Ready, tenths, testMillis, tare};
-            loop();
-        };
+    };
+    weigh(1250);
+    panelKeys[0][0] = true;
+    for (int i = 0; i < 3; ++i)
         weigh(1250);
-        panelKeys[0][0] = true;
-        for (int i = 0; i < 3; ++i)
+    releasePanel();
+    for (int i = 0; i < 3; ++i)
+        weigh(1250);
+    const auto tare = volumetricsHelper.scale.forGroup(1).tareRequest();
+    require(tare && !state.groupOne.open(), "a weight dose tares the scale before water flows");
+    require(control.setScaleAssignments(bootScale, std::nullopt, false, rebootStore) == 1, "a tare keeps its original assignment");
+    for (int i = 0; i < 12; ++i)
+        weigh(0, tare);
+    require(state.groupOne.open(), "a stable zero opens the valve");
+    const auto shotsBefore = shots::newest(publishedHistory);
+    testMillis += shots::minimumMs;
+    weigh(100, tare);
+    require(!state.groupOne.open() && shots::newest(publishedHistory) == shotsBefore,
+            "the valve closes at the target, but the shot waits for the drip");
+    require(control.setScaleAssignments(bootScale, std::nullopt, false, rebootStore) == 1, "a pending weight result keeps its original assignment");
+    weigh(101, tare);
+    testMillis += 1500;
+    weigh(101, tare);
+    const auto &weighed = publishedHistory.records[(shotsBefore + 1) % shots::capacity];
+    require(shots::newest(publishedHistory) == shotsBefore + 1 && weighed.flags == shots::ByWeight &&
+                weighed.weight == 101,
+            "the settled weight completes the shot record");
+
+    calibrationTransitions();
+    tareTransitions();
+    weightRecovery();
+    dualWeightShots(rebootStore, bootScale, replacementScale);
+    sharedScaleLiveWeights();
+    if constexpr (groupCount == 1)
+    {
+        require(volumetricsHelper.dose.setMode(DoseMode::Timed, true, false) == 0, "switch to Timed for live weight boundaries");
+        timedLiveWeights();
+    }
+    require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm return to volumetric mode");
+    require(volumetricsHelper.dose.setTarget(Preset(0), DoseMode::Volumetric, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
+    learningRecovery();
+    cancelLearningPour();
+    testRssi = 0; // The Wi-Fi adapter is offline and contributes no commands.
+    networkFault = true;
+    weigh(1250);
+    for (uint32_t beforeExpiry : {10u, 0u, 50u})
+    {
+        // Only the S27 can still have a pending Continuous event after the press has debounced.
+        if (beforeExpiry == 50 && machineConfig.backflushChord != BackflushChord::FirstDoseAndStop)
+            continue;
+        calibrate(1, 1);
+        const uint32_t armedAt = testMillis;
+        weigh(1250);
+        require(published.activity.calibration == uint8_t(doses::Calibration::Armed), "BLE arms group one calibration");
+        if (beforeExpiry)
+            testMillis = armedAt + scale::sessionTimeoutMs - beforeExpiry;
+        else
+            calibrate(0, 1);
+        panelKeys[0][stopKey] = true;
+        weigh(1250);
+        if (beforeExpiry == 50)
+        {
             weigh(1250);
+            weigh(1250); // The S27 is now waiting to decide whether this is a backflush chord.
+            releasePanel(); // The debounced release would replay the pending press on the expiry scan.
+        }
+        for (int i = 0; i < 25; ++i)
+        {
+            weigh(1250);
+            require(testPins[4] == outputOff && testPins[5] == outputOff,
+                    "an expired or canceled calibration press must not start an unbounded pour");
+        }
         releasePanel();
         for (int i = 0; i < 3; ++i)
             weigh(1250);
-        const auto tare = volumetricsHelper.scale.forGroup(1).tareRequest();
-        require(tare && !state.groupOne.open(), "a weight dose tares the scale before water flows");
-        require(control.setScaleAssignments(original, std::nullopt, false, rebootStore) == 1, "a tare keeps its original assignment");
-        for (int i = 0; i < 12; ++i)
-            weigh(0, tare);
-        require(state.groupOne.open(), "a stable zero opens the valve");
-        const auto shotsBefore = shots::newest(publishedHistory);
-        testMillis += shots::minimumMs;
-        weigh(100, tare);
-        require(!state.groupOne.open() && shots::newest(publishedHistory) == shotsBefore,
-                "the valve closes at the target, but the shot waits for the drip");
-        require(control.setScaleAssignments(original, std::nullopt, false, rebootStore) == 1, "a pending weight result keeps its original assignment");
-        weigh(101, tare);
-        testMillis += 1500;
-        weigh(101, tare);
-        const auto &weighed = publishedHistory.records[(shotsBefore + 1) % shots::capacity];
-        require(shots::newest(publishedHistory) == shotsBefore + 1 && weighed.flags == shots::ByWeight &&
-                    weighed.weight == 101,
-                "the settled weight completes the shot record");
-
-        calibrationTransitions();
-        tareTransitions();
-        weightRecovery();
-        dualWeightShots(rebootStore, original, replacement);
-        sharedScaleLiveWeights();
-        if constexpr (groupCount == 1)
-        {
-            require(volumetricsHelper.dose.setMode(DoseMode::Timed, true, false) == 0, "switch to Timed for live weight boundaries");
-            timedLiveWeights();
-        }
-        require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm return to volumetric mode");
-        require(volumetricsHelper.dose.setTarget(Preset(0), DoseMode::Volumetric, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
-        learningRecovery();
-        cancelLearningPour();
-        testRssi = 0; // The Wi-Fi adapter is offline and contributes no commands.
-        networkFault = true;
-        weigh(1250);
-        for (uint32_t beforeExpiry : {10u, 0u, 50u})
-        {
-            // Only the S27 can still have a pending Continuous event after the press has debounced.
-            if (beforeExpiry == 50 && machineConfig.backflushChord != BackflushChord::FirstDoseAndStop)
-                continue;
-            calibrate(1, 1);
-            const uint32_t armedAt = testMillis;
-            weigh(1250);
-            require(published.activity.calibration == uint8_t(doses::Calibration::Armed), "BLE arms group one calibration");
-            if (beforeExpiry)
-                testMillis = armedAt + scale::sessionTimeoutMs - beforeExpiry;
-            else
-                calibrate(0, 1);
-            panelKeys[0][stopKey] = true;
-            weigh(1250);
-            if (beforeExpiry == 50)
-            {
-                weigh(1250);
-                weigh(1250); // The S27 is now waiting to decide whether this is a backflush chord.
-                releasePanel(); // The debounced release would replay the pending press on the expiry scan.
-            }
-            for (int i = 0; i < 25; ++i)
-            {
-                weigh(1250);
-                require(testPins[4] == outputOff && testPins[5] == outputOff,
-                        "an expired or canceled calibration press must not start an unbounded pour");
-            }
-            releasePanel();
-            for (int i = 0; i < 3; ++i)
-                weigh(1250);
-            panelKeys[0][stopKey] = true;
-            for (int i = 0; i < 20; ++i)
-                weigh(1250);
-            require(testPins[4] == outputOn && testPins[5] == outputOn,
-                    "a fresh Continuous press still opens the valve and starts the pump offline");
-            releasePanel();
-            for (int i = 0; i < 3; ++i)
-                weigh(1250);
-            panelKeys[0][stopKey] = true;
-            for (int i = 0; i < 3; ++i)
-                weigh(1250);
-            require(testPins[4] == outputOff && testPins[5] == outputOff, "Continuous still stops the valve and pump offline");
-            releasePanel();
-            for (int i = 0; i < 3; ++i)
-                weigh(1250);
-        }
-        networkFault = false;
-
-        calibrate(1, 1);
-        weigh(0);
         panelKeys[0][stopKey] = true;
         for (int i = 0; i < 20; ++i)
-            weigh(0);
-        const auto calibrationTare = volumetricsHelper.scale.forGroup(1).tareRequest();
-        require(calibrationTare && testPins[4] == outputOff, "even a pre-tared calibration needs a fresh tare before pouring");
+            weigh(1250);
+        require(testPins[4] == outputOn && testPins[5] == outputOn,
+                "a fresh Continuous press still opens the valve and starts the pump offline");
         releasePanel();
-        for (int i = 0; i < 12; ++i)
-            weigh(0, calibrationTare);
-        require(testPins[4] == outputOn, "stable zero starts the calibration pour");
+        for (int i = 0; i < 3; ++i)
+            weigh(1250);
         panelKeys[0][stopKey] = true;
         for (int i = 0; i < 3; ++i)
-            weigh(1, calibrationTare);
-        require(testPins[4] == outputOff && testPins[5] == outputOff, "Stop still cancels an active calibration");
+            weigh(1250);
+        require(testPins[4] == outputOff && testPins[5] == outputOff, "Continuous still stops the valve and pump offline");
+        releasePanel();
+        for (int i = 0; i < 3; ++i)
+            weigh(1250);
     }
-    else
-    {
-        loop();
-        require(state.groupOne.open(), "disabled flowmeters must not stop the physical dose automatically");
-    }
+    networkFault = false;
 
+    calibrate(1, 1);
+    weigh(0);
+    panelKeys[0][stopKey] = true;
+    for (int i = 0; i < 20; ++i)
+        weigh(0);
+    const auto calibrationTare = volumetricsHelper.scale.forGroup(1).tareRequest();
+    require(calibrationTare && testPins[4] == outputOff, "even a pre-tared calibration needs a fresh tare before pouring");
+    releasePanel();
+    for (int i = 0; i < 12; ++i)
+        weigh(0, calibrationTare);
+    require(testPins[4] == outputOn, "stable zero starts the calibration pour");
+    panelKeys[0][stopKey] = true;
+    for (int i = 0; i < 3; ++i)
+        weigh(1, calibrationTare);
+    require(testPins[4] == outputOff && testPins[5] == outputOff, "Stop still cancels an active calibration");
+}
+
+void checkRunningDiagnostics(PreferenceHelper &bootStore, diagnostics::Journal &previous)
+{
+    const auto &diagnosticsLog = journal.entries();
     journal.clear();
     networkFault = true;
     lanFault = true;
@@ -2101,6 +2115,10 @@ void testFirmwareBoot()
         testMillis += 50;
         loop();
     }
+}
+
+void checkMaintenanceStorage(PreferenceHelper &bootStore)
+{
     homeAssistantMaintenance(bootStore);
 
     const auto savedCleaning = testBlobs.at("CLEANING");
@@ -2117,6 +2135,36 @@ void testFirmwareBoot()
     loop();
     require(published.cleaningCycles == previousCycles && previousCycles,
             "the live HA count returns after idle storage recovery");
+}
+} // namespace
+
+void testFirmwareBoot()
+{
+    // Keep the panel hook and simulated machine state across all phases.
+    RestoreReadHook restore;
+    PreferenceHelper bootStore;
+    diagnostics::Journal previous;
+    checkBootAndHardware(bootStore, previous);
+    checkProbeAndOtaReadiness();
+    checkPanelDebounceAndBusyEdits();
+    if constexpr (machineConfig.hasFlowMeters)
+    {
+        checkVolumetricShotCompletion();
+        protocol::Reply lanReply;
+        checkSharedCommandSessions(lanReply);
+        PreferenceHelper rebootStore;
+        VolumetricsHelper reboot{rebootStore};
+        checkIdleEditsAndOta(reboot, lanReply);
+        checkScaleAssignmentRecovery(rebootStore, reboot);
+        checkWeightDosingAndCalibration(rebootStore);
+    }
+    else
+    {
+        loop();
+        require(state.groupOne.open(), "disabled flowmeters must not stop the physical dose automatically");
+    }
+    checkRunningDiagnostics(bootStore, previous);
+    checkMaintenanceStorage(bootStore);
 }
 
 namespace

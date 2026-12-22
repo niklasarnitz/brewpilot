@@ -256,12 +256,16 @@ bool ScaleControl::enabled() const
 
 uint32_t ScaleControl::Channel::tareRequest() const { return taring ? tareId : 0; }
 
+bool ScaleControl::startsArmedSession(GroupHeadButtonEvent dose, int group) const
+{
+    const bool continuous = dose == GroupHeadButtonEvent::CONTINUOUS;
+    return session == scale::Program::Armed && (calibrationGroup ? group == calibrationGroup && continuous : !continuous);
+}
+
 bool ScaleControl::required(GroupHeadButtonEvent dose, int group) const
 {
     // The session's group starts no water until its result is written: begin() refuses every key during Saving.
-    const bool continuous = dose == GroupHeadButtonEvent::CONTINUOUS;
-    return savingForGroup(group) ||
-           (session == scale::Program::Armed && (calibrationGroup ? group == calibrationGroup && continuous : !continuous));
+    return savingForGroup(group) || startsArmedSession(dose, group);
 }
 
 bool ScaleControl::savingForGroup(int group) const
@@ -470,14 +474,11 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent dose, uint32_t now, boo
 
 bool ScaleControl::Channel::begin(int group, GroupHeadButtonEvent dose, uint32_t now, bool byWeight)
 {
-    const auto session = control.session;
     // A negative weight is tared away before any water flows.
     if (owner || saving() || link(now) != scale::Link::Ready || sample.interrupted)
         return false;
-    const bool continuous = dose == GroupHeadButtonEvent::CONTINUOUS;
-    const bool startsSession = session == scale::Program::Armed &&
-                               (control.calibrationGroup ? group == control.calibrationGroup && continuous : !continuous);
-    if ((!byWeight || continuous) && !startsSession)
+    const bool startsSession = control.startsArmedSession(dose, group);
+    if ((!byWeight || dose == GroupHeadButtonEvent::CONTINUOUS) && !startsSession)
         return false;
     owner = group;
     shotGeneration = sample.receivedGeneration;

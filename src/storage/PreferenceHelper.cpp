@@ -125,6 +125,15 @@ bool PreferenceHelper::writeMachineName(std::string_view name)
     return saved;
 }
 
+bool PreferenceHelper::writeBlob(const char *key, const void *data, size_t size)
+{
+    if (!open())
+        return false;
+    const bool saved = preferences.putBytes(key, data, size) == size;
+    close();
+    return saved;
+}
+
 PreferenceHelper::Read PreferenceHelper::readDiagnostics(diagnostics::Log &log)
 {
     if (!open())
@@ -136,11 +145,7 @@ PreferenceHelper::Read PreferenceHelper::readDiagnostics(diagnostics::Log &log)
 
 bool PreferenceHelper::writeDiagnostics(const diagnostics::Log &log)
 {
-    if (!open())
-        return false;
-    const bool saved = preferences.putBytes("DIAG", &log, sizeof(log)) == sizeof(log);
-    close();
-    return saved;
+    return writeBlob("DIAG", &log, sizeof(log));
 }
 
 PreferenceHelper::Read PreferenceHelper::readUsage(usage::Record &record)
@@ -154,11 +159,7 @@ PreferenceHelper::Read PreferenceHelper::readUsage(usage::Record &record)
 
 bool PreferenceHelper::writeUsage(const usage::Record &record)
 {
-    if (!open())
-        return false;
-    const bool saved = preferences.putBytes("USAGE", &record, sizeof(record)) == sizeof(record);
-    close();
-    return saved;
+    return writeBlob("USAGE", &record, sizeof(record));
 }
 
 namespace
@@ -190,12 +191,8 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readCleaningRecord(
 
 bool PreferenceHelper::writeCleaning(const cleaning::Settings &settings)
 {
-    if (!open())
-        return false;
     const CleaningRecord record{1, settings};
-    const bool saved = preferences.putBytes(cleaningKey, &record, sizeof(record)) == sizeof(record);
-    close();
-    return saved;
+    return writeBlob(cleaningKey, &record, sizeof(record));
 }
 
 namespace
@@ -363,13 +360,8 @@ PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &iden
 
 bool PreferenceHelper::writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary)
 {
-    if (!open())
-        return false;
     const ScaleIdentityRecord record{uint8_t(secondary ? 2 : 1), identity, secondary.value_or(scale::Identity{})};
-    const size_t size = secondary ? sizeof(record) : sharedScaleSize;
-    const bool saved = preferences.putBytes(scaleIdentityKey, &record, size) == size;
-    close();
-    return saved;
+    return writeBlob(scaleIdentityKey, &record, secondary ? sizeof(record) : sharedScaleSize);
 }
 
 namespace
@@ -394,11 +386,7 @@ PreferenceHelper::Read PreferenceHelper::readShot(unsigned slot, shots::Record &
 
 bool PreferenceHelper::writeShot(unsigned slot, const shots::StoredBytes &bytes)
 {
-    if (!open())
-        return false;
-    const bool saved = preferences.putBytes(shotKey(slot).data(), bytes.data(), bytes.size()) == bytes.size();
-    close();
-    return saved;
+    return writeBlob(shotKey(slot).data(), bytes.data(), bytes.size());
 }
 
 PreferenceHelper::Read PreferenceHelper::reserveShotEpoch(uint32_t &epoch, uint32_t highestStoredEpoch, bool unreadableSlots)

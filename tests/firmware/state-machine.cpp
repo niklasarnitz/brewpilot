@@ -16,6 +16,13 @@ void bleTelemetry()
                          : R"({"protocol":4,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"),
             "info exposes the factory ID and network modes without changing the model and update fields");
 
+    using Frame = std::array<uint8_t, 20>;
+    const scale::Activity activity{scale::Program::Armed, 1, 2, {0x1234, 0x5678},
+        {{{scale::Link::Ready, scale::Phase::Running, -258}, {scale::Link::Off, scale::Phase::Idle, INT32_MIN}}}};
+    require(telemetry::encodeActivity(activity) == Frame{1, 2, 1, 2, 0x34, 0x12, 0x78, 0x56,
+                uint8_t(scale::Link::Ready), 2, 0xfe, 0xfe, 0xff, 0xff, 0, 0, 0, 0, 0, 0x80},
+            "scale activity preserves signed weights, calibration words and the absent-weight sentinel");
+
     StateMachineFixture machine;
     auto frame = [&] { return telemetry::encode(machine.handler.snapshot(), 0x12345678); };
     machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 0x1234, false);
@@ -28,7 +35,6 @@ void bleTelemetry()
     testProbe = 1001;
     machine.volumes.writeTeaWaterSetting(3000);
     machine.tick(Event::NONE, Event::NONE, true);
-    using Frame = std::array<uint8_t, 20>;
     const Frame expected = machineConfig.groupTwoActive
         ? Frame{2, 0xff, 0, 3, 0, 0, 0, 2, 2, 1, 0x34, 0x12, 0x45, 3, 255, 255, 0x78, 0x56, 0x34, 0x12}
         : Frame{2, 0xaf, 0, 7, 0, 0, 0, 1, 2, 1, 0x34, 0x12, 0, 0, 0, 0, 0x78, 0x56, 0x34, 0x12};
