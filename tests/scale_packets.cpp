@@ -472,20 +472,19 @@ int main()
     const auto partial = notify({splitZero + 12, 1}, 103);
     assert(partial.at == beforeTare.at && partial.tareId == 0);
     assert(notify(splitZero, 103).tareId == 103);
-    const auto confirmed = [] { return scale::confirmZero(ClientSlot::Primary, 103); };
-    assert(confirmed() && !scale::confirmZero(ClientSlot::Primary, 102));
+    assert(pollClient(true).tareId == 103);
     deliver(weight);
     deliver(splitZero);
-    assert(!confirmed());
+    assert(pollClient(true).high == 1234);
     deliver(timer);
-    assert(!confirmed());
+    assert(pollClient(true).low == -124);
     notify(splitZero);
     fake::now += scale::staleAfterMs;
-    assert(!confirmed());
+    assert(fake::now - pollClient(true).at == scale::staleAfterMs);
     deliver(splitZero);
-    assert(!confirmed()); // Gap since the previous zero.
+    assert(pollClient(true).interrupted); // Gap since the previous zero.
     for (int i = 0; i < 17; ++i) deliver(splitZero);
-    assert(!confirmed()); // Overflow invalidates even a queue full of zeros.
+    assert(pollClient(true).link == Link::Stale); // Overflow invalidates even a queue full of zeros.
     expectWeight({timer + 3, 14}, -124);
     weight[5] ^= 1;
     expectIgnored({weight + 3, 10});

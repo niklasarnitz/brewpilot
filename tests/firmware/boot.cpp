@@ -166,13 +166,15 @@ bool scale::selectClientScales(std::optional<Identity> identity, std::optional<I
     return true;
 }
 void scale::cancelTare(ClientSlot) {}
-static bool zeroConfirmed = true;
-bool scale::confirmZero(ClientSlot, uint32_t) { return zeroConfirmed; }
 scale::Sample scale::pollClient(ClientSlot slot, bool enabled, uint32_t tare)
 {
     const bool primary = slot == ClientSlot::Primary;
     if (testScaleReading)
-        return primary ? *testScaleReading : scale::Sample{Link::Off, 0, 0};
+    {
+        if (!primary) return {Link::Off, 0, 0};
+        scaleSample = *testScaleReading; // The final opening poll sees the same reading until a new one arrives.
+        return scaleSample;
+    }
     (primary ? scaleWanted : secondScaleWanted) = enabled;
     (primary ? requestedTare : secondRequestedTare) = tare;
     return enabled ? (primary ? scaleSample : secondScaleSample) : scale::Sample{Link::Off, 0, 0};
@@ -611,14 +613,35 @@ void weightRecovery()
         rig.report(0, token, true);
         require(!rig.control.forGroup(rig.group).activeGroup() && !testPins[5], "new connection cannot complete the previous tare");
 
-        token = rig.tare(0);
-        rig.report(0, token);
-        testMillis += 100;
-        zeroConfirmed = false;
-        rig.report(0, token);
-        zeroConfirmed = true;
-        require(!rig.control.anyActive() && !testPins[5] && seq() == beforeTare,
-                "a lost zero at relay application cancels the dose without recording a shot");
+        using diagnostics::ScaleAbort;
+        const auto rejectOpening = [&](ScaleAbort cause, void (*change)()) {
+            token = rig.tare(0);
+            rig.report(0, token);
+            testMillis += 100;
+            static void (*duringScan)();
+            duringScan = change;
+            testDigitalReadHook = [](int pin) {
+                testDigitalReadHook = readPanelPin;
+                duringScan();
+                return readPanelPin(pin);
+            };
+            const auto &log = journal.entries();
+            const auto before = log.totals[unsigned(Code::ScaleAborted)].count;
+            rig.report(0, token);
+            require(!rig.control.anyActive() && !testPins[5] && seq() == beforeTare,
+                    "a lost zero at relay application cancels the dose without recording a shot");
+            require(log.totals[unsigned(Code::ScaleAborted)].count == before + 1 && log.size,
+                    "record one error at the opening boundary");
+            const auto &event = log.events[log.size - 1];
+            require(event.code == Code::ScaleAborted && event.context == group && event.measurement == int32_t(cause),
+                    "report the affected group and the reason water stayed off");
+        };
+        rejectOpening(ScaleAbort::LinkLost, [] { scaleSample.at -= scale::staleAfterMs; });
+        rejectOpening(ScaleAbort::LinkLost, [] { scaleSample.interrupted = true; });
+        rejectOpening(ScaleAbort::TareChanged, [] { --scaleSample.tareId; });
+        rejectOpening(ScaleAbort::CupRemoved, [] { scaleSample.low = scale::minimumTenths - 1; });
+        rejectOpening(ScaleAbort::WaterInterlock, [] { scaleSample.high = scale::zeroTenths + 1; });
+        rejectOpening(ScaleAbort::WaterInterlock, [] { scaleSample.low = -scale::zeroTenths - 1; });
 
         // Train a 1-tenth correction on group two as well. Group one's boot shot already trained it.
         if (group == 2)

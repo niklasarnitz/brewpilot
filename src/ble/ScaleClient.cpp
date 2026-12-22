@@ -402,12 +402,5 @@ Client &client(ClientSlot slot) { return slot == ClientSlot::Primary ? primary :
 
 void cancelTare(ClientSlot slot) { client(slot).cancelTare(); }
 
-bool confirmZero(ClientSlot slot, uint32_t tareId)
-{
-    const auto sample = pollClient(slot, true);
-    return sample.link == Link::Ready && !sample.interrupted && sample.tareId == tareId &&
-           uint32_t(millis() - sample.at) < staleAfterMs && sample.low >= -zeroTenths && sample.high <= zeroTenths;
-}
-
 Sample pollClient(ClientSlot slot, bool enabled, uint32_t tareId) { return client(slot).poll(enabled, tareId); }
 } // namespace scale

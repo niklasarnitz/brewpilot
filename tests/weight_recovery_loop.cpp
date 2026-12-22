@@ -247,6 +247,33 @@ void ordinaryStops(int group)
     require(!testPins[valve(group)] && newest() == beforeStop + 1, "late notifications cannot restart or revise the shot");
 }
 
+void disconnectBeforeOpening(unsigned button)
+{
+    using namespace diagnostics;
+    const auto &log = journal.entries();
+    const auto before = log.totals[unsigned(Code::ScaleAborted)].count;
+    const auto previous = newest();
+    startTare(1, button);
+    report(0);
+    testMillis += 110;
+    testDigitalReadHook = [](int pin) {
+        require(!testPins[valve(1)], "disconnect between the final zero poll and relay application");
+        client->disconnect();
+        testDigitalReadHook = readPanelPin;
+        return readPanelPin(pin);
+    };
+    report(0);
+    require(!testPins[valve(1)] && !testPins[pump] && !machineSettings.scale.anyActive() && newest() == previous,
+            "only a pour that already opened may survive a disconnect");
+    stepUntil([] { return !client; });
+    loop();
+    require(log.totals[unsigned(Code::ScaleAborted)].count == before + 1 && log.size,
+            "a late disconnect records exactly one scale abort");
+    const auto &event = log.events[log.size - 1];
+    require(event.code == Code::ScaleAborted && event.severity == Severity::Error && event.context == 1 &&
+                event.measurement == int32_t(ScaleAbort::LinkLost), "record the group and link failure");
+}
+
 void lostLearningCup(int group, unsigned button)
 {
     auto &control = machineSettings.scale;
@@ -269,18 +296,7 @@ int main() try
     loop(); // Hand off the stored assignment while radio polling is disabled.
     loop();
     connect();
-    startTare(1, 0);
-    report(0);
-    testMillis += 110;
-    testDigitalReadHook = [](int pin) {
-        require(!testPins[valve(1)], "disconnect between the final zero poll and relay application");
-        client->disconnect();
-        testDigitalReadHook = readPanelPin;
-        return readPanelPin(pin);
-    };
-    report(0);
-    require(!testPins[valve(1)] && !testPins[pump] && !control.anyActive(),
-            "only a pour that already opened may survive a disconnect");
+    disconnectBeforeOpening(0);
     connect();
     for (int group : activeGroups)
     {
@@ -295,8 +311,19 @@ int main() try
         ordinaryStops(group);
     }
     require(dose.setMode(DoseMode::Volumetric, false) == CommandResult::Ok, "switch to volumetric learning");
-    machineSettings.dose.teach(scale::Program::Open, 0, false);
-    machineSettings.dose.teach(scale::Program::Armed, 180, false);
+    dose.teach(scale::Program::Open, 0, false);
+    dose.teach(scale::Program::Armed, 180, false);
+    disconnectBeforeOpening(0);
+    require(control.teachingState() == scale::Program::Failed, "a late disconnect fails learning");
+    require(control.calibrate(1, 1) == CommandResult::Ok, "arm calibration before disconnect");
+    loop();
+    connect();
+    disconnectBeforeOpening(stopKey);
+    require(control.calibrationState() == doses::Calibration::Failed, "a late disconnect fails calibration");
+    dose.teach(scale::Program::Open, 0, false);
+    dose.teach(scale::Program::Armed, 180, false);
+    loop();
+    connect();
     lostLearningCup(activeGroups.front(), 0);
     require(control.calibrate(1, activeGroups.front()) == CommandResult::Ok, "arm flow calibration");
     lostLearningCup(activeGroups.front(), stopKey);

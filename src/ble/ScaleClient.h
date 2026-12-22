@@ -13,6 +13,5 @@ bool selectClientScales(std::optional<Identity> first, std::optional<Identity> s
 void cancelTare(ClientSlot slot);
 // Hold from the final zero check through relay application. Radio callbacks only publish samples.
 inline std::mutex openingMutex;
-bool confirmZero(ClientSlot slot, uint32_t tareId);
 Sample pollClient(ClientSlot slot, bool enabled, uint32_t tareId = 0);
 } // namespace scale

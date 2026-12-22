@@ -247,7 +247,6 @@ bool ScaleControl::enabled() const
 }
 
 uint32_t ScaleControl::Channel::tareRequest() const { return taring ? tareId : 0; }
-bool ScaleControl::Channel::confirmZero() const { return scale::confirmZero(slot, tareId); }
 
 bool ScaleControl::startsArmedSession(GroupHeadButtonEvent dose, int group) const
 {
@@ -585,12 +584,35 @@ ScaleControl::Progress ScaleControl::Channel::progress(Preset preset, uint32_t p
     return progressPour(preset, pulses, now);
 }
 
+std::optional<ScaleAbort> ScaleControl::Channel::zeroFailure() const
+{
+    if (sample.tareId != tareId)
+        return ScaleAbort::TareChanged;
+    if (sample.low < scale::minimumTenths)
+        return ScaleAbort::CupRemoved;
+    if (sample.low < -scale::zeroTenths || sample.high > scale::zeroTenths)
+        return ScaleAbort::WaterInterlock;
+    return std::nullopt;
+}
+
+bool ScaleControl::Channel::confirmZero()
+{
+    // The keypad scan may have outlasted the zero that authorized this opening.
+    sample = scale::pollClient(slot, true);
+    if (link(millis()) != scale::Link::Ready || sample.interrupted)
+        abortShot(ScaleAbort::LinkLost);
+    else if (const auto cause = zeroFailure())
+        abortShot(*cause);
+    else
+        return true;
+    return false;
+}
+
 ScaleControl::Progress ScaleControl::Channel::progressTare(uint32_t now)
 {
     if (uint32_t(now - started) >= 3000)
         return abortShot(ScaleAbort::TareTimeout);
-    if (const bool zero = sample.tareId == tareId && sample.low >= -scale::zeroTenths && sample.high <= scale::zeroTenths;
-        !zero || !nearZero)
+    if (const bool zero = !zeroFailure(); !zero || !nearZero)
     {
         nearZero = zero;
         zeroAt = sample.at;
