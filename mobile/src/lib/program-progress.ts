@@ -59,8 +59,8 @@ export function programFailure(step: number, timed: boolean) {
   if (step === 2) return `The session was canceled, the pour timed out, the scale stopped reporting, the cup was lifted or the weight jumped. ${keep}`;
   if (step === 3) {
     const cause = timed
-      ? 'The cup was lifted, more than 5 g dripped in after the stop, or the scale lost its reading.'
-      : 'The cup was lifted, more than 5 g dripped in after the stop, the scale stopped reporting or no flow was measured near the target.';
+      ? 'The cup was lifted, the weight exceeded the target by more than 10 g, or the scale lost its reading.'
+      : 'The cup was lifted, the weight exceeded the target by more than 10 g, the scale stopped reporting or no flow was measured near the target.';
     return `${cause} ${keep}`;
   }
   return timed ? 'The machine rejected the duration or could not confirm the save. Check Dose settings.'

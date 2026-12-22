@@ -404,12 +404,19 @@ void ScaleControl::updateSession(const Channel &channel, uint32_t now)
     }
 }
 
+int ScaleControl::Channel::maxOvershootTenths() const
+{
+    if (calibrating())
+        return 300;
+    return programming() ? scale::programOvershootTenths : 50;
+}
+
 ScaleControl::Channel::Plateau ScaleControl::Channel::plateau(uint32_t now)
 {
     // Observe after the valve closes without keeping the group busy. Reject
     // a removed cup, a changed connection or an implausible late addition.
     if (link(now) != scale::Link::Ready || sample.interrupted || sample.tareId != tareId ||
-        sample.low < cutoff - 2 || sample.high > cutoff + (calibrating() ? 300 : 50))
+        sample.low < cutoff - 2 || sample.high > cutoff + maxOvershootTenths())
         return Plateau::Invalid;
     if (std::abs(sample.tenths - settlement.stableWeight) > scale::settleTenths || sample.high - sample.low > scale::settleTenths)
     {
@@ -417,7 +424,8 @@ ScaleControl::Channel::Plateau ScaleControl::Channel::plateau(uint32_t now)
         settlement.stableAt = sample.at;
     }
     // Only fresh notifications can establish a plateau, never repeated polls.
-    if (int32_t(sample.at - settlement.closedAt) >= 1500 && int32_t(sample.at - settlement.stableAt) >= 500)
+    if (int32_t(sample.at - settlement.closedAt) >= int32_t(scale::settleAfterMs) &&
+        int32_t(sample.at - settlement.stableAt) >= int32_t(programming() ? scale::programSettleHoldMs : scale::settleHoldMs))
         return Plateau::Stable;
     if (uint32_t(now - settlement.closedAt) < 5000)
         return Plateau::Waiting;
