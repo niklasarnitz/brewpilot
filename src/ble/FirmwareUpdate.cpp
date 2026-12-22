@@ -640,7 +640,7 @@ bool loop(bool settled, bool boilerFilling, bool probeSettling, bool directResta
     const bool waitForProbe = probeSettling && bootIsConfirmed;
     update.ready = ready || waitForProbe; // Direct HTTPS preflight cannot change flash.
     const bool direct = update.session.isDownload();
-    const bool defer = waitForProbe && direct && update.session.progress().phase == ota::Phase::Waiting;
+    const bool defer = waitForProbe && update.session.progress().phase == ota::Phase::Waiting;
     if (!defer && update.session.poll(ready, now) && !direct)
         statusPending = true;
     updateMode = update.session.active();

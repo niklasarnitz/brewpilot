@@ -259,7 +259,13 @@ struct StateWriter
         }
         label("scale_link", scaleLinks, uint8_t(group->link));
         for (unsigned i = 0; i < std::size(targets); ++i)
-            grams(targets[i], mode == DoseMode::BrewByWeight ? values[i] : 0);
+        {
+            // Home Assistant rejects numbers below the announced minimum and keeps the old value; null clears it.
+            if (mode == DoseMode::BrewByWeight && values[i])
+                grams(targets[i], values[i]);
+            else
+                field(targets[i]) += "null";
+        }
         if (group->link == scale::Link::Ready && group->tenths != INT32_MIN)
             grams("scale_weight", group->tenths);
         else
@@ -271,7 +277,7 @@ struct StateWriter
         static constexpr const char *keys[] = {"dose_left_single", "dose_left_double",
                                                "dose_right_single", "dose_right_double"};
         for (unsigned i = 0; i < std::size(keys); ++i)
-            field(keys[i]) += std::to_string(mode == DoseMode::Volumetric ? values[i] : 0);
+            field(keys[i]) += mode == DoseMode::Volumetric && values[i] ? std::to_string(values[i]) : "null";
     }
 
     void writeShots(const shots::Record &shot)

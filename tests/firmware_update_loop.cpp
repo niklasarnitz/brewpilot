@@ -738,6 +738,16 @@ void TransferTests::checkBleTransfer()
     firmwareUpdate::publishPending();
     check(fake::notified.size() == 1, "a status is sent once");
 
+    // The probe settles for 50 ms every 2 s. A request in that window waits for the reading.
+    request();
+    check(!firmwareUpdate::loop(false, false, true) && progress().phase == ota::Phase::Waiting,
+          "a routine probe sample defers a Bluetooth request instead of refusing it");
+    check(!firmwareUpdate::loop(false, false) && progress().phase == ota::Phase::Idle && fake::updateBegun == 0,
+          "a dry reading then refuses the deferred request without opening flash");
+    firmwareUpdate::publishPending();
+    check(lastResult() == busy, "and reports busy");
+    fake::notified.resize(1);
+
     fake::linkEncrypted = false;
     request();
     check(fake::notified.size() == 1, "a remembered subscriber receives nothing after losing encryption");

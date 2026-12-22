@@ -50,7 +50,7 @@ static std::string testState()
                           R"("group1_button":"Right double")", R"("group2_cycle":10)", R"("group1_pulses":70000)",
                           R"("group1_target":4294967295)", R"("programming":"Group 2")", R"("scale_weight":-0.1)",
                           R"("scale_left_double":36.0)", R"("scale_right_double":100.0)", R"("uptime":4294967280)",
-                          R"("updating":"ON")", R"("backflush_cycles":255)", R"("dose_left_single":0)",
+                          R"("updating":"ON")", R"("backflush_cycles":255)", R"("dose_left_single":null)",
                           R"("group1_scale_phase":"Taring")", R"("group2_scale_phase":"Settling")", R"("group2_taring":"OFF")",
                           R"("group1_calibration":0)", R"("group2_calibration":43981)", R"("shots":21)",
                           R"("last_shot_group":2)", R"("last_shot_button":"Right double")",
@@ -64,11 +64,15 @@ static std::string testState()
     assert(named.find(R"("group1_button":"Café \"Nord\"")") != std::string::npos);
     assert(named.find(R"("last_shot_button":"Café \"Nord\"")") != std::string::npos);
     assert(named.find(R"("last_boot":"2026-01-01T00:00:00+00:00")") != std::string::npos);
-    const auto pulses = homeAssistant::state(machine, DoseMode::Volumetric, {65537, 300, 9999, 4660}, activity, shot, 0, 0);
+    // Home Assistant rejects numbers below the announced minimum, so unset and inactive targets publish null.
+    const auto pulses = homeAssistant::state(machine, DoseMode::Volumetric, {65537, 300, 0, 4660}, activity, shot, 0, 0);
     for (auto expected : {R"("scale_mode":"Volumetric")", R"("backflush_cycles":null)", R"("dose_left_single":65537)",
-                          R"("dose_left_double":300)", R"("dose_right_single":9999)", R"("dose_right_double":4660)"})
+                          R"("dose_left_double":300)", R"("dose_right_single":null)", R"("dose_right_double":4660)",
+                          R"("scale_left_single":null)", R"("scale_right_double":null)"})
         assert(pulses.find(expected) != std::string::npos);
     assert(homeAssistant::state(machine, DoseMode::Timed, targets, activity, shot, 0, 1).find(R"("scale_mode":"Timed")") != std::string::npos);
+    assert(homeAssistant::state(machine, mode, {0, 360, 0, 0}, activity, shot, 0, 1)
+               .find(R"("scale_left_single":null,"scale_left_double":36.0)") != std::string::npos);
     activity.groups[0].link = scale::Link::Stale;
     shot = {20, 0, 1, 40, 1, 0, 0, 0, 255, 99, 99, 0, shots::unknownWeight, 0};
     const auto stale = homeAssistant::state(machine, mode, targets, activity, shot, 0, 1);
