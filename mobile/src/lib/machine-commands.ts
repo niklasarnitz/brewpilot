@@ -3,12 +3,19 @@ const requestHeader = 10;
 const replyHeader = 11;
 const requestLimit = 172;
 const replyLimit = 244;
-const scaleAssignments = 16;
+
+export const op = {
+  settings: 1, health: 2, counters: 3, diagnostics: 4, shotHistory: 5, liveSamples: 6,
+  setMode: 7, setTargets: 8, setName: 9, setCleaning: 10, setScale: 11, reset: 12,
+  clearDiagnostics: 13, repairDoses: 14, setTea: 15, scaleAssignments: 16,
+  repairCleaning: 17, scaleActivity: 18, teach: 19, calibrate: 20, setSecondaryScale: 21,
+} as const;
 
 type Transport = 'lan' | 'ble';
 export type MachineRequest = (operation: number, payload: Uint8Array, forEdit?: boolean) => Promise<Uint8Array>;
 
-const isRead = (operation: number) => (operation >= 1 && operation <= 6) || operation === scaleAssignments || operation === 18;
+const reads = new Set<number>([op.settings, op.health, op.counters, op.diagnostics,
+  op.shotHistory, op.liveSamples, op.scaleAssignments, op.scaleActivity]);
 
 export class MachineCommandRejected extends Error {
   readonly result: number;
@@ -93,8 +100,8 @@ export function machineLanRequests() {
     const observe = commandFrames(0, post);
     let session: MachineRequest | undefined;
     const commands: MachineRequest = async (operation, payload, forEdit) => {
-      const editingSettings = operation === 1 && forEdit;
-      if (isRead(operation) && !editingSettings) return observe(operation, payload);
+      const editingSettings = operation === op.settings && forEdit;
+      if (reads.has(operation) && !editingSettings) return observe(operation, payload);
       for (let attempt = 0; ; attempt++) {
         session ??= commandSession(await exchange('session'), post);
         try {
@@ -155,7 +162,7 @@ export function machineCommands(machineId: string) {
       if (!Number.isInteger(operation) || operation < 1 || operation > 255 || payload.length > requestLimit - requestHeader)
         return Promise.reject(new Error('Invalid machine command'));
       const bytes = payload.slice();
-      const readOnly = isRead(operation);
+      const readOnly = reads.has(operation);
       const run = tail.then(async () => {
         for (const transport of ['lan', 'ble'] as const) {
           const link = links[transport];

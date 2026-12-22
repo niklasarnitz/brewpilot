@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { type Cleaning as CleaningValues, type MachineSettings, parseUnsigned } from '@/ble/machine-settings';
-import { CommandPage, type CommandForm, confirmChange, loadSettings, NumberField } from '@/components/machine/command-page';
+import { CommandPage, type CommandForm, loadSettings, NumberField } from '@/components/machine/command-page';
+import { confirmChange } from '@/lib/confirm-change';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';

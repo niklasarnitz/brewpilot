@@ -1,5 +1,7 @@
 import { use, useRef, useState } from 'react';
-import { Alert, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
+import { SettingsScroll } from '@/components/ui/settings-scroll';
+import { confirmChange } from '@/lib/confirm-change';
 import { Host, Switch, type TextInputRef } from '@expo/ui';
 import { Stack } from 'expo-router';
 import {
@@ -118,24 +120,13 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   }
 
   function forget() {
-    Alert.alert(
-      'Forget network?',
+    confirmChange('Forget network?',
       'This turns off Wi-Fi and MQTT and erases the saved credentials from the machine.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Turn off & forget', style: 'destructive', onPress: () => void send(null) },
-      ],
-    );
+      'Turn off & forget', () => void send(null));
   }
 
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      automaticallyAdjustKeyboardInsets
-      keyboardDismissMode="on-drag"
-      keyboardShouldPersistTaps="handled"
-      contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
-    >
+    <SettingsScroll form>
       <Stack.Screen options={{ headerBackVisible: !saving, gestureEnabled: !saving }} />
       <Card className="gap-2">
         <View className="flex-row items-center justify-between gap-3">
@@ -257,6 +248,6 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
       {(configFailed || config?.ssid || mqtt.link !== 0) && (
         <Action label="Forget network…" off={saving || busy || needsBluetooth} run={forget} />
       )}
-    </ScrollView>
+    </SettingsScroll>
   );
 }

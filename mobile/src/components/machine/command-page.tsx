@@ -1,10 +1,11 @@
 import { type ComponentType, use, useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { Host, Picker } from '@expo/ui';
 import { useFocusEffect } from 'expo-router';
 import { machineCommands, type MachineCommands, MachineInputError } from '@/ble/machine-settings';
 import { Action } from '@/components/ui/action';
 import { Field } from '@/components/ui/field';
+import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands } from '@/context/machine';
 import { isBusy } from '@/lib/activities';
@@ -121,13 +122,7 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
 
   const ready = loaded && loaded.commands === commands;
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      automaticallyAdjustKeyboardInsets
-      keyboardDismissMode="on-drag"
-      keyboardShouldPersistTaps="handled"
-      contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
-    >
+    <SettingsScroll form>
       {!!issue && <Text accessibilityRole="alert" tone="error">{issue}</Text>}
       {!!error && <Text accessibilityRole="alert" tone="error">{error}</Text>}
       {commands ? (
@@ -137,15 +132,8 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
           <Action label="Refresh" off={pending} run={refresh} />
         </>
       ) : <Text tone="muted">{online ? 'Machine commands are unavailable. Connect to a compatible machine.' : 'Waiting for the machine connection…'}</Text>}
-    </ScrollView>
+    </SettingsScroll>
   );
-}
-
-export function confirmChange(title: string, message: string, label: string, run: () => void) {
-  Alert.alert(title, message, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: label, style: 'destructive', onPress: run },
-  ]);
 }
 
 export function Choice({ label, options, value, onChange, blocked }: Readonly<{

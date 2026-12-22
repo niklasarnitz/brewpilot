@@ -1,8 +1,6 @@
 import { decodeShotRecord } from '../ble/protocol.ts';
-import type { MachineRequest } from './machine-commands.ts';
+import { op, type MachineRequest } from './machine-commands.ts';
 
-const historyOperation = 5;
-const liveOperation = 6;
 const historySlots = 20;
 const summarySize = 38;
 const namespaceSize = 8;
@@ -17,7 +15,7 @@ export async function readShotSummaries(request: MachineRequest, signal: AbortSi
   let namespace = 0n;
   for (let slot = 0; slot < historySlots;) {
     signal.throwIfAborted();
-    const bytes = await request(historyOperation, Uint8Array.of(slot));
+    const bytes = await request(op.shotHistory, Uint8Array.of(slot));
     const next = bytes[namespaceSize];
     const storageFault = bytes[namespaceSize + 1];
     const count = (bytes.length - historyHeader) / summarySize;
@@ -49,7 +47,7 @@ export async function readLiveSamples(request: MachineRequest, group: number, id
   cursor.setUint8(0, group);
   cursor.setBigUint64(1, id, true);
   cursor.setBigUint64(9, index, true);
-  const bytes = await request(liveOperation, payload);
+  const bytes = await request(op.liveSamples, payload);
   const count = (bytes.length - pageHeader) / sampleSize;
   if (bytes.length < pageHeader || !Number.isInteger(count) || count > 14 || bytes[16] > 1) {
     throw new Error('Invalid live shot page');

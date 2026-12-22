@@ -1,7 +1,8 @@
 import { use, useState } from 'react';
 import { router } from 'expo-router';
 import { formatScaleAddress, parseScaleAddress, scaleDrivers, type MachineCommands, type ScaleIdentity } from '@/ble/machine-settings';
-import { Choice, CommandPage, type CommandForm, confirmChange } from '@/components/machine/command-page';
+import { Choice, CommandPage, type CommandForm } from '@/components/machine/command-page';
+import { confirmChange } from '@/lib/confirm-change';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';

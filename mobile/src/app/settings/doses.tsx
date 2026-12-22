@@ -1,5 +1,5 @@
 import { use, useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { router, Stack } from 'expo-router';
 import { machineCommands } from '@/ble/machine-settings';
 import { buttons, errorText } from '@/ble/protocol';
@@ -7,6 +7,7 @@ import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
+import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
@@ -70,13 +71,7 @@ function DoseForm({ onSaved }: Readonly<{ onSaved: () => void }>) {
   }
 
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      automaticallyAdjustKeyboardInsets
-      keyboardDismissMode="on-drag"
-      keyboardShouldPersistTaps="handled"
-      contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
-    >
+    <SettingsScroll form>
       <Stack.Screen options={{ headerBackVisible: !saving, gestureEnabled: !saving }} />
       {canCalibrate && <ScaleStatus balance={session.balance} />}
       <Text variant="detail" tone="muted">
@@ -177,6 +172,6 @@ function DoseForm({ onSaved }: Readonly<{ onSaved: () => void }>) {
           </Text>
         </Card>
       )}
-    </ScrollView>
+    </SettingsScroll>
   );
 }

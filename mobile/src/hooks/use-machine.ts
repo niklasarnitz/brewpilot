@@ -1,32 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, PermissionsAndroid, Platform } from 'react-native';
+import { PermissionsAndroid, Platform } from 'react-native';
 import { BleATTErrorCode, BleError, BleManager, Device, State, Subscription } from 'react-native-ble-plx';
-import { fromByteArray, toByteArray } from 'base64-js';
+import { toByteArray } from 'base64-js';
 import * as storage from 'expo-secure-store';
 import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
 import { firmwareControl, firmwareData, UpdateProgress, uploadFirmware } from '@/ble/ota';
 import { commandCharacteristic, enrollLan, enrollmentCharacteristic, openBleCommands } from '@/ble/machine-commands';
 import { decodeScaleActivity, machineCommands as machineSettings, selectScaleObservation, type MachineSettings } from '@/ble/machine-settings';
+import { watchNetwork, type NetworkStatus } from '@/ble/watch-network';
 import {
   telemetry,
   infoId,
   decode,
-  decodeNetwork,
-  decodeNetworkConfig,
-  decodeNetworkTlsIssue,
   logReader,
   logs,
   network,
   networkConfig,
-  networkTlsIssue,
   newestProtocol,
-  saveNetwork,
   scaleActivity,
   service,
   Snapshot,
 } from '@/ble/protocol';
 import { bleRecovery } from '@/lib/ble-recovery';
 import { bootedAfterTransfer, installFailure } from '@/lib/ble-install';
+import { confirmChange } from '@/lib/confirm-change';
 import { machineCommands, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
 import {
@@ -67,9 +64,8 @@ export function useMachine() {
   const [restored, setRestored] = useState(false);
   const [request, changeRequest] = useState<Request>();
   const [nearby, setNearby] = useState<ReturnType<Discovery['list']>>([]);
-  const [transport, setTransport] = useState<Transport>();
-  const [commandReady, setCommandReady] = useState(false);
   const [available, setAvailable] = useState<Transport[]>([]);
+  const transport = available.at(0); // LAN, then BLE.
   const [wifiFirmware, setWifiFirmware] = useState<{
     id: string;
     selection: Request;
@@ -86,17 +82,7 @@ export function useMachine() {
   >();
   const [updating, setUpdating] = useState<UpdateProgress & { version: string }>();
   const pendingInstall = useRef<{ id: string; version: string; transferStartedAt: number }>(undefined);
-  const [mqtt, setMqtt] = useState<{
-    link: number | 'applying' | null;
-    tlsIssue?: string;
-    // Undefined when the saved settings could not be read.
-    config?: ReturnType<typeof decodeNetworkConfig>;
-    // The characteristic exists but its read failed. Don't replace unknown settings.
-    configFailed: boolean;
-    // Reads the saved settings again after a failed read.
-    reload: () => Promise<void>;
-    save: (payload: Uint8Array) => Promise<string>;
-  }>();
+  const [mqtt, setMqtt] = useState<NetworkStatus>();
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
@@ -106,11 +92,11 @@ export function useMachine() {
     return Promise.reject(new Error('No command connection to the selected machine'));
   }, [request]);
   const machineId = request && 'id' in request ? request.id : undefined;
-  const shotHistory = useShotHistory(machineId, commandReady && !updating ? send : undefined, snapshot);
+  const commandsOnline = available.length > 0 && !updating;
+  const shotHistory = useShotHistory(machineId, commandsOnline ? send : undefined, snapshot);
   const [settings, setSettings] = useState<MachineSettings>();
   const [activity, setActivity] = useState<ReturnType<typeof decodeScaleActivity>>();
   const [activityFresh, setActivityFresh] = useState(false);
-  const commandsOnline = commandReady && !updating;
   const edits = useMemo(() => ({
     program: (...args: Parameters<ReturnType<typeof machineSettings>['teach']>) => machineSettings(send).teach(...args),
     endProgram: () => machineSettings(send).teach('disarm'),
@@ -171,8 +157,6 @@ export function useMachine() {
     commands.current?.router.close();
     commands.current = undefined;
     wifiFirmware?.close();
-    setTransport(undefined);
-    setCommandReady(false);
     setAvailable([]);
     setWifiFirmware(undefined);
     setNotice('');
@@ -198,8 +182,8 @@ export function useMachine() {
         const raw = await storage.getItemAsync(savedKey);
         if (!active) return;
         if (!raw) return;
-        const remembered: ReturnType<Discovery['remember']> = JSON.parse(raw);
-        discovery.current = machineDiscovery(remembered);
+        const remembered: { machines: Machine[]; lastSelectedId?: string } = JSON.parse(raw);
+        discovery.current = machineDiscovery(remembered.machines);
         savedMachines.current = new Map(remembered.machines.map((machine) => [machine.id, machine]));
         setRemembered([...savedMachines.current.values()]);
         setSaved(remembered.machines.find((machine) => machine.id === remembered.lastSelectedId));
@@ -243,8 +227,6 @@ export function useMachine() {
 
     function publishTransports() {
       setAvailable([...(lanReady ? ['lan' as const] : []), ...(bleReady ? ['ble' as const] : [])]);
-      setTransport(lanReady ? 'lan' : bleReady ? 'ble' : undefined);
-      setCommandReady(lanReady || bleReady);
     }
 
     function retrySelection(message: string) {
@@ -277,7 +259,6 @@ export function useMachine() {
 
     function rememberMachine(name?: string) {
       if (!selection) return;
-      registry.select(selection.id);
       const machine = { id: selection.id, name: name ?? savedMachines.current.get(selection.id)?.name };
       savedMachines.current.set(machine.id, machine);
       const machines = [...savedMachines.current.values()];
@@ -432,7 +413,6 @@ export function useMachine() {
       let connecting: Device | undefined;
       const subscriptions: Subscription[] = [];
       let timer: ReturnType<typeof setTimeout>;
-      let networkTimer: ReturnType<typeof setTimeout>;
       let activityTimer: ReturnType<typeof setTimeout>;
       let discoveryTimer: ReturnType<typeof setInterval>;
       let detachBle = () => {};
@@ -466,7 +446,6 @@ export function useMachine() {
       signal.addEventListener('abort', () => {
         active = false;
         clearTimeout(timer);
-        clearTimeout(networkTimer);
         clearTimeout(activityTimer);
         stopScan();
         subscriptions.splice(0).forEach((sub) => sub.remove());
@@ -501,91 +480,6 @@ export function useMachine() {
       function deadline(ms: number, message: string, retry = false) {
         clearTimeout(timer);
         timer = setTimeout(() => fail(message, retry), ms);
-      }
-
-      function watchNetwork(device: Device) {
-        let config: ReturnType<typeof decodeNetworkConfig> | undefined;
-        let configFailed = false;
-        async function loadConfig(attempts = 3) {
-          for (let i = 0; i < attempts && active; i++) {
-            try {
-              const data = await device.readCharacteristicForService(service, networkConfig);
-              config = decodeNetworkConfig(toByteArray(data.value ?? ''));
-              configFailed = false;
-              return;
-            } catch {
-              if (i < attempts - 1) await new Promise((resolve) => setTimeout(resolve, 500));
-            }
-          }
-          if (!active) return;
-          config = undefined;
-          configFailed = true;
-        }
-        async function read() {
-          if (!active) throw new Error('Disconnected');
-          const data = await device.readCharacteristicForService(service, network);
-          return decodeNetwork(toByteArray(data.value ?? ''));
-        }
-        async function write(packet: Uint8Array) {
-          if (!active) throw new Error('Disconnected');
-          await device.writeCharacteristicWithResponseForService(service, network, fromByteArray(packet));
-        }
-        async function readTlsIssue() {
-          try {
-            const data = await device.readCharacteristicForService(service, networkTlsIssue);
-            return decodeNetworkTlsIssue(toByteArray(data.value ?? ''));
-          } catch {
-            return undefined; // An optional diagnostic read must not hide the normal link status.
-          }
-        }
-        async function poll() {
-          if (!active) return;
-          if (!writing()) {
-            const link = await read().then(
-              (status) => status.link,
-              () => null,
-            );
-            if (!active) return;
-            const tlsIssue = link === 2 && !writing() ? await readTlsIssue() : undefined;
-            if (!active) return;
-            if (!writing())
-              setMqtt((previous) =>
-                link === null && !previous
-                  ? undefined
-                  : { link, tlsIssue, config, configFailed, reload, save },
-              );
-          }
-          if (active) networkTimer = setTimeout(poll, 3000);
-        }
-        // Reading is queued like a write, so it never overlaps a save.
-        async function refreshConfig() {
-          await loadConfig(1);
-          if (active) setMqtt((previous) => previous && { ...previous, config, configFailed });
-        }
-        const reload = () => enqueue(refreshConfig);
-        async function applySettings(payload: Uint8Array) {
-          const reply = await saveNetwork(payload, read, write);
-          const link = reply.result === 0 ? 'applying' : reply.link;
-          if (reply.result === 0) {
-            if (active) setMqtt((previous) => previous && { ...previous, link, tlsIssue: undefined });
-            await loadConfig();
-          }
-          if (active) setMqtt({ link, config, configFailed, reload, save });
-          return [
-            '',
-            'Wait until the machine is idle.',
-            'Machine could not save. Try again.',
-            'Check the Wi-Fi and MQTT settings.',
-          ][reply.result];
-        }
-        async function save(payload: Uint8Array) {
-          try {
-            return await enqueue(() => applySettings(payload));
-          } catch {
-            return 'Save not confirmed. Check Bluetooth pairing and reconnect.';
-          }
-        }
-        void loadConfig().then(poll);
       }
 
       function install(device: Device, info: Board, release: Release) {
@@ -834,7 +728,8 @@ export function useMachine() {
                 }
               }),
             );
-          if (find(network)?.isWritableWithResponse && find(networkConfig)?.isReadable) watchNetwork(device);
+          if (find(network)?.isWritableWithResponse && find(networkConfig)?.isReadable)
+            watchNetwork(device, signal, enqueue, writing, setMqtt);
           subscriptions.push(device.monitorCharacteristicForService(service, scaleActivity, (error, data) => {
             if (!active || !bleReady || lanReady) return;
             try {
@@ -967,11 +862,9 @@ export function useMachine() {
       else setRequest({ ...machine, ip });
     },
     renewLan: (machine: Machine) => {
-      Alert.alert('Set up Wi-Fi access again?',
-        `BrewPilot will reconnect over Bluetooth and replace this phone’s saved Wi-Fi credentials for ${machine.id}. Continue only if you’re next to that machine.`, [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Replace credentials', style: 'destructive', onPress: () => setRequest({ id: machine.id, name: machine.name, renewLan: true }) },
-        ]);
+      confirmChange('Set up Wi-Fi access again?',
+        `BrewPilot will reconnect over Bluetooth and replace this phone’s saved Wi-Fi credentials for ${machine.id}. Continue only if you’re next to that machine.`,
+        'Replace credentials', () => setRequest({ id: machine.id, name: machine.name, renewLan: true }));
     },
     setRequest,
     clear: () => setLines([]),

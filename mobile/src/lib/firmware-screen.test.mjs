@@ -18,15 +18,17 @@ new Function('require', 'exports', outputText)((name) => {
   switch (name) {
     case 'react': return React;
     case 'react/jsx-runtime': return jsxRuntime;
-    case 'react-native': return { ScrollView: ({ children }) => React.createElement('main', null, children) };
+    case 'react-native': return {};
     case 'expo-router': return { Stack: { Screen: () => null } };
     case '@/context/machine': return { MachineContext: context };
     case '@/components/ui/card': return { Card: 'section' };
+    case '@/components/ui/settings-scroll': return { SettingsScroll: ({ children }) => children };
     case '@/components/ui/text': return { Text: ({ children }) => children };
     case '@/components/ui/action': return { Action: ({ label }) => label };
     case '@/components/update-progress': return { Installation: ({ progress, version }) => `${version}: ${progress.phase}` };
     case '@/lib/activities': return { isBusy: () => false };
     case '@/lib/app-build': return { appBuild: 'test' };
+    case '@/lib/confirm-change': return {};
     case '@/lib/lan-firmware': return {};
     default: throw new Error(`Unexpected module: ${name}`);
   }

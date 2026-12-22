@@ -1,5 +1,5 @@
 import { use, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 import { Canvas, Rect, RoundedRect } from '@shopify/react-native-skia';
 import { router, Stack } from 'expo-router';
 import { machineCommands } from '@/ble/machine-settings';
@@ -8,6 +8,7 @@ import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
+import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
@@ -318,13 +319,7 @@ export default function ProgramByWeight() {
   }
 
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      automaticallyAdjustKeyboardInsets
-      keyboardDismissMode="on-drag"
-      keyboardShouldPersistTaps="handled"
-      contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
-    >
+    <SettingsScroll form>
       <Stack.Screen options={{ headerBackVisible: !shot, gestureEnabled: !shot }} />
       <ScaleStatus balance={balance} starting={state === 'idle' && sending} last={finished ? last : null} />
       {!shot && !supported && (
@@ -395,6 +390,6 @@ export default function ProgramByWeight() {
           <Action label="Program another dose" off={blocked || sending} run={() => void send('open')} />
         </>
       )}
-    </ScrollView>
+    </SettingsScroll>
   );
 }

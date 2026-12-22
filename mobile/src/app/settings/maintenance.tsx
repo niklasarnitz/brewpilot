@@ -1,7 +1,8 @@
 import { use, useState } from 'react';
 import { View } from 'react-native';
 import { type CounterReset, groupCounters, machineCounters, type MachineCommands } from '@/ble/machine-settings';
-import { Choice, CommandPage, type CommandForm, confirmChange } from '@/components/machine/command-page';
+import { Choice, CommandPage, type CommandForm } from '@/components/machine/command-page';
+import { confirmChange } from '@/lib/confirm-change';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
