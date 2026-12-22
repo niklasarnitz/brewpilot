@@ -182,13 +182,12 @@ void run(void *argument)
     vTaskDelete(nullptr);
 }
 
-std::string freshTicket()
+void refreshTicket(std::string &ticket)
 {
     std::array<uint8_t, ticketSize / 2> bytes{};
     esp_fill_random(bytes.data(), bytes.size());
-    std::string ticket(ticketSize, '0');
+    ticket.resize(ticketSize);
     hex::encode(bytes.data(), bytes.size(), ticket.data());
-    return ticket;
 }
 
 struct Service
@@ -431,7 +430,7 @@ std::string lanStatus()
     updates.expireLanTicket();
     if (ready && updates.lanTicket.empty())
     {
-        updates.lanTicket = freshTicket();
+        refreshTicket(updates.lanTicket);
         updates.lanExpiresAt = esp_timer_get_time() + lanTicketLifetimeUs;
     }
     auto json = updates.controller.stateJson();
@@ -512,7 +511,7 @@ Publication mqttStatus()
     updates.syncBroker();
     const bool settled = settledForReleaseWork();
     if (updates.controller.ready(updates.internet, true) && updates.mqttTicket.empty())
-        updates.mqttTicket = freshTicket();
+        refreshTicket(updates.mqttTicket);
 
     constexpr std::string_view checkStatus[] = {"complete", "transport", "format"};
     constexpr std::string_view outcomes[] = {"none", "pending", "pending", "failed", "confirmed", "unconfirmed"};

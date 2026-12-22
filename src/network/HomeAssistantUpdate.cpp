@@ -21,8 +21,8 @@ bool discovery(std::string_view id, std::string_view name, std::string_view avai
     const auto topic = std::string("homeassistant/update/").append(id).append("/firmware/config");
     std::string json = R"({"name":"Firmware","device_class":"firmware","unique_id":)";
     quote(json, std::string(id).append("_firmware")).append(R"(,"state_topic":)");
-    quote(json, base + stateSuffix).append(R"(,"json_attributes_topic":)");
-    quote(json, base + attributesSuffix);
+    quote(json, std::string(base).append(stateSuffix)).append(R"(,"json_attributes_topic":)");
+    quote(json, std::string(base).append(attributesSuffix));
     if (!ticket.empty())
     {
         json += R"(,"payload_install":)";
