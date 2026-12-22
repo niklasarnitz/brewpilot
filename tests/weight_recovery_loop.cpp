@@ -11,7 +11,7 @@
 
 // Only the peripheral BLE server, network and updater are out of scope here.
 void queueBleLog(LogLine &) {}
-void startBle() { scale::startClient(); }
+void startBle() { scale::startClient(false); }
 bool firmwareUpdate::loop(bool, bool, bool, bool) { return false; }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 bool firmwareUpdate::needsBleRadio() { return false; }
@@ -222,13 +222,9 @@ void ordinaryStops(int group)
     pour(group);
     const auto previous = newest();
     testMillis += shots::minimumMs;
-    const auto generation = scale::Sample::generation.load();
     report(-20);
     require(testPins[valve(group)], "exactly -2 g remains inside the allowed range");
-    notify(-21);
-    require(testPins[valve(group)] && scale::Sample::generation == generation,
-            "an already-open ordinary shot handles cup removal in the machine loop");
-    loop();
+    report(-21);
     require(!testPins[valve(group)] && !testPins[pump], "negative weight closes the ordinary shot on that pass");
     const auto &log = diagnostics::journal.entries();
     require(log.events[log.size - 1].code == diagnostics::Code::ScaleCupRemoved, "cup removal records a warning");
@@ -252,14 +248,13 @@ void ordinaryStops(int group)
     require(!testPins[valve(group)] && newest() == beforeStop + 1, "late notifications cannot restart or revise the shot");
 }
 
-void guardedWater(int group, unsigned button)
+void lostLearningCup(int group, unsigned button)
 {
     auto &control = volumetricsHelper.scale;
     pour(group, button);
-    notify(-30);
-    require(!testPins[valve(group)] && !testPins[pump], "learning and calibration cut water in the radio callback");
-    loop();
-    require(!control.anyActive(), "a guarded workflow releases its reservation after the failure");
+    report(-30);
+    require(!testPins[valve(group)] && !testPins[pump], "learning and calibration cut water on the next pass");
+    require(!control.anyActive(), "a failed learning workflow releases its reservation");
 }
 }
 
@@ -279,12 +274,10 @@ int main() try
     {
         startTare(group, 0);
         report(0);
-        const auto generation = scale::Sample::generation.load();
         notify(-21);
-        require(scale::Sample::generation != generation, "post-tare cup removal revokes opening authorization before polling");
         report(0);
         require(!testPins[valve(group)] && !testPins[pump] && !control.anyActive(),
-                "cup removal after tare vetoes opening even if a new zero is queued");
+                "cup removal after tare prevents opening even if a new zero is queued");
         recoveredCutoff(group);
         overflowingAndInterrupted(group);
         ordinaryStops(group);
@@ -292,9 +285,9 @@ int main() try
     require(dose.setMode(DoseMode::Volumetric, true, false) == 0, "switch to volumetric learning");
     volumetricsHelper.teach(scale::Program::Open, 0, false);
     volumetricsHelper.teach(scale::Program::Armed, 180, false);
-    guardedWater(activeGroups.front(), 0);
+    lostLearningCup(activeGroups.front(), 0);
     require(control.calibrate(1, activeGroups.front()) == 0, "arm flow calibration");
-    guardedWater(activeGroups.front(), stopKey);
+    lostLearningCup(activeGroups.front(), stopKey);
     client->disconnect();
     stepUntil([] { return !client; });
     fake::stop();

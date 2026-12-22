@@ -17,26 +17,6 @@ using gpio_num_t = int;
 using gpio_isr_t = void (*)(void *);
 #define IRAM_ATTR
 
-using portMUX_TYPE = std::mutex;
-#define portMUX_INITIALIZER_UNLOCKED {}
-inline thread_local void (*testBeforeCritical)() = nullptr;
-inline thread_local void (*testAfterCritical)() = nullptr;
-inline std::atomic<bool> testContended{false};
-inline void portENTER_CRITICAL(portMUX_TYPE *mux)
-{
-    if (testBeforeCritical) testBeforeCritical();
-    if (!mux->try_lock())
-    {
-        testContended = true;
-        mux->lock();
-    }
-}
-inline void portEXIT_CRITICAL(portMUX_TYPE *mux)
-{
-    mux->unlock();
-    if (testAfterCritical) testAfterCritical();
-}
-
 inline uint32_t testMillis = 1;
 inline uint16_t testProbe = 0;
 inline int testPins[64]{};
@@ -49,7 +29,6 @@ inline TestInterrupt testInterrupts[64]{};
 inline std::vector<int> testClaimOrder;
 // Optional physical keyboard model: reads depend on the actual scan outputs.
 inline int (*testDigitalReadHook)(int) = nullptr;
-inline void (*testBeforeWriteHook)() = nullptr;
 inline void (*testGpioChangeHook)() = nullptr;
 inline uint32_t millis() { return testMillis; }
 inline void pinMode(int pin, int mode)
@@ -65,8 +44,6 @@ inline void digitalWrite(int pin, int value)
 {
     if (!testPinIsGpio[pin])
         return;
-    if (testBeforeWriteHook)
-        testBeforeWriteHook();
     testPins[pin] = value;
     if (testGpioChangeHook)
         testGpioChangeHook();

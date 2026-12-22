@@ -45,7 +45,6 @@ class GroupHeadStateHandler
     bool recording = false;
     bool programmingEntry = false;
     bool interrupted = false;
-    int16_t lastWetWeight = shots::unknownWeight;
     std::optional<int16_t> releasedWeight;
 
 public:
@@ -55,9 +54,8 @@ public:
     struct Input { FlowMeter::Sample flow; bool requiresScale; };
     Input sample() const;
     void handleState(Input input, uint32_t now);
-    int16_t outputWeight() const;
-    void outputsApplied(std::optional<FlowMeter::Sample> wet, std::optional<FlowMeter::Sample> closed,
-                        int16_t weight, bool cutOff);
+    // After driving the valve, on every pass it is open and on the pass that closed it.
+    void outputsApplied(FlowMeter::Sample flow, bool open);
     void saveCompleted();
     telemetry::Group snapshot() const;
     const shots::LiveShot &liveShot() const;
@@ -65,10 +63,9 @@ public:
     FlowMeter meter;
 
     void stop();
-    // Stops on a safety interlock; the shot record says it was aborted.
-    void abort();
 
 private:
+    int16_t outputWeight() const;
     void openShot(const ScaleControl::Channel &scale, FlowMeter::Sample opening, int16_t weight);
     void finishAppliedPour(ScaleControl::Channel &scale, int16_t weight);
     void closeShot(uint32_t pulses, uint32_t elapsed, int16_t weight, bool awaitingWeight);

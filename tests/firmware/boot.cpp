@@ -153,19 +153,15 @@ bool scale::selectClientScales(std::optional<Identity> identity, std::optional<I
     secondScaleSample = {Link::Scanning, 0, 0};
     return true;
 }
-scale::Sample scale::pollClient(bool enabled, uint32_t tare, bool)
-{
-    scaleWanted = enabled;
-    requestedTare = tare;
-    return enabled ? scaleSample : scale::Sample{Link::Off, 0, 0};
-}
 void scale::cancelTare(ClientSlot) {}
-scale::Sample scale::pollClient(ClientSlot slot, bool enabled, uint32_t tare, bool)
+scale::Sample scale::pollClient(ClientSlot slot, bool enabled, uint32_t tare)
 {
-    require(slot == ClientSlot::Secondary, "legacy poll handles primary");
-    secondScaleWanted = enabled;
-    secondRequestedTare = tare;
-    return enabled ? secondScaleSample : scale::Sample{Link::Off, 0, 0};
+    const bool primary = slot == ClientSlot::Primary;
+    if (testScaleReading)
+        return primary ? *testScaleReading : scale::Sample{Link::Off, 0, 0};
+    (primary ? scaleWanted : secondScaleWanted) = enabled;
+    (primary ? requestedTare : secondRequestedTare) = tare;
+    return enabled ? (primary ? scaleSample : secondScaleSample) : scale::Sample{Link::Off, 0, 0};
 }
 static Published published{};
 void publishSnapshot(const Published &snapshot) { published = snapshot; }
@@ -312,7 +308,7 @@ void homeAssistantMaintenance(PreferenceHelper &store)
     command("program_weight", "26.4");
     require(maintenance.program == scale::Program::Armed, "HA arms pulse learning without starting water");
     scaleSample = {scale::Link::Ready, -13, millis()};
-    secondScaleSample = {scale::Link::Ready, 387, millis(), 0, 387, 387, &scale::Sample::secondaryValidity};
+    secondScaleSample = {scale::Link::Ready, 387, millis()};
     sampleMaintenance = true;
     loop();
     require(maintenance.groupScales[0].link == scale::Link::Ready && maintenance.groupScales[0].tenths == -13,
@@ -395,11 +391,11 @@ void homeAssistantMaintenance(PreferenceHelper &store)
 // scale notifications before it. Exercise both orders through the real loop.
 void calibrationTransitions()
 {
-    enum class End { Silence, Disconnect, Reconnect, Interrupted, Cancel, Expire };
+    enum class End { Silence, Disconnect, Interrupted, Cancel, Expire };
     using Calibration = doses::Calibration;
     auto &control = volumetricsHelper.scale;
     for (int group : activeGroups)
-    for (auto end : {End::Silence, End::Disconnect, End::Reconnect, End::Interrupted, End::Cancel, End::Expire})
+    for (auto end : {End::Silence, End::Disconnect, End::Interrupted, End::Cancel, End::Expire})
     for (int prior = end == End::Cancel ? 1 : 0; prior <= 2; ++prior)
     for (int contact = -2; contact <= 0; ++contact)
     for (unsigned bounce = 0; bounce < 8; ++bounce)
@@ -429,7 +425,6 @@ void calibrationTransitions()
         {
         case End::Silence: testMillis = scaleSample.at + scale::staleAfterMs; break;
         case End::Disconnect: scaleSample = {scale::Link::Scanning, 0, millis()}; break;
-        case End::Reconnect: scale::invalidateScale(); ready(); break;
         case End::Interrupted: ready(); scaleSample.interrupted = true; break;
         case End::Cancel: ready(); break;
         case End::Expire: testMillis = armedAt + scale::sessionTimeoutMs; ready(); break;
@@ -557,7 +552,6 @@ struct ScaleRig
 
     void lose()
     {
-        scale::invalidateScale();
         scaleSample = {scale::Link::Scanning, 0, 0};
         loop();
     }
@@ -589,8 +583,7 @@ void weightRecovery()
         token = rig.tare(0);
         rig.report(0, token);
         testMillis += 100;
-        scale::invalidateScale();
-        rig.report(0, token);
+        rig.report(0, token, true);
         require(!rig.control.forGroup(rig.group).activeGroup() && !testPins[5], "new connection cannot complete the previous tare");
 
         // Train a 1-tenth correction on group two as well. Group one's boot shot already trained it.
@@ -699,8 +692,8 @@ void weightRecovery()
             rig.key(stopKey, false);
         }
 
-        enum class Gap { BeforeClose, AfterClose, ReconnectAfterClose };
-        for (auto gap : {Gap::BeforeClose, Gap::AfterClose, Gap::ReconnectAfterClose})
+        enum class Gap { BeforeClose, AfterClose };
+        for (auto gap : {Gap::BeforeClose, Gap::AfterClose})
         {
             const auto previous = seq();
             token = rig.pour(0);
@@ -709,8 +702,6 @@ void weightRecovery()
             require(!testPins[rig.valve] && seq() == previous + unsigned(gap == Gap::BeforeClose),
                     "a fresh cutoff always closes; only an uninterrupted shot awaits settlement");
             // A silent interval can end with a current value without a BLE disconnect.
-            if (gap == Gap::ReconnectAfterClose)
-                scale::invalidateScale();
             rig.report(122, token, gap == Gap::AfterClose);
             require(!testPins[rig.valve] && seq() == previous + 1 && last().weight == 99 && last().correction == 1,
                     "a gap either side of closure keeps the closing weight and excludes incomplete settlement");
@@ -911,7 +902,7 @@ struct DualScaleRig
         for (unsigned i = 0; i < polls; ++i)
         {
             scaleSample = {primaryLink, l, millis(), leftTare};
-            secondScaleSample = {scale::Link::Ready, r, millis(), rightTare, r, r, &scale::Sample::secondaryValidity};
+            secondScaleSample = {scale::Link::Ready, r, millis(), rightTare};
             loop();
         }
     }
@@ -919,7 +910,6 @@ struct DualScaleRig
     void tareBoth();
     void openBoth();
     void ordinaryShots();
-    void primaryOpeningVeto();
     void calibrationCutoff();
     void timedLearning();
 };
@@ -993,7 +983,6 @@ void DualScaleRig::ordinaryShots()
     constexpr auto lost = diagnostics::Code::ScaleReadingLost;
     const auto &warningCount = journal.entries().totals[unsigned(lost)].count;
     const auto warnings = warningCount;
-    scale::invalidateScale(scale::ClientSlot::Secondary);
     secondScaleSample = {scale::Link::Scanning, 0, millis()};
     scaleSample = {scale::Link::Ready, 100 - l - 1, millis(), leftTare};
     loop();
@@ -1040,33 +1029,6 @@ void DualScaleRig::ordinaryShots()
     weigh(105, 113, 3);
 }
 
-void DualScaleRig::primaryOpeningVeto()
-{
-    tareBoth();
-    static bool pumpRoseWithBothValves;
-    pumpRoseWithBothValves = false;
-    testBeforeCritical = [] {
-        // Both valve writes passed. Model a primary callback waiting for waterLock during the pump write.
-        if (testPins[4] && testPins[2] && !testPins[5])
-        {
-            testBeforeCritical = nullptr;
-            ++scale::Sample::primaryValidity.pendingLosses;
-        }
-    };
-    testGpioChangeHook = [] {
-        pumpRoseWithBothValves |= scale::Sample::primaryValidity.pendingLosses && testPins[4] && testPins[2] && testPins[5];
-    };
-    for (int i = 0; i < 12 && testBeforeCritical; ++i) weigh(0, 0);
-    const bool vetoed = !testBeforeCritical;
-    testBeforeCritical = nullptr;
-    testGpioChangeHook = nullptr;
-    if (vetoed) --scale::Sample::primaryValidity.pendingLosses;
-    require(vetoed && pumpRoseWithBothValves && !testPins[4] && testPins[2] && testPins[5],
-            "the secondary permit powers the pump during a late primary veto, then only the primary valve closes");
-    ScaleRig{2}.key(stopKey, true);
-    ScaleRig{2}.key(stopKey, false);
-}
-
 void DualScaleRig::calibrationCutoff()
 {
     auto &control = volumetricsHelper.scale;
@@ -1083,11 +1045,10 @@ void DualScaleRig::calibrationCutoff()
     require(published.activity.groups[0].phase == scale::Phase::Taring && published.activity.groups[1].phase == scale::Phase::Taring,
             "the activity reports both independent tares");
     weigh(0, 0, 12);
-    require(testPins[4] && testPins[2] && testPins[5], "both guarded openings can share the pump");
-    scale::invalidateScale(scale::ClientSlot::Secondary);
-    require(testPins[4] && !testPins[2] && testPins[5], "an async secondary cutoff preserves primary water");
+    require(testPins[4] && testPins[2] && testPins[5], "both openings can share the pump");
     secondScaleSample = {scale::Link::Scanning, 0, millis()};
     loop();
+    require(testPins[4] && !testPins[2] && testPins[5], "losing the secondary scale preserves primary water");
     require(control.calibrationState() == doses::Calibration::Failed && testBlobs.at("DOSE_CFG") == settings,
             "a lost calibration cannot save or change the other dose");
     ScaleRig{1}.key(stopKey, true);
@@ -1223,7 +1184,6 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     assignDualScales(store, left, right);
     DualScaleRig rig;
     rig.ordinaryShots();
-    rig.primaryOpeningVeto();
     rig.calibrationCutoff();
 
     rig.weigh(143, 257);

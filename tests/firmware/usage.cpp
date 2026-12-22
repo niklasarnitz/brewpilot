@@ -307,17 +307,17 @@ void usageLoadRetry()
             c.resetAll();
         c.backflush(1);
         c.extraction(1, uint8_t(Group::Continuous), false, 5000);
-        c.sample(5000, false, false, 61);
+        c.sample(5000, false, false, true);
         c.persist(m.preferences, true);
         require(!c.countsReliable() && testBlobs.at("USAGE") == baseline,
                 "a wash and even a full usage reset wait for the stored cleaning baseline while NVS is unavailable");
         testFailReadKey.clear();
-        c.sample(10000, false, false, 37);
+        c.sample(10000, false, false, false);
         c.persist(m.preferences, true);
         reboot.load(m.preferences);
         require(c.countsReliable() && count(reboot, 1, Group::Extractions) == (resetAll ? 1u : 12u) &&
                     count(reboot, 2, Group::Extractions) == (!resetAll && GROUP_TWO_ACTIVE ? 1u : 0u) &&
-                    count(reboot, 1, Group::Backflushes) == 1 && count(reboot, Machine::PumpMs) == (resetAll ? 98u : 408u) &&
+                    count(reboot, 1, Group::Backflushes) == 1 && count(reboot, Machine::PumpMs) == (resetAll ? 5000u : 5310u) &&
                     reboot.values().sinceCleaning == std::array<uint64_t, 2>{1, 19u + GROUP_TWO_ACTIVE},
                 "recover untouched cleaning and post-wash counts, and discard only pre-reset usage when requested");
     }
@@ -379,7 +379,7 @@ void usageWeightOutcomes()
     };
     m.enableWeight({10, 361, 240, 1000});
     uint32_t tare = 0;
-    const auto reading = [&](int tenths) { control.update({scale::Link::Ready, tenths, millis(), tare}); };
+    const auto reading = [&](int tenths) { reportScale(control, {scale::Link::Ready, tenths, millis(), tare}); };
     const auto startTare = [&] {
         reading(500);
         key(button);
@@ -406,7 +406,7 @@ void usageWeightOutcomes()
         require(testPins[pin] != inverted, "a valid weight pour opens the physical valve");
     };
     const auto dropScale = [&] {
-        control.update({scale::Link::Scanning, 0, millis()});
+        reportScale(control, {scale::Link::Scanning, 0, millis()});
         m.tick();
         require(!head.open(), "scale state abort closes water");
     };
@@ -415,14 +415,15 @@ void usageWeightOutcomes()
     key(Event::CONTINUOUS);
     expect(0, 0, "STOP during tare counts no beverage or interruption");
 
-    readyToOpen();
-    m.actor.scaleLost(); // Invalidate between state transition and relay application.
-    m.handler.applyOutputs(m.actor);
-    require(!head.open() && !count(c, Machine::PumpMs), "an interlock before opening must leave the pump off");
+    startTare();
+    reading(0);
+    m.tick(Event::NONE, Event::NONE, false, 0);
+    dropScale();
+    require(!count(c, Machine::PumpMs), "a scale lost before opening must leave the pump off");
     require(!count(c, group, Group::ValveMs) && !count(c, group, Group::Pulses) &&
                 !m.handler.liveShot(group).nextIndex(),
-            "same-pass opening denial creates neither a wet interval nor a closing curve sample");
-    expect(0, 0, "an interlock before opening counts no beverage or interruption");
+            "an aborted tare creates neither a wet interval nor a closing curve sample");
+    expect(0, 0, "a scale lost before opening counts no beverage or interruption");
 
     if constexpr (GROUP_TWO_ACTIVE)
         m.tick(Event::AUTO_BACKFLUSH);
@@ -447,19 +448,18 @@ void usageWeightOutcomes()
     require(c.values().sinceCleaning[group - 1] == 1, "a weight preset stopped at exactly 5,000 ms qualifies");
 
     open();
-    control.update({scale::Link::Scanning, 0, millis()});
+    reportScale(control, {scale::Link::Scanning, 0, millis()});
     key(Event::NONE);
     expect(2, 1, "scale loss does not close or count an open weight preset");
     key(Event::CONTINUOUS);
     expect(3, 2, "STOP interrupts an offline weight preset once");
 
     open();
-    m.actor.scaleLost();
-    // Apply the current open frame without letting the scale state machine process the loss first.
-    m.handler.applyOutputs(m.actor);
-    require(head.open(), "the output interlock leaves an already-open ordinary preset alone");
+    reportScale(control, interruptedReading(0, tare));
+    m.tick();
+    require(head.open(), "a reconnect leaves an already-open ordinary preset alone");
     key(Event::CONTINUOUS);
-    expect(4, 3, "only STOP closes and counts this offline preset");
+    expect(4, 3, "only STOP closes and counts this preset");
 
     require(m.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "program a volumetric dose by weight");
     const auto learn = [&](unsigned pulses) {

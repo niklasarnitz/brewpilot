@@ -1,5 +1,5 @@
 #include "PanelModel.h"
-#include "RelayInterlock.h"
+#include "ScaleOpening.h"
 #include "Scenarios.h"
 #include "StateMachineFixture.h"
 #include "input/InputHandler.h"
@@ -347,122 +347,33 @@ void physicalDoseButtons()
         }
 }
 
-void scaleRelayInterlock()
+void scaleLossCutsOnlyItsWater()
 {
     for (int group : activeGroups)
+    for (int other = 0; other <= int(panelGroups); ++other)
     {
         const int valve = group == 1 ? 4 : 2;
-        {
-            StateMachineFixture m;
-            prepareCalibration(m, group);
-            m.handler.applyOutputs(m.actor);
-            m.actor.scaleLost(scale::ClientSlot::Secondary);
-            require(testPins[valve] && testPins[5], "an unrelated slot cannot cut a guarded shared-scale valve");
-            m.actor.scaleLost(scale::ClientSlot::Primary);
-            require(!testPins[valve] && !testPins[5], "the owning slot cuts guarded water immediately");
-        }
-        {
-            StateMachineFixture m;
-            prepareCalibration(m, group);
-            m.handler.applyOutputs(m.actor);
-            testMillis += scale::staleAfterMs - 1;
-            m.handler.handleState();
-            testBeforeCritical = [] { ++testMillis; testBeforeCritical = nullptr; };
-            m.handler.applyOutputs(m.actor);
-            const auto &wear = m.handler.usageCounters().values().groups[group - 1];
-            require(!testPins[valve] && wear[size_t(usage::Group::ValveMs)] == scale::staleAfterMs,
-                    "expiry at a guarded GPIO write samples the actual closing edge, after the frame's decision");
-        }
-        for (int edge : {1, 2})
-        for (bool expire : {false, true})
-        for (bool fill : {false, true})
-        {
-            if (fill && edge == 2)
-                continue; // The boiler authorizes the pump independently.
-            StateMachineFixture m;
-            if (fill)
-                testProbe = 3000;
-            prepareCalibration(m, group);
-            testMillis += scale::staleAfterMs - 1;
-            static int untilEdge;
-            static bool valveRose, pumpRose, expireAtEdge;
-            expireAtEdge = expire;
-            untilEdge = edge;
-            valveRose = pumpRose = false;
-            // Revoke after the frame check but before the indivisible GPIO commit.
-            testBeforeCritical = [] {
-                if (--untilEdge == 0)
-                {
-                    testBeforeCritical = nullptr;
-                    if (expireAtEdge)
-                        ++testMillis;
-                    else
-                        DigitalOutput::inhibit(scale::Sample::pendingLosses);
-                }
-            };
-            testGpioChangeHook = [] {
-                valveRose |= testPins[4] || testPins[2];
-                pumpRose |= testPins[5];
-            };
-            m.handler.applyOutputs(m.actor);
-            testGpioChangeHook = nullptr;
-            require(!untilEdge && pumpRose == fill && valveRose == (edge == 2),
-                    "a veto must prevent the selected edge without cutting boiler demand");
-            if (!expire)
-                --scale::Sample::pendingLosses;
-            require(!testPins[valve] && !m.state.groupValveOpen(), "veto must close the valve and abort the frame");
-        }
-        for (int position = 1; position <= 3 + int(panelGroups); ++position)
-        {
-            StateMachineFixture m;
-            prepareCalibration(m, group);
-            static int remaining;
-            static bool latePump, lateValve;
-            remaining = position;
-            latePump = lateValve = false;
-            // Model a cutoff waiting for the actuator lock.
-            testGpioChangeHook = [] {
-                if (--remaining == 0)
-                    ++scale::Sample::pendingLosses;
-                if (remaining < 0)
-                {
-                    latePump |= testPins[5];
-                    lateValve |= testPins[4] || testPins[2];
-                }
-            };
-            m.handler.applyOutputs(m.actor);
-            testGpioChangeHook = nullptr;
-            require(remaining <= 0, "the fault must reach the selected relay write");
-            --scale::Sample::pendingLosses;
-            require(!testPins[valve] && !testPins[5] && !m.state.groupValveOpen() && !m.volumes.scale.anyActive(),
-                    "loss during any relay write must abort within the same pass");
-            require(position >= 2 + group || !lateValve, "loss before the valve must prevent even a transient open");
-            require(position == 3 + int(panelGroups) || !latePump, "loss before pump activation must prevent a pulse");
-        }
-        for (int other = 0; other <= int(panelGroups); ++other)
-        {
-            StateMachineFixture m;
-            // No other demand, a dry boiler, or the opposite group pouring.
-            if (other == group)
-                testProbe = 3000;
-            const auto token = prepareCalibration(m, group);
-            m.handler.applyOutputs(m.actor);
-            if (other && other != group)
-                m.tick(other == 1 ? Event::CONTINUOUS : Event::NONE, other == 2 ? Event::CONTINUOUS : Event::NONE);
-            require(testPins[valve] && testPins[5], "valid authorization must open water");
-            const auto &machine = m.handler.usageCounters().values().machine;
-            const auto before = machine[size_t(usage::Machine::PumpMs)];
-            testMillis += 17;
-            m.actor.scaleLost();
-            require(!testPins[valve] && testPins[5] == bool(other) && testPins[18] == (other == group) &&
-                        testPins[group == 1 ? 2 : 4] == (other && other != group),
-                    "loss must cut only the weighed valve immediately and preserve independent pump demand");
-            m.volumes.scale.update({scale::Link::Ready, 0, millis(), token});
-            m.tick();
-            require(!testPins[valve] && !m.volumes.scale.anyActive(), "a reconnect cannot resume the old tare");
-            require(machine[size_t(usage::Machine::PumpMs)] - before == (other ? 67u : 17u),
-                    "pump runtime follows asynchronous cutoff unless independent demand keeps the relay on");
-        }
+        StateMachineFixture m;
+        // No other demand, a dry boiler, or the opposite group pouring.
+        if (other == group)
+            testProbe = 3000;
+        const auto token = prepareCalibration(m, group);
+        m.handler.applyOutputs(m.actor);
+        if (other && other != group)
+            m.tick(other == 1 ? Event::CONTINUOUS : Event::NONE, other == 2 ? Event::CONTINUOUS : Event::NONE);
+        require(testPins[valve] && testPins[5], "a finished tare opens water");
+        const auto &machine = m.handler.usageCounters().values().machine;
+        const auto before = machine[size_t(usage::Machine::PumpMs)];
+        reportScale(m.volumes.scale, {scale::Link::Scanning, 0, millis()});
+        m.tick(Event::NONE, Event::NONE, false, 17);
+        require(!testPins[valve] && testPins[5] == bool(other) && testPins[18] == (other == group) &&
+                    testPins[group == 1 ? 2 : 4] == (other && other != group),
+                "a lost scale cuts only the weighed valve on the next pass and preserves independent pump demand");
+        reportScale(m.volumes.scale, {scale::Link::Ready, 0, millis(), token});
+        m.tick();
+        require(!testPins[valve] && !m.volumes.scale.anyActive(), "a reconnect cannot resume the old tare");
+        require(machine[size_t(usage::Machine::PumpMs)] - before == (other ? 67u : 17u),
+                "pump runtime follows the cutoff unless independent demand keeps the relay on");
     }
 }
 
@@ -490,13 +401,13 @@ void contactsAcrossSave()
         };
         scan(0);
         scan(20);
-        s.update({scale::Link::Ready, 50, millis()});
+        reportScale(s, {scale::Link::Ready, 50, millis()});
         const auto key = calibration ? Event::CONTINUOUS : panelEvents[0];
         m.tick(number == 1 ? key : Event::NONE, number == 2 ? key : Event::NONE);
         const auto tare = s.forGroup(number).tareRequest();
         const auto weigh = [&](int value, unsigned ms) {
             testMillis += ms;
-            s.update({scale::Link::Ready, value, millis(), tare});
+            reportScale(s, {scale::Link::Ready, value, millis(), tare});
             scan(0);
         };
         weigh(0, 0);
@@ -553,7 +464,7 @@ void contactsAcrossCalibrationArm()
             while (passes--)
             {
                 testMillis += 10;
-                control.update({scale::Link::Ready, 50, millis()});
+                reportScale(control, {scale::Link::Ready, 50, millis()});
                 const int target = armed ? group : 0;
                 m.scanPanel(m.volumes.dose.intent(), {target, target});
             }
@@ -621,7 +532,7 @@ void physicalDoseSettingChanges()
             while (passes--)
             {
                 if (byWeight)
-                    control.update({scale::Link::Ready, 50, millis()});
+                    reportScale(control, {scale::Link::Ready, 50, millis()});
                 m.scanPanel(m.volumes.dose.intent());
                 testMillis += 10;
             }
@@ -736,7 +647,7 @@ void physicalDoseIntentChanges()
             require(machine.volumes.scale.teachingState() == scale::Program::Armed, "arm weight program");
         }
         const auto scan = [&] {
-            control.update({scale::Link::Scanning, 0, millis()});
+            reportScale(control, {scale::Link::Scanning, 0, millis()});
             machine.scanPanel(machine.volumes.dose.intent());
             testMillis += 10;
         };
@@ -1484,7 +1395,7 @@ void runInputOutputTests()
 #endif
     keyDebounce();
     physicalDoseButtons();
-    scaleRelayInterlock();
+    scaleLossCutsOnlyItsWater();
     contactsAcrossSave();
     contactsAcrossCalibrationArm();
     physicalDoseSettingChanges();

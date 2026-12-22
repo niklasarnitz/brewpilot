@@ -28,7 +28,7 @@ public:
     // Claims the boiler probe pins. Call once from setup().
     void setup();
     void handleState();
-    // Apply only after the last live safety check, before any persistence.
+    // Call after handleState(), before any persistence.
     void applyOutputs(StateActor &actor);
     // After applying outputs. Returns true when the BLE history needs refreshing.
     bool persist(PreferenceHelper &preferences, bool writeShotSlots = true);

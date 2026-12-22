@@ -686,12 +686,6 @@ void standaloneDeviceDrivers()
         solenoid.setup();
         testGpioChangeHook = nullptr;
         const auto initialLogs = Serial.writes;
-        std::atomic<unsigned> veto{1};
-        const DigitalOutput::Permit permit{veto, millis(), 1000};
-        relay.setEnabled(true, &permit);
-        solenoid.setOpen(false, &permit);
-        require(!relay.isEnabled() && testPins[relayPin] == off && testPins[solenoidPin] == off,
-                "inhibition respects both polarities and never blocks closure");
         require(!glitched, "drivers must never drive their active level while starting up");
         require(testPinModes[relayPin] == OUTPUT && testPinModes[solenoidPin] == OUTPUT &&
                     !relay.isEnabled() && !solenoid.isOpen() &&
@@ -715,20 +709,5 @@ void standaloneDeviceDrivers()
         }
         require(Serial.writes == initialLogs + 4, "relay and solenoid must log each transition once by default");
         require(Serial.lastLine == "[HW] [loopTask] Solenoid: Close test solenoid\n", "identify hardware and calling task");
-        std::atomic<unsigned> otherVeto{0};
-        const DigitalOutput::Permit alternate{otherVeto, millis(), 1000};
-        const DigitalOutput::Permit either{veto, millis() - 1000, 1000, &alternate};
-        relay.setEnabled(true, &either);
-        require(relay.isEnabled(), "a live permit can replace an inhibited permit");
-        veto = 0;
-        relay.setEnabled(true, &either);
-        require(relay.isEnabled(), "a live permit can replace an expired permit");
-        otherVeto = 1;
-        relay.setEnabled(true, &either);
-        require(!relay.isEnabled() && testPins[relayPin] == off, "the pump needs at least one valid permit");
-        const DigitalOutput::Permit fresh{veto, millis(), 1000, &alternate};
-        relay.setEnabled(true, &fresh);
-        require(relay.isEnabled() && testPins[relayPin] == on, "a failed alternate cannot veto the primary permit");
-        relay.setEnabled(false);
     }
 }

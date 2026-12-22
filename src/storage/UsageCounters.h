@@ -42,6 +42,7 @@ class Counters
     unsigned extractions = 0;
     bool wasFilling = false;
     bool wasTea = false;
+    bool wasPumping = false;
     bool resetPending = false;
     bool discardStoredUsage = false;
     bool storageReliable = true;
@@ -54,7 +55,7 @@ class Counters
 
 public:
     void load(PreferenceHelper &store);
-    void sample(uint32_t now, bool filling, bool tea, uint32_t pumpMs);
+    void sample(uint32_t now, bool filling, bool tea, bool pump);
     void groupWear(int group, uint32_t valveMs, uint32_t pulses);
     void extraction(int group, uint8_t button, bool interrupted, uint32_t elapsedMs);
     void backflush(int group);

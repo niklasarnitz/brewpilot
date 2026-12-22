@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <atomic>
 #include <stdint.h>
 
 namespace scale
@@ -39,12 +38,6 @@ constexpr int32_t settleTenths = 2;
 enum class Link : uint8_t { Off, Scanning, Connecting, Ready, Stale };
 enum class ClientSlot : uint8_t { Primary, Secondary };
 
-struct ReadingValidity
-{
-    std::atomic<unsigned> pendingLosses{0};
-    std::atomic<uint32_t> generation{0};
-};
-
 struct Sample
 {
     Link link;
@@ -54,22 +47,9 @@ struct Sample
     // Range of all notifications since the previous machine-loop poll.
     int32_t low = tenths;
     int32_t high = tenths;
-    // The host and scale worker can both request a cutoff during a relay commit.
-    inline static ReadingValidity primaryValidity;
-    inline static ReadingValidity secondaryValidity;
-    inline static auto &pendingLosses = primaryValidity.pendingLosses;
-    inline static auto &generation = primaryValidity.generation;
-    const ReadingValidity *validity = &primaryValidity;
-    uint32_t receivedGeneration = validity->generation.load();
     // There was a gap or a lost load even if the newest reading is fresh.
     bool interrupted = false;
-    bool current() const { return !validity->pendingLosses.load() && receivedGeneration == validity->generation.load(); }
 };
-
-inline ReadingValidity &readingValidity(ClientSlot slot)
-{
-    return slot == ClientSlot::Primary ? Sample::primaryValidity : Sample::secondaryValidity;
-}
 
 // A one-time program-by-weight session started from the app. It is never saved.
 enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed };

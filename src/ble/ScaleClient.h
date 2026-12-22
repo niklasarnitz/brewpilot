@@ -5,16 +5,10 @@
 
 namespace scale
 {
-void startClient(bool dual = false);
+void startClient(bool dual);
 // Call from the polling task while disabled. Retry if the previous scan or connection is still closing.
-// Use only Primary for a shared scale. A BLE address cannot occupy both slots, regardless of driver.
-bool selectClientScale(std::optional<Identity> selection);
-bool selectClientScale(ClientSlot slot, std::optional<Identity> selection);
-bool selectClientScales(std::optional<Identity> primary, std::optional<Identity> secondary);
-// Synchronously revoke the current reading and any water still depending on it.
-void invalidateScale(ClientSlot slot = ClientSlot::Primary);
+// Use only the first slot for a shared scale. A BLE address cannot occupy both slots, regardless of driver.
+bool selectClientScales(std::optional<Identity> first, std::optional<Identity> second);
 void cancelTare(ClientSlot slot);
-// Guard an opening tare or fail-closed learning session against an asynchronous cup removal.
-Sample pollClient(bool enabled, uint32_t tareId = 0, bool guarding = true);
-Sample pollClient(ClientSlot slot, bool enabled, uint32_t tareId = 0, bool guarding = true);
+Sample pollClient(ClientSlot slot, bool enabled, uint32_t tareId = 0);
 } // namespace scale

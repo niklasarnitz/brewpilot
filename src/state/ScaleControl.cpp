@@ -148,12 +148,11 @@ void ScaleControl::poll(bool enabled)
 {
     const bool connect = enabled && selection && !selectionSince.has_value();
     auto &primary = channels.front();
-    primary.update(scale::pollClient(connect, primary.tareRequest(), primary.requiresLiveScale() && !primary.taring));
+    primary.update(scale::pollClient(primary.slot, connect, primary.tareRequest()));
     if constexpr (groupCount == 2)
     {
         auto &secondary = channels.back();
-        secondary.update(scale::pollClient(scale::ClientSlot::Secondary, connect && secondarySelection.has_value(),
-                                          secondary.tareRequest(), secondary.requiresLiveScale() && !secondary.taring));
+        secondary.update(scale::pollClient(secondary.slot, connect && secondarySelection.has_value(), secondary.tareRequest()));
     }
     // Keep polling disabled until the radio task has shut down the old peer and cleared its samples.
     if (selectionSince.has_value())
@@ -369,17 +368,11 @@ uint16_t ScaleControl::Channel::lastShotTarget() const { return shotTarget; }
 
 int16_t ScaleControl::Channel::lastShotCorrection() const { return int16_t(shotCorrection); }
 
-void ScaleControl::update(scale::Sample reading)
-{
-    channels.front().update(reading);
-}
-
 void ScaleControl::Channel::update(scale::Sample reading)
 {
     const uint32_t now = millis();
-    const auto previousGeneration = sample.receivedGeneration;
     sample = reading;
-    control.updateSession(*this, now, previousGeneration);
+    control.updateSession(*this, now);
     if (!learning)
         return;
     const auto state = plateau(now);
@@ -392,7 +385,7 @@ void ScaleControl::Channel::update(scale::Sample reading)
         learning.reset();
 }
 
-void ScaleControl::updateSession(const Channel &channel, uint32_t now, uint32_t previousGeneration)
+void ScaleControl::updateSession(const Channel &channel, uint32_t now)
 {
     if ((session == scale::Program::Open || session == scale::Program::Armed) &&
         uint32_t(now - sessionAt) >= scale::sessionTimeoutMs)
@@ -404,7 +397,7 @@ void ScaleControl::updateSession(const Channel &channel, uint32_t now, uint32_t 
         // Allow initial discovery, but never carry an arm across a disconnect between polls.
         const auto &sample = channel.sample;
         const bool ready = channel.link(now) == scale::Link::Ready;
-        if (sample.interrupted || (calibrationReady && (!ready || previousGeneration != sample.receivedGeneration)))
+        if (sample.interrupted || (calibrationReady && !ready))
         {
             journal.record(Code::ScaleSessionFailed, calibrationGroup, 2); // Disconnected while armed.
             finishSession(false);
@@ -417,8 +410,7 @@ ScaleControl::Channel::Plateau ScaleControl::Channel::plateau(uint32_t now)
 {
     // Observe after the valve closes without keeping the group busy. Reject
     // a removed cup, a changed connection or an implausible late addition.
-    if (link(now) != scale::Link::Ready || sample.interrupted || sample.receivedGeneration != shotGeneration ||
-        sample.tareId != tareId ||
+    if (link(now) != scale::Link::Ready || sample.interrupted || sample.tareId != tareId ||
         sample.low < cutoff - 2 || sample.high > cutoff + (calibrating() ? 300 : 50))
         return Plateau::Invalid;
     if (std::abs(sample.tenths - settlement.stableWeight) > scale::settleTenths || sample.high - sample.low > scale::settleTenths)
@@ -437,7 +429,7 @@ ScaleControl::Channel::Plateau ScaleControl::Channel::plateau(uint32_t now)
 
 scale::Link ScaleControl::Channel::link(uint32_t now) const
 {
-    if (sample.link == scale::Link::Ready && (!sample.current() || uint32_t(now - sample.at) >= scale::staleAfterMs))
+    if (sample.link == scale::Link::Ready && uint32_t(now - sample.at) >= scale::staleAfterMs)
         return scale::Link::Stale;
     return sample.link;
 }
@@ -481,7 +473,6 @@ bool ScaleControl::Channel::begin(int group, GroupHeadButtonEvent dose, uint32_t
     if ((!byWeight || dose == GroupHeadButtonEvent::CONTINUOUS) && !startsSession)
         return false;
     owner = group;
-    shotGeneration = sample.receivedGeneration;
     interrupted = false;
     shotTarget = 0;
     shotCorrection = 0;
@@ -501,18 +492,6 @@ bool ScaleControl::Channel::begin(int group, GroupHeadButtonEvent dose, uint32_t
 
 bool ScaleControl::Channel::owns(int group) const { return owner == group; }
 bool ScaleControl::owns(int group) const { return forGroup(group).owns(group); }
-
-bool ScaleControl::Channel::requiresLiveScale() const { return sessionShot; }
-
-uint32_t ScaleControl::Channel::sampleTime() const { return sample.at; }
-scale::ClientSlot ScaleControl::Channel::clientSlot() const { return slot; }
-
-bool ScaleControl::Channel::permitsWater() const
-{
-    // The candidate frame already passed tare/session checks in progress(). A loss or
-    // staleness can still race the GPIO commit.
-    return link(millis()) == scale::Link::Ready;
-}
 
 void ScaleControl::release(int group) { forGroup(group).release(group); }
 
@@ -568,11 +547,10 @@ ScaleControl::Progress ScaleControl::Channel::progress(Preset preset, uint32_t p
     if (sessionShot && control.session == scale::Program::Failed)
         return Progress::Abort; // The user canceled the session from the app.
     const bool ready = link(now) == scale::Link::Ready;
-    const bool gap = sample.interrupted || sample.receivedGeneration != shotGeneration;
     if (!taring && !sessionShot)
     {
         journal.condition(Code::ScaleReadingLost, uint8_t(owner), !ready);
-        interrupted |= !ready || gap || sample.tareId != tareId;
+        interrupted |= !ready || sample.interrupted || sample.tareId != tareId;
         if (!ready)
             return Progress::Running;
         if (sample.low < scale::minimumTenths)
@@ -584,7 +562,7 @@ ScaleControl::Progress ScaleControl::Channel::progress(Preset preset, uint32_t p
     }
     // Before its tare a negative weight is an offset to clear; after it, a lifted cup.
     const bool tared = !taring || sample.tareId == tareId;
-    if (!ready || gap)
+    if (!ready || sample.interrupted)
         return abortShot(ScaleAbort::LinkLost);
     if (tared && sample.low < scale::minimumTenths)
         return abortShot(ScaleAbort::CupRemoved);

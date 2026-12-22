@@ -89,11 +89,6 @@ diagnostics::Health diagnostics::health()
     return snapshot;
 }
 
-void scale::invalidateScale(ClientSlot slot)
-{
-    stateActor.scaleLost(slot);
-}
-
 static void IRAM_ATTR flowMeterHandler(void *context)
 {
     static_cast<FlowMeter *>(context)->pulse();

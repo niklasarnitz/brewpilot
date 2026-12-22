@@ -1,5 +1,5 @@
 #include "StateMachineFixture.h"
-#include "RelayInterlock.h"
+#include "ScaleOpening.h"
 #include "Scenarios.h"
 #include "storage/Diagnostics.h"
 #include <esp_system.h>
@@ -24,16 +24,16 @@ shots::Record stored(uint32_t seq)
 
 void closureOrder()
 {
-    enum class Ending { Stable, LostDuringSettle, LostBeforeRelay };
+    enum class Ending { Stable, LostDuringSettle, LostWhilePouring };
     for (int number : activeGroups)
-    for (auto ending : {Ending::Stable, Ending::LostDuringSettle, Ending::LostBeforeRelay})
+    for (auto ending : {Ending::Stable, Ending::LostDuringSettle, Ending::LostWhilePouring})
     {
         StateMachineFixture m;
         m.history.load(m.preferences);
         auto &s = m.volumes.scale;
         m.volumes.teach(scale::Program::Open, 0, false);
         m.volumes.teach(scale::Program::Armed, 181, false);
-        s.update({scale::Link::Ready, 50, millis()});
+        reportScale(s, {scale::Link::Ready, 50, millis()});
         const auto tick = [&](Event own, Event other) {
             m.tick(number == 1 ? own : other, number == 2 ? own : other, false, 0);
         };
@@ -41,22 +41,19 @@ void closureOrder()
         const auto id = s.forGroup(number).tareRequest();
         const auto weigh = [&](int value, unsigned dt, Event other = Event::NONE) {
             testMillis += dt;
-            s.update({scale::Link::Ready, value, millis(), id});
+            reportScale(s, {scale::Link::Ready, value, millis(), id});
             tick(Event::NONE, other);
         };
         weigh(0, 0);
         weigh(0, 100);
         for (int i = 0; i < 10; ++i) weigh(100, 500);
         m.pulses(number, 8);
-        if (ending == Ending::LostBeforeRelay)
+        if (ending == Ending::LostWhilePouring)
         {
             testMillis += 500;
-            s.update({scale::Link::Ready, 110, millis(), id});
-            m.handler.handleState();
-            ++scale::Sample::generation;
-            m.handler.applyOutputs(m.actor);
-            m.save();
-            require(shots::newest(m.history.entries()) == 1, "a veto records the abort on the closure pass");
+            reportScale(s, interruptedReading(110, id));
+            tick(Event::NONE, Event::NONE);
+            require(shots::newest(m.history.entries()) == 1, "a lost scale records the abort on the closure pass");
         }
         else
             weigh(181, 500); // Close at 5.601 s.
@@ -489,12 +486,12 @@ void repeatedClosuresDuringProgramming()
     auto &control = m.volumes.scale;
     m.volumes.teach(scale::Program::Open, 0, false);
     m.volumes.teach(scale::Program::Armed, 181, false);
-    control.update({scale::Link::Ready, 50, millis()});
+    reportScale(control, {scale::Link::Ready, 50, millis()});
     m.tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
     const auto tare = control.forGroup(1).tareRequest();
     const auto weigh = [&](int value, unsigned elapsed, Event other = Event::NONE) {
         testMillis += elapsed;
-        control.update({scale::Link::Ready, value, millis(), tare});
+        reportScale(control, {scale::Link::Ready, value, millis(), tare});
         m.tick(Event::NONE, other, false, 0);
     };
     weigh(0, 0);
@@ -518,7 +515,7 @@ void repeatedClosuresDuringProgramming()
             "both G2 shots follow the program in cutoff order without borrowing its weight");
 }
 
-void guardedValveTimeline()
+void interruptedLearningTimeline()
 {
     for (const int group : activeGroups)
     for (const uint32_t duration : {17u, 4999u, 5000u})
@@ -533,21 +530,21 @@ void guardedValveTimeline()
         const auto keys = [&](Event own, Event other = Event::NONE) {
             m.tick(group == 1 ? own : other, group == 2 ? own : other, false, 0);
         };
-        scale.update({scale::Link::Ready, 500, millis()});
+        reportScale(scale, {scale::Link::Ready, 500, millis()});
         keys(Event::LEFT_SINGLE_ESPRESSO);
         const auto tare = scale.forGroup(group).tareRequest();
-        scale.update({scale::Link::Ready, 0, millis(), tare});
+        reportScale(scale, {scale::Link::Ready, 0, millis(), tare});
         keys(Event::NONE);
         testMillis += 100;
-        scale.update({scale::Link::Ready, 0, millis(), tare});
+        reportScale(scale, {scale::Link::Ready, 0, millis(), tare});
         keys(Event::NONE, Event::RIGHT_SINGLE_ESPRESSO);
         const auto &live = m.handler.liveShot(group);
         const auto id = live.id();
-        require(id && live.active(), "the guarded valve opens and starts a shot after tare");
+        require(id && live.active(), "the valve opens and starts a shot after tare");
 
         testMillis += duration - 17;
         m.pulses(group, 2);
-        scale.update({scale::Link::Ready, 137, millis(), tare});
+        reportScale(scale, {scale::Link::Ready, 137, millis(), tare});
         keys(Event::NONE);
         const auto &usage = m.handler.usageCounters().values();
         const auto &wear = usage.groups[group - 1];
@@ -556,29 +553,22 @@ void guardedValveTimeline()
         const auto pumpBefore = usage.machine[pumpMs];
         m.pulses(group, 5);
         testMillis += 17;
-        m.actor.scaleLost();
+        reportScale(scale, interruptedReading(137, tare));
+        keys(Event::NONE);
         require(!testPins[group == 1 ? 4 : 2] && testPins[5] == GROUP_TWO_ACTIVE,
-                "the callback closes just the guarded valve and preserves any other pump demand");
+                "a lost scale closes just its own valve and preserves any other pump demand");
         m.pulses(group, 11);
-        testMillis += 13;
-        m.actor.scaleLost(); // Repeated loss must not replace the first closing sample.
-        testMillis += 37;
-        scale.update({scale::Link::Ready, 811, millis(), tare}); // A fresh reading from the new generation.
+        testMillis += 50;
+        reportScale(scale, {scale::Link::Ready, 811, millis(), tare}); // A fresh reading after the reconnect.
         const bool closeOther = group == 2 && duration == 5000;
-        if (duration == 17)
-        {
-            m.handler.applyOutputs(m.actor); // The stale open frame must not reopen the valve.
-            m.save();
-        }
-        else
-            keys(Event::NONE, closeOther ? Event::CONTINUOUS : Event::NONE);
+        keys(Event::NONE, closeOther ? Event::CONTINUOUS : Event::NONE);
 
         const auto closingIndex = live.nextIndex() - 1;
         const auto &closing = live.at(closingIndex);
         require(!live.active() && closing.elapsedMs == duration && closing.pulses == 7 && closing.weight == 137 &&
                     wear[valveMs] == duration && wear[pulses] == 7 &&
                     usage.machine[pumpMs] - pumpBefore == (GROUP_TWO_ACTIVE ? 67u : 17u),
-                "at +67 ms reconcile the first cutoff, excluding post-cutoff pulses and reconnected weight");
+                "keep the cutoff, excluding post-cutoff pulses and reconnected weight");
         const bool qualifies = duration == 5000;
         const auto &log = m.history.entries();
         const unsigned expectedShots = unsigned(qualifies) + unsigned(closeOther);
@@ -593,7 +583,7 @@ void guardedValveTimeline()
         }
         if (closeOther)
             require(log.records[2].group == 1 && log.records[2].uptime == 6 && log.records[2].weight == shots::unknownWeight,
-                    "the callback closure precedes the other group's STOP in history, even when both reconcile together");
+                    "the aborted shot precedes the other group's STOP in history");
         if constexpr (GROUP_TWO_ACTIVE)
         {
             const auto &other = m.handler.liveShot(3 - group);
@@ -632,7 +622,7 @@ void sharedScaleStopAndReclaim()
     m.handler.applyOutputs(m.actor);
     testMillis += 5100;
     auto &scale = m.volumes.scale;
-    scale.update({scale::Link::Ready, 73, millis(), tare});
+    reportScale(scale, {scale::Link::Ready, 73, millis(), tare});
     m.tick(Event::CONTINUOUS, Event::LEFT_SINGLE_ESPRESSO, false, 0);
     const auto &first = m.handler.liveShot(1);
     require(!first.active() && first.at(first.nextIndex() - 1).weight == 73 && stored(1).weight == 73 &&
@@ -644,7 +634,7 @@ void sharedScaleStopAndReclaim()
 void shotHistory()
 {
     closureOrder();
-    guardedValveTimeline();
+    interruptedLearningTimeline();
     sharedScaleStopAndReclaim();
     startupHistoryRecovery();
     shotEpochPowerCuts();

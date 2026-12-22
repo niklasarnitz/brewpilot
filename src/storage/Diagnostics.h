@@ -26,6 +26,7 @@ enum class Setting : uint8_t
     LanIdentity,
 };
 // ScaleAborted uses measurement for the cause, not a potentially stale weight.
+// WaterInterlock is no longer recorded; older journals contain it.
 enum class ScaleAbort : int32_t
 {
     Unknown, LinkLost, CupRemoved, TareTimeout, TareChanged, PourTimeout, InsufficientPulses,

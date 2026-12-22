@@ -73,14 +73,14 @@ void Counters::read(PreferenceHelper &store)
     diagnostics::journal.condition(diagnostics::Code::SettingsUnreadable, context, false);
 }
 
-void Counters::sample(uint32_t now, bool filling, bool tea, uint32_t pumpMs)
+void Counters::sample(uint32_t now, bool filling, bool tea, bool pump)
 {
     const uint32_t elapsed = now - sampledAt;
     sampledAt = now;
     clock += elapsed;
     auto &machine = totals.machine;
     machine[size_t(Machine::UptimeMs)] += elapsed;
-    machine[size_t(Machine::PumpMs)] += pumpMs;
+    machine[size_t(Machine::PumpMs)] += wasPumping ? elapsed : 0;
     machine[size_t(Machine::FillMs)] += wasFilling ? elapsed : 0;
     if (filling && !wasFilling)
         ++machine[size_t(Machine::Fills)];
@@ -88,6 +88,7 @@ void Counters::sample(uint32_t now, bool filling, bool tea, uint32_t pumpMs)
         ++machine[size_t(Machine::Tea)];
     wasFilling = filling;
     wasTea = tea;
+    wasPumping = pump;
 }
 
 void Counters::groupWear(int group, uint32_t valveMs, uint32_t pulses)

@@ -48,7 +48,7 @@ int16_t GroupHeadStateHandler::outputWeight() const
 
 void GroupHeadStateHandler::openShot(const ScaleControl::Channel &scale, FlowMeter::Sample opening, int16_t weight)
 {
-    // Exclude interrupts during tare and while the opening frame was pending.
+    // Exclude pulses during tare.
     baseline = opening;
     wearSample = baseline;
     // A weight dose that aborted during tare opened no record and left its outcome behind.
@@ -73,41 +73,25 @@ void GroupHeadStateHandler::openShot(const ScaleControl::Channel &scale, FlowMet
     if (recording)
     {
         shot.id = history.startShot();
-        lastWetWeight = weight;
         live.begin(shot.id, weight);
     }
 }
 
-void GroupHeadStateHandler::outputsApplied(std::optional<FlowMeter::Sample> wet, std::optional<FlowMeter::Sample> closed,
-                                            int16_t weight, bool cutOff)
+void GroupHeadStateHandler::outputsApplied(FlowMeter::Sample flow, bool open)
 {
     auto &scale = volumetricsHelper.scale.forGroup(groupNumber);
+    const auto weight = outputWeight();
     if (!shot.group)
-    {
-        if (wet)
-        {
-            if (closed)
-                // A veto in the opening frame can leave a brief physical interval but no shot.
-                counters.groupWear(groupNumber, closed->at - wet->at, closed->count - wet->count);
-            else
-                openShot(scale, *wet, weight);
-        }
-        return;
-    }
-    const auto flow = closed ? *closed : *wet;
-    const auto pulses = flow.count - baseline.count;
+        return openShot(scale, flow, weight);
     counters.groupWear(groupNumber, flow.at - wearSample.at, flow.count - wearSample.count);
     wearSample = flow;
-    if (cutOff) weight = lastWetWeight;
     if (recording)
-        live.sample({flow.at - baseline.at, pulses, weight}, closed.has_value());
-    if (closed)
+        live.sample({flow.at - baseline.at, flow.count - baseline.count, weight}, !open);
+    if (!open)
     {
         finishAppliedPour(scale, weight);
         releasedWeight.reset();
     }
-    else if (weight != shots::unknownWeight)
-        lastWetWeight = weight;
 }
 
 void GroupHeadStateHandler::finishAppliedPour(ScaleControl::Channel &scale, int16_t weight)
@@ -312,13 +296,6 @@ telemetry::Group GroupHeadStateHandler::snapshot() const
         status.noFlow = usesPulses && FlowMeter::stalled(baseline, flow);
     }
     return status;
-}
-
-void GroupHeadStateHandler::abort()
-{
-    interrupted = true;
-    outcome = shots::Outcome::Aborted;
-    stop();
 }
 
 const shots::LiveShot &GroupHeadStateHandler::liveShot() const { return live; }

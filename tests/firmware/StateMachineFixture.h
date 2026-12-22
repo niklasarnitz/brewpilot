@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <array>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
@@ -34,6 +35,23 @@ inline uint32_t pulseTarget(const VolumetricsHelper &volumes, Event key)
     const auto &settings = volumes.dose.settings();
     const auto preset = presetFor(key);
     return settings.mode == DoseMode::Volumetric && isPreset(preset) ? settings.targets[unsigned(preset)] : 0;
+}
+
+// The simulated radio in boot.cpp hands this to the primary channel, whether or not a scale is assigned.
+inline std::optional<scale::Sample> testScaleReading;
+inline void reportScale(ScaleControl &control, scale::Sample reading)
+{
+    testScaleReading = reading;
+    control.poll(true);
+    testScaleReading.reset();
+}
+
+// The link dropped and returned between two polls.
+inline scale::Sample interruptedReading(int tenths, uint32_t tareId = 0)
+{
+    scale::Sample reading{scale::Link::Ready, tenths, millis(), tareId};
+    reading.interrupted = true;
+    return reading;
 }
 
 // Only the hardware boundary is simulated; handlers and persistence are real.

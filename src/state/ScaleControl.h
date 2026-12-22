@@ -33,11 +33,7 @@ public:
         uint16_t lastShotTarget() const;
         int16_t lastShotCorrection() const;
         uint32_t tareRequest() const;
-        bool requiresLiveScale() const;
-        bool permitsWater() const;
-        uint32_t sampleTime() const;
         int16_t liveWeight(uint32_t now) const;
-        scale::ClientSlot clientSlot() const;
         void confirmClosure(uint32_t now, uint32_t pulses);
         Progress progress(Preset preset, uint32_t pulses, uint32_t now, DoseControl &settings);
 
@@ -47,7 +43,6 @@ public:
         const scale::ClientSlot slot;
         scale::Sample sample{};
         int owner = 0;
-        uint32_t shotGeneration = 0;
         uint32_t tareId = 0;
         bool taring = false, nearZero = false;
         bool interrupted = false;
@@ -112,7 +107,7 @@ private:
     std::array<bool, 2> pendingCalibrationRead{};
 
     bool startsArmedSession(GroupHeadButtonEvent dose, int group) const;
-    void updateSession(const Channel &channel, uint32_t now, uint32_t previousGeneration);
+    void updateSession(const Channel &channel, uint32_t now);
     // Idle cancels a session of this kind, Open or Armed starts one; returns the BLE result code.
     uint8_t change(scale::Program state, uint16_t targetWeight, int targetGroup);
 
@@ -143,7 +138,6 @@ public:
     void disarmTeaching();
     void disarmCalibration(int group);
     scale::Observation observe(int group, uint32_t now, bool enabled) const;
-    void update(scale::Sample reading);
     bool enabled() const;
     bool required(GroupHeadButtonEvent dose, int group) const;
     // A finished result for this group is waiting to be written to flash.

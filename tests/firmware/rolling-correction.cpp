@@ -71,17 +71,17 @@ uint32_t reachCutoff(VolumetricsHelper &volumes, int group, Event button, int cu
     auto &scale = volumes.scale;
     auto &channel = scale.forGroup(group);
     const auto preset = presetFor(button);
-    scale.update({scale::Link::Ready, 50, millis()});
+    reportScale(scale, {scale::Link::Ready, 50, millis()});
     require(scale.begin(group, button, millis(), true), "ready scale accepts the dose");
     const auto tare = channel.tareRequest();
-    scale.update({scale::Link::Ready, 0, millis(), tare});
+    reportScale(scale, {scale::Link::Ready, 0, millis(), tare});
     require(channel.progress(preset, 0, millis(), volumes.dose) == Progress::Taring, "require a second fresh tare reading");
     testMillis += 100;
-    scale.update({scale::Link::Ready, 0, millis(), tare});
+    reportScale(scale, {scale::Link::Ready, 0, millis(), tare});
     require(channel.progress(preset, 0, millis(), volumes.dose) == Progress::Running, "fresh zero allows the pour");
-    scale.update({scale::Link::Ready, cutoff - 1, millis(), tare});
+    reportScale(scale, {scale::Link::Ready, cutoff - 1, millis(), tare});
     require(channel.progress(preset, 10, millis(), volumes.dose) == Progress::Running, "stay open below the expected cutoff");
-    scale.update({scale::Link::Ready, cutoff, millis(), tare});
+    reportScale(scale, {scale::Link::Ready, cutoff, millis(), tare});
     require(channel.progress(preset, 10, millis(), volumes.dose) == Progress::Reached, "close at the expected cutoff");
     scale.release(group);
     return tare;
@@ -92,7 +92,7 @@ void reportPlateau(ScaleControl &scale, uint32_t tare, int settled)
     for (uint32_t wait : {600u, 900u})
     {
         testMillis += wait;
-        scale.update({scale::Link::Ready, settled, millis(), tare});
+        reportScale(scale, {scale::Link::Ready, settled, millis(), tare});
     }
 }
 
@@ -305,12 +305,7 @@ void checkInvalidation(bool modeChange, bool published)
     require(dose.setName(Preset::LeftSingle, "House", false) == 0, "rename saves learning without invalidating it");
     const auto tare = reachCutoff(volumes, 1, first, 227);
     testMillis += 600;
-    auto reading = scale::Sample{scale::Link::Ready, 250, millis(), tare};
-    if (modeChange)
-        reading.interrupted = true;
-    else
-        reading.receivedGeneration = ++scale::Sample::generation;
-    volumes.scale.update(reading);
+    reportScale(volumes.scale, interruptedReading(250, tare));
     require(volumes.scale.settled() && volumes.scale.forGroup(1).lastShotWeight() == 227, "settlement cannot carry across a connection interruption");
     learn(volumes, 1, first, 227, 252); // Buffered offset of 21 differs from the saved 13.
     if (published)

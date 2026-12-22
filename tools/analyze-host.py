@@ -55,5 +55,5 @@ else:
         subprocess.run([packets], check=True, timeout=60)
         concurrency = Path(tmp, 'firmware_concurrency')
         subprocess.run([*compiler, '-std=c++20', '-pthread', *profile, '-Itests/firmware',
-                        '-Isrc', *core, 'tests/firmware_concurrency.cpp', '-o', concurrency], check=True)
+                        '-Isrc', 'src/state/FlowMeter.cpp', 'tests/firmware_concurrency.cpp', '-o', concurrency], check=True)
         subprocess.run([concurrency], check=True, timeout=60)

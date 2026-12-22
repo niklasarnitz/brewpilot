@@ -1,8 +1,8 @@
 #include "state/StateHandler.h"
 
-#include "Log.h"
+#include <Arduino.h>
+
 #include "output/StateActor.h"
-#include "storage/Diagnostics.h"
 
 StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper,
                            ShotHistory &history)
@@ -49,41 +49,16 @@ void StateHandler::handleState()
 void StateHandler::applyOutputs(StateActor &actor)
 {
     const FlowMeter *meters[groupCount];
-    int16_t weights[groupCount];
-    // Freeze the frame's readings before the actuator can race a radio cutoff.
     for (size_t i = 0; i < groupCount; ++i)
-    {
         meters[i] = &groups[i].meter;
-        weights[i] = groups[i].outputWeight();
-    }
-    StateActor::GroupWater water[groupCount];
-    uint32_t pumpMs;
-    const auto denied = actor.applyWater(state, volumes.scale, meters, water, pumpMs);
-    const auto reconcile = [&](size_t i) {
-        const bool interlock = denied & (1u << i);
-        if (interlock || water[i].cutOff) groups[i].abort();
-        if (interlock)
-        {
-            const int group = firstGroup + int(i);
-            diagnostics::journal.record(diagnostics::Code::ScaleAborted, uint8_t(group),
-                                        int32_t(diagnostics::ScaleAbort::WaterInterlock));
-            appLog("SCALE", "Group %d: weight dose stopped, scale lost", group);
-        }
-        groups[i].outputsApplied(water[i].wet, water[i].closed, weights[i], water[i].cutOff);
-    };
-    if constexpr (groupCount == 2)
-    {
-        const size_t first = water[1].closeOrder < water[0].closeOrder ? 1 : 0;
-        reconcile(first);
-        reconcile(1 - first);
-    }
-    else
-        reconcile(0);
+    StateActor::GroupFlow flows[groupCount];
+    actor.apply(state, meters, flows);
+    for (size_t i = 0; i < groupCount; ++i)
+        if (flows[i].sample)
+            groups[i].outputsApplied(*flows[i].sample, flows[i].open);
+    actor.showStatus(state);
     const auto frame = state.outputs();
-    counters.sample(millis(), frame.fill, frame.tea, pumpMs);
-#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
-    actor.ledActor.loop(state);
-#endif
+    counters.sample(millis(), frame.fill, frame.tea, frame.pump());
 }
 
 bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)

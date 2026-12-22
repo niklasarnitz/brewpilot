@@ -1,8 +1,9 @@
 #include "StateMachineFixture.h"
 #include "Scenarios.h"
-#include "RelayInterlock.h"
+#include "ScaleOpening.h"
 #include "input/Preset.h"
 #include <esp_timer.h>
+#include <utility>
 #include "storage/Diagnostics.h"
 
 namespace
@@ -47,11 +48,9 @@ struct GroupFixture : StateMachineFixture
 
     void applyValve()
     {
-        std::optional<FlowMeter::Sample> wet, closed;
-        if (observed.open()) wet = group.meter.sample();
-        else if (valveOpen) closed = group.meter.sample();
-        valveOpen = observed.open();
-        group.outputsApplied(wet, closed, group.outputWeight(), false);
+        const bool wasOpen = std::exchange(valveOpen, observed.open());
+        if (valveOpen || wasOpen)
+            group.outputsApplied(group.meter.sample(), valveOpen);
     }
 
     void flow(unsigned count)
@@ -66,11 +65,11 @@ struct GroupFixture : StateMachineFixture
         const auto id = control.forGroup(own == ProgrammingTarget::GROUP_ONE ? 1 : 2).tareRequest();
         require(id && !observed.open(), "valve stays closed pending hardware tare");
         require(state.settingsBlockedByOperation(), "a reserved group blocks settings while taring");
-        control.update({scale::Link::Ready, 0, millis(), id});
+        reportScale(control, {scale::Link::Ready, 0, millis(), id});
         step();
         step(Event::NONE, 100);
         require(!observed.open(), "polling one zero twice is not stable zero");
-        control.update({scale::Link::Ready, 1, millis(), id});
+        reportScale(control, {scale::Link::Ready, 1, millis(), id});
         step();
         require(observed.open() && !control.forGroup(own == ProgrammingTarget::GROUP_ONE ? 1 : 2).tareRequest(), "two fresh near-zero reports release water");
         return id;
@@ -108,19 +107,19 @@ void weightDoses()
     journal.clear();
     scale::Sample resumed{scale::Link::Ready, 50, millis()};
     resumed.interrupted = true;
-    control.update(resumed);
+    reportScale(control, resumed);
     f.step(doseKeys[1]);
     require(!control.anyActive() && !f.observed.open(), "a gap at the start cannot authorize a tare");
     journal.clear();
     uint32_t id = 0;
-    auto weight = [&](int value) { control.update({scale::Link::Ready, value, millis(), id}); };
+    auto weight = [&](int value) { reportScale(control, {scale::Link::Ready, value, millis(), id}); };
     weight(-25);
     require(f.volumes.activity(false).groups[0].link == scale::Link::Ready, "a negative weight before a shot is not a lost scale");
     f.step(doseKeys[1]);
     require(control.owns(1) && control.forGroup(1).tareRequest() && !f.observed.open(), "a negative weight starts a tare, never water");
     f.step();
     require(control.owns(1) && !f.observed.open(), "readings before the tare cannot abort it");
-    control.update({scale::Link::Ready, -(scale::zeroTenths + 1), millis(), control.forGroup(1).tareRequest()});
+    reportScale(control, {scale::Link::Ready, -(scale::zeroTenths + 1), millis(), control.forGroup(1).tareRequest()});
     f.step();
     require(control.owns(1) && !f.observed.open(), "a tared weight just outside the zero tolerance waits");
     f.step(Event::CONTINUOUS);
@@ -143,7 +142,7 @@ void weightDoses()
             "an invalid preset cannot advance a dose");
     require(channel.progress(Preset::None, 0, millis(), f.volumes.dose) == ScaleControl::Progress::Abort,
             "an unarmed Continuous event cannot advance a weighed shot");
-    control.update({scale::Link::Ready, 0, millis(), id, -1000, 0});
+    reportScale(control, {scale::Link::Ready, 0, millis(), id, -1000, 0});
     f.step();
     require(!control.owns(1) && !f.observed.open(), "cup removal aborts even during tare");
     expectDiagnostic(Code::ScaleAborted, 1, int32_t(ScaleAbort::CupRemoved));
@@ -154,34 +153,20 @@ void weightDoses()
     weight(0);
     f.step();
     testMillis += 100;
-    weight(0);
-    ++scale::Sample::generation;
+    reportScale(control, interruptedReading(0, id));
     f.step();
-    require(!control.owns(1) && !f.observed.open(), "disconnect after the second zero prevents water release");
+    require(!control.owns(1) && !f.observed.open(), "a reconnect at the second zero prevents water release");
     expectDiagnostic(Code::ScaleAborted, 1, int32_t(ScaleAbort::LinkLost));
-    for (int failure : {0, 1})
-    {
-        journal.clear();
-        weight(1250);
-        f.step(doseKeys[1]);
-        id = f.tare();
-        f.volumes.queueLearnedTea(200);
-        f.save();
-        require(!testStorage.count("T_M"), "do not write tea duration during a weight shot");
-        if (failure == 0) ++scale::Sample::generation;
-        if (failure == 1) testMillis += 1000;
-        f.handler.applyOutputs(f.actor);
-        const auto report = f.handler.snapshot();
-        require(!(report.flags & 0x0a) && report.one.button == uint8_t(Event::NONE) && !control.owns(1),
-                "interlock abort releases the group and reports idle before the next tick");
-        require(testPins[4] == machineConfig.relayConfig.groupOneInverted &&
-                    testPins[5] == machineConfig.relayConfig.pumpInverted,
-                "a disconnect or timeout before actuation keeps valve and pump off");
-        expectDiagnostic(Code::ScaleAborted, 1, int32_t(ScaleAbort::WaterInterlock));
-        f.save();
-        require(testStorage.at("T_M") == 200, "save deferred tea duration after the weight shot");
-        testStorage.erase("T_M");
-    }
+    weight(1250);
+    f.step(doseKeys[1]);
+    id = f.tare();
+    f.volumes.queueLearnedTea(200);
+    f.save();
+    require(!testStorage.count("T_M"), "do not write tea duration during a weight shot");
+    f.step(Event::CONTINUOUS);
+    f.save();
+    require(testStorage.at("T_M") == 200, "save deferred tea duration after the weight shot");
+    testStorage.erase("T_M");
     testMillis = UINT32_MAX - 300;
     weight(1250);
     f.step(doseKeys[1]);
@@ -202,7 +187,7 @@ void weightDoses()
     weight(0);
     f.step();
     testMillis += 100;
-    control.update({scale::Link::Ready, 0, millis(), id, 0, 50});
+    reportScale(control, {scale::Link::Ready, 0, millis(), id, 0, 50});
     f.step();
     require(!f.observed.open(), "an intermediate 5 g report interrupts zero stability");
     id = f.tare();
@@ -210,7 +195,7 @@ void weightDoses()
     weight(360);
     f.step(Event::NONE, 500);
     require(f.observed.open() && f.volumes.activity(false).groups[0].tenths == 360, "36.0 g net is below 36.1 g across rollover");
-    control.update({scale::Link::Ready, 360, millis(), id, 360, 361});
+    reportScale(control, {scale::Link::Ready, 360, millis(), id, 360, 361});
     f.step();
     require(!f.observed.open(), "an intermediate target crossing stops independently of pulses");
     testMillis += 600;
@@ -218,7 +203,7 @@ void weightDoses()
     testMillis += 900;
     weight(381);
     testMillis += 100;
-    control.update({scale::Link::Ready, 381, millis(), id, 380, 381});
+    reportScale(control, {scale::Link::Ready, 381, millis(), id, 380, 381});
     testMillis += 500;
     weight(381);
     f.step(doseKeys[1]);
@@ -248,8 +233,7 @@ void weightDoses()
     }
     f.step(Event::CONTINUOUS);
     require(f.observed.open() && !control.forGroup(1).tareRequest(), "manual Continuous does not tare a connected scale either");
-    control.update({scale::Link::Ready, -1000, millis()});
-    f.actor.scaleLost();
+    reportScale(control, {scale::Link::Ready, -1000, millis()});
     f.step();
     require(f.observed.open(), "manual Continuous ignores scale cutoffs");
     f.step(Event::CONTINUOUS);
@@ -267,7 +251,7 @@ void weightDoses()
     weight(1200);
     f.step(doseKeys[2]);
     id = f.tare();
-    control.update({scale::Link::Ready, 250, millis(), id, 240, 400});
+    reportScale(control, {scale::Link::Ready, 250, millis(), id, 240, 400});
     f.step();
     require(!f.observed.open(), "a spike still closes the valve");
     for (int i = 0; i < 3; ++i)
@@ -314,7 +298,7 @@ void weightProgramming()
     require(session() == Program::Armed && control.required(doseKeys[0], number) && !control.required(Event::CONTINUOUS, number) &&
                 !testStorage.count("SCALE"),
             "the latest armed target applies to dose keys only and is never saved");
-    control.update({scale::Link::Ready, 50, millis()});
+    reportScale(control, {scale::Link::Ready, 50, millis()});
     f.step(doseKeys[0]);
     require(session() == Program::Running, "the dose key starts the program shot");
     command(Program::Open, 1);
@@ -324,7 +308,7 @@ void weightProgramming()
     f.handler.applyOutputs(f.actor);
     require(!testStorage.count("T_M") && !f.observed.open(), "tare defers tea writes and water");
     const auto tare = f.tare();
-    control.update({scale::Link::Ready, 0, millis(), tare - 1});
+    reportScale(control, {scale::Link::Ready, 0, millis(), tare - 1});
     f.step();
     require(!f.observed.open() && session() == Program::Failed && !f.volumes.scaleEnabled(),
             "an aborted program shot ends the session unsaved and releases the scale");
@@ -335,7 +319,7 @@ void weightProgramming()
         journal.clear();
         command(Program::Open, 0);
         command(Program::Armed, 0, 181);
-        control.update({scale::Link::Ready, 50, millis()});
+        reportScale(control, {scale::Link::Ready, 50, millis()});
         f.step(doseKeys[0]);
         f.flow(3);
         const auto id = f.tare();
@@ -343,18 +327,18 @@ void weightProgramming()
         f.step();
         require(f.observed.open(), "ignore old dose while learning");
         if (pulses == 2)
-            control.update({scale::Link::Ready, 20, millis(), id, 20, 400});
+            reportScale(control, {scale::Link::Ready, 20, millis(), id, 20, 400});
         else if (pulses == 3)
-            control.update({scale::Link::Ready, 20, millis(), id, 20, 181});
+            reportScale(control, {scale::Link::Ready, 20, millis(), id, 20, 181});
         else if (pulses == 10)
             command(Program::Idle, 0);
         else if (pulses == 11)
         {
             testMillis += 90000;
-            control.update({scale::Link::Ready, 20, millis(), id});
+            reportScale(control, {scale::Link::Ready, 20, millis(), id});
         }
         else
-            control.update({scale::Link::Ready, 181, millis(), id});
+            reportScale(control, {scale::Link::Ready, 181, millis(), id});
         f.step(pulses == 6 ? Event::CONTINUOUS : Event::NONE);
         require(!f.observed.open() && pulseTarget(f.volumes, doseKeys[0]) == 4,
                 "stop before committing the new pulse count");
@@ -367,7 +351,7 @@ void weightProgramming()
         if (session() == Program::Saving)
         {
             testMillis += 1500;
-            control.update({scale::Link::Ready, 181, millis(), id});
+            reportScale(control, {scale::Link::Ready, 181, millis(), id});
             f.step();
         }
         f.save();
@@ -390,7 +374,7 @@ void weightProgramming()
             f.step(Event::CONTINUOUS);
         }
     }
-    control.update({scale::Link::Scanning, 0, millis()});
+    reportScale(control, {scale::Link::Scanning, 0, millis()});
     f.step(doseKeys[0]);
     f.flow(8);
     f.step();
@@ -403,13 +387,13 @@ void weightProgramming()
     {
         command(Program::Open, 0);
         command(Program::Armed, 0, 360);
-        control.update({scale::Link::Ready, 500, millis()});
+        reportScale(control, {scale::Link::Ready, 500, millis()});
         f.step(doseKeys[0]);
         const auto id = f.tare();
         auto report = [&](int weight, unsigned pulses, unsigned ms) {
             testMillis += ms;
             f.flow(pulses);
-            control.update({scale::Link::Ready, weight, millis(), id});
+            reportScale(control, {scale::Link::Ready, weight, millis(), id});
             f.step();
             f.save();
         };
@@ -439,14 +423,14 @@ void weightProgramming()
     const auto settle = [&](uint32_t &id) {
         command(Program::Open, 0);
         command(Program::Armed, 0, 360);
-        control.update({scale::Link::Ready, 500, millis()});
+        reportScale(control, {scale::Link::Ready, 500, millis()});
         f.step(doseKeys[0]);
         id = f.tare();
     };
     const auto report = [&](uint32_t id, int weight, unsigned pulses, unsigned ms = 100) {
         testMillis += ms;
         f.flow(pulses);
-        control.update({scale::Link::Ready, weight, millis(), id});
+        reportScale(control, {scale::Link::Ready, weight, millis(), id});
         f.step();
     };
     for (int failure = 0; failure < 3; ++failure)
@@ -458,9 +442,9 @@ void weightProgramming()
         report(id, 362, 5);
         testMillis += failure == 2 ? 5000 : 600;
         if (failure == 0)
-            control.update({scale::Link::Scanning, 0, millis()});
+            reportScale(control, {scale::Link::Scanning, 0, millis()});
         else
-            control.update({scale::Link::Ready, 364, millis(), failure == 1 ? id + 1 : id});
+            reportScale(control, {scale::Link::Ready, 364, millis(), failure == 1 ? id + 1 : id});
         f.step();
         f.save();
         require(session() == Program::Failed && pulseTarget(f.volumes, doseKeys[0]) == 396,
@@ -484,7 +468,7 @@ void weightProgramming()
         {
             // A batch spread wider than the jitter allowance restarts the wait.
             testMillis += 100;
-            control.update({scale::Link::Ready, 363, millis(), id, 360, 364});
+            reportScale(control, {scale::Link::Ready, 363, millis(), id, 360, 364});
             f.step();
         }
         for (int i = 0; i < 6 && control.owns(number); ++i)
@@ -544,7 +528,7 @@ void weightProgramming()
             "holding continuous cannot take an armed scale session");
     command(Program::Idle, 0);
     require(session() == Program::Idle && !f.volumes.scaleEnabled(), "canceling an armed session releases the scale");
-    control.update({scale::Link::Ready, 50, millis()});
+    reportScale(control, {scale::Link::Ready, 50, millis()});
     require(!control.begin(number, doseKeys[0], millis(), false),
             "a left-over ready sample cannot start a scale shot after cancellation");
     command(Program::Idle, 0);
@@ -555,10 +539,10 @@ void weightProgramming()
         command(Program::Open, 0);
         if (armed) command(Program::Armed, 0, 181);
         testMillis += scale::sessionTimeoutMs - 1;
-        control.update({scale::Link::Scanning, 0, millis()});
+        reportScale(control, {scale::Link::Scanning, 0, millis()});
         require(session() == (armed ? Program::Armed : Program::Open), "the session lasts two minutes");
         testMillis += 1;
-        control.update({scale::Link::Scanning, 0, millis()});
+        reportScale(control, {scale::Link::Scanning, 0, millis()});
         require(session() == Program::Failed && !f.volumes.scaleEnabled(), "an unused session times out");
     }
     require(!journal.entries().size, "routine expiry of an open or armed program is not an error");
@@ -603,7 +587,7 @@ struct TimedWeightFixture : GroupFixture
         require(session() == Program::Open, "Timed accepts the existing Program by Weight open command");
         volumes.teach(scale::Program::Armed, 360, false);
         require(session() == Program::Armed && volumes.dose.settings().mode == DoseMode::Timed, "Timed arms with actual mode readback");
-        control.update({scale::Link::Ready, 500, millis()});
+        reportScale(control, {scale::Link::Ready, 500, millis()});
         step(dose);
         tareId = tare();
     }
@@ -613,7 +597,7 @@ struct TimedWeightFixture : GroupFixture
     void report(int weight, uint32_t elapsed, Event key = Event::NONE)
     {
         testMillis += elapsed;
-        control.update({scale::Link::Ready, weight, millis(), tareId});
+        reportScale(control, {scale::Link::Ready, weight, millis(), tareId});
         step(key);
     }
 
@@ -626,7 +610,7 @@ struct TimedWeightFixture : GroupFixture
 
     void expectPreset(uint32_t duration)
     {
-        control.update({scale::Link::Off, 0, millis()});
+        reportScale(control, {scale::Link::Off, 0, millis()});
         step(dose);
         step(Event::NONE, duration - 1);
         require(observed.open(), "learned preset works offline and pours until its time cutoff");
@@ -646,7 +630,7 @@ uint32_t closeTimedProgram(TimedWeightFixture &f, TimedCase scenario)
         f.report(359, 0);
         require(f.observed.open() && !f.group.snapshot().noFlow, "Timed learning ignores a 15-second pulse gap");
         testMillis += 11;
-        f.control.update({scale::Link::Ready, 360, millis(), f.tareId});
+        reportScale(f.control, {scale::Link::Ready, 360, millis(), f.tareId});
         f.group.handleState(f.group.sample(), millis());
         testMillis += 7; // The valve's applied closure, not the decision time, ends learning.
         f.applyValve();
@@ -655,7 +639,7 @@ uint32_t closeTimedProgram(TimedWeightFixture &f, TimedCase scenario)
     if (scenario == TimedCase::PourLoss)
     {
         testMillis += 500;
-        f.control.update({scale::Link::Scanning, 0, millis()});
+        reportScale(f.control, {scale::Link::Scanning, 0, millis()});
         f.step();
         return 0;
     }
@@ -676,7 +660,7 @@ void settleTimedProgram(TimedWeightFixture &f, TimedCase scenario)
         testMillis += 1500;
         scale::Sample recovered{scale::Link::Ready, 361, millis(), f.tareId};
         recovered.interrupted = true;
-        f.control.update(recovered);
+        reportScale(f.control, recovered);
         f.step();
     }
     else if (scenario == TimedCase::NoPulses)
@@ -809,12 +793,12 @@ void programResultBlocksItsGroup()
     m.tick(Event::NONE, Event::CONTINUOUS);
     require(m.state.groupTwo.open(), "group two pours continuously");
 
-    control.update({scale::Link::Ready, 50, millis()});
+    reportScale(control, {scale::Link::Ready, 50, millis()});
     m.tick(doseKeys[0]);
     const auto tare = control.forGroup(1).tareRequest();
     const auto weigh = [&](int tenths, unsigned ms, Event one = Event::NONE) {
         testMillis += ms;
-        control.update({scale::Link::Ready, tenths, millis(), tare});
+        reportScale(control, {scale::Link::Ready, tenths, millis(), tare});
         m.tick(one, Event::NONE, false, 0);
     };
     weigh(0, 0);
@@ -1222,20 +1206,20 @@ void weightedLearningGap(int number)
         auto &control = f.volumes.scale;
         f.volumes.teach(scale::Program::Open, 0, false);
         f.volumes.teach(scale::Program::Armed, 360, false);
-        control.update({scale::Link::Ready, 50, millis()});
+        reportScale(control, {scale::Link::Ready, 50, millis()});
         f.step(doseKeys[0]);
         const auto tare = f.tare();
         f.flow(100);
-        control.update({scale::Link::Ready, 359, ++testMillis, tare});
+        reportScale(control, {scale::Link::Ready, 359, ++testMillis, tare});
         f.step();
         f.flow(10);
-        control.update({scale::Link::Ready, 358, ++testMillis, tare, 358, 360});
+        reportScale(control, {scale::Link::Ready, 358, ++testMillis, tare, 358, 360});
         f.step();
         require(!f.observed.open(), "a peak in a batch must cut water");
         for (int i = 0; i < 2; ++i)
         {
             testMillis += 750;
-            control.update({scale::Link::Ready, 360, millis(), tare});
+            reportScale(control, {scale::Link::Ready, 360, millis(), tare});
             f.step();
         }
         f.save();
@@ -1252,13 +1236,13 @@ void weightedLearningGap(int number)
         auto &control = f.volumes.scale;
         f.volumes.teach(scale::Program::Open, 0, false);
         f.volumes.teach(scale::Program::Armed, 360, false);
-        control.update({scale::Link::Ready, 50, millis()});
+        reportScale(control, {scale::Link::Ready, 50, millis()});
         f.step(doseKeys[0]);
         const auto tare = f.tare();
         const auto opened = testMillis;
         f.flow(1);
         const auto report = [&](int weight) {
-            control.update({scale::Link::Ready, weight, millis(), tare});
+            reportScale(control, {scale::Link::Ready, weight, millis(), tare});
             f.step();
         };
         for (uint32_t elapsed = 500; elapsed < cutoff; elapsed += 500)
@@ -1503,13 +1487,13 @@ void noPulseContracts(int number)
         // A weight dose stops at its weight, never for missing pulses.
         auto &control = f.volumes.scale;
         f.enableWeight(brew);
-        control.update({scale::Link::Ready, 50, millis()});
+        reportScale(control, {scale::Link::Ready, 50, millis()});
         f.step(doseKeys[3]);
         const auto tare = f.tare();
         for (uint32_t elapsed = 0; elapsed <= noPulseLimit + 5000; elapsed += 500)
         {
             testMillis += 500;
-            control.update({scale::Link::Ready, 100, millis(), tare});
+            reportScale(control, {scale::Link::Ready, 100, millis(), tare});
             f.step();
         }
         require(f.observed.open() && control.owns(number) && !f.group.snapshot().noFlow,
@@ -1555,18 +1539,18 @@ void calibrationOf(int number)
             "a valid program target reports busy without changing calibration");
     journal.clear();
     testMillis += scale::sessionTimeoutMs - 1;
-    control.update({scale::Link::Scanning, 0, millis()});
+    reportScale(control, {scale::Link::Scanning, 0, millis()});
     require(state() == Calibration::Armed, "an armed calibration lasts two minutes");
     testMillis += 1;
-    control.update({scale::Link::Scanning, 0, millis()});
+    reportScale(control, {scale::Link::Scanning, 0, millis()});
     require(state() == Calibration::Failed && !f.volumes.scaleEnabled(), "an unused calibration times out");
     require(!journal.entries().size, "routine calibration expiry is not an error");
     f.volumes.teach(scale::Program::Open, 0, false);
     require(send(1) == 1, "calibration waits for a program-by-weight session");
     testMillis += scale::sessionTimeoutMs;
-    control.update({scale::Link::Scanning, 0, millis()});
+    reportScale(control, {scale::Link::Scanning, 0, millis()});
     require(send(1) == 0, "an ended program session no longer blocks calibration");
-    control.update({scale::Link::Ready, 50, millis()});
+    reportScale(control, {scale::Link::Ready, 50, millis()});
     require(!control.begin(other, Event::CONTINUOUS, millis(), false), "only the armed group can claim the scale with Continuous");
     require(state() == Calibration::Armed, "another group's shot keeps the calibration armed");
     require(f.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 1 && state() == Calibration::Armed,
@@ -1576,23 +1560,23 @@ void calibrationOf(int number)
     require(send(1) == 0, "arm before the first reading");
     scale::Sample lost{scale::Link::Scanning, 0, millis()};
     lost.interrupted = true;
-    control.update(lost);
+    reportScale(control, lost);
     require(state() == Calibration::Failed, "a first reading followed by loss within one poll disarms calibration");
     expectDiagnostic(Code::ScaleSessionFailed, number, 2);
     for (auto loss : {scale::Link::Scanning, scale::Link::Stale, scale::Link::Ready})
     {
-        control.update({scale::Link::Off, 0, millis()});
+        reportScale(control, {scale::Link::Off, 0, millis()});
         require(send(1) == 0, "a new calibration can wait for discovery");
-        control.update({scale::Link::Scanning, 0, millis()});
-        control.update({scale::Link::Connecting, 0, millis()});
-        control.update({scale::Link::Ready, 50, millis()});
+        reportScale(control, {scale::Link::Scanning, 0, millis()});
+        reportScale(control, {scale::Link::Connecting, 0, millis()});
+        reportScale(control, {scale::Link::Ready, 50, millis()});
         require(state() == Calibration::Armed, "initial connection keeps calibration armed");
         const auto at = millis();
         if (loss == scale::Link::Ready) testMillis += scale::staleAfterMs;
-        control.update({loss, 50, at});
+        reportScale(control, {loss, 50, at});
         require(state() == Calibration::Failed && !f.state.programming.busy(),
                 "losing a ready scale disarms calibration and releases programming");
-        control.update({scale::Link::Ready, 50, millis()});
+        reportScale(control, {scale::Link::Ready, 50, millis()});
         require(state() == Calibration::Failed && !control.required(Event::CONTINUOUS, number),
                 "reconnecting cannot reclaim Continuous without a new arm");
     }
@@ -1604,20 +1588,19 @@ void calibrationOf(int number)
     require(control.begin(number, doseKeys[0], millis(), true) && !control.forGroup(number).calibrating(),
             "a dose key does not start the armed calibration");
     control.release(number);
-    ++scale::Sample::generation;
-    control.update({scale::Link::Ready, 50, millis()});
+    reportScale(control, interruptedReading(50));
     require(state() == Calibration::Failed, "a fast reconnect between polls cannot resume calibration");
     require(f.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm volumetric mode");
 
     uint32_t tare = 0;
     const auto weigh = [&](int tenths, unsigned ms = 100, Event event = Event::NONE) {
         testMillis += ms;
-        control.update({scale::Link::Ready, tenths, millis(), tare});
+        reportScale(control, {scale::Link::Ready, tenths, millis(), tare});
         f.step(event);
     };
     const auto start = [&] {
         send(1);
-        control.update({scale::Link::Ready, 50, millis()});
+        reportScale(control, {scale::Link::Ready, 50, millis()});
         f.step(Event::CONTINUOUS);
         require(state() == Calibration::Running && !f.observed.open(), "Continuous on the armed group starts taring");
         tare = f.tare();
@@ -1725,7 +1708,7 @@ void calibration()
         m.handler.applyOutputs(m.actor);
         m.pulses(group, 400);
         testMillis += noPulseLimit - 1;
-        m.volumes.scale.update({scale::Link::Ready, 2000, millis(), token});
+        reportScale(m.volumes.scale, {scale::Link::Ready, 2000, millis(), token});
         m.handler.handleState();
         ++testMillis;
         m.handler.applyOutputs(m.actor);
@@ -1745,11 +1728,11 @@ void weightShotRecords()
     uint32_t tare = 0;
     const auto weigh = [&](int tenths, unsigned ms) {
         testMillis += ms;
-        control.update({scale::Link::Ready, tenths, millis(), tare});
+        reportScale(control, {scale::Link::Ready, tenths, millis(), tare});
         m.tick(Event::NONE, Event::NONE, false, 0);
     };
     const auto start = [&] {
-        control.update({scale::Link::Ready, 1200, millis(), tare});
+        reportScale(control, {scale::Link::Ready, 1200, millis(), tare});
         m.tick(doseKeys[2]);
         const auto activity = m.volumes.activity(false);
         require(activity.groups[0].phase == scale::Phase::Taring, "report group one taring before water flows");
@@ -1792,7 +1775,7 @@ void weightShotRecords()
             "STOP with a stale scale records a manual stop and leaves its weight unknown");
 
     // A weight dose that fails its tare pours nothing and records nothing; the next shot starts clean.
-    control.update({scale::Link::Ready, 1200, millis(), tare});
+    reportScale(control, {scale::Link::Ready, 1200, millis(), tare});
     m.tick(doseKeys[2]);
     m.tick(Event::NONE, Event::NONE, false, 3000);
     require(!control.owns(1) && !m.state.groupOne.open() && newest() == 3, "a failed tare is not a shot");
@@ -1836,7 +1819,7 @@ void confirmedDoseChanges()
                 "canceling or reselecting preserves the existing dose");
         require(select(DoseMode::BrewByWeight) == 0 && doses().targets == DoseValues{}, "a confirmed change leaves all targets unset");
         journal.clear();
-        control.update({scale::Link::Ready, 0, millis()});
+        reportScale(control, {scale::Link::Ready, 0, millis()});
         f.step(doseKeys[2]);
         require(!f.observed.open() && !control.forGroup(number).tareRequest() && journal.entries().size == 0 &&
                     Serial.lastLine.find("dose 3 is unset") != std::string::npos,
@@ -1844,13 +1827,13 @@ void confirmedDoseChanges()
         require(f.volumes.dose.setTarget(Preset(2), DoseMode::BrewByWeight, 9, false) == 3 && f.volumes.dose.setTarget(Preset(2), DoseMode::BrewByWeight, 1001, false) == 3 &&
                     f.volumes.dose.setTarget(Preset(2), DoseMode::BrewByWeight, 240, false) == 0, "validate the active weight target");
         auto start = [&] {
-            control.update({scale::Link::Ready, 50, millis()});
+            reportScale(control, {scale::Link::Ready, 50, millis()});
             f.step(doseKeys[2]);
             return f.tare();
         };
         auto weigh = [&](int weight, uint32_t id, unsigned ms) {
             testMillis += ms;
-            control.update({scale::Link::Ready, weight, millis(), id});
+            reportScale(control, {scale::Link::Ready, weight, millis(), id});
             f.step();
         };
         auto tare = start();
@@ -1899,7 +1882,7 @@ void weightSessionsAreGroupScoped()
         both.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 7, false);
         both.volumes.teach(scale::Program::Open, 0, false);
         both.volumes.teach(scale::Program::Armed, 181, false);
-        scale.update({scale::Link::Ready, 50, millis()});
+        reportScale(scale, {scale::Link::Ready, 50, millis()});
         both.tick(doseKeys[0], doseKeys[0]);
         require(scale.owns(1) && !both.state.groupValveOpen() && both.state.groupTwo.button() == Event::NONE,
                 "simultaneous armed doses must not turn the second key into a volumetric pour");
@@ -1912,12 +1895,12 @@ void weightSessionsAreGroupScoped()
     uint32_t tare = 0;
     const auto weigh = [&](int tenths, unsigned ms, Event one = Event::NONE) {
         testMillis += ms;
-        control.update({scale::Link::Ready, tenths, millis(), tare});
+        reportScale(control, {scale::Link::Ready, tenths, millis(), tare});
         m.tick(one, Event::NONE, false, 0);
     };
     // Starts the armed weight shot on group two, then a 6.1 s dose of seven pulses on group one.
     const auto pourBoth = [&](Event two) {
-        control.update({scale::Link::Ready, 50, millis()});
+        reportScale(control, {scale::Link::Ready, 50, millis()});
         m.tick(Event::NONE, two);
         tare = control.forGroup(2).tareRequest();
         weigh(0, 0);
@@ -1959,13 +1942,13 @@ void weightSessionsAreGroupScoped()
         };
         const int manualValve = weighed == 1 ? pins::RELAY_GROUP_TWO : pins::RELAY_GROUP_ONE;
         const int weighedValve = weighed == 1 ? pins::RELAY_GROUP_ONE : pins::RELAY_GROUP_TWO;
-        scale.update({scale::Link::Ready, 50, millis()});
+        reportScale(scale, {scale::Link::Ready, 50, millis()});
         buttons(Event::NONE, doseKeys[0]);
         const auto request = scale.forGroup(weighed).tareRequest();
         for (uint32_t delay : {0u, 100u})
         {
             testMillis += delay;
-            scale.update({scale::Link::Ready, 0, millis(), request});
+            reportScale(scale, {scale::Link::Ready, 0, millis(), request});
             buttons(Event::NONE, Event::NONE);
         }
         const auto unavailable = journal.entries().totals[unsigned(Code::ScaleUnavailable)].count;
@@ -1977,12 +1960,10 @@ void weightSessionsAreGroupScoped()
         buttons(Event::CONTINUOUS_HELD, Event::NONE);
         require(scale.owns(weighed) && !both.state.programming.busy() && testPins[manualValve] && testPins[weighedValve],
                 "held manual Continuous in Brew can share the pump without claiming the scale or programming");
-        both.actor.scaleLost();
-        require(testPins[manualValve] && testPins[weighedValve] && testPins[pins::RELAY_PUMP],
-                "an asynchronous loss leaves both open valves and the shared pump running");
-        scale.update({scale::Link::Scanning, 0, millis()});
+        reportScale(scale, {scale::Link::Scanning, 0, millis()});
         buttons(Event::NONE, Event::NONE);
-        require(scale.owns(weighed) && testPins[weighedValve], "offline weight still owns the shared scale");
+        require(scale.owns(weighed) && testPins[manualValve] && testPins[weighedValve] && testPins[pins::RELAY_PUMP],
+                "a lost scale leaves both open valves and the shared pump running, and keeps its owner");
         buttons(Event::NONE, Event::CONTINUOUS);
         require(!scale.anyActive() && !testPins[weighedValve] && testPins[manualValve] && testPins[pins::RELAY_PUMP],
                 "STOP closes only the weighed valve while the manual group needs the pump");

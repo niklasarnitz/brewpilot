@@ -139,7 +139,7 @@ void wireSettings(Client &client)
     require(client.f.volumes.programming.claim(ProgrammingTarget::TEA), "reserve keypad learning");
     client.call(Op::SetTargets, words({client.revision(), 180, 0, 0, 0}), Result::Busy);
     client.f.volumes.programming.release(ProgrammingTarget::TEA);
-    control.update({scale::Link::Ready, 0, millis()});
+    reportScale(control, {scale::Link::Ready, 0, millis()});
     require(control.begin(1, Event::LEFT_SINGLE_ESPRESSO, millis(), true), "reserve the scale for tare");
     client.call(Op::SetTargets, words({client.revision(), 180, 0, 0, 0}), Result::Busy);
     control.release(1);
