@@ -399,7 +399,8 @@ void weightProgramming()
     f.step();
     require(!f.observed.open(), "learned pulse count stops regular dose");
 
-    for (int end : {384, -100, 411, 368})
+    // A drip over the 10 g program limit, cup removal or a drip beyond the history fail.
+    for (int end : {384, -100, 461, 368})
     {
         command(Program::Open, 0);
         command(Program::Armed, 0, 360);
@@ -429,11 +430,37 @@ void weightProgramming()
             report(end, 0, 899);
             require(session() == Program::Saving, "wait at least 1.5 seconds after closure");
             report(end, 0, 1);
+            require(session() == Program::Saving, "and for one second of steady weight");
+            report(end, 0, 100);
         }
         // 36.2 - (38.4 - 36.0) = 33.8 g, 40% from 390 to 405 pulses.
         require(session() == (end == 384 ? Program::Saved : Program::Failed) &&
                     pulseTarget(f.volumes, doseKeys[0]) == 396,
                 "interpolate this shot only; reject cup removal, excessive drip and missing history");
+    }
+    {
+        // A 7.8 g drip is within the 10 g program limit: 36.2 - 7.8 = 28.4 g, measured at 312 pulses.
+        command(Program::Open, 0);
+        command(Program::Armed, 0, 360);
+        control.update({scale::Link::Ready, 500, millis()});
+        f.step(doseKeys[0]);
+        const auto id = f.tare();
+        auto report = [&](int weight, unsigned pulses, unsigned ms) {
+            testMillis += ms;
+            f.flow(pulses);
+            control.update({scale::Link::Ready, weight, millis(), id});
+            f.step();
+            f.save();
+        };
+        report(270, 300, 100);
+        for (int weight = 271; weight < 360; ++weight)
+            report(weight, 1, 100);
+        report(362, 5, 100);
+        report(440, 0, 600);
+        report(440, 0, 1000);
+        require(session() == Program::Saved && pulseTarget(f.volumes, doseKeys[0]) == 312,
+                "a drip between 5 and 10 g teaches the dose from the longer history");
+        f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 396, false);
     }
 
     const auto settle = [&](uint32_t &id) {
@@ -505,9 +532,9 @@ void weightProgramming()
         settle(id);
         report(id, 1, 0);
         // More rising tenths than the history holds; equal readings add no point.
-        for (int weight = 100; weight < 160; ++weight)
+        for (int weight = 100; weight < 220; ++weight)
             report(id, weight, 1);
-        report(id, 159, 0);
+        report(id, 219, 0);
         report(id, 330, 390);
         report(id, 350, 15);
         report(id, 359, 10);
@@ -529,9 +556,9 @@ void weightProgramming()
         testFailWrite = failWrite;
         f.save();
         testFailWrite = false;
-        // 36.2 - (36.4 - 36.0) = 35.8 g, 8/9 of the way from 465 to 475 pulses.
+        // 36.2 - (36.4 - 36.0) = 35.8 g, 8/9 of the way from 525 to 535 pulses.
         require(session() == (failWrite ? Program::Failed : Program::Saved) &&
-                    pulseTarget(f.volumes, doseKeys[0]) == (failWrite ? 396u : 474u),
+                    pulseTarget(f.volumes, doseKeys[0]) == (failWrite ? 396u : 534u),
                 "a failed write ends the session unsaved; a small drip interpolates near the stop");
     }
 
@@ -690,7 +717,7 @@ void settleTimedProgram(TimedWeightFixture &f, TimedCase scenario)
         f.report(365, 1);
     }
     else if (f.session() == Program::Saving)
-        f.report(scenario == TimedCase::InvalidWeight ? 415 : 361, 1500);
+        f.report(scenario == TimedCase::InvalidWeight ? 461 : 361, 1500); // 461: over the 10 g drip limit.
 }
 } // namespace
 

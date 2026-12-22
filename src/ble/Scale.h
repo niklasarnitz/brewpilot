@@ -36,6 +36,11 @@ constexpr int32_t minimumTenths = -20;
 // A tare counts as done within this many tenths of zero, and a settling weight may jitter this much.
 constexpr int32_t zeroTenths = 3;
 constexpr int32_t settleTenths = 2;
+// A settled weight holds within settleTenths this long, at least settleAfterMs after the valve closed.
+// Program by weight waits longer, since its drip becomes a saved dose.
+constexpr uint32_t settleHoldMs = 500, programSettleHoldMs = 1000, settleAfterMs = 1500;
+// The most a program-by-weight shot may gain after its valve closed.
+constexpr int32_t programDripTenths = 100;
 enum class Link : uint8_t { Off, Scanning, Connecting, Ready, Stale };
 enum class ClientSlot : uint8_t { Primary, Secondary };
 

@@ -205,7 +205,8 @@ Einheit Gramm per BLE bestätigen.
 Nachtröpfeln oder ein leichter Stoß gegen die Waage kann die Auswertung
 verzögern. Bei Verbindungsverlust oder unplausiblen Werten bleibt die alte
 Dosis erhalten, etwa wenn die Tasse abgenommen wird oder der Messwert mehr
-als 5 g über dem Ziel liegt. Sind die Werte nach fünf Sekunden noch in
+als 10 g über dem Ziel liegt. Das Endgewicht gilt als stabil, wenn es frühestens
+1,5 Sekunden nach dem Schließen eine Sekunde lang auf ±0,2 g gleich bleibt. Sind die Werte nach fünf Sekunden noch in
 Bewegung, aber weiterhin plausibel und frisch, verwendet die Firmware den
 letzten Messwert. In Timed dient er nur zur Prüfung; die Ventilzeit steht
 seit dem Schließen fest.
@@ -222,6 +223,7 @@ STOP funktioniert schon während der Tara.
 Für die Nachlaufkorrektur die Tasse nach dem automatischen Stopp noch etwa
 zwei Sekunden stehen lassen. Der ESP32 wartet mindestens 1,5 Sekunden auf ein
 für 0,5 Sekunden auf ±0,2 g konstantes Endgewicht, höchstens fünf Sekunden lang.
+Mehr als 5 g Nachlauf verwirft die Messung.
 Nur **Brew by weight** lernt eine Korrektur je Gruppe und Taste aus bis zu fünf
 gültigen Messungen. Die Korrektur beträgt höchstens 5 g und höchstens ein Viertel
 des Ziels. Gespeicherte Korrekturen überstehen einen Neustart. Eine Zieländerung

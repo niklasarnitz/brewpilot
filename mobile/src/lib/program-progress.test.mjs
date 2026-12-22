@@ -50,7 +50,7 @@ test('leaving disarms through the reconnected balance only for the owning machin
 });
 
 test('Timed failures distinguish an aborted shot from an unconfirmed save', () => {
-  assert.match(programFailure(3, true), /cup was lifted, more than 5 g/);
+  assert.match(programFailure(3, true), /cup was lifted, more than 10 g/);
   assert.match(programFailure(3, true), /keeps its previous amount/);
   assert.doesNotMatch(programFailure(3, true), /settle|flow was measured/);
   assert.match(programFailure(3, false), /no flow was measured/);

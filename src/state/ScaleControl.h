@@ -74,6 +74,7 @@ public:
         uint16_t shotTarget = 0;
         enum class Plateau { Waiting, Stable, Invalid };
         Plateau plateau(uint32_t now);
+        int lateAdditionTenths() const;
         Progress abortShot(diagnostics::ScaleAbort cause) const;
         Progress settleSession(Preset preset, uint32_t now);
         Progress progressTare(Preset preset, uint32_t now, const DoseControl &settings);
@@ -96,8 +97,8 @@ private:
     std::array<Channel, groupCount> channels;
     unsigned channelIndex(int group) const;
     struct Point { int weight; uint32_t pulses; };
-    // One point per rising tenth of a gram covers the full 5 g correction window.
-    std::array<Point, 52> history{};
+    // One point per rising tenth of a gram covers the full program drip window.
+    std::array<Point, scale::programDripTenths + 2> history{};
     unsigned points = 0;
     // One app session at a time: program by weight teaches a dose key from one weighed shot; a calibration
     // pours a continuous shot into a bowl that stops at 200 g. Saving waits for the weight to settle and
