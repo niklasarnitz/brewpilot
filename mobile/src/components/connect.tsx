@@ -7,13 +7,15 @@ import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Image } from '@/components/ui/image';
+import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
 import { useColors } from '@/theme/colors';
 
 const label = ({ name }: { name?: string }) => name ? machineName.exec(name)?.[1] ?? name : 'BrewPilot';
 
-export function Connect({ connection, setRequest, saved, remembered, restored, nearby, notice, connectByIp, renewLan }: Readonly<Session>) {
+export function Connect({ connection, setRequest, saved, remembered, restored, nearby, notice, installNotice,
+  dismissNotice, dismissInstallNotice, connectByIp, renewLan }: Readonly<Session>) {
   const reduced = useReducedMotion();
   const colors = useColors();
   const [manual, setManual] = useState<Session['saved']>();
@@ -99,14 +101,11 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
         </Text>
         {last && <Text selectable>{label(last)} · {last.id}</Text>}
       </View>
-      {notice && (
-        <Text selectable accessibilityRole="alert" tone="error" className="text-center">
-          {notice}
-        </Text>
-      )}
+      <Notice message={notice} dismissLabel="Dismiss connection message" onDismiss={dismissNotice} />
       {notice.includes('Settings') && (
         <Action label="Open settings" run={() => void Linking.openSettings()} />
       )}
+      <Notice message={installNotice} dismissLabel="Dismiss firmware update result" onDismiss={dismissInstallNotice} />
       {scanning && nearby.slice(1).map((item) => (
         <Card key={item.id} className="flex-row items-center gap-3">
           <View className="flex-1">

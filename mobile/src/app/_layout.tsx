@@ -123,7 +123,7 @@ function MachineApp() {
       >
         <StatusBar style="light" />
         {Platform.OS === 'android' && (
-          <AppUpdate hidden={!!session.snapshot && (isBusy(session) || !!session.notice)} />
+          <AppUpdate hidden={!!session.snapshot && (isBusy(session) || !!session.notice || !!session.installNotice)} />
         )}
         {session.snapshot ? (
           <Animated.View key="monitor" entering={FadeIn.duration(260)} style={{ flex: 1 }}>

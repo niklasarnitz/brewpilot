@@ -833,10 +833,11 @@ export function useMachine() {
     removeShot: shotHistory.remove,
     removeLegacyShot: removeArchivedShot,
     live: shotHistory.live,
-    notice: installNotice || notice,
+    notice,
     installNotice,
     reconnecting,
-    dismiss: () => { setInstallNotice(''); setNotice(''); },
+    dismissNotice: () => setNotice(''),
+    dismissInstallNotice: () => setInstallNotice(''),
     lines,
     connection: request,
     // Mutations throw UncertainMachineWrite if the reply is lost;
