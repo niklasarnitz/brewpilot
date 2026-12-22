@@ -1,15 +1,26 @@
 #include "Health.h"
 
+#include "Log.h"
 #include "config/BuildIdentity.h"
 #include "config/SelectedMachine.h"
+#include "network/Lan.h"
+#include "network/Network.h"
 #include "state/StateHandler.h"
 #include "storage/Diagnostics.h"
 #include <Arduino.h>
 #include <algorithm>
 #include <esp_system.h>
+#if defined(ARDUINO_ARCH_ESP32)
+#include <esp_task_wdt.h>
+#endif
 #include <esp_timer.h>
 #include <esp_wifi.h>
 #include <nvs.h>
+
+#if defined(ARDUINO_ARCH_ESP32) && !defined(BREWPILOT_FIRMWARE_VERSION)
+#include <BrewPilotFirmwareVersion.h>
+const char build::version[] = BREWPILOT_FIRMWARE_VERSION;
+#endif
 
 namespace diagnostics
 {
@@ -17,6 +28,32 @@ namespace
 {
 uint32_t loopWork = 0;
 uint32_t maxLoopWork = 0;
+}
+
+bool begin(PreferenceHelper &store)
+{
+    watchClock();
+    journal.begin(store, esp_reset_reason(), build::version);
+
+    // Arduino's void helper can silently leave loopTask unsubscribed.
+    enableLoopWDT();
+    const auto status = esp_task_wdt_status(nullptr);
+    if (status == ESP_OK)
+        return true;
+    journal.record(Code::WatchdogUnavailable, 0, status);
+    appLog("BOOT", "Loop watchdog unavailable (%d); machine disabled", status);
+    return false;
+}
+
+void journalConditions(const telemetry::Snapshot &snapshot, int rawProbe)
+{
+    journal.condition(Code::SettingsUnreadable, uint8_t(Setting::Network), network::settingsUnreadable());
+    journal.condition(Code::SettingsUnreadable, uint8_t(Setting::LanIdentity), lan::identityCorrupt());
+    journal.condition(Code::BoilerFill, 0, snapshot.boilerFillWarning, rawProbe);
+    if constexpr (FLOWMETERS_ACTIVE)
+        journal.condition(Code::NoFlow, 1, snapshot.one.noFlow, snapshot.one.current);
+    if constexpr (FLOWMETERS_ACTIVE && GROUP_TWO_ACTIVE)
+        journal.condition(Code::NoFlow, 2, snapshot.two.noFlow, snapshot.two.current);
 }
 
 void recordLoopWork(uint32_t microseconds)

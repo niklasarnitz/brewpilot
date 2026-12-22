@@ -309,6 +309,11 @@ int ScaleControl::calibrationTarget() const
     return session != scale::Program::Idle ? calibrationGroup : 0;
 }
 
+int ScaleControl::armedCalibrationGroup() const
+{
+    return session == scale::Program::Armed ? calibrationGroup : 0;
+}
+
 bool ScaleControl::Channel::calibrating() const { return sessionShot && control.calibrationGroup; }
 
 bool ScaleControl::Channel::programming() const { return sessionShot && !control.calibrationGroup; }

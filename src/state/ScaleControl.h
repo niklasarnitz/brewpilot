@@ -151,6 +151,7 @@ public:
     CommandResult calibrate(bool arm, int group);
     doses::Calibration calibrationState() const;
     int calibrationTarget() const;
+    int armedCalibrationGroup() const;
     Learned learned() const;
     void finishSession(bool saved);
     // False until the weight after the latest shot settles or that wait ends.
