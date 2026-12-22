@@ -4,14 +4,14 @@
 #include "ble/ScaleClient.h"
 #include "network/Lan.h"
 #include "network/Network.h"
-#include "network/ReleaseService.h"
+#include "ota/ReleaseService.h"
 #include "storage/Diagnostics.h"
 #include <NimBLEDevice.h>
 #include <esp_timer.h>
 
 // Only the peripheral BLE server, network and updater are out of scope here.
 void queueBleLog(LogLine &) {}
-void startBle() { scale::startClient(); }
+void startBle(const uint8_t *) { scale::startClient(false); }
 bool firmwareUpdate::loop(bool, bool, bool, bool) { return false; }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 bool firmwareUpdate::needsBleRadio() { return false; }
@@ -26,18 +26,17 @@ bool network::settingsUnreadable() { return false; }
 void network::setCommandBusy(bool, bool) {}
 void network::pause(bool) {}
 bool network::takeCommand(network::Command &) { return false; }
-bool network::maintenanceRequested() { return false; }
-void network::publishMaintenance(const homeAssistant::Maintenance &) {}
-void network::setDisplayName(std::string_view) {}
+bool network::detailsRequested() { return false; }
+void network::publishDetails(const homeAssistant::Details &) {}
+bool network::setDisplayName(std::string_view) { return true; }
 uint32_t takeProtocolRequest(protocol::Request &) { return 0; }
 void publishProtocolReply(const protocol::Reply &) {}
-void publishSnapshot(const Published &) {}
-static shots::Log history;
-void publishHistory(const shots::Log &log) { history = log; }
+void network::start(const char *, const char *) {}
 
 void setup();
 void loop();
-extern VolumetricsHelper volumetricsHelper;
+extern MachineSettings machineSettings;
+extern ShotHistory shotHistory;
 extern PreferenceHelper preferenceHelper;
 
 namespace
@@ -127,12 +126,12 @@ void expectNoTare()
     require(client && client->service.command.lastWrite.empty(), "recovery never writes another tare");
 }
 
-auto newest() { return shots::newest(history); }
+auto newest() { return shots::newest(shotHistory.entries()); }
 
 void expectShot(unsigned previous, shots::Outcome outcome, int weight)
 {
     require(newest() == previous + 1, "publish exactly one finished shot, with no settling delay");
-    const auto &last = history.records[newest() % shots::capacity];
+    const auto &last = shotHistory.entries().records[newest() % shots::capacity];
     require(last.outcome == uint8_t(outcome) && last.weight == weight && last.targetTenths == 100,
             "history preserves the closing evidence and original target");
 }
@@ -222,13 +221,9 @@ void ordinaryStops(int group)
     pour(group);
     const auto previous = newest();
     testMillis += shots::minimumMs;
-    const auto generation = scale::Sample::generation.load();
     report(-20);
     require(testPins[valve(group)], "exactly -2 g remains inside the allowed range");
-    notify(-21);
-    require(testPins[valve(group)] && scale::Sample::generation == generation,
-            "an already-open ordinary shot handles cup removal in the machine loop");
-    loop();
+    report(-21);
     require(!testPins[valve(group)] && !testPins[pump], "negative weight closes the ordinary shot on that pass");
     const auto &log = diagnostics::journal.entries();
     require(log.events[log.size - 1].code == diagnostics::Code::ScaleCupRemoved, "cup removal records a warning");
@@ -244,7 +239,7 @@ void ordinaryStops(int group)
     require(testPins[valve(group)], "STOP is not debounced yet");
     report(160);
     require(!testPins[valve(group)] && !testPins[pump] && newest() == beforeStop + 1 &&
-            history.records[newest() % shots::capacity].outcome == uint8_t(shots::Outcome::Stopped),
+            shotHistory.entries().records[newest() % shots::capacity].outcome == uint8_t(shots::Outcome::Stopped),
             "physical STOP beats the cutoff notification on the same pass");
     key(group, stopKey, false);
     report(130);
@@ -252,14 +247,40 @@ void ordinaryStops(int group)
     require(!testPins[valve(group)] && newest() == beforeStop + 1, "late notifications cannot restart or revise the shot");
 }
 
-void guardedWater(int group, unsigned button)
+void disconnectBeforeOpening(unsigned button)
 {
-    auto &control = volumetricsHelper.scale;
-    pour(group, button);
-    notify(-30);
-    require(!testPins[valve(group)] && !testPins[pump], "learning and calibration cut water in the radio callback");
+    using namespace diagnostics;
+    const auto &log = journal.entries();
+    const auto before = log.totals[unsigned(Code::ScaleAborted)].count;
+    const auto previous = newest();
+    startTare(1, button);
+    report(0);
+    testMillis += 110;
+    testDigitalReadHook = [](int pin) {
+        require(!testPins[valve(1)], "disconnect between the final zero poll and relay application");
+        client->disconnect();
+        testDigitalReadHook = readPanelPin;
+        return readPanelPin(pin);
+    };
+    report(0);
+    require(!testPins[valve(1)] && !testPins[pump] && !machineSettings.scale.anyActive() && newest() == previous,
+            "only a pour that already opened may survive a disconnect");
+    stepUntil([] { return !client; });
     loop();
-    require(!control.anyActive(), "a guarded workflow releases its reservation after the failure");
+    require(log.totals[unsigned(Code::ScaleAborted)].count == before + 1 && log.size,
+            "a late disconnect records exactly one scale abort");
+    const auto &event = log.events[log.size - 1];
+    require(event.code == Code::ScaleAborted && event.severity == Severity::Error && event.context == 1 &&
+                event.measurement == int32_t(ScaleAbort::LinkLost), "record the group and link failure");
+}
+
+void lostLearningCup(int group, unsigned button)
+{
+    auto &control = machineSettings.scale;
+    pour(group, button);
+    report(-30);
+    require(!testPins[valve(group)] && !testPins[pump], "learning and calibration cut water on the next pass");
+    require(!control.anyActive(), "a failed learning workflow releases its reservation");
 }
 }
 
@@ -268,33 +289,44 @@ int main() try
     testDigitalReadHook = readPanelPin;
     require(preferenceHelper.writeScaleIdentity({assigned.bytes, assigned.type, scale::Driver::Bookoo}), "persist scale assignment");
     setup();
-    auto &control = volumetricsHelper.scale;
-    auto &dose = volumetricsHelper.dose;
-    require(dose.setMode(DoseMode::BrewByWeight, true, false) == 0 &&
-            dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == 0, "enable the ordinary weight dose");
+    auto &control = machineSettings.scale;
+    auto &dose = machineSettings.dose;
+    require(dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Ok &&
+            dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == CommandResult::Ok, "enable the ordinary weight dose");
     loop(); // Hand off the stored assignment while radio polling is disabled.
     loop();
+    connect();
+    disconnectBeforeOpening(0);
     connect();
     for (int group : activeGroups)
     {
         startTare(group, 0);
         report(0);
-        const auto generation = scale::Sample::generation.load();
         notify(-21);
-        require(scale::Sample::generation != generation, "post-tare cup removal revokes opening authorization before polling");
         report(0);
         require(!testPins[valve(group)] && !testPins[pump] && !control.anyActive(),
-                "cup removal after tare vetoes opening even if a new zero is queued");
+                "cup removal after tare prevents opening even if a new zero is queued");
         recoveredCutoff(group);
         overflowingAndInterrupted(group);
         ordinaryStops(group);
     }
-    require(dose.setMode(DoseMode::Volumetric, true, false) == 0, "switch to volumetric learning");
-    volumetricsHelper.teach(scale::Program::Open, 0, false);
-    volumetricsHelper.teach(scale::Program::Armed, 180, false);
-    guardedWater(activeGroups.front(), 0);
-    require(control.calibrate(1, activeGroups.front()) == 0, "arm flow calibration");
-    guardedWater(activeGroups.front(), stopKey);
+    require(dose.setMode(DoseMode::Volumetric, false) == CommandResult::Ok, "switch to volumetric learning");
+    dose.teach(scale::Program::Open, 0, false);
+    dose.teach(scale::Program::Armed, 180, false);
+    disconnectBeforeOpening(0);
+    require(control.teachingState() == scale::Program::Failed, "a late disconnect fails learning");
+    require(control.calibrate(1, 1) == CommandResult::Ok, "arm calibration before disconnect");
+    loop();
+    connect();
+    disconnectBeforeOpening(stopKey);
+    require(control.calibrationState() == doses::Calibration::Failed, "a late disconnect fails calibration");
+    dose.teach(scale::Program::Open, 0, false);
+    dose.teach(scale::Program::Armed, 180, false);
+    loop();
+    connect();
+    lostLearningCup(activeGroups.front(), 0);
+    require(control.calibrate(1, activeGroups.front()) == CommandResult::Ok, "arm flow calibration");
+    lostLearningCup(activeGroups.front(), stopKey);
     client->disconnect();
     stepUntil([] { return !client; });
     fake::stop();

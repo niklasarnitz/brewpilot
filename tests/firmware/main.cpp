@@ -12,7 +12,7 @@ struct Machine : StateMachineFixture
     {
         volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 7, false);
         volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 13, false);
-        volumes.writeTeaWaterSetting(3000);
+        volumes.tea.setDuration(3000, false);
     }
 };
 } // namespace
@@ -31,25 +31,25 @@ void failedStoragePreservesSettings()
     {
         testFailOpen = failOpen;
         testFailWrite = !failOpen;
-        require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 19, false) != 0,
+        require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 19, false) != CommandResult::Ok,
                 "dose write failure must be reported to its caller");
-        require(!machine.volumes.writeTeaWaterSetting(7000), "tea write failure must be reported to its caller");
+        require(machine.volumes.tea.setDuration(7000, false) != CommandResult::Ok, "tea write failure must be reported to its caller");
         require(pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 7,
                 "failed NVS write must preserve the active dose");
-        require(machine.volumes.getTeaWaterSetting() == 3000,
+        require(machine.volumes.tea.duration() == 3000,
                 "failed NVS write must preserve the active tea duration");
     }
     testFailOpen = testFailWrite = false;
-    require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 0, false) != 0, "zero pulses must not erase a dose");
-    require(!machine.volumes.writeTeaWaterSetting(0), "zero duration must not erase tea setting");
-    require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 19, false) == 0, "valid dose must save");
-    require(machine.volumes.writeTeaWaterSetting(7000), "valid tea duration must save");
+    require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 0, false) != CommandResult::Ok, "zero pulses must not erase a dose");
+    require(machine.volumes.tea.setDuration(0, false) != CommandResult::Ok, "zero duration must not erase tea setting");
+    require(machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 19, false) == CommandResult::Ok, "valid dose must save");
+    require(machine.volumes.tea.setDuration(7000, false) == CommandResult::Ok, "valid tea duration must save");
     PreferenceHelper rebootPreferences;
-    VolumetricsHelper rebootVolumes{rebootPreferences};
+    MachineSettings rebootVolumes{rebootPreferences};
     rebootVolumes.setup();
     require(pulseTarget(rebootVolumes, Event::LEFT_SINGLE_ESPRESSO) == 19,
             "successful dose must survive reboot");
-    require(rebootVolumes.getTeaWaterSetting() == 7000, "successful tea duration must survive reboot");
+    require(rebootVolumes.tea.duration() == 7000, "successful tea duration must survive reboot");
 
     require(log.size == 4, "only the two dose and two tea storage failures are recorded");
     for (unsigned i = 0; i < log.size; ++i)
@@ -60,11 +60,11 @@ void failedStoragePreservesSettings()
                 "settings storage failures identify the affected setting");
     }
     testFailAckKey = "T_M";
-    require(!machine.volumes.writeTeaWaterSetting(4500) && machine.volumes.getTeaWaterSetting() == 7000,
+    require(machine.volumes.tea.setDuration(4500, false) != CommandResult::Ok && machine.volumes.tea.duration() == 7000,
             "an unacknowledged write reports failure without applying the value in RAM");
     testFailAckKey.clear();
     rebootVolumes.setup();
-    require(rebootVolumes.getTeaWaterSetting() == 4500, "an unacknowledged write can still survive reboot");
+    require(rebootVolumes.tea.duration() == 4500, "an unacknowledged write can still survive reboot");
     require(log.size == 5 && log.events[4].code == Code::SettingsWrite && log.events[4].context == uint8_t(Setting::Tea),
             "an unacknowledged write records a settings error even when the value reaches storage");
 
@@ -72,7 +72,6 @@ void failedStoragePreservesSettings()
         {PreferenceKey::TeaWaterMilliseconds, "T_M", Setting::Tea},
         {PreferenceKey::PulsesPerLitreGroupOne, "FM_PPL_1", Setting::CalibrationOne},
         {PreferenceKey::PulsesPerLitreGroupTwo, "FM_PPL_2", Setting::CalibrationTwo},
-        {PreferenceKey::BootCount, "BOOTS", Setting::ShotBoot},
     };
     for (const auto &[key, name, setting] : scalars)
     {
@@ -141,7 +140,7 @@ void programmingDoesNotCaptureOtherDrinks()
     require(!machine.state.groupOne.open(), "group dose must finish while tea is learning");
     require(machine.state.outputs().tea, "learning tea must outlast its old duration");
     machine.tick(Event::NONE, Event::NONE, true, 50);
-    require(machine.volumes.getTeaWaterSetting() == 4100, "tea must save only its own duration");
+    require(machine.volumes.tea.duration() == 4100, "tea must save only its own duration");
 }
 
 void programmingCancelPreservesLastDose()

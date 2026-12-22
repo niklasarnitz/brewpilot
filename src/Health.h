@@ -3,6 +3,10 @@
 #include <cstddef>
 #include "state/FlowMeter.h"
 
+class PreferenceHelper;
+class StateHandler;
+namespace telemetry { struct Snapshot; }
+
 namespace diagnostics
 {
 struct Probe
@@ -33,6 +37,11 @@ struct Health
     FlowMeter::Sample flow[2]; // Total pulses, sample time and last edge (milliseconds).
 };
 
+// Starts the clock and journal. Do not run the machine if the loop watchdog fails.
+bool begin(PreferenceHelper &store);
+void journalConditions(const telemetry::Snapshot &snapshot, int rawProbe);
 // Sample from the machine task. Callers publish copies if another task needs them.
-Health health();
+Health health(StateHandler &machine);
+// How long one pass of the machine loop worked, without its fixed delay.
+void recordLoopWork(uint32_t microseconds);
 } // namespace diagnostics

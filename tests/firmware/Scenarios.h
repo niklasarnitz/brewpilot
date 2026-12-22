@@ -56,7 +56,7 @@ void extractionNoPulseLimit();
 void backflushRemainsBoundedWithoutFlow();
 
 // history.cpp
-void shotHistory();
+void shotHistoryRecords();
 void flashWritesWaitForClosedValves();
 
 // rolling-correction.cpp
@@ -101,11 +101,6 @@ void teaLearningRollover();
 void firmwareUpdateEntry();
 void firmwareUpdateTransfer();
 void firmwareUpdateRejections();
-
-// firmware-releases.cpp
-void firmwareReleaseSelection();
-void firmwareReleaseAssetPair();
-void firmwareReleaseInstalledVersion();
 
 // home-assistant-update.cpp
 void haFirmwareDiscovery();

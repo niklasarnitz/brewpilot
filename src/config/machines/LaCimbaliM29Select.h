@@ -11,7 +11,6 @@
 #include "config/BoardPins.h"
 #include "config/MachineConfig.h"
 
-#define GROUP_ONE_ACTIVE 1
 #define GROUP_TWO_ACTIVE 1
 
 namespace la_cimbali_m29_select
@@ -24,8 +23,6 @@ constexpr MachineConfig config = {
         .boilerFillInverted = false,
         .teaInverted = false,
     },
-    .groupOneActive = GROUP_ONE_ACTIVE,
-    .groupTwoActive = GROUP_TWO_ACTIVE,
     .hasFlowMeters = true,
     .backflushChord = BackflushChord::OuterDoseKeys,
     .noPulseLimitMs = 15000,

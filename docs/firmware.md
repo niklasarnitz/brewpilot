@@ -205,8 +205,10 @@ Einheit Gramm per BLE bestätigen.
 Nachtröpfeln oder ein leichter Stoß gegen die Waage kann die Auswertung
 verzögern. Bei Verbindungsverlust oder unplausiblen Werten bleibt die alte
 Dosis erhalten, etwa wenn die Tasse abgenommen wird oder der Messwert mehr
-als 10 g über dem Ziel liegt. Das Endgewicht gilt als stabil, wenn es frühestens
-1,5 Sekunden nach dem Schließen eine Sekunde lang auf ±0,2 g gleich bleibt. Sind die Werte nach fünf Sekunden noch in
+als 10 g über dem Ziel liegt. Bei einem Ziel von 36 g sind also bis zu 46 g
+zulässig, auch wenn das Ventil erst bei 36,2 g schließt. Das Endgewicht gilt
+als stabil, sobald es eine Sekunde lang innerhalb von ±0,2 g bleibt und seit
+dem Schließen mindestens 1,5 Sekunden vergangen sind. Sind die Werte nach fünf Sekunden noch in
 Bewegung, aber weiterhin plausibel und frisch, verwendet die Firmware den
 letzten Messwert. In Timed dient er nur zur Prüfung; die Ventilzeit steht
 seit dem Schließen fest.
@@ -362,6 +364,7 @@ ist. **Cancel armed program or calibration** beendet nur die Vorbereitung.
 **Hot water duration** ändert die Zeit für spätere manuelle Betätigung. Weder
 Bezug, Heißwasser noch Rückspülen lassen sich aus der Ferne starten oder stoppen.
 Beschäftigte Maschinen verwerfen Befehle; die gespeicherten Werte bleiben sichtbar.
+Das Live-Log nennt bei jedem abgelehnten Befehl den Grund.
 
 Unter `brewpilot/<Hardware-ID>/` veröffentlicht die Maschine `state`, `maintenance`
 und den getrennten Diagnoseverlauf `diagnostics` als JSON sowie `availability` als
@@ -549,7 +552,7 @@ falscher Signatur bricht sie das Update mit Ergebnis 11 „falsche Signatur“ a
 alte Firmware läuft weiter, und nichts wird zum Booten ausgewählt. Das gilt für
 ein verändertes Image, für eine Signatur eines anderen Images und für eine
 Signatur eines anderen Schlüssels. Der öffentliche Schlüssel steht in
-`src/ble/FirmwareSigningKey.h` und ist einkompiliert.
+`src/ota/SigningKey.h` und ist einkompiliert.
 
 Jeder Build wird signiert: `pio run`, `./tools/build-firmware.sh` und das
 Release-Paket erzeugen `<Image>.sig`. Der private Schlüssel (PEM) kommt aus der
@@ -557,6 +560,34 @@ Umgebungsvariable `FIRMWARE_SIGNING_KEY` (der PEM-Text, wie im GitHub-Secret des
 Namens) oder, wenn sie fehlt, aus `~/.brewpilot-keys/firmware-signing-key.pem`.
 Im Release-Workflow bekommt nur der Paketschritt den Schlüssel und signiert die
 Images selbst; der Build davor läuft ohne Schlüssel.
+Er schreibt außerdem `firmware.json` mit Version, Größen und Signaturen. Maschinen
+lesen diese Datei aus dem Release, das GitHub als „Latest“ führt. Der Workflow
+setzt deshalb nach jedem Release ohne `fw-v`-Tag das neueste stabile
+Firmware-Release wieder auf „Latest“.
+Vor dem Paketieren liest der Workflow die Metadaten stabiler Firmware-Releases
+über `gh api --paginate --slurp`: Tag, Release-Text, Namen und Größen der `.bin`-
+Assets sowie passende `.bin.sig`-Assets. Alte Releases benötigen kein Manifest;
+unsignierte Images werden übersprungen. `tools/package-firmware.py --collect-history
+TAG RELEASES_JSON HISTORIE_JSON` behält ältere signierte Images für entfallene
+Maschinen oder PCB-Revisionen sowie kleinere Images für kleinere OTA-Slots.
+Pro Ziel bleiben nur Images erhalten, die für mindestens eine Slotgröße die
+neueste passende Version sind, unter Berücksichtigung des aktuellen Builds.
+Erst danach lädt das Werkzeug ausschließlich die erhaltenen 64-Byte-Signaturen
+mit `gh api` über ihre Asset-API-URLs, niemals alte Binärdateien. Der Netzwerkschritt
+hat keinen Build-Signierschlüssel. Der getrennte Signierschritt arbeitet ohne
+Netzwerk; sein optionaler dritter Parameter
+`tools/package-firmware.py TAG AUSGABE HISTORIE_JSON` liest die gesammelten Daten.
+Es werden keine alten Kataloge zusammengeführt: gelöschte Releases oder Assets
+tauchen im nächsten Katalog nicht mehr auf. Tags, Hinweise, Größen und Signaturen
+der erhaltenen Images gehören weiterhin zum ursprünglichen Release.
+Diese alten Assets dürfen deshalb nicht gelöscht werden. Bei mehr als 8 KiB
+bricht das Paketieren ab, statt unterstützte Ziele still zu entfernen.
+Die Maschine liest weiterhin nur eine Datei und wählt daraus die neueste
+passende stabile Version oberhalb ihrer installierten Version. Das bisherige
+Format bleibt auf oberster Ebene erhalten; optionale `releases` ergänzen ältere
+Einträge. Alte Firmware ohne diese Erweiterung sieht weiterhin nur den obersten
+Eintrag. Das [Discovery-Format](machine-protocol.md#firmware-discovery-and-home-assistant-status)
+zeigt ein Beispiel für v1 → v2, wenn v3 die PCB-Revision nicht mehr unterstützt.
 Ohne Schlüssel (zum Beispiel ein Pull Request aus einem Fork) baut die Firmware
 trotzdem, schreibt `UNSIGNED` ins Log und löscht eine alte `.sig`; ein solches
 Image lässt sich nur per USB flashen. Von Hand signiert

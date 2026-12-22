@@ -7,7 +7,7 @@
 #include "state/State.h"
 #include "state/TeaStateHandler.h"
 #include "storage/UsageCounters.h"
-#include "storage/VolumetricsHelper.h"
+#include "storage/MachineSettings.h"
 
 class StateActor;
 
@@ -15,7 +15,7 @@ class StateHandler
 {
 private:
     State &state;
-    VolumetricsHelper &volumes;
+    MachineSettings &settings;
     ShotHistory &history;
     usage::Counters counters;
     BoilerStateHandler boilerStateHandler;
@@ -23,15 +23,15 @@ private:
     TeaStateHandler teaStateHandler;
 
 public:
-    StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper, ShotHistory &history);
+    StateHandler(State &state, const ButtonEvent &buttonEvent, MachineSettings &machineSettings, ShotHistory &history);
 
     // Claims the boiler probe pins. Call once from setup().
     void setup();
     void handleState();
-    // Apply only after the last live safety check, before any persistence.
+    // Call after handleState(), before any persistence.
     void applyOutputs(StateActor &actor);
-    // After applying outputs. Returns true when the BLE history needs refreshing.
-    bool persist(PreferenceHelper &preferences, bool writeShotSlots = true);
+    // After applying outputs.
+    void persist(PreferenceHelper &preferences, bool writeShotSlots = true);
     telemetry::Snapshot snapshot() const;
     // Read on the machine task, using an installed physical group number.
     const shots::LiveShot &liveShot(int group) const;
@@ -39,6 +39,10 @@ public:
     diagnostics::Probe probe() const;
     usage::Counters &usageCounters();
 
+    // No operation, programming session or firmware update runs. Settings may change and be saved.
+    bool idle() const;
+    // Something needs a connected scale, and no firmware update owns the radio.
+    bool scaleWanted() const;
     // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.
     bool readyForFirmwareUpdate(bool requireSettledProbe = true) const;
 

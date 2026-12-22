@@ -1,21 +1,20 @@
 #include "state/StateHandler.h"
 
-#include "Log.h"
-#include "output/StateActor.h"
-#include "storage/Diagnostics.h"
+#include <Arduino.h>
 
-StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, VolumetricsHelper &volumetricsHelper,
+#include "ble/ScaleClient.h"
+#include "output/StateActor.h"
+
+StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, MachineSettings &machineSettings,
                            ShotHistory &history)
-    : state(state), volumes(volumetricsHelper), history(history), boilerStateHandler(state),
+    : state(state), settings(machineSettings), history(history), boilerStateHandler(state),
       groups{
-#if GROUP_ONE_ACTIVE
-          {state.groupOne, buttonEvent.groupOne, volumetricsHelper, history, counters, 1},
-#endif
+          {state.groupOne, buttonEvent.groupOne, machineSettings, history, counters, 1},
 #if GROUP_TWO_ACTIVE
-          {state.groupTwo, buttonEvent.groupTwo, volumetricsHelper, history, counters, 2},
+          {state.groupTwo, buttonEvent.groupTwo, machineSettings, history, counters, 2},
 #endif
       },
-      teaStateHandler(buttonEvent, state, volumetricsHelper) {}
+      teaStateHandler(buttonEvent, state, machineSettings) {}
 
 void StateHandler::setup()
 {
@@ -37,8 +36,8 @@ void StateHandler::handleState()
         for (auto &group : groups)
             group.stop();
         teaStateHandler.stop();
-        if (volumes.scale.reservesProgramming())
-            volumes.scale.finishSession(false);
+        if (settings.scale.reservesProgramming())
+            settings.scale.finishSession(false);
         return;
     }
     for (size_t i = 0; i < groupCount; ++i)
@@ -49,44 +48,24 @@ void StateHandler::handleState()
 void StateHandler::applyOutputs(StateActor &actor)
 {
     const FlowMeter *meters[groupCount];
-    int16_t weights[groupCount];
-    // Freeze the frame's readings before the actuator can race a radio cutoff.
     for (size_t i = 0; i < groupCount; ++i)
-    {
         meters[i] = &groups[i].meter;
-        weights[i] = groups[i].outputWeight();
-    }
-    StateActor::GroupWater water[groupCount];
-    uint32_t pumpMs;
-    const auto denied = actor.applyWater(state, volumes.scale, meters, water, pumpMs);
-    const auto reconcile = [&](size_t i) {
-        const bool interlock = denied & (1u << i);
-        if (interlock || water[i].cutOff) groups[i].abort();
-        if (interlock)
-        {
-            const int group = firstGroup + int(i);
-            diagnostics::journal.record(diagnostics::Code::ScaleAborted, uint8_t(group),
-                                        int32_t(diagnostics::ScaleAbort::WaterInterlock));
-            appLog("SCALE", "Group %d: weight dose stopped, scale lost", group);
-        }
-        groups[i].outputsApplied(water[i].wet, water[i].closed, weights[i], water[i].cutOff);
-    };
-    if constexpr (groupCount == 2)
+    StateActor::GroupFlow flows[groupCount];
     {
-        const size_t first = water[1].closeOrder < water[0].closeOrder ? 1 : 0;
-        reconcile(first);
-        reconcile(1 - first);
+        const std::lock_guard lock(scale::openingMutex);
+        for (auto &group : groups)
+            group.checkOpening();
+        actor.apply(state, meters, flows);
     }
-    else
-        reconcile(0);
+    for (size_t i = 0; i < groupCount; ++i)
+        if (flows[i].sample)
+            groups[i].outputsApplied(*flows[i].sample, flows[i].open);
+    actor.showStatus(state);
     const auto frame = state.outputs();
-    counters.sample(millis(), frame.fill, frame.tea, pumpMs);
-#if defined(BREWPILOT_MACHINE_RANCILIO_S27)
-    actor.ledActor.loop(state);
-#endif
+    counters.sample(millis(), frame.fill, frame.tea, frame.pump());
 }
 
-bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
+void StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
 {
     // Flash can stall the next STOP or probe sample. Only RAM may change while water flows.
     const auto frame = state.outputs();
@@ -94,30 +73,29 @@ bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
     const bool canSaveCompletedWork = waterOff && !state.updatingFirmware;
     if (canSaveCompletedWork)
     {
-        volumes.saveLearnedSettings();
+        settings.saveLearned();
         for (auto &group : groups)
-            group.saveCompleted();
+            group.releaseSavedDose();
     }
     std::array<std::optional<int16_t>, 2> weights{};
-    for (size_t i = firstGroup - 1; i < firstGroup - 1 + groupCount; ++i)
+    for (size_t i = 0; i < groupCount; ++i)
     {
-        const auto &channel = volumes.scale.forGroup(int(i) + 1);
+        const auto &channel = settings.scale.forGroup(int(i) + 1);
         if (channel.settled()) weights[i] = channel.lastShotWeight();
     }
-    const bool committed = history.commit(weights);
-    const bool restored = canSaveCompletedWork && history.save(preferences, writeShotSlots);
+    history.commit(weights);
+    if (canSaveCompletedWork)
+        history.save(preferences, writeShotSlots);
     // A reserved learning result may save after cutoff. Settings maintenance waits for the reservation to end.
-    const bool canMaintainSettings = !state.settingsBlockedByOperation() && !state.programming.busy();
+    const bool canMaintainSettings = idle();
     if (canMaintainSettings)
-    {
-        volumes.recoverSettings();
-        volumes.scale.recoverSelection(preferences);
-        volumes.dose.recover();
-        volumes.dose.persistCorrection();
-    }
+        settings.maintain();
     counters.persist(preferences, canMaintainSettings);
-    return committed || restored;
 }
+
+bool StateHandler::idle() const { return !state.settingsBlockedByOperation() && !state.programming.busy(); }
+
+bool StateHandler::scaleWanted() const { return settings.scaleEnabled() && !state.updatingFirmware; }
 
 bool StateHandler::readyForFirmwareUpdate(bool requireSettledProbe) const
 {
@@ -130,13 +108,13 @@ telemetry::Snapshot StateHandler::snapshot() const
     const auto frame = state.outputs();
     const uint8_t flags = frame.fill | (frame.pump() << 1) |
                           (frame.tea << 2) | (frame.one << 3) |
-                          (frame.two << 4) | (GROUP_ONE_ACTIVE << 5) |
+                          (frame.two << 4) | (1 << 5) |
                           (GROUP_TWO_ACTIVE << 6) | (FLOWMETERS_ACTIVE << 7);
     // The BLE packet always has two slots, even on a single-group machine.
     constexpr telemetry::Group idle{uint8_t(GroupHeadButtonEvent::NONE), 0, 0, 0};
     telemetry::Group slots[2]{idle, idle};
     for (size_t i = 0; i < groupCount; ++i)
-        slots[firstGroup - 1 + i] = groups[i].snapshot();
+        slots[i] = groups[i].snapshot();
     return {flags, uint8_t(state.programming.keypad()), slots[0], slots[1],
             state.updatingFirmware,
             boilerStateHandler.fillingTooLong(millis())};
@@ -144,20 +122,20 @@ telemetry::Snapshot StateHandler::snapshot() const
 
 FlowMeter &StateHandler::flowMeter(int group)
 {
-    return groups[group - firstGroup].meter;
+    return groups[group - 1].meter;
 }
 
 const shots::LiveShot &StateHandler::liveShot(int group) const
 {
-    return groups[group - firstGroup].liveShot();
+    return groups[group - 1].liveShot();
 }
 
 cleaning::Status StateHandler::cleaningStatus() const
 {
-    cleaning::Status status{volumes.cleaning().reminderEvery, counters.values().sinceCleaning, {}, false, counters.countsReliable()};
-    for (size_t i = firstGroup - 1; i < firstGroup - 1 + groupCount; ++i)
+    cleaning::Status status{settings.cleaning.settings().reminderEvery, counters.values().sinceCleaning, {}, false, counters.countsReliable()};
+    for (size_t i = 0; i < groupCount; ++i)
         status.reminder[i] = status.reminderEvery != 0 && status.sinceCleaning[i] >= status.reminderEvery;
-    if constexpr (GROUP_ONE_ACTIVE && GROUP_TWO_ACTIVE)
+    if constexpr (GROUP_TWO_ACTIVE)
     {
         const bool oneWashing = state.groupOne.washing();
         const bool twoWashing = state.groupTwo.washing();

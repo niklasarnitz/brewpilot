@@ -1,5 +1,6 @@
 #pragma once
 
+#include "storage/RetryDelay.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -26,6 +27,7 @@ enum class Setting : uint8_t
     LanIdentity,
 };
 // ScaleAborted uses measurement for the cause, not a potentially stale weight.
+// WaterInterlock means the tared scale moved outside zero tolerance before opening.
 enum class ScaleAbort : int32_t
 {
     Unknown, LinkLost, CupRemoved, TareTimeout, TareChanged, PourTimeout, InsufficientPulses,
@@ -80,19 +82,22 @@ class Journal
     enum class LoadState { Ready, Retry, Blocked };
     Log log{};
     std::array<uint32_t, unsigned(Code::Count)> active{};
-    int64_t nextWriteAt = 0;
+    RetryDelay nextWrite;
     int64_t retryDelayUs = 0;
     bool dirty = false;
     LoadState loadState = LoadState::Ready;
 
-    void load(PreferenceHelper &store, int64_t now);
-    void delayRetry(int64_t now);
+    void load(PreferenceHelper &store);
+    void delayRetry();
 
 public:
     // Machine task only. Context is a group, Setting, history slot, or zero for a global condition.
     void begin(PreferenceHelper &store, int resetReason, const char *firmware);
     void record(Code code, uint8_t context = 0, int32_t measurement = 0, time_t now = synchronizedTime());
     void condition(Code code, uint8_t context, bool present, int32_t measurement = 0);
+    bool awaitingBaseline() const;
+    // Replaces the provisional number of this boot once the shot history has reserved one.
+    void setBoot(uint32_t boot);
     void clear();
     void persist(PreferenceHelper &store, bool idle);
     const Log &entries() const;

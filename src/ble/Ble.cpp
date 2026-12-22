@@ -2,12 +2,13 @@
 #include "Log.h"
 #include "config/SelectedMachine.h"
 #include "network/Network.h"
+#include "protocol/Published.h"
+#include "protocol/Telemetry.h"
 
 #include <Arduino.h>
 #include "NimBLE.h"
 #include <algorithm>
 #include <atomic>
-#include <esp_mac.h>
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <string_view>
@@ -30,8 +31,7 @@ constexpr auto commandsId = "6E40000F-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr uint16_t noPeer = UINT16_MAX;
 constexpr auto secureRead = NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC;
 constexpr auto secureWrite = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC;
-QueueHandle_t snapshots;
-QueueHandle_t lastShots;
+uint8_t mac[6];
 QueueHandle_t protocolRequests;
 QueueHandle_t protocolReplies;
 std::atomic<uint32_t> protocolToken{0};
@@ -128,8 +128,7 @@ public:
     void onRead(NimBLECharacteristic *characteristic, NimBLEConnInfo &) override
     {
         Published snapshot;
-        if (!latestSnapshot(snapshot))
-            return;
+        latestSnapshot(snapshot); // The service starts after the first one.
         if (characteristic == status)
         {
             const auto bytes = telemetry::encode(snapshot.machine, esp_timer_get_time() / 1000000);
@@ -188,7 +187,7 @@ public:
 void publishTelemetry(const NimBLEServer &server, const Subscription &streams)
 {
     Published snapshot;
-    xQueuePeek(snapshots, &snapshot, portMAX_DELAY);
+    latestSnapshot(snapshot);
     const auto uptime = esp_timer_get_time() / 1000000;
     const auto bytes = telemetry::encode(snapshot.machine, uptime);
     notify(server, *streams.status, statusPeer.load(), bytes.data(), bytes.size());
@@ -202,17 +201,10 @@ void publishTelemetry(const NimBLEServer &server, const Subscription &streams)
 void runBle(void *)
 {
     static Subscription callbacks;
-    uint8_t mac[6];
-    if (esp_efuse_mac_get_default(mac) != ESP_OK)
-    {
-        appLog("BLE", "Factory MAC unavailable; continuing with USB only");
-        vTaskDelete(nullptr);
-        return;
-    }
     const auto name = telemetry::deviceName(mac);
     if (!NimBLEDevice::init(name.data()))
     {
-        appLog("BLE", "BLE init failed; continuing with the local panel and USB");
+        appLog("BLE", "BLE init failed; continuing without it");
         vTaskDelete(nullptr);
         return;
     }
@@ -232,11 +224,12 @@ void runBle(void *)
     auto *scaleActivity = service->createCharacteristic(scaleActivityId, secureRead | NIMBLE_PROPERTY::NOTIFY);
     callbacks.scaleActivity = scaleActivity;
     scaleActivity->setCallbacks(&callbacks);
-    publishTelemetry(*server, callbacks); // Wait for the first snapshot before starting OTA and network.
+    for (Published first; !latestSnapshot(first);)
+        vTaskDelay(pdMS_TO_TICKS(10)); // Nothing can be read before the machine loop runs.
     NimBLEDevice::setMTU(517); // Up to 508 firmware bytes per write.
     for (auto *endpoint : firmwareUpdate::characteristics())
         service->addCharacteristic(endpoint);
-    for (auto *endpoint : network::start(name.data(), telemetry::factoryId(mac).data()))
+    for (auto *endpoint : network::characteristics())
         if (endpoint)
             service->addCharacteristic(endpoint);
     callbacks.commands = new MachineCommands();
@@ -302,11 +295,6 @@ void queueBleLog(LogLine &line)
         xQueueSend(lines, &line, 0);
 }
 
-bool latestSnapshot(Published &published)
-{
-    return snapshots && xQueuePeek(snapshots, &published, 0) == pdTRUE;
-}
-
 uint32_t takeProtocolRequest(protocol::Request &request)
 {
     return protocolRequests && xQueueReceive(protocolRequests, &request, 0) == pdTRUE ? protocolToken.load() : 0;
@@ -319,41 +307,19 @@ void publishProtocolReply(const protocol::Reply &reply)
         xQueueOverwrite(protocolReplies, &reply);
 }
 
-void publishSnapshot(const Published &published)
+void startBle(const uint8_t factoryMac[6])
 {
-    if (snapshots)
-        xQueueOverwrite(snapshots, &published);
-}
-
-bool latestShot(shots::Record &shot)
-{
-    return lastShots && xQueuePeek(lastShots, &shot, 0) == pdTRUE;
-}
-
-void publishHistory(const shots::Log &log)
-{
-    if (lastShots)
-    {
-        const auto seq = shots::newest(log);
-        const auto shot = seq ? log.records[seq % shots::capacity] : shots::Record{};
-        xQueueOverwrite(lastShots, &shot);
-    }
-}
-
-void startBle()
-{
+    std::copy_n(factoryMac, sizeof(mac), mac);
     lines = xQueueCreate(16, sizeof(LogLine));
-    snapshots = xQueueCreate(1, sizeof(Published));
-    lastShots = xQueueCreate(1, sizeof(shots::Record));
     protocolRequests = xQueueCreate(1, sizeof(protocol::Request));
     protocolReplies = xQueueCreate(1, sizeof(protocol::Reply));
-    if (!lines || !snapshots || !lastShots || !protocolRequests || !protocolReplies ||
+    if (!lines || !protocolRequests || !protocolReplies ||
         xTaskCreatePinnedToCore(runBle, "ble", 8192, nullptr, 1, nullptr, 0) != pdPASS)
     {
-        for (auto allocated : {lines, snapshots, lastShots, protocolRequests, protocolReplies})
+        for (auto allocated : {lines, protocolRequests, protocolReplies})
             if (allocated)
                 vQueueDelete(allocated);
-        lines = snapshots = lastShots = protocolRequests = protocolReplies = nullptr;
-        appLog("BLE", "BLE unavailable; continuing with USB only");
+        lines = protocolRequests = protocolReplies = nullptr;
+        appLog("BLE", "BLE unavailable; continuing without it");
     }
 }

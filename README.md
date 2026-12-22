@@ -22,7 +22,7 @@ Each pass through [the main loop](src/main.cpp) runs three stages in order:
 
 1. [InputHandler](src/input/InputHandler.cpp) reads the keypad and turns contact changes into events such as a press or hold. It remembers previous samples so a held button doesn't fire a new press every pass.
 2. [StateHandler](src/state/StateHandler.cpp) runs the boiler, group and tea handlers. They own the machine's timers and transitions and publish the result in [State](src/state/State.h).
-3. `StateHandler::applyOutputs` rechecks scale permission and closes any unsafe shot. Only then can [StateActor](src/output/StateActor.cpp) read `const State`, drive the valves and pump, and delegate the S27 keypad to [LedActor](src/output/LedActor.cpp). When a dose ends, its LED goes out on the same pass.
+3. `StateHandler::applyOutputs` hands `const State` to [StateActor](src/output/StateActor.cpp), which drives the valves and pump and delegates the S27 keypad to [LedActor](src/output/LedActor.cpp). When a dose ends, its LED goes out on the same pass.
 
 ### Where to put a new rule
 

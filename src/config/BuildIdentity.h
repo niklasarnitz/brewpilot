@@ -19,6 +19,6 @@ constexpr auto machine = BREWPILOT_MACHINE_ID;
 #if defined(BREWPILOT_FIRMWARE_VERSION)
 inline constexpr char version[] = BREWPILOT_FIRMWARE_VERSION;
 #else
-extern const char version[]; // Only main.cpp depends on the generated stamp.
+extern const char version[]; // Only Health.cpp depends on the generated stamp.
 #endif
 } // namespace build

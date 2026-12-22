@@ -167,7 +167,7 @@ struct Oracle
         }
         for (unsigned i = 0; i < 4; ++i)
             require(pulseTarget(machine.volumes, Event(i)) == doses[i], "shared dose");
-        require(machine.volumes.getTeaWaterSetting() == teaMs, "tea duration");
+        require(machine.volumes.tea.duration() == teaMs, "tea duration");
         const auto &r = machineConfig.relayConfig;
         require(testPins[pins::RELAY_GROUP_ONE] == (one != r.groupOneInverted), "group 1 relay");
         require(testPins[pins::RELAY_GROUP_TWO] == (two != r.groupTwoInverted), "group 2 relay");
@@ -183,8 +183,8 @@ void replay(std::initializer_list<Step> steps)
     Oracle model;
     for (unsigned i = 0; i < 4; ++i)
         if (model.doses[i]) machine.volumes.dose.setTarget(Preset(unsigned(Event(i))), DoseMode::Volumetric, model.doses[i], false);
-    machine.volumes.writeTeaWaterSetting(model.teaMs);
-    machine.volumes.editCleaning(4, {10000, 5000, 2, 100}, false);
+    machine.volumes.tea.setDuration(model.teaMs, false);
+    machine.volumes.cleaning.edit(4, {10000, 5000, 2, 100}, false);
     unsigned tick = 0;
     try
     {
@@ -202,7 +202,7 @@ void replay(std::initializer_list<Step> steps)
     catch (const std::exception &e)
     {
         std::ostringstream out;
-        out << (machineConfig.groupTwoActive ? "M29" : "S27") << " tick " << tick << ": " << e.what()
+        out << (bool(GROUP_TWO_ACTIVE) ? "M29" : "S27") << " tick " << tick << ": " << e.what()
             << " (G1,G2,tea=none/press/hold:0/1/2,ms,p1,p2)";
         for (auto s : steps)
             out << " [" << int(s.one) << ',' << int(s.two) << ',' << int(s.tea) << ',' << s.ms
@@ -218,9 +218,9 @@ void boundedTransitionMatrix()
     // holds are events, not inferred from the preceding key or its duration.
     std::vector<Step> frames;
     for (unsigned a = 0; a < 8; ++a)
-        for (unsigned b = machineConfig.groupTwoActive ? 0 : unsigned(none); b < 8; ++b)
+        for (unsigned b = bool(GROUP_TWO_ACTIVE) ? 0 : unsigned(none); b < 8; ++b)
             for (Tea tea : {Tea::None, Tea::Press, Tea::Hold})
-                frames.push_back({Event(a), Event(b), tea, 50, 1, machineConfig.groupTwoActive ? 2u : 0u});
+                frames.push_back({Event(a), Event(b), tea, 50, 1, bool(GROUP_TWO_ACTIVE) ? 2u : 0u});
     for (auto a : frames)
         for (auto b : frames)
             replay({a, b});

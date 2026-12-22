@@ -1,19 +1,19 @@
 #include "protocol/Machine.h"
-#include "ble/Shots.h"
+#include "domain/Shots.h"
 
 namespace protocol
 {
 uint32_t token(const Request &request)
 {
     const auto *in = request.bytes.data() + 2;
-    return shots::get<uint32_t>(in);
+    return bytes::get<uint32_t>(in);
 }
 
 Reply hello(uint32_t session)
 {
     Request request;
     auto *out = request.bytes.data() + 2;
-    shots::put(out, session);
+    bytes::put(out, session);
     return replyTo(request, Result::Ok);
 }
 

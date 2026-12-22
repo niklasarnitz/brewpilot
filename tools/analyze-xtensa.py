@@ -29,7 +29,10 @@ def analyze(entry, output):
     print(f'Analyzing {source}', flush=True)
     command = shlex.split(entry['command'])
     command[command.index('-o') + 1] = str(output)
-    command.extend(['-fanalyzer', '-fdiagnostics-plain-output'])
+    # LTO defers analysis to the link step, which this compile-only check never runs.
+    # Model the ESP32's prebuilt libstdc++: ordinary operator new throws on failure.
+    # With -fno-exceptions GCC 14 instead assumes it can return null, even inside vector.
+    command.extend(['-fno-lto', '-fexceptions', '-fanalyzer', '-fdiagnostics-plain-output'])
     allowed = baseline.get(source, []).copy()
     command.extend(f'-Wno-error=analyzer-{check}' for _, check in allowed)
     result = subprocess.run(command, cwd=entry['directory'], stderr=subprocess.PIPE, text=True)

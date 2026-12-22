@@ -12,9 +12,7 @@ constexpr uint32_t DEBOUNCE_TIME_MS = 20;
 InputHandler::InputHandler(ButtonEvent &buttonEvent)
     : buttonMatrix(rawKeys),
       handlers{
-#if GROUP_ONE_ACTIVE
           {buttonMatrixState.groupOne, buttonEvent.groupOne, 1},
-#endif
 #if GROUP_TWO_ACTIVE
           {buttonMatrixState.groupTwo, buttonEvent.groupTwo, 2},
 #endif
@@ -43,8 +41,7 @@ void InputHandler::readInputs(const State &state, CalibrationArm arm, DoseIntent
         return g.leftSingleDose | g.leftDoubleDose | g.continuous | g.rightSingleDose | g.rightDoubleDose;
     };
     bool anyKey = keys.tea;
-    if constexpr (GROUP_ONE_ACTIVE)
-        anyKey |= anyGroupKey(keys.groupOne);
+    anyKey |= anyGroupKey(keys.groupOne);
     if constexpr (GROUP_TWO_ACTIVE)
         anyKey |= anyGroupKey(keys.groupTwo);
     if (state.updatingFirmware)
@@ -89,8 +86,7 @@ void InputHandler::readInputs(const State &state, CalibrationArm arm, DoseIntent
                 event = Event::NONE;
         }
     };
-    if constexpr (GROUP_ONE_ACTIVE)
-        handleGroup(1, handlers[0], state.groupOne, buttonEvent.groupOne);
+    handleGroup(1, handlers[0], state.groupOne, buttonEvent.groupOne);
     if constexpr (GROUP_TWO_ACTIVE)
         handleGroup(2, handlers[groupCount - 1], state.groupTwo, buttonEvent.groupTwo);
     previousCalibrationGroup = arm.afterPoll;
@@ -122,8 +118,7 @@ uint32_t InputHandler::sampleKeys()
         released &= settle(raw.rightDoubleDose, stable.rightDoubleDose);
         groupReleased[index] = released && continuousReleased[index];
     };
-    if constexpr (GROUP_ONE_ACTIVE)
-        settleGroup(0, rawKeys.groupOne, buttonMatrixState.groupOne);
+    settleGroup(0, rawKeys.groupOne, buttonMatrixState.groupOne);
     if constexpr (GROUP_TWO_ACTIVE)
         settleGroup(1, rawKeys.groupTwo, buttonMatrixState.groupTwo);
     teaReleased = settle(rawKeys.tea, buttonMatrixState.tea);

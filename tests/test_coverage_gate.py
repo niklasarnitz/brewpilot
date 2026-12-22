@@ -18,8 +18,9 @@ class CoverageGateTests(unittest.TestCase):
     def report(self, counters):
         group = BOILER.with_name("GroupHeadStateHandler.cpp")
         main = ROOT / "src/main.cpp"
-        protocol = [ROOT / "src/ble" / name for name in ("FirmwareUpdateSession.h", "Scale.h", "Shots.h", "Telemetry.h")]
-        protocol.extend(ROOT / "src" / name for name in ("network/HomeAssistant.h", "network/Settings.h", "ble/scales/remote_scales.h"))
+        protocol = [ROOT / "src" / name for name in (
+            "ota/UpdateSession.h", "domain/Scale.h", "domain/Shots.h", "protocol/Telemetry.h", "utils/Bytes.h",
+            "network/HomeAssistant.h", "network/Settings.h", "ble/scales/remote_scales.h")]
         headers = [BOILER, group, *sorted(set((ROOT / "src").rglob("*.cpp")) - {BOILER, group, main}), *protocol, main]
         files = [{
             "filename": str(header),

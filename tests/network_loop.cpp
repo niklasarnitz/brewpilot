@@ -1,11 +1,13 @@
 #include <NimBLEDevice.h>
 #include <WiFi.h>
+#include <esp_sntp.h>
 #include <mqtt_client.h>
-#include "ble/Ble.h"
+#include "domain/CommandResult.h"
+#include "protocol/Published.h"
 #include "config/SelectedMachine.h"
 #include "network/Lan.h"
 #include "network/Network.h"
-#include "network/ReleaseService.h"
+#include "ota/ReleaseService.h"
 #include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
 #include <ctime>
@@ -17,6 +19,7 @@
 static constexpr std::time_t syncedTime = 1767225600; // 2026-01-01 00:00:00 UTC
 static std::time_t wallClock = syncedTime;
 std::time_t diagnostics::synchronizedTime() { return wallClock; }
+static void clockSyncCallback(timeval *) {}
 
 static std::string_view tlsLog;
 void appLog(const char *, const char *format, ...)
@@ -27,17 +30,12 @@ void appLog(const char *, const char *format, ...)
 static unsigned releaseCommands;
 static unsigned releaseChecks;
 static releaseService::Publication firmware{"{}", "{}", "ticket"};
-void releaseService::poll(bool, uint64_t, firmware_releases::AttachTrust) {}
+void releaseService::poll(bool, uint64_t, ota::AttachTrust) {}
 void releaseService::resetMqtt() {}
-void releaseService::mqttCommand(std::string_view key, std::string_view payload)
+void releaseService::mqttCheck() { ++releaseChecks; }
+void releaseService::mqttInstall(std::string_view ticket)
 {
-    if (key == "firmware_check")
-    {
-        assert(payload == "check");
-        ++releaseChecks;
-        return;
-    }
-    assert(key == "firmware_install" && (payload == "ticket" || payload.empty()));
+    assert(ticket == "ticket" || ticket.empty());
     ++releaseCommands;
 }
 releaseService::Publication releaseService::mqttStatus() { return firmware; }
@@ -72,10 +70,7 @@ void lan::stop()
 }
 static Published snapshot{};
 static bool snapshotReady;
-static shots::Record shot{};
-static bool shotReady;
 bool latestSnapshot(Published &out) { out = snapshot; return snapshotReady; }
-bool latestShot(shots::Record &out) { out = shot; return shotReady; }
 static auto stored = network::encode({1883, "first", "password", "old", "u", "secret"});
 static bool failRead;
 static bool unavailableRead;
@@ -299,7 +294,7 @@ void testCommandBurst()
 
 void testBleSettings()
 {
-    using Result = network::SettingResult;
+    using Result = CommandResult;
     auto &setting = *service.characteristics[0];
     auto &config = *service.characteristics[1];
     NimBLEConnInfo connection(1);
@@ -429,9 +424,12 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         return true;
     }
     case 1:
+        assert((testSntpCalls == std::vector<std::string>{"poll", "0:pool.ntp.org", "1:time.google.com", "2:null", "init"}));
+        testSntpCalls.clear();
         testSettingsReplacement(*settings);
         return true;
     case 2:
+        assert((testSntpCalls == std::vector<std::string>{"stop", "poll", "0:pool.ntp.org", "1:time.google.com", "2:null", "init"}));
         assert(broker.host == "old" && linkStatus() == 1); // A superseded connection is never reported online.
         sendSetting("cleaning_cycles", "9");
         assert(!network::takeCommand(command));
@@ -486,8 +484,11 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         broker.subscriptions = 0;
         WiFi.available = true;
         broker.failure = FakeBroker::Failure::Init;
+        testSntpCalls.clear();
         break;
     case 13:
+        assert((testSntpCalls == std::vector<std::string>{"stop", "poll", "0:pool.ntp.org", "1:time.google.com", "2:null", "init"}));
+        testSntpCalls.clear();
         assert(wait == 1000 && broker.host.empty() && !broker.destroys && lanOnline);
         lanStops = 0;
         WiFi.event(ARDUINO_EVENT_WIFI_STA_DISCONNECTED); // The station has recovered before the next poll.
@@ -495,6 +496,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         broker.failure = FakeBroker::Failure::Register;
         break;
     case 14:
+        assert(testSntpCalls.empty()); // A recovered disconnect between polls does not reconfigure SNTP.
         assert(wait == 1000 && broker.host.empty() && !broker.event && broker.destroys == 1);
         assert(lanStops == 1 && lanOnline);
         broker.failure = FakeBroker::Failure::Start;
@@ -520,7 +522,6 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 19:
         assert(wait == 1000 && broker.availability == "offline" && !broker.states);
         broker.failedTopic.clear();
-        snapshotReady = true;
         break;
     case 20:
         assert(wait == 100 && broker.availability == "online" && broker.subscriptions == 5 && !broker.states);
@@ -532,6 +533,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(!releaseCommands && !releaseChecks);
         sendSetting("firmware_install", "ticket");
         sendSetting("firmware_check", "check");
+        sendSetting("firmware_check", "install");
         assert(releaseCommands == 1 && releaseChecks == 1);
         sendSetting("machine_name", "New Café");
         assert(network::takeCommand(command) && command.kind == network::Command::Kind::MachineName);
@@ -546,29 +548,28 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         network::setDisplayName("");
         network::setDisplayName("New Café");
         snapshot.doseFreshness = 1234;
-        snapshot.cleaningCycles = 255;
-        assert(network::maintenanceRequested() && !network::maintenanceRequested());
+        assert(network::detailsRequested() && !network::detailsRequested());
         {
-            homeAssistant::Maintenance maintenance{};
-            maintenance.usage.machine[size_t(usage::Machine::PumpMs)] = 9876543210;
-            network::publishMaintenance(maintenance);
+            homeAssistant::Details details{};
+            details.usage.machine[size_t(usage::Machine::PumpMs)] = 9876543210;
+            network::publishDetails(details);
         }
-        shotReady = true;
+        snapshotReady = true;
         break;
     case 21:
         assert(wait == 100 && broker.states == 1 && broker.lastState.find(R"("pump":"OFF")") != std::string::npos);
         assert(broker.lastState.find(R"("shots":0,"last_shot_group":null)") != std::string::npos);
-        assert(broker.lastState.find(R"("backflush_cycles":255)") != std::string::npos);
+        assert(broker.lastState.find("backflush_cycles") == std::string::npos);
         assert(broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
-        assert(broker.lastMaintenance.find(R"("usage_pump_ms":9876543210)") != std::string::npos);
-        assert(broker.lastMaintenance.find(R"("machine_name":"New Café")") != std::string::npos);
-        assert(broker.maintenance == 1 && broker.diagnostics == 1);
+        assert(broker.lastDetails.find(R"("usage_pump_ms":9876543210)") != std::string::npos);
+        assert(broker.lastDetails.find(R"("machine_name":"New Café")") != std::string::npos);
+        assert(broker.details == 1 && broker.diagnostics == 1);
         assert(broker.discovery.at("homeassistant/text/test/machine_name/config").find(R"("unique_id":"test_machine_name")") != std::string::npos);
         configsBefore = broker.configs;
         {
-            homeAssistant::Maintenance repeated{};
+            homeAssistant::Details repeated{};
             repeated.usage.machine[size_t(usage::Machine::PumpMs)] = 9876543210;
-            network::publishMaintenance(repeated);
+            network::publishDetails(repeated);
         }
         {
             const auto payload = actionPayload("confirm_mode_timed");
@@ -586,18 +587,18 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     {
         assert(wait == 100 && broker.states == 1);
         assert(broker.configs - configsBefore == 14 + 12 * groupCount);
-        assert(broker.maintenance == 1 && broker.diagnostics == 1);
+        assert(broker.details == 1 && broker.diagnostics == 1);
         const auto clear = actionPayload("clear_diagnostics");
         network::setCommandBusy(false, true);
         sendSetting("clear_diagnostics", clear.c_str());
         network::setCommandBusy(false, false);
         sendSetting("clear_diagnostics", clear.c_str());
         assert(!network::takeCommand(command));
-        homeAssistant::Maintenance changed{};
+        homeAssistant::Details changed{};
         changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
-        network::publishMaintenance(changed);
+        network::publishDetails(changed);
         broker.failedTopic = "brewpilot/test/maintenance";
-        shot = {.seq = 260, .group = 1, .pulses = 731}; // A new shot publishes before the 1 Hz refresh.
+        snapshot.shot = {.seq = 260, .group = 1, .pulses = 731}; // A new shot publishes before the 1 Hz refresh.
         break;
     }
     case 23:
@@ -605,21 +606,21 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(wait == 100 && broker.states == 2 && broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
         assert(broker.lastState.find(R"("shots":260,"last_shot_group":1)") != std::string::npos);
         assert(broker.lastState.find(R"("last_shot_pulses":731)") != std::string::npos);
-        assert(broker.maintenance == 1 && broker.diagnostics == 1);
+        assert(broker.details == 1 && broker.diagnostics == 1);
         broker.failedTopic.clear();
         configsBefore = broker.configs;
         snapshot.doseFreshness = 4321;
-        homeAssistant::Maintenance changed{};
+        homeAssistant::Details changed{};
         changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
-        network::publishMaintenance(changed);
+        network::publishDetails(changed);
         snapshot.machine.flags = 2;
         break;
     }
     case 24:
         assert(wait == 100 && broker.states == 3 && broker.lastState.find(R"("pump":"ON")") != std::string::npos);
         assert(broker.configs - configsBefore == 7);
-        assert(broker.maintenance == 2 && broker.diagnostics == 1);
-        assert(broker.lastMaintenance.find(R"("usage_pump_ms":43)") != std::string::npos);
+        assert(broker.details == 2 && broker.diagnostics == 1);
+        assert(broker.lastDetails.find(R"("usage_pump_ms":43)") != std::string::npos);
         {
             const auto clear = actionPayload("clear_target_left_single");
             sendCommandTopic("brewpilot/test/clear_target_left_single/set", clear, true);
@@ -632,6 +633,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 25:
     {
         assert(wait == 1000 && broker.states == 3 && !lanOnline);
+        testSntpCalls.clear();
         WiFi.available = true;
         const auto oldUnusedReset = actionPayload("reset_usage");
         sendSetting("cleaning_cycles", "9");
@@ -647,6 +649,8 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         break;
     }
     case 26:
+        assert((testSntpCalls == std::vector<std::string>{"stop", "poll", "0:pool.ntp.org", "1:time.google.com", "2:null", "init"}));
+        assert(testClockSync == clockSyncCallback);
         assert(wait == 1000 && broker.states == 3 && lanOnline);
         sendSetting("firmware_install", "ticket");
         assert(releaseCommands == 1);
@@ -755,13 +759,13 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(!saved.tls && configReadback().front() == 1);
         if (step <= 41)
         {
-            homeAssistant::Maintenance unchanged{};
-            network::publishMaintenance(unchanged);
+            homeAssistant::Details unchanged{};
+            network::publishDetails(unchanged);
             if (step == 41)
                 fake::now += 60000;
             break;
         }
-        assert(broker.maintenance == 4 && broker.diagnostics == 3);
+        assert(broker.details == 4 && broker.diagnostics == 3);
         sendSetting("firmware_install", "");
         assert(releaseCommands == 2);
         broker.connect();
@@ -807,7 +811,8 @@ int main()
     network::processSettings(false);
     assert(!network::takeCommand(command));
     const auto start = [](NimBLEService &service) {
-        for (auto *endpoint : network::start("test", factoryId))
+        network::start("test", factoryId);
+        for (auto *endpoint : network::characteristics())
             if (endpoint)
                 service.addCharacteristic(endpoint);
     };
@@ -816,13 +821,13 @@ int main()
         start(failed);
         assert(!networkTask && allocatedQueues.empty());
         network::Command pending;
-        assert(!network::takeCommand(pending) && !network::maintenanceRequested());
+        assert(!network::takeCommand(pending) && !network::detailsRequested());
         network::processSettings(false);
-        network::publishMaintenance({});
-        assert(!maintenanceSample);
+        network::publishDetails({});
+        assert(!detailsSample);
         assert(failed.characteristics.empty());
     };
-    for (auto allocation : {QueueAllocation::Transfer, QueueAllocation::Settings, QueueAllocation::Commands, QueueAllocation::Maintenance})
+    for (auto allocation : {QueueAllocation::Transfer, QueueAllocation::Settings, QueueAllocation::Commands, QueueAllocation::Details})
     {
         failQueue = allocation;
         assertUnavailableNetwork();
@@ -865,6 +870,7 @@ int main()
     stored = enabled;
     start(service);
     assert(networkTask && service.characteristics.size() == 4 && saved.port == 1883);
+    esp_sntp_set_time_sync_notification_cb(clockSyncCallback);
     try { networkTask(nullptr); }
     catch (const Finished &)
     {

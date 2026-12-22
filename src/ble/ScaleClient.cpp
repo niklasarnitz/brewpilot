@@ -98,20 +98,17 @@ class Client
 {
 public:
     explicit Client(ClientSlot slot)
-        : slot(slot), entry(slot == ClientSlot::Primary ? Discovery::primarySlot : Discovery::secondarySlot),
+        : entry(slot == ClientSlot::Primary ? Discovery::primarySlot : Discovery::secondarySlot),
           latest(reading(Link::Scanning)) {}
     void start();
-    bool select(std::optional<Identity> identity, const Client &other);
     bool selectPair(std::optional<Identity> first, Client &other, std::optional<Identity> second);
     void cancelTare() { requestedTare = 0; }
-    Sample poll(bool enabled, uint32_t tareId, bool guarding);
+    Sample poll(bool enabled, uint32_t tareId);
 
 private:
-    const ClientSlot slot;
     Discovery::Slot &entry;
     std::atomic<QueueHandle_t> samples{nullptr};
     std::atomic<bool> overflow{false};
-    std::atomic<bool> guarded{true};
     std::atomic<int32_t> lastWeight{noReading};
     std::atomic<uint32_t> loadLosses{0};
     std::atomic<uint32_t> lastReport{0};
@@ -127,7 +124,7 @@ private:
     bool available() const { return !entry.wanted && !busy; }
     void replace(std::optional<Identity> identity);
 
-    Sample reading(Link link, int32_t tenths = 0, uint32_t at = 0, uint32_t tareId = 0) const;
+    static Sample reading(Link link, int32_t tenths = 0, uint32_t at = 0, uint32_t tareId = 0);
     void publish(Sample sample);
     void reportWeight(float grams);
     TareResult handleTare(RemoteScales &driver, uint32_t request, uint32_t age);
@@ -140,29 +137,16 @@ private:
 Client primary{ClientSlot::Primary};
 Client secondary{ClientSlot::Secondary};
 
-Sample Client::reading(Link link, int32_t tenths, uint32_t at, uint32_t tareId) const
+Sample Client::reading(Link link, int32_t tenths, uint32_t at, uint32_t tareId)
 {
-    return {link, tenths, at, tareId, tenths, tenths,
-            slot == ClientSlot::Primary ? &Sample::primaryValidity : &Sample::secondaryValidity};
+    return {link, tenths, at, tareId, tenths, tenths};
 }
 
 void Client::publish(Sample sample)
 {
-    // The final zero can authorize water before the next poll switches to Running.
-    if (sample.link != Link::Ready)
-        invalidateScale(slot);
-    else if (const bool afterTare = sample.tareId && sample.tareId == requestedTare;
-             (afterTare || guarded) && sample.tenths < minimumTenths)
-    {
-        invalidateScale(slot);
-        // The negative reading itself is still evidence. A later loss must invalidate it too.
-        ++sample.receivedGeneration;
-    }
+    const std::lock_guard lock(openingMutex);
     if (!xQueueSend(samples.load(), &sample, 0))
-    {
-        invalidateScale(slot);
         overflow = true;
-    }
 }
 
 void Client::reportWeight(float grams)
@@ -230,12 +214,10 @@ std::unique_ptr<RemoteScales> Client::connectMatched(bool &connected)
     lastWeight = noReading;
     publish(reading(Link::Connecting));
     driver->setDisconnectCallback([this] {
-        {
-            const std::lock_guard lock(discovery.mutex);
-            // Listen on a scan already in progress, even before this worker retires its handle.
-            entry.disconnected = true;
-        }
         publish(reading(Link::Scanning));
+        const std::lock_guard lock(discovery.mutex);
+        // Listen on a scan already in progress, even before this worker retires its handle.
+        entry.disconnected = true;
     });
     // Unchanged readings are also proof that the scale is still reporting.
     driver->setWeightUpdatedCallback([this](float grams) { reportWeight(grams); });
@@ -329,14 +311,6 @@ void Client::start()
         vQueueDelete(queue);
 }
 
-bool Client::select(std::optional<Identity> identity, const Client &other)
-{
-    const std::lock_guard lock(discovery.mutex);
-    if (!available() || (identity && other.entry.selection && samePeer(*identity, *other.entry.selection))) return false;
-    replace(identity);
-    return true;
-}
-
 bool Client::selectPair(std::optional<Identity> first, Client &other, std::optional<Identity> second)
 {
     const std::lock_guard lock(discovery.mutex);
@@ -354,12 +328,11 @@ void Client::replace(std::optional<Identity> identity)
     entry.peer.reset();
 }
 
-Sample Client::poll(bool enabled, uint32_t tareId, bool guarding)
+Sample Client::poll(bool enabled, uint32_t tareId)
 {
     const auto queue = samples.load();
     if (!queue)
         return reading(Link::Off);
-    guarded = guarding;
     requestedTare = enabled ? tareId : 0;
     entry.wanted = enabled;
     if (!enabled)
@@ -379,7 +352,6 @@ Sample Client::poll(bool enabled, uint32_t tareId, bool guarding)
         if (tareId && next.tareId != tareId && next.link == Link::Ready && lostLoad(latest.tenths, next.tenths))
             interrupted = true;
         const bool continuous = latest.link == Link::Ready && next.link == Link::Ready &&
-                                latest.receivedGeneration == next.receivedGeneration &&
                                 uint32_t(next.at - latest.at) < staleAfterMs;
         interrupted |= latest.link == Link::Ready && !continuous;
         // Pre-tare offsets and post-tare net weights use different zero points.
@@ -418,27 +390,17 @@ void startClient(bool dual)
     if (dual) secondary.start();
 }
 
-bool selectClientScale(ClientSlot slot, std::optional<Identity> selection)
-{
-    return slot == ClientSlot::Primary ? primary.select(selection, secondary) : secondary.select(selection, primary);
-}
-
-bool selectClientScale(std::optional<Identity> selection) { return selectClientScale(ClientSlot::Primary, selection); }
-
 bool selectClientScales(std::optional<Identity> first, std::optional<Identity> second)
 {
     return primary.selectPair(first, secondary, second);
 }
 
-void cancelTare(ClientSlot slot) { (slot == ClientSlot::Primary ? primary : secondary).cancelTare(); }
-
-Sample pollClient(ClientSlot slot, bool enabled, uint32_t tareId, bool guarding)
+namespace
 {
-    return (slot == ClientSlot::Primary ? primary : secondary).poll(enabled, tareId, guarding);
-}
+Client &client(ClientSlot slot) { return slot == ClientSlot::Primary ? primary : secondary; }
+} // namespace
 
-Sample pollClient(bool enabled, uint32_t tareId, bool guarding)
-{
-    return pollClient(ClientSlot::Primary, enabled, tareId, guarding);
-}
+void cancelTare(ClientSlot slot) { client(slot).cancelTare(); }
+
+Sample pollClient(ClientSlot slot, bool enabled, uint32_t tareId) { return client(slot).poll(enabled, tareId); }
 } // namespace scale

@@ -22,7 +22,7 @@ private:
 class RemoteScales : private NimBLEClientCallbacks {
 
 public:
-  void setWeightUpdatedCallback(std::function<void(float)> callback, bool onlyChanges = false);
+  void setWeightUpdatedCallback(std::function<void(float)> callback);
   void setDisconnectCallback(std::function<void()> callback) { disconnected = std::move(callback); }
   bool cleanupPending() const { return client != nullptr; }
 
@@ -45,8 +45,6 @@ protected:
 
   uint32_t millis();
 private:
-  float weight = 0.f;
-
   NimBLEClient* client = nullptr;
   std::atomic<bool> closing{false};
   std::function<void()> disconnected;
@@ -55,5 +53,4 @@ private:
   }
   DiscoveredDevice device;
   std::function<void(float)> weightCallback;
-  bool weightCallbackOnlyChanges = false;
 };
