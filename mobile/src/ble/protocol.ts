@@ -17,7 +17,15 @@ export function networkStatus(link: number | 'applying' | null, config?: ReturnT
 }
 
 export const newestProtocol = 4;
+// First protocol with the update request in ota.ts. Raise it when that request or the transfer changes:
+// older firmware then needs USB.
+export const oldestUpdatableProtocol = 2;
 
+export function firmwareSupport(protocol: number) {
+  if (protocol === newestProtocol) return 'full';
+  if (protocol > newestProtocol) return 'app-outdated';
+  return protocol >= oldestUpdatableProtocol ? 'update-only' : 'none';
+}
 
 export function decodeNetwork(bytes: Uint8Array) {
   const [version, id, result, link] = bytes;

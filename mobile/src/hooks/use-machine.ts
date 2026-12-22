@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PermissionsAndroid, Platform } from 'react-native';
-import { BleATTErrorCode, BleError, BleManager, Device, State, Subscription } from 'react-native-ble-plx';
+import { BleATTErrorCode, BleError, BleManager, Characteristic, Device, State, Subscription } from 'react-native-ble-plx';
 import { toByteArray } from 'base64-js';
 import * as storage from 'expo-secure-store';
 import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
@@ -16,7 +16,7 @@ import {
   logs,
   network,
   networkConfig,
-  newestProtocol,
+  firmwareSupport,
   scaleActivity,
   service,
   Snapshot,
@@ -45,6 +45,15 @@ const maxAttempts = 4;
 const savedKey = 'machine-discovery-v3';
 const enrollmentWarning = 'Saved Wi-Fi credentials are unreadable. Choose “Set up Wi-Fi access again” to replace them over Bluetooth.';
 let manager: BleManager | undefined;
+
+const pairingFailed = 'Bluetooth pairing did not complete. Reconnect and accept the pairing prompt.';
+function pairingRejected(error: unknown) {
+  return error instanceof BleError && (
+    error.attErrorCode === BleATTErrorCode.InsufficientAuthentication ||
+    error.attErrorCode === BleATTErrorCode.InsufficientEncryption ||
+    error.attErrorCode === BleATTErrorCode.InsufficientEncryptionKeySize
+  );
+}
 
 async function allowed() {
   if (Platform.OS !== 'android') return true;
@@ -77,7 +86,7 @@ export function useMachine() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [hasLogs, setHasLogs] = useState(false);
   const [board, setBoard] = useState<
-    Board & { name: string; infoReadAt: number; install?: (release: Release) => Promise<void> }
+    Board & { name: string; infoReadAt: number; updateOnly?: true; install?: (release: Release) => Promise<void> }
   >();
   const [updating, setUpdating] = useState<UpdateProgress & { version: string }>();
   const [installNotice, setInstallNotice] = useState('');
@@ -404,6 +413,7 @@ export function useMachine() {
       let detachBle = () => {};
       let transferring = false;
       let installed = false;
+      let updateOnly = false;
       let pending = 0;
       let tail: Promise<unknown> = Promise.resolve();
       const writing = () => pending > 0;
@@ -518,9 +528,42 @@ export function useMachine() {
           if (active && !installed) {
             transferring = false;
             setUpdating(undefined);
-            deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
+            // Firmware that can only be updated sends no status the app understands.
+            if (!updateOnly) deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
           }
         }
+      }
+
+      // Older firmware: everything stays blocked except the signed update.
+      async function offerUpdate(device: Device, info: Board, characteristics: Characteristic[], id: string,
+        advertisedName: string, infoReadAt: number) {
+        // Protocol 2 has no ID in its info. The advertised name carries the same factory ID.
+        if (info.id !== undefined && hardwareId(info.id) !== id)
+          return fail('Bluetooth identity changed. Scan for the machine again.');
+        const find = (uuid: string) => characteristics.find((item) => item.uuid.toLowerCase() === uuid);
+        if (!find(firmwareControl)?.isWritableWithResponse || !find(firmwareData)?.isWritableWithoutResponse)
+          return fail('This firmware does not support updates from the app. Install new firmware over USB.');
+        try {
+          // Pair now, so that the prompt does not run into the time limit of the update request.
+          // Protocol 2 encrypts only the network settings read, not the update status.
+          await device.readCharacteristicForService(service, find(networkConfig)?.isReadable ? networkConfig : firmwareControl);
+        } catch (error) {
+          if (pairingRejected(error)) return fail(pairingFailed);
+          throw error;
+        }
+        if (!active) return;
+        clearTimeout(timer);
+        clearTimeout(outageTimer);
+        outageTimer = undefined;
+        updateOnly = true;
+        connectedOnce = true;
+        const name = info.name || savedMachines.current.get(id)?.name || advertisedName;
+        rememberMachine(name);
+        setNotice('');
+        setReconnecting(false);
+        setSettings(undefined);
+        setSnapshot(undefined);
+        setBoard({ ...info, id, name, infoReadAt, updateOnly, install: (release) => install(device, info, release) });
       }
 
       async function connect(device: Device, id: string, advertisedName: string) {
@@ -554,7 +597,11 @@ export function useMachine() {
           }
           if (!active) return;
           if (hasInfo && !info) return fail('Machine information unavailable. Reconnect to retry.', true);
-          if (info?.protocol !== newestProtocol) return fail('Incompatible machine firmware. Use matching app and firmware versions.');
+          if (!info) return fail('Machine information is missing. Check the firmware version.');
+          const support = firmwareSupport(info.protocol);
+          if (support === 'app-outdated') return fail('The machine firmware is newer than this app. Update the app.');
+          if (support === 'none') return fail('This firmware is too old to update from the app. Install new firmware over USB.');
+          if (support === 'update-only') return await offerUpdate(device, info, characteristics, id, advertisedName, infoReadAt);
           const peerId = hardwareId(info.id);
           if (!peerId || peerId !== id) return fail('Bluetooth identity changed. Scan for the machine again.');
           const find = (uuid: string) => characteristics.find((item) => item.uuid.toLowerCase() === uuid);
@@ -569,11 +616,7 @@ export function useMachine() {
               const value = await device.readCharacteristicForService(service, telemetry);
               initialStatus = decode(toByteArray(value.value ?? ''));
             } catch (error) {
-              if (error instanceof BleError && (
-                error.attErrorCode === BleATTErrorCode.InsufficientAuthentication ||
-                error.attErrorCode === BleATTErrorCode.InsufficientEncryption ||
-                error.attErrorCode === BleATTErrorCode.InsufficientEncryptionKeySize
-              )) return fail('Bluetooth pairing did not complete. Reconnect and accept the pairing prompt.');
+              if (pairingRejected(error)) return fail(pairingFailed);
               throw error;
             }
           }

@@ -1,6 +1,7 @@
 import { use, useState } from 'react';
 import { Alert } from 'react-native';
 import { Stack } from 'expo-router';
+import { BluetoothFirmware } from '@/components/machine/bluetooth-firmware';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
@@ -16,23 +17,10 @@ import { FirmwareHttpError } from '@/lib/lan-firmware';
 export default function FirmwareSettings() {
   const session = use(MachineContext)!;
   const { snapshot, updating, firmware, lanFirmware, board } = session;
-  const { release, checking, error, setError, check } = firmware;
-  const checkLabel = error ? 'Retry' : 'Check for updates';
   const busy = isBusy(session) || !snapshot || snapshot.uptime < 30;
   const lanWorking = lanFirmware.state?.phase === 'installing' || lanFirmware.state?.phase === 'restarting' ||
     lanFirmware.attempt?.stage === 'sending' || lanFirmware.attempt?.stage === 'accepted';
 
-  async function install() {
-    if (!board?.install || !release || busy || lanWorking) return;
-    setError('');
-    try {
-      await board.install(release);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Update failed. Reconnect to try again.');
-    }
-  }
-
-  const development = board && !/^v\d+\.\d+\.\d+$/.test(board.firmware);
   const installed = lanFirmware.state?.installed || board?.firmware;
   if (updating)
     return (
@@ -51,51 +39,7 @@ export default function FirmwareSettings() {
         <Text selectable variant="detail" tone="muted">App {appBuild}</Text>
       </Card>
       <WifiFirmware busy={busy} />
-      {release ? (
-        <Card className="gap-3">
-          <Text variant="detail" tone="muted">Bluetooth · Phone downloads the update</Text>
-          <Text variant="headline">
-            {development ? 'Stable firmware' : 'Update available'} · {release.version}
-          </Text>
-          <Text className="font-semibold">What’s new</Text>
-          <Text selectable>{release.notes}</Text>
-        </Card>
-      ) : (
-        board?.install &&
-        !error && (
-          <Text tone="muted">
-            {checking ? 'Checking for updates…' : 'No compatible update available.'}
-          </Text>
-        )
-      )}
-      {!!error && (
-        <Text selectable accessibilityRole="alert" tone="error">
-          {error}
-        </Text>
-      )}
-      {release && development && (
-        <Text variant="detail" tone="muted">
-          This replaces a development build. The stable release may be older.
-        </Text>
-      )}
-      {release && (
-        <Text variant="detail" tone="muted">
-          {busy
-            ? 'Wait until the machine is idle and has been on for 30 seconds.'
-            : 'The machine will restart. Keep it powered on and the app open during installation.'}
-        </Text>
-      )}
-      {release && (
-        <Action label={`Install ${release.version} over Bluetooth`} off={busy || lanWorking} run={() => void install()} />
-      )}
-      {board?.install && !release && (
-        <Action
-          primary
-          label={checking ? 'Checking…' : `${checkLabel} over Bluetooth`}
-          off={checking}
-          run={check}
-        />
-      )}
+      <BluetoothFirmware board={board} firmware={firmware} busy={busy} blocked={lanWorking} />
     </SettingsScroll>
   );
 }

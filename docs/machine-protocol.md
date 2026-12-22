@@ -1,6 +1,6 @@
 # Machine protocol 4
 
-The public BLE Info characteristic (`6E400005-B5A3-F393-E0A9-E50E24DCCA9E`) advertises protocol 4. Its JSON `id` is the factory eFuse MAC in byte order: 12 uppercase hex characters, no separators, with leading zeros preserved (for example `0001ABCDEF23`). The ID is independent of the advertised name, display name and phone’s BLE peripheral identifier. The app requires a matching protocol version.
+The public BLE Info characteristic (`6E400005-B5A3-F393-E0A9-E50E24DCCA9E`) advertises protocol 4. Its JSON `id` is the factory eFuse MAC in byte order: 12 uppercase hex characters, no separators, with leading zeros preserved (for example `0001ABCDEF23`). The ID is independent of the advertised name, display name and phone’s BLE peripheral identifier. The app requires a matching protocol version for everything except the signed Bluetooth firmware update, which it also offers to older firmware from protocol 2 on.
 
 All other machine reads and writes require an encrypted BLE connection. Open pairing remains available without physical confirmation; it is not an ownership or proximity check. Notifications go only to an encrypted subscriber. Read protected telemetry before subscribing to trigger pairing if needed, even if public Info is unavailable. An early CCCD subscription cannot take over a stream from another peer; if a stream already had a subscriber, subscribe again once the link is encrypted.
 
@@ -60,7 +60,7 @@ Treat the history namespace, shot IDs and sample indices as unsigned 64-bit valu
 
 ## Upgrade, repair, and rollback
 
-Use the matching app and firmware. Record any settings you need from an older image before upgrading. Unsupported records do not trigger conversion or erasure; the firmware handles each record separately.
+Use the matching app and firmware. An app that finds older firmware offers only the Bluetooth firmware update. Record any settings you need from an older image before upgrading. Unsupported records do not trigger conversion or erasure; the firmware handles each record separately.
 
 | Data | What the current release does |
 | --- | --- |
