@@ -94,6 +94,43 @@ void delayedJournalRecovery()
     require(journal.entries().boot == 13 && journal.entries().events[0].at.boot == 13 &&
                 testStorage.at("SHOT_EPOCH") == 13 && m.history.startShot() == (shots::Id(13) << 32) + 1,
             "a recovered journal and the first shot agree even when the journal was ahead");
+
+    StateMachineFixture reverse;
+    journal.begin(reverse.preferences, ESP_RST_POWERON, "previous");
+    journal.setBoot(3);
+    journal.record(Code::FlowSetup);
+    journal.persist(reverse.preferences, true);
+    testStorage["SHOT_EPOCH"] = 12;
+    testFailReadKey = "DIAG";
+    journal.begin(reverse.preferences, ESP_RST_POWERON, "current");
+    testFailReadKey.clear();
+    reverse.history.load(reverse.preferences);
+    testMillis += 5000;
+    journal.persist(reverse.preferences, true);
+    Log disk{};
+    require(reverse.preferences.readDiagnostics(disk) == PreferenceHelper::Read::Loaded && disk.boot == 4 &&
+                disk.events[0].at.boot == 3 && disk.events[1].at.boot == 4 &&
+                disk.totals[unsigned(Code::JournalUnreadable)].first.boot == 4,
+            "journal recovery initially persists its own lower boot and fault stamp");
+    reverse.history.save(reverse.preferences);
+    const auto &total = journal.entries().totals[unsigned(Code::JournalUnreadable)];
+    require(testStorage.at("SHOT_EPOCH") == 13 && journal.entries().boot == 13 &&
+                journal.entries().events[1].at.boot == 13 && total.first.boot == 13 && total.last.boot == 13,
+            "the higher shot epoch renumbers the recovered journal in memory");
+    testMillis += 61000;
+    journal.persist(reverse.preferences, true);
+    require(reverse.preferences.readDiagnostics(disk) == PreferenceHelper::Read::Loaded && disk.boot == 13 &&
+                disk.events[0].at.boot == 3 && disk.events[1].at.boot == 13 &&
+                disk.totals[unsigned(Code::JournalUnreadable)].first.boot == 13 &&
+                disk.totals[unsigned(Code::JournalUnreadable)].last.boot == 13,
+            "the renumbered journal and fault stamps reach flash after batching");
+    Journal reboot;
+    reboot.begin(reverse.preferences, ESP_RST_POWERON, "reboot");
+    require(reboot.entries().boot == 14 && reboot.entries().events[0].at.boot == 3 &&
+                reboot.entries().events[1].at.boot == 13 && reboot.entries().totals[unsigned(Code::FlowSetup)].last.boot == 3 &&
+                reboot.entries().totals[unsigned(Code::JournalUnreadable)].first.boot == 13 &&
+                reboot.entries().totals[unsigned(Code::JournalUnreadable)].last.boot == 13,
+            "reboot preserves the corrected historical stamps and advances the boot");
 }
 
 void startupHistoryRecovery()

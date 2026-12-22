@@ -165,6 +165,8 @@ bool Journal::awaitingBaseline() const { return loadState == LoadState::Retry; }
 
 void Journal::setBoot(uint32_t boot)
 {
+    if (boot == log.boot)
+        return;
     const auto renumber = [this, boot](Stamp &stamp) {
         if (stamp.boot == log.boot)
             stamp.boot = boot;
@@ -178,6 +180,7 @@ void Journal::setBoot(uint32_t boot)
             renumber(total.last);
         }
     log.boot = boot;
+    dirty = true;
 }
 
 void Journal::clear()
