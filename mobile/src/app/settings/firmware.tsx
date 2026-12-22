@@ -32,11 +32,11 @@ export default function FirmwareSettings() {
 
   const development = board && !/^v\d+\.\d+\.\d+$/.test(board.firmware);
   const installed = lanFirmware.state?.installed || board?.firmware;
-  if (updating && release)
+  if (updating)
     return (
       <>
         <Stack.Screen options={{ headerShown: false, gestureEnabled: false }} />
-        <Installation progress={updating} version={release.version} />
+        <Installation progress={updating} version={updating.version} />
       </>
     );
   return (

@@ -26,6 +26,7 @@ import {
   Snapshot,
 } from '@/ble/protocol';
 import { bleRecovery } from '@/lib/ble-recovery';
+import { bootedAfterTransfer, installFailure } from '@/lib/ble-install';
 import { machineCommands, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
 import {
@@ -83,7 +84,7 @@ export function useMachine() {
   const [board, setBoard] = useState<
     Board & { name: string; infoReadAt: number; install?: (release: Release) => Promise<void> }
   >();
-  const [updating, setUpdating] = useState<UpdateProgress>();
+  const [updating, setUpdating] = useState<UpdateProgress & { version: string }>();
   const pendingInstall = useRef<{ id: string; version: string; transferStartedAt: number }>(undefined);
   const [mqtt, setMqtt] = useState<{
     link: number | 'applying' | null;
@@ -116,6 +117,18 @@ export function useMachine() {
     calibrate: (...args: Parameters<ReturnType<typeof machineSettings>['calibrate']>) => machineSettings(send).calibrate(...args),
     endCalibration: (group: number) => machineSettings(send).calibrate('disarm', group),
   }), [send]);
+
+  useEffect(() => {
+    if (updating?.phase !== 'installed') return;
+    const attempt = pendingInstall.current;
+    const timeout = setTimeout(() => {
+      if (!attempt || pendingInstall.current !== attempt) return;
+      pendingInstall.current = undefined;
+      setUpdating(undefined);
+      setNotice(installFailure(attempt.version));
+    }, 90000);
+    return () => clearTimeout(timeout);
+  }, [updating]);
 
   useEffect(() => {
     if (!commandsOnline) return;
@@ -244,7 +257,9 @@ export function useMachine() {
         return;
       }
       setReconnecting(false);
-      setNotice(enrollmentUnreadable ? enrollmentWarning : message);
+      const installAttempt = pendingInstall.current;
+      if (installAttempt) finishInstall(installAttempt);
+      else setNotice(enrollmentUnreadable ? enrollmentWarning : message);
       setNearby([]);
       setSettings(undefined);
       setSnapshot(undefined);
@@ -290,11 +305,8 @@ export function useMachine() {
       if (!open() || pendingInstall.current !== attempt || attempt.id !== selection?.id) return;
       pendingInstall.current = undefined;
       setUpdating(undefined);
-      if (running !== attempt.version) {
-        setNotice(running
-          ? `Update not confirmed. Expected ${attempt.version}; the machine is running ${running}.`
-          : `Could not confirm that ${attempt.version} booted. Check the running firmware version.`);
-      }
+      const failure = installFailure(attempt.version, running);
+      if (failure) setNotice(failure);
     }
 
     function dropLan() {
@@ -356,13 +368,11 @@ export function useMachine() {
         let checkingInstall = false;
         async function checkInstall(state: Snapshot, requestedAt: number) {
           const attempt = pendingInstall.current;
-          // A live LAN connection can still be talking to the old boot during the restart delay.
-          // Uptime is rounded down to seconds; use the earliest possible boot time.
           if (!attempt || attempt.id !== target.id || checkingInstall ||
-              requestedAt - (state.uptime + 1) * 1000 <= attempt.transferStartedAt) return;
+              !bootedAfterTransfer(attempt.transferStartedAt, requestedAt, state.uptime)) return;
           checkingInstall = true;
           const health = await machineSettings(link.commands).health().catch(() => undefined);
-          if (!signal.signal.aborted) finishInstall(attempt, health?.firmware);
+          if (!signal.signal.aborted && health) finishInstall(attempt, health.firmware);
           checkingInstall = false;
         }
         try {
@@ -583,7 +593,7 @@ export function useMachine() {
       }
 
       async function transfer(device: Device, info: Board, release: Release) {
-        setUpdating({ phase: 'download' });
+        setUpdating({ phase: 'download', version: release.version });
         const download = new AbortController();
         const stop = () => download.abort();
         signal.addEventListener('abort', stop);
@@ -602,7 +612,7 @@ export function useMachine() {
           if (!active) return;
           transferring = true;
           clearTimeout(timer);
-          setUpdating({ phase: 'waiting' });
+          setUpdating({ phase: 'waiting', version: release.version });
           const transferStartedAt = performance.now();
           await uploadFirmware(
             connection,
@@ -612,7 +622,7 @@ export function useMachine() {
               if (progress.phase === 'installed' && selection) {
                 pendingInstall.current = { id: selection.id, version: release.version, transferStartedAt };
               }
-              setUpdating(progress);
+              setUpdating({ ...progress, version: release.version });
             },
             signal,
             signature,
@@ -670,9 +680,12 @@ export function useMachine() {
           const command = find(commandCharacteristic);
           if (!status?.isReadable || !status.isNotifiable || !command?.isReadable || !command.isWritableWithResponse)
             return fail('Machine status or commands are missing. Check the firmware version.');
+          const statusRequestedAt = performance.now();
+          let initialStatus: Snapshot;
           {
             try {
-              await device.readCharacteristicForService(service, telemetry);
+              const value = await device.readCharacteristicForService(service, telemetry);
+              initialStatus = decode(toByteArray(value.value ?? ''));
             } catch (error) {
               if (error instanceof BleError && (
                 error.attErrorCode === BleATTErrorCode.InsufficientAuthentication ||
@@ -790,8 +803,10 @@ export function useMachine() {
                 acceptStatus(state, 'ble', name);
                 if (firstStatus) {
                   const attempt = pendingInstall.current;
-                  if (attempt) finishInstall(attempt, info?.firmware);
-                  else setUpdating(undefined);
+                  if (attempt) {
+                    if (bootedAfterTransfer(attempt.transferStartedAt, statusRequestedAt, initialStatus.uptime))
+                      finishInstall(attempt, info?.firmware);
+                  } else setUpdating(undefined);
                   if (manager) void prepareLan(device, manager, peerId);
                 }
                 if (!transferring) deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
