@@ -41,6 +41,7 @@ struct Progress
     uint32_t received;
     uint32_t size;
     bool direct; // True only for a non-idle direct session.
+    uint32_t progressedAt = 0; // Admission or the last completed flash write.
 };
 
 // Outside the range of BLE connection handles.
@@ -235,7 +236,7 @@ public:
     bool active() const { return phase == Phase::Receiving || phase == Phase::Restarting; }
     bool isDownload() const { return owner == downloadOwner; }
     bool restartDue(uint32_t now) const { return phase == Phase::Restarting && int32_t(now - restartAt) >= 0; }
-    Progress progress() const { return {phase, result, received, size, phase != Phase::Idle && isDownload()}; }
+    Progress progress() const { return {phase, result, received, size, phase != Phase::Idle && isDownload(), lastProgress}; }
 
     Result finishDownload(Result outcome)
     {

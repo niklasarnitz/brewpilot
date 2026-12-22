@@ -265,7 +265,7 @@ ota::Result admitDownload(uint32_t size, const uint8_t *signature, uint32_t star
 ota::Result receiveDownload(const char *url, uint32_t size, const uint8_t *signature, ota::AttachTrust trust, uint32_t start)
 {
     ota::HttpsGet response(url, trust);
-    if (const auto opened = response.open(); opened != ota::Result::None)
+    if (const auto opened = response.open(start); opened != ota::Result::None)
         return opened;
     if (response.length() != size)
         return ota::Result::BadRequest;
@@ -274,7 +274,7 @@ ota::Result receiveDownload(const char *url, uint32_t size, const uint8_t *signa
     char chunk[1024];
     for (auto status = progress(); status.phase == ota::Phase::Receiving; status = progress())
     {
-        const int bytes = response.read(chunk, std::min<size_t>(sizeof(chunk), size - status.received));
+        const int bytes = response.read(chunk, std::min<size_t>(sizeof(chunk), size - status.received), status.progressedAt);
         if (bytes <= 0)
             return ota::HttpsGet::failure(bytes);
         writeDownload(reinterpret_cast<const uint8_t *>(chunk), bytes);

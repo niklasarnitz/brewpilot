@@ -15,6 +15,7 @@
 #include <esp_ota_ops.h>
 #include <esp_timer.h>
 #include <esp_http_client.h>
+#include <esp_transport.h>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -187,6 +188,44 @@ struct TransferTests
         control->readEvent(phone);
         check(control->getValue()[2] == disconnected, "preflight failures preserve the most recent BLE status");
 
+        fake::httpHeaders = [] { fake::now += ota::stallTimeoutMs; };
+        fake::failBegin = true;
+        check(download() == Result::Timeout && fake::updateBegun == 0, "late headers never reach flash admission");
+        fake::httpOpenResult = ESP_ERR_HTTP_CONNECTING;
+        fake::onDelay = [] { fake::now += ota::stallTimeoutMs; };
+        check(download() == Result::Timeout && fake::httpConfig.is_async, "a slow TLS handshake exhausts preflight");
+        fake::httpOpenResult = ESP_OK;
+        fake::onDelay = nullptr;
+        fake::now = UINT32_MAX - 1000;
+        fake::httpHeaders = [] {
+            if (fake::httpStatus == 200)
+            {
+                fake::now += 20000;
+                fake::httpStatus = 302;
+                esp_http_client_event_t event{HTTP_EVENT_ON_HEADER, "Location", url, fake::httpConfig.user_data};
+                fake::httpConfig.event_handler(&event);
+                return;
+            }
+            fake::httpStatus = 200;
+            check(fake::httpTimeout == 10000, "redirect gets only the remaining handshake budget");
+            fake::transportRead = [](int timeout) {
+                fake::now += 4000;
+                return timeout == 10000 ? ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT : 1;
+            };
+            check(__wrap_esp_transport_read(nullptr, nullptr, 1, 30000) == 1, "partial TLS records can resume");
+            fake::transportRead = [](int timeout) {
+                check(timeout == 2000, "trickled headers cannot restart the timeout");
+                fake::now += timeout;
+                return ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT;
+            };
+            check(__wrap_esp_transport_read(nullptr, nullptr, 1, 30000) == 0, "expire a blocked header read");
+        };
+        check(download() == Result::Timeout && !fake::updateBegun, "redirects share one preflight deadline across rollover");
+        fake::transportRead = [](int timeout) { return timeout; };
+        check(__wrap_esp_transport_read(nullptr, nullptr, 1, 42) == 42, "unrelated transport reads keep their timeout");
+        fake::transportRead = nullptr;
+        fake::failBegin = false;
+        fake::httpHeaders = nullptr;
         fake::onDelay = nullptr;
         fake::httpCleanup = [] { firmwareUpdate::loop(true, false); };
         check(download() == Result::Timeout && fake::updateBegun == 0,
@@ -317,7 +356,14 @@ struct TransferTests
         using ota::Result;
         fake::now = UINT32_MAX - 5000; // Cross millis() rollover during an active download.
         const uint32_t start = fake::now;
+        fake::transportRead = [start](int timeout) {
+            const auto remaining = ota::downloadTimeoutMs - (fake::now - start);
+            check(unsigned(timeout) == std::min(remaining, ota::stallTimeoutMs),
+                  "a blocked body read cannot outlast the stall or total budget");
+            return 1;
+        };
         fake::httpRead = [start](char *, int) {
+            check(__wrap_esp_transport_read(nullptr, nullptr, 1, 30000) == 1, "read within the transfer budget");
             fake::now += 20000;
             const bool expired = fake::now - start >= ota::downloadTimeoutMs;
             check(firmwareUpdate::loop(true, false) != expired,
@@ -326,11 +372,28 @@ struct TransferTests
         };
         check(download() == Result::Timeout && fake::updateEndAttempts == 0, "regular progress cannot extend the total deadline");
         fake::httpRead = nullptr;
+        fake::transportRead = nullptr;
     }
 
     void checkLateDownload()
     {
         using ota::Result;
+        fake::onDelay = [] {
+            firmwareUpdate::loop(true, false);
+            fake::now += 7000; // The download worker resumes late after flash admission.
+        };
+        fake::transportRead = [](int timeout) {
+            check(timeout == 23000, "a delayed worker cannot extend the first body deadline");
+            fake::now += timeout;
+            return ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT;
+        };
+        fake::httpRead = [](char *buffer, int capacity) {
+            check(!__wrap_esp_transport_read(nullptr, buffer, capacity, 30000), "stall during the first body read");
+            return -ESP_ERR_HTTP_EAGAIN;
+        };
+        check(download() == Result::Timeout, "measure the stall from admission, not the start of read");
+        fake::transportRead = nullptr;
+        fake::onDelay = [] { firmwareUpdate::loop(true, false); };
         fake::httpRead = [](char *buffer, int) {
             fake::now += ota::stallTimeoutMs + 1;
             buffer[0] = 'x';
