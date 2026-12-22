@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <array>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
@@ -14,10 +15,9 @@ using Event = GroupHeadButtonEvent;
 
 // Group numbers this machine has; whole-machine scenarios loop over these.
 inline constexpr auto activeGroups = [] {
-    std::array<int, GROUP_ONE_ACTIVE + GROUP_TWO_ACTIVE> groups{};
+    std::array<int, groupCount> groups{};
     size_t next = 0;
-    if constexpr (GROUP_ONE_ACTIVE)
-        groups[next++] = 1;
+    groups[next++] = 1;
     if constexpr (GROUP_TWO_ACTIVE)
         groups[next++] = 2;
     return groups;
@@ -29,11 +29,28 @@ inline void require(bool condition, const char *message)
         throw std::runtime_error(message);
 }
 
-inline uint32_t pulseTarget(const VolumetricsHelper &volumes, Event key)
+inline uint32_t pulseTarget(const MachineSettings &volumes, Event key)
 {
     const auto &settings = volumes.dose.settings();
     const auto preset = presetFor(key);
     return settings.mode == DoseMode::Volumetric && isPreset(preset) ? settings.targets[unsigned(preset)] : 0;
+}
+
+// The simulated radio in boot.cpp hands this to the primary channel, whether or not a scale is assigned.
+inline std::optional<scale::Sample> testScaleReading;
+inline void reportScale(ScaleControl &control, scale::Sample reading)
+{
+    testScaleReading = reading;
+    control.poll(true);
+    testScaleReading.reset();
+}
+
+// The link dropped and returned between two polls.
+inline scale::Sample interruptedReading(int tenths, uint32_t tareId = 0)
+{
+    scale::Sample reading{scale::Link::Ready, tenths, millis(), tareId};
+    reading.interrupted = true;
+    return reading;
 }
 
 // Only the hardware boundary is simulated; handlers and persistence are real.
@@ -46,7 +63,7 @@ struct StateMachineFixture
     }
 
     PreferenceHelper preferences;
-    VolumetricsHelper volumes{preferences};
+    MachineSettings volumes{preferences};
     State state{volumes.programming};
     ButtonEvent events{};
     ShotHistory history;
@@ -57,6 +74,7 @@ struct StateMachineFixture
     {
         testStorage.clear();
         testBlobs.clear();
+        diagnostics::journal.setBoot(0); // Blank storage has numbered no boot.
         testFailOpen = testFailWrite = false;
         testMillis = 1;
         testProbe = 0;
@@ -81,13 +99,13 @@ struct StateMachineFixture
 
     void enableWeight(const DoseValues &targets)
     {
-        require(volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm weight dosing");
-        require(volumes.dose.setTargets(DoseMode::BrewByWeight, targets) == 0, "program the active weight targets");
+        require(volumes.dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Ok, "confirm weight dosing");
+        require(volumes.dose.setTargets(DoseMode::BrewByWeight, targets) == CommandResult::Ok, "program the active weight targets");
     }
 
     void pulses(int group, unsigned count)
     {
-        if (group < firstGroup || group >= firstGroup + int(groupCount))
+        if (group < 1 || group > int(groupCount))
             throw std::logic_error("this machine has no flow meter for that group");
         while (count--)
             handler.flowMeter(group).pulse();

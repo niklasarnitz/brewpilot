@@ -2,21 +2,21 @@
 
 #include "Log.h"
 
-TeaStateHandler::TeaStateHandler(const ButtonEvent &buttons, State &state, VolumetricsHelper &volumetricsHelper)
+TeaStateHandler::TeaStateHandler(const ButtonEvent &buttons, State &state, MachineSettings &machineSettings)
     : buttons(buttons),
       isExtractingTeaWater(state.isExtractingTeaWater),
-      volumetricsHelper(volumetricsHelper) {}
+      machineSettings(machineSettings) {}
 
 void TeaStateHandler::stop()
 {
     isExtractingTeaWater = false;
-    volumetricsHelper.programming.release(ProgrammingTarget::TEA);
+    machineSettings.programming.release(ProgrammingTarget::TEA);
 }
 
 void TeaStateHandler::handleState(uint32_t now)
 {
-    auto &programming = volumetricsHelper.programming;
-    const auto setting = volumetricsHelper.getTeaWaterSetting();
+    auto &programming = machineSettings.programming;
+    const auto setting = machineSettings.tea.duration();
     if (buttons.teaReleased)
         stopOnly = false;
     else if (wasReleased ? isExtractingTeaWater : setting != previousSetting)
@@ -43,7 +43,7 @@ void TeaStateHandler::handleState(uint32_t now)
         {
             stop();
             if (learning && elapsed <= UINT32_MAX)
-                volumetricsHelper.queueLearnedTea(uint32_t(elapsed));
+                machineSettings.queueLearnedTea(uint32_t(elapsed));
         }
 
         else if (elapsed >= duration)

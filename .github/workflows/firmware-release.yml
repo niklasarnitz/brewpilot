@@ -35,17 +35,28 @@ jobs:
           test "$(git describe --tags --match 'fw-v*' --always --dirty)" = "$TAG"
           python -m pip install --only-binary :all: --require-hashes -r .github/firmware-requirements.txt
           pio run
+      - name: Collect signed compatible images from stable release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # No build signing key in this network step. Only retained 64-byte signatures are downloaded,
+        # never historical binaries or manifests. Missing/unsigned assets are not OTA candidates.
+        run: |
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > "$RUNNER_TEMP/firmware-releases.json"
+          python tools/package-firmware.py --collect-history "$TAG" "$RUNNER_TEMP/firmware-releases.json" "$RUNNER_TEMP/firmware-history.json"
       - name: Package and sign OTA images by embedded target
         # Fails without the key: a release without signatures could not be installed over Bluetooth.
         env:
           FIRMWARE_SIGNING_KEY: ${{ secrets.FIRMWARE_SIGNING_KEY }}
-        run: python tools/package-firmware.py "$TAG" "$RUNNER_TEMP/firmware"
+          RELEASE_NOTES: ${{ github.event.release.body }}
+        run: python tools/package-firmware.py "$TAG" "$RUNNER_TEMP/firmware" "$RUNNER_TEMP/firmware-history.json"
       - uses: actions/upload-artifact@v4
         with:
           name: firmware
           path: |
             ${{ runner.temp }}/firmware/*.bin
             ${{ runner.temp }}/firmware/*.bin.sig
+            ${{ runner.temp }}/firmware/firmware.json
           if-no-files-found: error
 
   attach:
@@ -59,9 +70,29 @@ jobs:
         with:
           name: firmware
           path: firmware
-      - name: Attach binaries and signatures to the firmware release
+      - name: Attach binaries, signatures and the update manifest to the firmware release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" firmware/*.bin firmware/*.bin.sig --clobber
+        # The manifest goes last: machines read it from the latest release and then fetch the image it names.
+        run: |
+          gh release upload "$TAG" firmware/*.bin firmware/*.bin.sig --clobber
+          gh release upload "$TAG" firmware/firmware.json --clobber
+
+  # Machines look for updates in the latest release, so a PCB or app release must not take that place.
+  keep-firmware-latest:
+    if: ${{ !startsWith(github.event.release.tag_name, 'fw-v') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Mark the newest stable firmware release as latest again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName \
+            --jq '[.[].tagName | select(startswith("fw-v"))][0] // empty')
+          test -z "$tag" || gh release edit "$tag" --latest

@@ -1,5 +1,5 @@
 #include "StateMachineFixture.h"
-#include "RelayInterlock.h"
+#include "ScaleOpening.h"
 #include "Scenarios.h"
 #include "storage/Diagnostics.h"
 #include <esp_system.h>
@@ -24,16 +24,16 @@ shots::Record stored(uint32_t seq)
 
 void closureOrder()
 {
-    enum class Ending { Stable, LostDuringSettle, LostBeforeRelay };
+    enum class Ending { Stable, LostDuringSettle, LostWhilePouring };
     for (int number : activeGroups)
-    for (auto ending : {Ending::Stable, Ending::LostDuringSettle, Ending::LostBeforeRelay})
+    for (auto ending : {Ending::Stable, Ending::LostDuringSettle, Ending::LostWhilePouring})
     {
         StateMachineFixture m;
         m.history.load(m.preferences);
         auto &s = m.volumes.scale;
-        m.volumes.teach(scale::Program::Open, 0, false);
-        m.volumes.teach(scale::Program::Armed, 181, false);
-        s.update({scale::Link::Ready, 50, millis()});
+        m.volumes.dose.teach(scale::Program::Open, 0, false);
+        m.volumes.dose.teach(scale::Program::Armed, 181, false);
+        reportScale(s, {scale::Link::Ready, 50, millis()});
         const auto tick = [&](Event own, Event other) {
             m.tick(number == 1 ? own : other, number == 2 ? own : other, false, 0);
         };
@@ -41,22 +41,19 @@ void closureOrder()
         const auto id = s.forGroup(number).tareRequest();
         const auto weigh = [&](int value, unsigned dt, Event other = Event::NONE) {
             testMillis += dt;
-            s.update({scale::Link::Ready, value, millis(), id});
+            reportScale(s, {scale::Link::Ready, value, millis(), id});
             tick(Event::NONE, other);
         };
         weigh(0, 0);
         weigh(0, 100);
         for (int i = 0; i < 10; ++i) weigh(100, 500);
         m.pulses(number, 8);
-        if (ending == Ending::LostBeforeRelay)
+        if (ending == Ending::LostWhilePouring)
         {
             testMillis += 500;
-            s.update({scale::Link::Ready, 110, millis(), id});
-            m.handler.handleState();
-            ++scale::Sample::generation;
-            m.handler.applyOutputs(m.actor);
-            m.save();
-            require(shots::newest(m.history.entries()) == 1, "a veto records the abort on the closure pass");
+            reportScale(s, interruptedReading(110, id));
+            tick(Event::NONE, Event::NONE);
+            require(shots::newest(m.history.entries()) == 1, "a lost scale records the abort on the closure pass");
         }
         else
             weigh(181, 500); // Close at 5.601 s.
@@ -77,6 +74,65 @@ void closureOrder()
 
 namespace
 {
+void delayedJournalRecovery()
+{
+    using namespace diagnostics;
+    StateMachineFixture m;
+    journal.begin(m.preferences, ESP_RST_POWERON, "previous");
+    journal.setBoot(12);
+    journal.persist(m.preferences, true);
+    testStorage["SHOT_EPOCH"] = 3;
+    testFailReadKey = "DIAG";
+    journal.begin(m.preferences, ESP_RST_POWERON, "current");
+    testFailReadKey.clear();
+    m.history.load(m.preferences);
+    require(!m.history.startShot() && testStorage.at("SHOT_EPOCH") == 3,
+            "do not issue IDs before the previous journal can supply the boot number");
+    testMillis += 5000;
+    journal.persist(m.preferences, true);
+    m.history.save(m.preferences);
+    require(journal.entries().boot == 13 && journal.entries().events[0].at.boot == 13 &&
+                testStorage.at("SHOT_EPOCH") == 13 && m.history.startShot() == (shots::Id(13) << 32) + 1,
+            "a recovered journal and the first shot agree even when the journal was ahead");
+
+    StateMachineFixture reverse;
+    journal.begin(reverse.preferences, ESP_RST_POWERON, "previous");
+    journal.setBoot(3);
+    journal.record(Code::FlowSetup);
+    journal.persist(reverse.preferences, true);
+    testStorage["SHOT_EPOCH"] = 12;
+    testFailReadKey = "DIAG";
+    journal.begin(reverse.preferences, ESP_RST_POWERON, "current");
+    testFailReadKey.clear();
+    reverse.history.load(reverse.preferences);
+    testMillis += 5000;
+    journal.persist(reverse.preferences, true);
+    Log disk{};
+    require(reverse.preferences.readDiagnostics(disk) == PreferenceHelper::Read::Loaded && disk.boot == 4 &&
+                disk.events[0].at.boot == 3 && disk.events[1].at.boot == 4 &&
+                disk.totals[unsigned(Code::JournalUnreadable)].first.boot == 4,
+            "journal recovery initially persists its own lower boot and fault stamp");
+    reverse.history.save(reverse.preferences);
+    const auto &total = journal.entries().totals[unsigned(Code::JournalUnreadable)];
+    require(testStorage.at("SHOT_EPOCH") == 13 && journal.entries().boot == 13 &&
+                journal.entries().events[1].at.boot == 13 && total.first.boot == 13 && total.last.boot == 13,
+            "the higher shot epoch renumbers the recovered journal in memory");
+    testMillis += 61000;
+    journal.persist(reverse.preferences, true);
+    require(reverse.preferences.readDiagnostics(disk) == PreferenceHelper::Read::Loaded && disk.boot == 13 &&
+                disk.events[0].at.boot == 3 && disk.events[1].at.boot == 13 &&
+                disk.totals[unsigned(Code::JournalUnreadable)].first.boot == 13 &&
+                disk.totals[unsigned(Code::JournalUnreadable)].last.boot == 13,
+            "the renumbered journal and fault stamps reach flash after batching");
+    Journal reboot;
+    reboot.begin(reverse.preferences, ESP_RST_POWERON, "reboot");
+    require(reboot.entries().boot == 14 && reboot.entries().events[0].at.boot == 3 &&
+                reboot.entries().events[1].at.boot == 13 && reboot.entries().totals[unsigned(Code::FlowSetup)].last.boot == 3 &&
+                reboot.entries().totals[unsigned(Code::JournalUnreadable)].first.boot == 13 &&
+                reboot.entries().totals[unsigned(Code::JournalUnreadable)].last.boot == 13,
+            "reboot preserves the corrected historical stamps and advances the boot");
+}
+
 void startupHistoryRecovery()
 {
     using namespace diagnostics;
@@ -100,36 +156,46 @@ void startupHistoryRecovery()
             "an unreadable history is an active storage error");
     testFailOpen = false;
     testMillis += 5000;
-    require(m.handler.persist(m.preferences) && !m.handler.persist(m.preferences) &&
-                shots::newest(m.history.entries()) == 21 && m.history.entries().records[1].id == previousId,
-            "recovery alone refreshes BLE history exactly once");
+    m.handler.persist(m.preferences);
+    require(shots::newest(m.history.entries()) == 21 && m.history.entries().records[1].id == previousId,
+            "recovery restores the stored shots");
     require(journal.activeContexts(Code::HistoryUnreadable) == 0, "recovery clears the active error");
+    const auto &total = log.totals[unsigned(Code::HistoryUnreadable)];
+    require(testStorage.at("SHOT_EPOCH") == 4 && log.boot == 4 && log.events[0].at.boot == 4 &&
+                total.first.boot == 4 && total.last.boot == 4,
+            "shots and journal share one boot number above both older counters, including for earlier events of this boot");
 
     ShotHistory history;
     testFailOpen = true;
     history.load(m.preferences);
     history.submit(shot, true, millis(), 1800000000);
-    require(!history.commit({181, std::nullopt}) && !shots::newest(history.entries()), "no provisional IDs before loading the log");
+    history.commit({181, std::nullopt});
+    require(!shots::newest(history.entries()), "no provisional IDs before loading the log");
     testMillis += 5000;
-    require(!history.save(m.preferences), "an unavailable log stays queued across a failed retry");
+    history.save(m.preferences);
+    require(!shots::newest(history.entries()), "an unavailable log stays queued across a failed retry");
     require(log.totals[unsigned(Code::HistoryUnreadable)].count == 2, "a retry does not duplicate the unreadable episode");
     history.submit(shot, true, millis());
     history.commit({362, std::nullopt});
     testFailOpen = false;
     testMillis += 4999;
-    require(!history.save(m.preferences) && stored(21).seq == 21 && testStorage.at("BOOTS") == 4,
+    history.save(m.preferences);
+    require(!shots::newest(history.entries()) && stored(21).seq == 21 && testStorage.at("SHOT_EPOCH") == 4,
             "startup retries respect the flash backoff");
     history.submit(shot, true, millis()); // Still settling when the startup read succeeds.
     history.abortSettlement(2);
     ++testMillis;
-    require(history.save(m.preferences) && shots::newest(history.entries()) == 23 && stored(21).seq == 21 &&
+    history.save(m.preferences);
+    require(shots::newest(history.entries()) == 23 && stored(21).seq == 21 &&
                 stored(22).seq == 22 && stored(22).boot == 5 && stored(22).unixTime == 1800000000 &&
                 stored(22).weight == 181 && history.entries().records[3].weight == 362,
             "recover the original log before assigning IDs, retaining each settled weight and cutoff time");
-    require(history.commit({250, std::nullopt}) && !history.save(m.preferences) && stored(23).weight == 362 &&
-                !history.save(m.preferences) && stored(24).weight == 250 && stored(24).outcome == uint8_t(shots::Outcome::Target) &&
-                testStorage.at("BOOTS") == 5,
-            "recovery publishes once and leaves the unsettled shot for the next commit");
+    history.commit({250, std::nullopt});
+    history.save(m.preferences);
+    history.save(m.preferences);
+    require(shots::newest(history.entries()) == 24 && stored(23).weight == 362 && stored(24).weight == 250 && stored(24).outcome == uint8_t(shots::Outcome::Target) &&
+                testStorage.at("SHOT_EPOCH") == 5 && testStorage.at("BOOTS") == 3,
+            "recovery leaves the unsettled shot for the next commit");
 
     ShotHistory overlapping;
     overlapping.load(m.preferences);
@@ -137,10 +203,13 @@ void startupHistoryRecovery()
     auto second = shot;
     second.group = 2;
     overlapping.submit(second, true, millis());
-    require(!overlapping.commit({std::nullopt, 271}), "the second weight may settle before the first without publishing");
+    const auto beforeFirst = shots::newest(overlapping.entries());
+    overlapping.commit({std::nullopt, 271});
+    require(shots::newest(overlapping.entries()) == beforeFirst, "the second weight may settle before the first without publishing");
     overlapping.abortSettlement(2);
     overlapping.abortSettlement(1);
-    require(overlapping.commit({180, 500}), "closing the first gap publishes both records");
+    overlapping.commit({180, 500});
+    require(shots::newest(overlapping.entries()) == beforeFirst + 2, "closing the first gap publishes both records");
     const auto &ended = overlapping.entries();
     const auto last = shots::newest(ended);
     require(ended.records[(last - 1) % shots::capacity].outcome == uint8_t(shots::Outcome::Aborted) &&
@@ -162,7 +231,8 @@ void startupHistoryRecovery()
     testFailOpen = false;
     testMillis += 5000;
     const auto before = testBlobWrites;
-    require(outage.save(m.preferences) && shots::newest(outage.entries()) == 44 && stored(25).pulses == 2 &&
+    outage.save(m.preferences);
+    require(shots::newest(outage.entries()) == 44 && stored(25).pulses == 2 &&
                 testBlobWrites == before + 1, "recovery retains twenty shots but writes only the oldest on this pass");
     testFailWrite = true;
     outage.save(m.preferences);
@@ -186,32 +256,36 @@ void startupHistoryRecovery()
             "a successful retry clears the failed slot without recording a second error");
 
     const auto beforeUnreadable = testBlobs;
-    const unsigned bootBefore = testStorage.at("BOOTS");
     ShotHistory missingNewest;
     testFailReadKey = "SHOT04";
     missingNewest.load(m.preferences);
+    const unsigned boot = testStorage.at("SHOT_EPOCH");
     require(log.size == 5 && log.events[4].code == Code::HistoryUnreadable && log.events[4].measurement == (1 << 4),
             "an unreadable shot records the affected slot in the error mask");
     shot.id = missingNewest.startShot();
     require(shot.id > UINT32_MAX && missingNewest.entries().records[3].id != shot.id,
             "a bad summary cannot block or recycle the independently reserved live ID");
     missingNewest.submit(shot, true, millis());
-    require(missingNewest.storageFault() && shots::newest(missingNewest.entries()) == 43 && !missingNewest.commit({310, std::nullopt}),
+    missingNewest.commit({310, std::nullopt});
+    require(missingNewest.storageFault() && shots::newest(missingNewest.entries()) == 43,
             "keep readable history but never reuse the hidden seq 44");
     testMillis += 5000;
-    require(!missingNewest.save(m.preferences) && testBlobs == beforeUnreadable && testStorage.at("BOOTS") == bootBefore,
+    missingNewest.save(m.preferences);
+    require(testBlobs == beforeUnreadable && testStorage.at("SHOT_EPOCH") == boot,
             "a scan that still cannot read the newest slot does not write flash");
     testFailReadKey.clear();
     testStorage.erase("SHOT04");
     testBlobs.erase("SHOT04");
     testMillis += 5000;
-    require(!missingNewest.save(m.preferences) && missingNewest.storageFault() && !testBlobs.count("SHOT04"),
+    missingNewest.save(m.preferences);
+    require(missingNewest.storageFault() && !testBlobs.count("SHOT04"),
             "a previously unreadable slot becoming absent does not authorize reuse");
     testStorage["SHOT04"] = beforeUnreadable.at("SHOT04").size();
     testBlobs["SHOT04"] = beforeUnreadable.at("SHOT04");
     testMillis += 5000;
-    require(missingNewest.save(m.preferences) && !missingNewest.storageFault() && stored(44).weight == 221 &&
-                stored(45).weight == 310 && stored(45).id == shot.id && testStorage.at("BOOTS") == bootBefore + 1,
+    missingNewest.save(m.preferences);
+    require(!missingNewest.storageFault() && stored(44).weight == 221 &&
+                stored(45).weight == 310 && stored(45).id == shot.id && testStorage.at("SHOT_EPOCH") == boot && stored(45).boot == boot,
             "the complete scan releases the queued shot with its original ID and seq 45");
 
     testFailReadKey = "SHOT04";
@@ -219,7 +293,8 @@ void startupHistoryRecovery()
     ShotHistory dualFault;
     dualFault.load(m.preferences);
     testMillis += 5000;
-    require(!dualFault.save(m.preferences) && !dualFault.startShot() && dualFault.entries().records[5].id == shot.id,
+    dualFault.save(m.preferences);
+    require(!dualFault.startShot() && dualFault.entries().records[5].id == shot.id,
             "simultaneous failed epoch and slot retries leave readable history available");
     testFailReadKey.clear();
     testFailWriteKey.clear();
@@ -347,11 +422,9 @@ void shotEpochFailureAndRecovery()
     testFailWriteKey.clear();
     testMillis += 5000;
     renewal.save(m.preferences);
-    for (uint32_t serial = 1; serial <= ShotHistory::shotsPerEpoch; ++serial)
-        require(renewal.startShot() == (0x300000000 | serial), "within a range IDs advance without writing flash");
-    require(!renewal.startShot() && testStorage.at("SHOT_EPOCH") == 3, "a busy loop cannot cross the reservation fence");
-    renewal.save(m.preferences);
-    require(renewal.startShot() == 0x400000001, "the next idle pass reserves another range");
+    for (uint32_t serial = 1; serial <= 0x10001; ++serial)
+        require(renewal.startShot() == (0x300000000 | serial), "within a boot IDs advance without writing flash");
+    require(testStorage.at("SHOT_EPOCH") == 3, "one boot keeps one number");
 }
 
 void shotEpochDamageWithoutHistory()
@@ -381,7 +454,8 @@ void shotEpochDamageWithoutHistory()
     unsupported.submit(old, false, millis());
     unsupported.commit({});
     testMillis += 5000;
-    require(!unsupported.save(m.preferences) && unsupported.storageFault() && !unsupported.startShot() &&
+    unsupported.save(m.preferences);
+    require(unsupported.storageFault() && !unsupported.startShot() &&
                 !shots::newest(unsupported.entries()) && testBlobs == before && !testStorage.count("SHOT_EPOCH"),
             "a 30-byte slot is never assigned a synthetic ID, overwritten, or treated as evidence of a fresh ID space");
 }
@@ -403,7 +477,8 @@ void shotHistoryOtaProbation()
     {
         shot.pulses = uint16_t(i + 100);
         m.history.submit(shot, false, millis());
-        require(m.handler.persist(m.preferences, false), "during OTA probation a finished shot is published in RAM");
+        m.handler.persist(m.preferences, false);
+        require(shots::newest(m.history.entries()) == i + 2, "during OTA probation a finished shot is published in RAM");
     }
     const auto &slot = testBlobs.at("SHOT01");
     require(slot == std::string_view(reinterpret_cast<const char *>(durable.data()), durable.size()) &&
@@ -487,14 +562,14 @@ void repeatedClosuresDuringProgramming()
     StateMachineFixture m;
     m.history.load(m.preferences);
     auto &control = m.volumes.scale;
-    m.volumes.teach(scale::Program::Open, 0, false);
-    m.volumes.teach(scale::Program::Armed, 181, false);
-    control.update({scale::Link::Ready, 50, millis()});
+    m.volumes.dose.teach(scale::Program::Open, 0, false);
+    m.volumes.dose.teach(scale::Program::Armed, 181, false);
+    reportScale(control, {scale::Link::Ready, 50, millis()});
     m.tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
     const auto tare = control.forGroup(1).tareRequest();
     const auto weigh = [&](int value, unsigned elapsed, Event other = Event::NONE) {
         testMillis += elapsed;
-        control.update({scale::Link::Ready, value, millis(), tare});
+        reportScale(control, {scale::Link::Ready, value, millis(), tare});
         m.tick(Event::NONE, other, false, 0);
     };
     weigh(0, 0);
@@ -518,7 +593,7 @@ void repeatedClosuresDuringProgramming()
             "both G2 shots follow the program in cutoff order without borrowing its weight");
 }
 
-void guardedValveTimeline()
+void interruptedLearningTimeline()
 {
     for (const int group : activeGroups)
     for (const uint32_t duration : {17u, 4999u, 5000u})
@@ -527,27 +602,27 @@ void guardedValveTimeline()
         m.history.load(m.preferences);
         testMillis = 899; // Tare opens at 999 ms. The 5-second shot closes just before 6 s.
         auto &scale = m.volumes.scale;
-        require(m.volumes.dose.setTargets(DoseMode::Volumetric, {0, 0, 50, 0}) == 0, "set an independent pulse dose");
-        m.volumes.teach(scale::Program::Open, 0, false);
-        m.volumes.teach(scale::Program::Armed, 181, false);
+        require(m.volumes.dose.setTargets(DoseMode::Volumetric, {0, 0, 50, 0}) == CommandResult::Ok, "set an independent pulse dose");
+        m.volumes.dose.teach(scale::Program::Open, 0, false);
+        m.volumes.dose.teach(scale::Program::Armed, 181, false);
         const auto keys = [&](Event own, Event other = Event::NONE) {
             m.tick(group == 1 ? own : other, group == 2 ? own : other, false, 0);
         };
-        scale.update({scale::Link::Ready, 500, millis()});
+        reportScale(scale, {scale::Link::Ready, 500, millis()});
         keys(Event::LEFT_SINGLE_ESPRESSO);
         const auto tare = scale.forGroup(group).tareRequest();
-        scale.update({scale::Link::Ready, 0, millis(), tare});
+        reportScale(scale, {scale::Link::Ready, 0, millis(), tare});
         keys(Event::NONE);
         testMillis += 100;
-        scale.update({scale::Link::Ready, 0, millis(), tare});
+        reportScale(scale, {scale::Link::Ready, 0, millis(), tare});
         keys(Event::NONE, Event::RIGHT_SINGLE_ESPRESSO);
         const auto &live = m.handler.liveShot(group);
         const auto id = live.id();
-        require(id && live.active(), "the guarded valve opens and starts a shot after tare");
+        require(id && live.active(), "the valve opens and starts a shot after tare");
 
         testMillis += duration - 17;
         m.pulses(group, 2);
-        scale.update({scale::Link::Ready, 137, millis(), tare});
+        reportScale(scale, {scale::Link::Ready, 137, millis(), tare});
         keys(Event::NONE);
         const auto &usage = m.handler.usageCounters().values();
         const auto &wear = usage.groups[group - 1];
@@ -556,29 +631,22 @@ void guardedValveTimeline()
         const auto pumpBefore = usage.machine[pumpMs];
         m.pulses(group, 5);
         testMillis += 17;
-        m.actor.scaleLost();
+        reportScale(scale, interruptedReading(137, tare));
+        keys(Event::NONE);
         require(!testPins[group == 1 ? 4 : 2] && testPins[5] == GROUP_TWO_ACTIVE,
-                "the callback closes just the guarded valve and preserves any other pump demand");
+                "a lost scale closes just its own valve and preserves any other pump demand");
         m.pulses(group, 11);
-        testMillis += 13;
-        m.actor.scaleLost(); // Repeated loss must not replace the first closing sample.
-        testMillis += 37;
-        scale.update({scale::Link::Ready, 811, millis(), tare}); // A fresh reading from the new generation.
+        testMillis += 50;
+        reportScale(scale, {scale::Link::Ready, 811, millis(), tare}); // A fresh reading after the reconnect.
         const bool closeOther = group == 2 && duration == 5000;
-        if (duration == 17)
-        {
-            m.handler.applyOutputs(m.actor); // The stale open frame must not reopen the valve.
-            m.save();
-        }
-        else
-            keys(Event::NONE, closeOther ? Event::CONTINUOUS : Event::NONE);
+        keys(Event::NONE, closeOther ? Event::CONTINUOUS : Event::NONE);
 
         const auto closingIndex = live.nextIndex() - 1;
         const auto &closing = live.at(closingIndex);
         require(!live.active() && closing.elapsedMs == duration && closing.pulses == 7 && closing.weight == 137 &&
                     wear[valveMs] == duration && wear[pulses] == 7 &&
                     usage.machine[pumpMs] - pumpBefore == (GROUP_TWO_ACTIVE ? 67u : 17u),
-                "at +67 ms reconcile the first cutoff, excluding post-cutoff pulses and reconnected weight");
+                "keep the cutoff, excluding post-cutoff pulses and reconnected weight");
         const bool qualifies = duration == 5000;
         const auto &log = m.history.entries();
         const unsigned expectedShots = unsigned(qualifies) + unsigned(closeOther);
@@ -593,7 +661,7 @@ void guardedValveTimeline()
         }
         if (closeOther)
             require(log.records[2].group == 1 && log.records[2].uptime == 6 && log.records[2].weight == shots::unknownWeight,
-                    "the callback closure precedes the other group's STOP in history, even when both reconcile together");
+                    "the aborted shot precedes the other group's STOP in history");
         if constexpr (GROUP_TWO_ACTIVE)
         {
             const auto &other = m.handler.liveShot(3 - group);
@@ -632,7 +700,7 @@ void sharedScaleStopAndReclaim()
     m.handler.applyOutputs(m.actor);
     testMillis += 5100;
     auto &scale = m.volumes.scale;
-    scale.update({scale::Link::Ready, 73, millis(), tare});
+    reportScale(scale, {scale::Link::Ready, 73, millis(), tare});
     m.tick(Event::CONTINUOUS, Event::LEFT_SINGLE_ESPRESSO, false, 0);
     const auto &first = m.handler.liveShot(1);
     require(!first.active() && first.at(first.nextIndex() - 1).weight == 73 && stored(1).weight == 73 &&
@@ -641,11 +709,12 @@ void sharedScaleStopAndReclaim()
 }
 } // namespace
 
-void shotHistory()
+void shotHistoryRecords()
 {
     closureOrder();
-    guardedValveTimeline();
+    interruptedLearningTimeline();
     sharedScaleStopAndReclaim();
+    delayedJournalRecovery();
     startupHistoryRecovery();
     shotEpochPowerCuts();
     shotEpochFailureAndRecovery();
@@ -658,7 +727,7 @@ void shotHistory()
     m.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 7, false);
     m.volumes.setup();
     history.load(m.preferences);
-    require(history.entries().boot == 1 && testStorage.at("BOOTS") == 1, "the first power-on is boot 1");
+    require(testStorage.at("SHOT_EPOCH") == 1 && !testStorage.count("BOOTS"), "the first power-on is boot 1");
 
     // A dose that reaches its target after 6.04 s.
     const time_t before = time(nullptr);
@@ -716,7 +785,7 @@ void shotHistory()
     ShotHistory reboot;
     reboot.load(rebootPreferences);
     const auto &log = reboot.entries();
-    require(reboot.storageFault() && log.boot == 2 && testStorage.at("BOOTS") == 1 &&
+    require(reboot.storageFault() && testStorage.at("SHOT_EPOCH") == 2 &&
                 shots::newest(log) == 25 && log.records[8].seq == 8 &&
                 !log.records[7].seq && !log.records[9].seq && !log.records[10].seq &&
                 !log.records[17].seq && !log.records[18].seq && !log.records[19].seq,
@@ -733,7 +802,7 @@ void shotHistory()
     m.save();
     require(testBlobWrites == attempts, "an idle pass before the retry deadline does not hammer flash");
     ++testMillis;
-    m.volumes.writeTeaWaterSetting(3000);
+    m.volumes.tea.setDuration(3000, false);
     m.tick(Event::NONE, Event::NONE, true);
     require(m.state.outputs().tea && testBlobWrites == attempts, "even an overdue retry waits for tea to stop");
     m.tick(Event::NONE, Event::NONE, true);
@@ -791,7 +860,7 @@ void flashWritesWaitForClosedValves()
         require(testStorage == before && testBlobs == startupBlobs && testBlobWrites == startupWrites,
                 "nothing is written to flash while a group valve is open");
     }
-    require(shots::newest(m.history.entries()) == 1 && v.getTeaWaterSetting() == 0,
+    require(shots::newest(m.history.entries()) == 1 && v.tea.duration() == 0,
             "the shot is in the log and the competing tea result is rejected");
     m.tick(Event::CONTINUOUS);
     require(testStoredDose(1) == 33 && !testStorage.count("T_M") && testBlobs.count("SHOT01") &&
@@ -816,7 +885,7 @@ void flashWritesWaitForClosedValves()
     n.tick(Event::NONE, Event::NONE, true);
     n.tick(Event::NONE, Event::NONE, true, 4100);
     require(n.state.programming.keypad() == ProgrammingTarget::NONE && n.state.groupValveOpen() &&
-                !testStorage.count("T_M") && n.volumes.getTeaWaterSetting() == 4100,
+                !testStorage.count("T_M") && n.volumes.tea.duration() == 4100,
             "the learned tea duration waits for the group valve");
     n.tick(Event::CONTINUOUS);
     require(!n.state.groupValveOpen() && testStorage.at("T_M") == 4100,

@@ -28,10 +28,10 @@ struct Client
     {
         Request request;
         auto *out = request.bytes.data();
-        shots::put(out, version);
-        shots::put(out, uint8_t(op));
-        shots::put(out, session.token);
-        shots::put(out, ++id);
+        bytes::put(out, version);
+        bytes::put(out, uint8_t(op));
+        bytes::put(out, session.token);
+        bytes::put(out, ++id);
         std::copy(payload.begin(), payload.end(), out);
         request.size = headerSize + payload.size();
         return request;
@@ -54,7 +54,7 @@ struct Client
     {
         const auto data = call(Op::Settings);
         const auto *in = data.data();
-        return shots::get<uint32_t>(in);
+        return bytes::get<uint32_t>(in);
     }
 };
 
@@ -63,7 +63,7 @@ Bytes words(std::initializer_list<uint32_t> fields)
     Bytes bytes(fields.size() * 4);
     auto *out = bytes.data();
     for (auto field : fields)
-        shots::put(out, field);
+        bytes::put(out, field);
     return bytes;
 }
 
@@ -79,7 +79,7 @@ void wireCleaning()
     request.size = (sizeof(golden) - 1) / 2;
     for (size_t i = 0; i < request.size; ++i)
         request.bytes[i] = std::stoi(std::string(golden + i * 2, 2), nullptr, 16);
-    require(client.send(request).bytes[headerSize] == uint8_t(Result::Ok) && volumes.cleaning().cycles == 255,
+    require(client.send(request).bytes[headerSize] == uint8_t(Result::Ok) && volumes.cleaning.settings().cycles == 255,
             "app's masked cleaning command reaches firmware with the full cycle count");
     client.id = 1;
     auto edit = words({0, 321, 0, 0});
@@ -89,7 +89,7 @@ void wireCleaning()
     client.call(Op::SetCleaning, edit, Result::Invalid);
     edit[0] = 2;
     client.call(Op::SetCleaning, edit);
-    require(state() == 0 && volumes.cleaning().pauseMs == 321 && volumes.cleaning().cycles == 255,
+    require(state() == 0 && volumes.cleaning.settings().pauseMs == 321 && volumes.cleaning.settings().cycles == 255,
             "a second partial edit preserves the first edit and ignores unselected values");
 
     const auto saved = testBlobs.at("CLEANING");
@@ -114,7 +114,7 @@ void wireCleaning()
     client.call(Op::RepairCleaning, repair, Result::Busy);
     client.busy = false;
     client.call(Op::RepairCleaning, repair);
-    require(state() == 0 && volumes.cleaning().pumpMs == 7654 && volumes.cleaning().reminderEvery == 9,
+    require(state() == 0 && volumes.cleaning.settings().pumpMs == 7654 && volumes.cleaning.settings().reminderEvery == 9,
             "confirmed replacement repairs the setting and restores reliable readback");
 }
 
@@ -136,13 +136,13 @@ void wireSettings(Client &client)
     client.call(Op::SetTargets, words({client.revision(), 182, 0, 71, 355}));
     const auto weights = client.call(Op::Settings);
     const auto *weightTargets = weights.data() + 6;
-    require(weights[4] == uint8_t(DoseMode::BrewByWeight) && shots::get<uint32_t>(weightTargets) == 182 && shots::get<uint32_t>(weightTargets) == 0,
+    require(weights[4] == uint8_t(DoseMode::BrewByWeight) && bytes::get<uint32_t>(weightTargets) == 182 && bytes::get<uint32_t>(weightTargets) == 0,
             "current Settings exposes real active weights with independently unset targets");
     require(client.f.volumes.programming.claim(ProgrammingTarget::TEA), "reserve keypad learning");
     client.call(Op::SetTargets, words({client.revision(), 180, 0, 0, 0}), Result::Busy);
     client.f.volumes.programming.release(ProgrammingTarget::TEA);
-    control.update({scale::Link::Ready, 0, millis()});
-    require(control.begin(1, Event::LEFT_SINGLE_ESPRESSO, millis(), true), "reserve the scale for tare");
+    reportScale(control, {scale::Link::Ready, 0, millis()});
+    require(control.begin(1, Event::LEFT_SINGLE_ESPRESSO, millis(), ScaleControl::WeightDose{360, 0}), "reserve the scale for tare");
     client.call(Op::SetTargets, words({client.revision(), 180, 0, 0, 0}), Result::Busy);
     control.release(1);
     for (const Bytes &invalid : {Bytes{}, Bytes{4, 'X'}, Bytes{0, 0}, Bytes{0, 0x7f}, Bytes{0, 0xc0, 0x80},
@@ -160,12 +160,12 @@ void wireSettings(Client &client)
     client.call(Op::SetTargets, words({client.revision(), 3021, 0, 9131, 45}));
     const auto latest = client.call(Op::Settings);
     const auto *targets = latest.data() + 6;
-    require(initial[4] == 0 && latest[4] == 2 && shots::get<uint32_t>(targets) == 3021 &&
+    require(initial[4] == 0 && latest[4] == 2 && bytes::get<uint32_t>(targets) == 3021 &&
                 latest[24] == name.size() - 1 && std::equal(name.begin() + 1, name.end(), latest.begin() + 25),
             "timed settings carry the milliseconds and preserve UTF-8 names across a mode change");
     client.call(Op::SetName, {2});
     client.call(Op::SetTea, words({1313}));
-    require(client.f.volumes.getTeaWaterSetting() == 1313, "tea settings reach the machine");
+    require(client.f.volumes.tea.duration() == 1313, "tea settings reach the machine");
     client.busy = true;
     client.call(Op::SetTea, words({3000}), Result::Busy);
     client.call(Op::SetTargets, words({client.revision(), 2, 3, 4, 5}), Result::Busy);
@@ -178,6 +178,9 @@ void wireSettings(Client &client)
     const auto assigned = client.call(Op::Settings);
     require(Bytes(assigned.end() - 9, assigned.end()) == Bytes{1, 1, 2, 3, 44, 55, 66, 0, uint8_t(scale::Driver::Acaia)},
             "settings read back only the committed BLE scale identity");
+    client.call(Op::SetScale);
+    require(client.call(Op::ScaleAssignments) == Bytes{0, 0}, "an empty assignment removes the scale");
+    client.call(Op::SetScale, {1, 2, 3, 44, 55, 66, 0, uint8_t(scale::Driver::Acaia)});
 
     scaleResults = {{{{{{6, 5, 4, 3, 2, 1}, 1, scale::Driver::Bookoo}, {'B', 'O', 'O'}}}}, 1};
     require(client.call(Op::SearchScales) == Bytes{1, 6, 5, 4, 3, 2, 1, 1, uint8_t(scale::Driver::Bookoo), 3, 'B', 'O', 'O'},
@@ -214,7 +217,9 @@ void wireSettings(Client &client)
     client.call(Op::Calibrate, {2, 1});
     require(client.call(Op::ScaleActivity)[2] == 0, "disarm releases an unused calibration");
 
-    dose.storageUnavailable();
+    testFailOpen = true;
+    dose.load();
+    testFailOpen = false;
     require(client.call(Op::Settings)[5] == 2 && initial[5] == 0,
             "temporary loss and loaded settings have distinct wire states");
     mode = words({client.revision()});
@@ -228,9 +233,7 @@ void wireSettings(Client &client)
     repair.insert(repair.end(), {0, 2, 'O', 'K', 0, 0});
     client.call(Op::RepairDoses, repair, Result::Storage);
     testBlobs["DOSE_CFG"] = {7};
-    require(client.f.preferences.open(), "open the dose store");
     dose.load();
-    client.f.preferences.close();
     require(client.call(Op::Settings)[5] == 1, "an unreadable snapshot offers confirmed repair");
     client.call(Op::RepairDoses, repair, Result::Stale);
     const auto corruptRevision = words({client.revision()});
@@ -280,12 +283,12 @@ void doseConfirmationsAfterReboot()
 {
     Client before;
     before.f.volumes.setup();
-    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 57, false) == 0, "store the first non-default target");
+    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 57, false) == CommandResult::Ok, "store the first non-default target");
     const auto oldRevision = before.revision();
     auto switchMode = words({oldRevision});
     switchMode.insert(switchMode.end(), {2, 1});
     const auto replaceTargets = words({oldRevision, 81, 0, 73, 0});
-    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 92, false) == 0, "another writer changes the target before reboot");
+    require(before.f.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 92, false) == CommandResult::Ok, "another writer changes the target before reboot");
     const auto savedStorage = testStorage;
     const auto savedBlobs = testBlobs;
     Client reboot;
@@ -338,9 +341,9 @@ void wireScaleAssignments(Client &client)
         dual[2] = 123;
         dual.insert(dual.begin(), 1);
         require(client.call(Op::ScaleAssignments) == dual, "primary-only writes retain the committed secondary");
-        ScaleControl reboot{client.f.volumes.programming};
-        reboot.loadSelection(client.f.preferences);
-        require(reboot.secondaryIdentity() && reboot.secondaryIdentity()->address[0] == 7,
+        MachineSettings reboot{client.f.preferences};
+        reboot.setup();
+        require(reboot.scale.secondaryIdentity() && reboot.scale.secondaryIdentity()->address[0] == 7,
                 "dual assignment persists across restart");
 
         secondaryEdit[1] = 6;
@@ -365,7 +368,7 @@ void wireScaleAssignments(Client &client)
 uint64_t namespaceOf(const Bytes &page)
 {
     const auto *in = page.data();
-    return shots::get<uint64_t>(in);
+    return bytes::get<uint64_t>(in);
 }
 
 void wireQueries(Client &client)
@@ -392,7 +395,7 @@ void wireQueries(Client &client)
     client.f.tick(Event::CONTINUOUS);
     auto page = client.call(Op::Live, live);
     const auto *in = page.data() + 8;
-    const auto stable = shots::get<uint64_t>(in);
+    const auto stable = bytes::get<uint64_t>(in);
     require(stable > UINT32_MAX && page.size() == 47 && page[16] == 1 && page[25] == 1 && page[46] == 0x80,
             "live baseline includes a stable ID and an unknown weight");
     for (unsigned i = 0; i < 133; ++i)
@@ -405,10 +408,10 @@ void wireQueries(Client &client)
     client.f.tick(Event::CONTINUOUS);
     page = client.call(Op::History, {0});
     in = page.data() + 40;
-    require(page.size() == 48 && namespaceOf(page) == historyNamespace && shots::get<uint64_t>(in) == stable,
+    require(page.size() == 48 && namespaceOf(page) == historyNamespace && bytes::get<uint64_t>(in) == stable,
             "summary and live window share the durable ID");
     auto *expectedId = live.data() + 1;
-    shots::put(expectedId, stable);
+    bytes::put(expectedId, stable);
     require(client.call(Op::Live, live)[16] == 0, "the finished window remains readable with its own ID");
     testFailReadKey = "SHOT04";
     client.f.history.load(client.f.preferences);
@@ -552,6 +555,7 @@ void namespaceRecovery()
             "the next idle retry republishes the original namespace and clears the access fault");
     testStorage.clear();
     testBlobs.clear();
+    journal.setBoot(0);
     ShotHistory erased;
     erased.load(f.preferences);
     require(erased.historyNamespace() && erased.historyNamespace() != beforeErase && erased.startShot() == 0x100000001,

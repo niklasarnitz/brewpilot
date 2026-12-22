@@ -312,6 +312,7 @@ export function machineCommands(request: MachineRequest) {
       else if (secondary) bytes.push(1, ...identityBytes(secondary));
       return write(op.setScale, bytes);
     },
+    removeScales: () => write(op.setScale, []),
     // Each request keeps the machine searching for five more seconds and lists the scales found so far.
     searchScales: async () => decodeFoundScales(await read(op.searchScales)),
     setSecondaryScale: (secondary: ScaleIdentity | null) =>

@@ -1,6 +1,6 @@
 #pragma once
 
-// Just enough of Arduino, FreeRTOS and ESP-IDF to compile src/ble/FirmwareUpdate.cpp on the host.
+// Just enough of Arduino, FreeRTOS and ESP-IDF to compile src/ota/FirmwareUpdate.cpp on the host.
 // Every call that would wait on the BLE side throws, so a test fails instead of hanging.
 #include <cstdarg>
 #include <cstdint>

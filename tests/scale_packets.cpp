@@ -13,10 +13,12 @@ using scale::ClientSlot;
 using scale::Driver;
 using scale::Link;
 using scale::pollClient;
-using scale::selectClientScale;
 using scale::selectClientScales;
 
-void scale::invalidateScale(ClientSlot slot) { ++readingValidity(slot).generation; }
+static scale::Sample pollClient(bool enabled, uint32_t tareId = 0)
+{
+    return pollClient(ClientSlot::Primary, enabled, tareId);
+}
 
 static constexpr char acaiaService[] = "49535343-fe7d-4ae5-8fa9-9fafd205e455";
 static constexpr char acaiaWeight[] = "49535343-1e4d-4bd9-ba61-23c647249616";
@@ -43,7 +45,7 @@ static void runUntil(auto done, unsigned worker = 0)
 static void assign(Driver driver, NimBLEAddress address = primary)
 {
     assert(pollClient(false).link == Link::Off);
-    runUntil([&] { return selectClientScale(scale::Identity{address.bytes, address.type, driver}); });
+    runUntil([&] { return selectClientScales(scale::Identity{address.bytes, address.type, driver}, std::nullopt); });
 }
 
 static void connectScale(const char *name, const char *service, const char *weight, const char *command = "",
@@ -67,9 +69,7 @@ static void connectScale(const char *name, const char *service, const char *weig
 
 static void disconnectScale()
 {
-    const auto last = pollClient(true);
     client->disconnect();
-    assert(!last.current());
     assert(pollClient(true).link == Link::Scanning);
 }
 
@@ -200,12 +200,10 @@ static void driverContracts()
         uint8_t packet[18] = {1, 2, '+', '0', '0', '1', '2', '5', '0', 'g', ' '};
         readings = 0;
         data.notify(&data, packet, sizeof(packet), true); // Safe before any callback is installed.
-        driver.setWeightUpdatedCallback([](float grams) { assert(grams == 12.5f || grams == 13.5f); ++readings; }, true);
+        driver.setWeightUpdatedCallback([](float grams) { assert(grams == 12.5f); ++readings; });
         data.notify(&data, packet, sizeof(packet), true);
-        assert(readings == 0);
-        packet[6] = '3';
         data.notify(&data, packet, sizeof(packet), true);
-        assert(readings == 1);
+        assert(readings == 2); // An unchanged weight still proves the scale is reporting.
         client->disconnect();
     }
 }
@@ -226,22 +224,21 @@ static void dualRadioContracts()
     pollClient(second, false);
     assert(selectClientScales(shared, std::nullopt));
     assign(Driver::Felicita);
-    assert(!selectClientScale(second, shared));
     // A different driver name must not turn one physical peer into two connections.
-    assert(!selectClientScale(second, scale::Identity{primary.bytes, primary.type, Driver::Acaia}));
+    assert(!selectClientScales(shared, scale::Identity{primary.bytes, primary.type, Driver::Acaia}));
     // BLE public and random addresses remain distinct even when their bytes match.
-    assert(selectClientScale(second, scale::Identity{publicAlias.bytes, publicAlias.type, Driver::Bookoo}));
-    assert(selectClientScale(second, std::nullopt));
+    assert(selectClientScales(shared, scale::Identity{publicAlias.bytes, publicAlias.type, Driver::Bookoo}));
+    assert(selectClientScales(shared, std::nullopt));
     pollClient(second, true);
     fake::step(1);
-    assert(!scan.isScanning() && peers.empty());
+    assert(!scan.isScanning() && peers.empty()); // A shared assignment never searches for a second peer.
+    assert(pollClient(second, false).link == Link::Off);
+    assert(selectClientScales(shared, right));
     connectScale("Arc", "FFE0", "FFE1");
     auto *leftPeer = client;
     assert(!selectClientScales(right, shared));
     fake::step(1);
-    assert(peers.size() == 1 && leftPeer->isConnected()); // Shared assignment uses one link.
-    assert(pollClient(second, false).link == Link::Off);
-    assert(selectClientScale(second, right)); // The primary connection doesn't block assignment on the spare slot.
+    assert(peers.size() == 1 && leftPeer->isConnected());
 
     pollClient(second, true);
     runUntil([] { return scan.isScanning(); }, 1);
@@ -276,17 +273,15 @@ static void dualRadioContracts()
     deliver(leftWeight, leftPeer);
     const auto leftBefore = pollClient(true, 77);
     const auto rightBefore = pollClient(second, true);
-    assert(leftBefore.tareId == 77 && leftBefore.current() && rightBefore.current());
+    assert(leftBefore.tareId == 77 && leftBefore.link == Link::Ready && rightBefore.link == Link::Ready);
 
-    // Overflow and disconnect on the right revoke only its readings.
+    // Overflow and disconnect on the right leave the left readings alone.
     for (size_t i = 0; i <= capacity; ++i) deliver(rightWeight, rightPeer);
-    assert(!rightBefore.current() && leftBefore.current());
-    assert(pollClient(second, true).link == Link::Stale);
+    assert(pollClient(second, true).link == Link::Stale && !pollClient(true, 77).interrupted);
     deliver(rightWeight, rightPeer);
-    const auto rightReady = pollClient(second, true);
-    assert(rightReady.link == Link::Ready && rightReady.current());
+    assert(pollClient(second, true).link == Link::Ready);
     rightPeer->disconnect();
-    assert(!rightReady.current() && leftBefore.current());
+    assert(pollClient(true, 77).link == Link::Ready);
     assert(pollClient(second, true).link == Link::Scanning);
 
     // The phone and left scale stay connected while the right scans and its connect blocks.
@@ -298,12 +293,12 @@ static void dualRadioContracts()
     deliver(leftWeight, leftPeer);
     fake::step();
     const auto leftStillReady = pollClient(true, 77);
-    assert(leftStillReady.link == Link::Ready && leftStillReady.current() && leftStillReady.tareId == 77);
+    assert(leftStillReady.link == Link::Ready && leftStillReady.tareId == 77);
     fake::step(1);
     assert(pollClient(second, true).link == Link::Connecting);
     deliver(rightWeight, client);
     const auto reconnected = pollClient(second, true);
-    assert(reconnected.link == Link::Ready && reconnected.tenths == 50 && reconnected.tareId == 0 && reconnected.current());
+    assert(reconnected.link == Link::Ready && reconnected.tenths == 50 && reconnected.tareId == 0);
 
     // The secondary goes to sleep and starts looking while the primary is still weighing a shot.
     pollClient(second, false);
@@ -314,7 +309,7 @@ static void dualRadioContracts()
     fake::step(1);
     assert(peers.size() == 1 && leftPeer->isConnected() && scan.isScanning());
     leftPeer->disconnect();
-    assert(!leftStillReady.current() && pollClient(true, 0, false).link == Link::Scanning);
+    assert(pollClient(true).link == Link::Scanning);
     const auto lostAt = millis();
     // Give the new advertisement only to the secondary's existing scan, before primary cleanup runs.
     advertise("Arc", primary);
@@ -327,7 +322,7 @@ static void dualRadioContracts()
     client->service = {"FFE0", "FFE1", "", {}, {}};
     runUntil([] { return client && client->service.weight.notify; });
     deliver(leftWeight);
-    const auto recoveredPrimary = pollClient(true, 0, false);
+    const auto recoveredPrimary = pollClient(true);
     assert(recoveredPrimary.link == Link::Ready && recoveredPrimary.tenths == 470 && recoveredPrimary.tareId == 0);
     assert(pollClient(second, true).link == Link::Scanning);
     pollClient(false);
@@ -343,20 +338,20 @@ static void dualRadioContracts()
 static void scanAndSelection()
 {
     failQueueCreate = true;
-    scale::startClient();
+    scale::startClient(false);
     assert(!fake::taskCount);
     assert(pollClient(true).link == Link::Off && !deletedQueues);
     failQueueCreate = false;
     failTaskCreate = true;
-    scale::startClient();
+    scale::startClient(false);
     assert(!fake::taskCount && deletedQueues == 1 && pollClient(true).link == Link::Off);
     failTaskCreate = false;
     // The assignment may be loaded before the worker starts.
-    assert(selectClientScale(std::nullopt));
+    assert(selectClientScales(std::nullopt, std::nullopt));
     scale::startClient(true);
     assert(pollClient(false).link == Link::Off);
     assert(pollClient(true).link == Link::Scanning);
-    assert(!selectClientScale(scale::Identity{primary.bytes, primary.type, Driver::Acaia}));
+    assert(!selectClientScales(scale::Identity{primary.bytes, primary.type, Driver::Acaia}, std::nullopt));
     advertise("Lunar", primary);
     fake::step();
     assert(!scan.isScanning() && !client);
@@ -379,7 +374,7 @@ static void scanAndSelection()
     assert(!scan.isScanning() && pollClient(true).link == Link::Scanning);
     runUntil([] { return scan.isScanning(); });
     assert(pollClient(false).link == Link::Off);
-    assert(!selectClientScale(std::nullopt)); // The active scan has not stopped yet.
+    assert(!selectClientScales(std::nullopt, std::nullopt)); // The active scan has not stopped yet.
     fake::step();
     assert(!scan.isScanning());
     pollClient(true);
@@ -436,7 +431,7 @@ static void searchContracts()
     fake::step();
     scale::searchClient(true); // Renewing a search keeps its results.
     assert(searching() && !client); // Finding the saved scale does not connect to it.
-    assert(selectClientScale(results.scales[0].identity)); // Pairing need not wait for the scan.
+    assert(selectClientScales(results.scales[0].identity, std::nullopt)); // Pairing need not wait for the scan.
     scan.stop(); // The search outlives one scan window.
     fake::step();
     runUntil(searching);
@@ -545,6 +540,19 @@ int main()
     const auto partial = notify({splitZero + 12, 1}, 103);
     assert(partial.at == beforeTare.at && partial.tareId == 0);
     assert(notify(splitZero, 103).tareId == 103);
+    assert(pollClient(true).tareId == 103);
+    deliver(weight);
+    deliver(splitZero);
+    assert(pollClient(true).high == 1234);
+    deliver(timer);
+    assert(pollClient(true).low == -124);
+    notify(splitZero);
+    fake::now += scale::staleAfterMs;
+    assert(fake::now - pollClient(true).at == scale::staleAfterMs);
+    deliver(splitZero);
+    assert(pollClient(true).interrupted); // Gap since the previous zero.
+    for (int i = 0; i < 17; ++i) deliver(splitZero);
+    assert(pollClient(true).link == Link::Stale); // Overflow invalidates even a queue full of zeros.
     expectWeight({timer + 3, 14}, -124);
     weight[5] ^= 1;
     expectIgnored({weight + 3, 10});
@@ -574,24 +582,17 @@ int main()
     expectIgnored(bookoo);
     uint8_t zero[20] = {3, 0x0b, 0, 0, 0, 0, '+'};
     zero[19] = 0x23;
-    const auto authorized = notify(zero);
-    ++scale::Sample::pendingLosses;
-    assert(!authorized.current());
-    --scale::Sample::pendingLosses;
-    assert(authorized.current());
+    expectWeight(zero, 0);
     uint8_t boundary[20] = {3, 0x0b, 0, 0, 0, 0, '-', 0, 0, 200};
     boundary[19] = 0xed;
-    deliver(boundary);
-    assert(authorized.current()); // Exactly -2 g is allowed.
+    expectWeight(boundary, scale::minimumTenths);
     uint8_t removed[20] = {3, 0x0b, 0, 0, 0, 0, '-', 0, 0x27, 0x10};
     removed[19] = 0x12;
     deliver(removed);
-    assert(!authorized.current()); // -100 g must revoke before another poll.
     deliver(zero);
     const auto preTare = pollClient(true, 199);
-    // With the guard active, neither side of the revocation can authorize a new tare on this pass.
-    assert(preTare.link == Link::Ready && preTare.low == -1000 && preTare.tareId == 0 && preTare.interrupted);
-    assert(!authorized.current());
+    // The zero cannot hide the cup lifted between two polls.
+    assert(preTare.link == Link::Ready && preTare.low == -1000 && preTare.tareId == 0);
     uint8_t cup[20] = {3, 0x0b, 0, 0, 0, 0, '+', 0, 1, 244};
     cup[19] = 0xd6;
     // The Ultra reports its display unit in byte 5 (01 gram, 02 ounce). Bytes 7-9 stay grams * 100.
@@ -626,7 +627,7 @@ int main()
     fake::step();
     fake::step();
     assert(!scan.isScanning() && client); // Disabling the worker does not discard an outstanding handle.
-    assert(!selectClientScale(std::nullopt));
+    assert(!selectClientScales(std::nullopt, std::nullopt));
     client->stallDisconnect = false;
     client->disconnect();
     runUntil([] { return !client; });
@@ -650,25 +651,17 @@ int main()
     assert(notify(zero, 200).tareId == 200);
     client->service.command.lastWrite.clear();
     // Before water flows, a negative weight is only an offset: it stays a live reading and is tared.
-    pollClient(true, 0, false);
-    deliver(removed);
-    const auto offset = pollClient(true, 0, false);
-    assert(offset.link == Link::Ready && offset.tenths == -1000 && offset.current() && !offset.interrupted);
-    pollClient(true, 202, false);
+    pollClient(true);
+    const auto offset = notify(removed);
+    assert(offset.link == Link::Ready && offset.tenths == -1000 && !offset.interrupted);
+    pollClient(true, 202);
     deliver(removed); // Still queued when the tare completes.
     fake::step();
     assert(!client->service.command.lastWrite.empty());
     deliver(zero);
-    const auto fresh = pollClient(true, 202, false);
-    assert(fresh.tareId == 202 && fresh.low == 0 && fresh.current() && !fresh.interrupted);
-    fake::now += 100;
-    deliver(zero);
-    const auto ready = pollClient(true, 202, false);
-    assert(ready.current());
-    deliver(removed); // After the last zero, before the next machine poll.
-    assert(!ready.current());
-    const auto guardedCup = pollClient(true, 202, false);
-    assert(guardedCup.tenths == -1000 && guardedCup.current());
+    const auto fresh = pollClient(true, 202);
+    assert(fresh.tareId == 202 && fresh.low == 0 && !fresh.interrupted);
+    assert(notify(removed, 202).tenths == -1000);
     pollClient(true);
     client->service.command.lastWrite.clear();
     expectWeight(cup, 50);
@@ -756,7 +749,7 @@ int main()
     fake::step();
     assert(!scan.isScanning() && !client);
     assert(pollClient(false).link == Link::Off);
-    runUntil([] { return selectClientScale(std::nullopt); });
+    runUntil([] { return selectClientScales(std::nullopt, std::nullopt); });
     assert(pollClient(true).link == Link::Scanning);
     fake::step();
     assert(!scan.isScanning() && !client);

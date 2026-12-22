@@ -136,7 +136,7 @@ namespace
 // The same event on every group this machine has.
 std::pair<Event, Event> onGroups(Event event)
 {
-    return {machineConfig.groupOneActive ? event : Event::NONE, machineConfig.groupTwoActive ? event : Event::NONE};
+    return {event, GROUP_TWO_ACTIVE ? event : Event::NONE};
 }
 
 bool relayOn(uint8_t pin, bool inverted)
@@ -157,10 +157,10 @@ void firmwareUpdateNeedsSettledMachine()
     require(ready(), "an idle machine with a boiler read as full is settled");
 
     auto &scale = machine.volumes.scale;
-    machine.volumes.teach(scale::Program::Open, 0, false);
-    machine.volumes.teach(scale::Program::Armed, 180, false);
+    machine.volumes.dose.teach(scale::Program::Open, 0, false);
+    machine.volumes.dose.teach(scale::Program::Armed, 180, false);
     require(scale.reservesProgramming() && !ready(), "an armed weight session blocks OTA");
-    machine.volumes.teach(scale::Program::Idle, 0, false);
+    machine.volumes.dose.teach(scale::Program::Idle, 0, false);
     require(ready(), "canceling the program releases OTA admission");
     machine.volumes.scale.calibrate(1, 1);
     require(!ready(), "calibration also blocks OTA");
@@ -187,7 +187,7 @@ void firmwareUpdateNeedsSettledMachine()
     machine.tick(one, two);
     require(ready(), "stopping the drink settles the machine again");
 
-    machine.volumes.writeTeaWaterSetting(60000);
+    machine.volumes.tea.setDuration(60000, false);
     machine.tick(Event::NONE, Event::NONE, true);
     require(!ready(), "running tea blocks an update");
     machine.tick(Event::NONE, Event::NONE, true);
@@ -244,7 +244,7 @@ void firmwareUpdateKeepsBoilerFilled()
     }
     StateMachineFixture machine;
     const auto &relays = machineConfig.relayConfig;
-    machine.volumes.writeTeaWaterSetting(60000);
+    machine.volumes.tea.setDuration(60000, false);
     machine.tick();
     machine.tick();
     require(machine.handler.readyForFirmwareUpdate(), "the update starts on a settled machine");
@@ -320,8 +320,8 @@ void teaNormalOperation()
     {
         StateMachineFixture m;
         auto &scale = m.volumes.scale;
-        m.volumes.teach(scale::Program::Open, 0, false);
-        m.volumes.teach(scale::Program::Armed, 180, false);
+        m.volumes.dose.teach(scale::Program::Open, 0, false);
+        m.volumes.dose.teach(scale::Program::Armed, 180, false);
         m.tick(Event::NONE, Event::NONE, true);
         m.tick(Event::NONE, Event::NONE, false, 2000, true);
         require(scale.reservesProgramming() && m.state.programming.keypad() == ProgrammingTarget::NONE,
@@ -331,7 +331,7 @@ void teaNormalOperation()
     machine.step();
     machine.step(true);
     require(!machine.state.outputs().tea, "missing setting must prevent normal tea start");
-    require(machine.volumes.writeTeaWaterSetting(3000), "normal tea setting must save");
+    require(machine.volumes.tea.setDuration(3000, false) == CommandResult::Ok, "normal tea setting must save");
     machine.step();
     require(!machine.state.outputs().tea, "configured tea must still require a press");
     machine.step(true);
@@ -342,10 +342,10 @@ void teaNormalOperation()
     require(!machine.state.outputs().tea, "tea must stop exactly at configured limit");
     machine.step(true);
     machine.step(true, 100);
-    require(!machine.state.outputs().tea && machine.volumes.getTeaWaterSetting() == 3000,
+    require(!machine.state.outputs().tea && machine.volumes.tea.duration() == 3000,
             "manual stop must not overwrite normal tea duration");
     machine.volumes.programming.claim(ProgrammingTarget::GROUP_ONE);
-    require(machine.volumes.teach(scale::Program::Open, 0, false) == 1, "the scale cannot claim a keypad reservation");
+    require(machine.volumes.dose.teach(scale::Program::Open, 0, false) == CommandResult::Busy, "the scale cannot claim a keypad reservation");
     machine.step();
     require(machine.state.programming.keypad() == ProgrammingTarget::GROUP_ONE &&
                 !machine.state.outputs().tea,
@@ -355,7 +355,7 @@ void teaNormalOperation()
 void teaNormalRollover()
 {
     TeaTest machine;
-    require(machine.volumes.writeTeaWaterSetting(3000), "seed rollover tea duration");
+    require(machine.volumes.tea.setDuration(3000, false) == CommandResult::Ok, "seed rollover tea duration");
     testMillis = 0xfffffa24u; // Wrap 1500ms after start, well before the deadline.
     machine.step(true);
     for (uint32_t elapsed : {1499u, 1500u, 1501u, 2999u, 3000u})
@@ -371,7 +371,7 @@ void teaNormalRollover()
 
     for (uint32_t lastStep : {1u, 17u})
     {
-        require(machine.volumes.writeTeaWaterSetting(UINT32_MAX), "seed the largest accepted Tea preset");
+        require(machine.volumes.tea.setDuration(UINT32_MAX, false) == CommandResult::Ok, "seed the largest accepted Tea preset");
         machine.step(true);
         machine.step(false, UINT32_MAX - 1);
         require(machine.state.outputs().tea, "the maximum preset stays open until its deadline");
@@ -385,7 +385,7 @@ void teaLearningRollover()
     for (uint32_t duration : {2999u, 3000u, 4100u})
     {
         TeaTest machine;
-        require(machine.volumes.writeTeaWaterSetting(3000), "seed prior learning duration");
+        require(machine.volumes.tea.setDuration(3000, false) == CommandResult::Ok, "seed prior learning duration");
         machine.step(false, 2000, true);
         testMillis = 0xfffffa24u;
         machine.step(true);
@@ -405,11 +405,11 @@ void teaLearningRollover()
                     machine.state.programming.keypad() == ProgrammingTarget::NONE,
                 "rollover learning save stops water and releases ownership");
         PreferenceHelper rebootPreferences;
-        VolumetricsHelper rebootVolumes{rebootPreferences};
+        MachineSettings rebootVolumes{rebootPreferences};
         rebootVolumes.setup();
         // Independent duration, not subtraction using the firmware's host-width type.
-        const auto actual = machine.volumes.getTeaWaterSetting();
-        const auto reloaded = rebootVolumes.getTeaWaterSetting();
+        const auto actual = machine.volumes.tea.duration();
+        const auto reloaded = rebootVolumes.tea.duration();
         if (actual != duration || reloaded != duration)
             throw std::runtime_error("tea learning rollover expected=" + std::to_string(duration) +
                                      " actual=" + std::to_string(actual) +
@@ -419,13 +419,13 @@ void teaLearningRollover()
     for (const bool manualStop : {false, true})
     {
         TeaTest machine;
-        require(machine.volumes.writeTeaWaterSetting(3000), "seed the prior Tea preset");
+        require(machine.volumes.tea.setDuration(3000, false) == CommandResult::Ok, "seed the prior Tea preset");
         machine.step(false, 0, true);
         machine.step(true);
         machine.step(false, UINT32_MAX - 1);
         machine.step(manualStop, 17);
         require(!machine.state.outputs().tea && !machine.state.programming.busy() &&
-                    machine.volumes.getTeaWaterSetting() == 3000,
+                    machine.volumes.tea.duration() == 3000,
                 "an unrepresentable learning duration stops Tea without overwriting its preset");
     }
 }
@@ -435,15 +435,15 @@ void teaProgramming()
     for (bool fail : {false, true})
     {
         TeaTest machine;
-        if (fail) require(machine.volumes.writeTeaWaterSetting(20000), "seed old tea duration");
+        if (fail) require(machine.volumes.tea.setDuration(20000, false) == CommandResult::Ok, "seed old tea duration");
         auto &scale = machine.volumes.scale;
-        require(machine.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm weight dosing");
-        scale.update({scale::Link::Ready, 1200, millis()});
-        require(scale.begin(1, Event::LEFT_SINGLE_ESPRESSO, millis(), true), "reserve the scale while teaching tea");
+        require(machine.volumes.dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Ok, "confirm weight dosing");
+        reportScale(scale, {scale::Link::Ready, 1200, millis()});
+        require(scale.begin(1, Event::LEFT_SINGLE_ESPRESSO, millis(), ScaleControl::WeightDose{360, 0}), "reserve the scale while teaching tea");
         machine.step(false, 0, true);
         machine.step(true);
         machine.step(true, 2000);
-        require(machine.volumes.getTeaWaterSetting() == 2000, "deferred duration applies immediately");
+        require(machine.volumes.tea.duration() == 2000, "deferred duration applies immediately");
         machine.step(true);
         require(machine.state.outputs().tea, "a first learned duration works before flash commit");
         scale.release(1);
@@ -454,14 +454,14 @@ void teaProgramming()
         machine.step(false, 1);
         testFailWrite = false;
         require(!machine.state.outputs().tea, "failed commit cannot extend the current pour");
-        require(machine.volumes.getTeaWaterSetting() == (fail ? 20000u : 2000u), "next pour uses committed duration");
+        require(machine.volumes.tea.duration() == (fail ? 20000u : 2000u), "next pour uses committed duration");
     }
     // Successful save, both persistence failure modes, and zero-duration rejection.
     for (int failure = 0; failure < 4; ++failure)
     {
         TeaTest machine;
         if (failure != 0)
-            require(machine.volumes.writeTeaWaterSetting(3000), "prior setting must save");
+            require(machine.volumes.tea.setDuration(3000, false) == CommandResult::Ok, "prior setting must save");
         machine.step(false, 2000, true);
         require(!machine.state.outputs().tea && machine.state.programming.keypad() == ProgrammingTarget::TEA,
                 "Tea hold arms only Tea programming without dispensing");
@@ -480,13 +480,13 @@ void teaProgramming()
         require(!machine.state.outputs().tea && machine.state.programming.keypad() == ProgrammingTarget::NONE,
                 "learning stop must exit programming regardless of save result");
         const unsigned long expected = failure == 0 ? 4100 : 3000;
-        require(machine.volumes.getTeaWaterSetting() == expected,
+        require(machine.volumes.tea.duration() == expected,
                 "successful learning must save elapsed time; failures must preserve old duration");
         testFailOpen = testFailWrite = false;
         PreferenceHelper rebootPreferences;
-        VolumetricsHelper rebootVolumes{rebootPreferences};
+        MachineSettings rebootVolumes{rebootPreferences};
         rebootVolumes.setup();
-        require(rebootVolumes.getTeaWaterSetting() == expected,
+        require(rebootVolumes.tea.duration() == expected,
                 "persisted duration must match independent expected value after reboot");
     }
 }

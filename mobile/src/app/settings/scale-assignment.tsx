@@ -31,6 +31,12 @@ function Assignment({ data, commands, blocked, run }: AssignmentForm) {
     ? snapshot.groups.flatMap((group, i) => group.enabled ? [i + 1] : [])
     : [];
 
+  function removePrimary() {
+    confirmChange(secondary ? 'Remove both scales?' : 'Remove the scale?',
+      secondary ? 'The group 2 scale needs a primary scale, so both are removed.' : 'Dosing by weight needs a paired scale.',
+      secondary ? 'Remove both' : 'Remove scale', () => run((commands) => commands.removeScales()));
+  }
+
   function removeSecondary() {
     confirmChange('Remove the group 2 scale?', 'Both groups will share the primary scale.', 'Remove scale',
       () => run((commands) => commands.setSecondaryScale(null)));
@@ -40,7 +46,8 @@ function Assignment({ data, commands, blocked, run }: AssignmentForm) {
     <>
       {balance && <ScaleStatus balance={balance} />}
       {dual && <Text variant="detail" tone="muted">With one scale, both groups share it. With two, the primary serves group 1 and the second serves group 2.</Text>}
-      <PairedScale title={dual ? 'Primary scale' : 'Scale'} scale={primary} blocked={blocked} />
+      <PairedScale title={dual ? 'Primary scale' : 'Scale'} scale={primary} blocked={blocked}
+        remove={primary ? removePrimary : undefined} />
       {dual && primary && (
         <PairedScale title="Group 2 scale" scale={secondary} blocked={blocked} remove={secondary ? removeSecondary : undefined} />
       )}
@@ -68,7 +75,7 @@ function PairedScale({ title, scale, blocked, remove }: Readonly<{
       <Text variant="headline">{title}</Text>
       <Text>{scale ? scaleDrivers[scale.driver] : 'Not paired'}</Text>
       {scale && <Text variant="detail" tone="muted">{formatScaleAddress(scale.address)}</Text>}
-      {remove && <Action label="Remove group 2 scale" off={blocked} run={remove} />}
+      {remove && <Action label={`Remove ${title.toLowerCase()}`} off={blocked} run={remove} />}
     </Card>
   );
 }

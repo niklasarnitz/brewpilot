@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ble/Shots.h"
+#include "domain/Shots.h"
 
 namespace shots
 {

@@ -118,7 +118,8 @@ test('a found scale can be paired with the identity the machine reported', async
   const [bookoo, unnamed] = await commands.searchScales();
   assert.deepEqual(bookoo, { address: [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab], addressType: 1, driver: 1, name: 'BOOKOO_SC 1' });
   await commands.setScale(bookoo);
-  assert.deepEqual(calls, [[22, hex('')], [11, hex('563412efcdab0101')]]);
+  await commands.removeScales();
+  assert.deepEqual(calls, [[22, hex('')], [11, hex('563412efcdab0101')], [11, hex('')]]);
   assert.equal(sameScale(bookoo, { ...bookoo, driver: 0 }), true);
   assert.equal(sameScale(bookoo, unnamed), false);
   assert.equal(sameScale(bookoo, { ...bookoo, address: [1, ...bookoo.address.slice(1)] }), false);

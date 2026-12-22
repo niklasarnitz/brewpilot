@@ -1,5 +1,5 @@
 #include "input/Preset.h"
-#include "storage/DoseControl.h"
+#include "storage/DoseSettings.h"
 #include <cassert>
 
 int main()
@@ -12,11 +12,11 @@ int main()
     for (auto key : {Key::CONTINUOUS, Key::CONTINUOUS_HELD, Key::AUTO_BACKFLUSH, Key::NONE})
         assert(!isPreset(presetFor(key)));
 
-    assert(DoseControl::validTargets(DoseMode::BrewByWeight, {0, 10, 1000, 375}));
-    assert(!DoseControl::validTargets(DoseMode::BrewByWeight, {0, 9, 1000, 375}));
-    assert(!DoseControl::validTargets(DoseMode::BrewByWeight, {0, 10, 1001, 375}));
-    assert(DoseControl::validTargets(DoseMode::Timed, {0, UINT32_MAX, 1001, 375}));
-    assert(!DoseControl::validTargets(DoseMode(3), {}));
+    assert(DoseSettings::validTargets(DoseMode::BrewByWeight, {0, 10, 1000, 375}));
+    assert(!DoseSettings::validTargets(DoseMode::BrewByWeight, {0, 9, 1000, 375}));
+    assert(!DoseSettings::validTargets(DoseMode::BrewByWeight, {0, 10, 1001, 375}));
+    assert(DoseSettings::validTargets(DoseMode::Timed, {0, UINT32_MAX, 1001, 375}));
+    assert(!DoseSettings::validTargets(DoseMode(3), {}));
 
     const DoseValues targets{0, 123, 234, 345};
     DoseSettings before{DoseMode::BrewByWeight, targets};
@@ -26,7 +26,7 @@ int main()
     before.corrections[1][2].record(257, 234);
     auto next = before;
     next.targets[1] = 0;
-    DoseControl::preserveCorrections(before, next, false);
+    next.keepCorrections(before, false);
     for (const auto &group : next.corrections)
         assert(group[1].empty());
     assert(next.corrections[0][2].offsetTenths(234) == 14);
@@ -36,7 +36,7 @@ int main()
     {
         next = before;
         if (!repair) next.mode = DoseMode::Timed;
-        DoseControl::preserveCorrections(before, next, repair);
+        next.keepCorrections(before, repair);
         for (const auto &group : next.corrections)
             for (const auto &slot : group)
                 assert(slot.empty());

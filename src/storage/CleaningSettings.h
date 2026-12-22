@@ -14,8 +14,6 @@ struct Settings
 };
 
 inline constexpr std::array fields{&Settings::pumpMs, &Settings::pauseMs, &Settings::cycles, &Settings::reminderEvery};
-enum class Storage : uint8_t { Ready, Unreadable, Unavailable };
-enum class Result : uint8_t { Saved, Busy, StorageError, Invalid };
 
 struct Status
 {

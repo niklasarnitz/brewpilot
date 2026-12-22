@@ -1,6 +1,6 @@
 #include "Scenarios.h"
 #include "StateMachineFixture.h"
-#include "ble/FirmwareUpdateSession.h"
+#include "ota/UpdateSession.h"
 #include <array>
 #include <optional>
 #include <string>

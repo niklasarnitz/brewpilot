@@ -2,8 +2,8 @@
 
 #include <optional>
 #include <stdint.h>
-#include "ble/Shots.h"
-#include "ble/Telemetry.h"
+#include "domain/Shots.h"
+#include "protocol/Telemetry.h"
 
 #include "input/ButtonEvents.h"
 #include "state/FlowMeter.h"
@@ -11,11 +11,11 @@
 #include "state/State.h"
 #include "storage/ShotHistory.h"
 #include "storage/UsageCounters.h"
-#include "storage/VolumetricsHelper.h"
+#include "storage/MachineSettings.h"
 
 class GroupHeadStateHandler
 {
-    VolumetricsHelper &volumetricsHelper;
+    MachineSettings &machineSettings;
     ShotHistory &history;
     usage::Counters &counters;
     const GroupHeadButtonEvent &event;
@@ -45,30 +45,28 @@ class GroupHeadStateHandler
     bool recording = false;
     bool programmingEntry = false;
     bool interrupted = false;
-    int16_t lastWetWeight = shots::unknownWeight;
     std::optional<int16_t> releasedWeight;
 
 public:
-    GroupHeadStateHandler(GroupState &group, const GroupHeadButtonEvent &event, VolumetricsHelper &volumetricsHelper,
+    GroupHeadStateHandler(GroupState &group, const GroupHeadButtonEvent &event, MachineSettings &machineSettings,
                           ShotHistory &history, usage::Counters &counters, int groupNumber);
 
     struct Input { FlowMeter::Sample flow; bool requiresScale; };
     Input sample() const;
     void handleState(Input input, uint32_t now);
-    int16_t outputWeight() const;
-    void outputsApplied(std::optional<FlowMeter::Sample> wet, std::optional<FlowMeter::Sample> closed,
-                        int16_t weight, bool cutOff);
-    void saveCompleted();
+    void checkOpening();
+    // After driving the valve, on every pass it is open and on the pass that closed it.
+    void outputsApplied(FlowMeter::Sample flow, bool open);
+    void releaseSavedDose();
     telemetry::Group snapshot() const;
     const shots::LiveShot &liveShot() const;
 
     FlowMeter meter;
 
     void stop();
-    // Stops on a safety interlock; the shot record says it was aborted.
-    void abort();
 
 private:
+    int16_t outputWeight() const;
     void openShot(const ScaleControl::Channel &scale, FlowMeter::Sample opening, int16_t weight);
     void finishAppliedPour(ScaleControl::Channel &scale, int16_t weight);
     void closeShot(uint32_t pulses, uint32_t elapsed, int16_t weight, bool awaitingWeight);
@@ -83,5 +81,5 @@ private:
 
     void handleAutoBackflush(uint32_t now);
 
-    void stopAutoBackflush();
+    void resetOperation();
 };

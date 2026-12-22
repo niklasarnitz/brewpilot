@@ -37,13 +37,18 @@ if args.check == 'tidy':
     groups = [
         [*sorted(Path('src').glob('*.cpp')), *core, *sorted(Path('src/protocol').glob('*.cpp')), '--', *flags],
         [*scales, '--', *scale_flags],
-        ['src/network/Network.cpp', 'src/network/Maintenance.cpp', '--', '-Itests/network', '-Itests/ota',
+        ['src/network/Network.cpp', 'src/network/HomeAssistantDetails.cpp', '--', '-Itests/network', '-Itests/ota',
          '-idirafter', 'tests/ble', *flags],
         ['src/network/Lan.cpp', 'src/network/LanCommands.cpp', '--', '-Itests/lan', *mbedtls, *flags],
-        ['src/ble/FirmwareSignature.cpp', 'src/ble/FirmwareUpdate.cpp', '--',
+        ['src/ota/Signature.cpp', 'src/ota/FirmwareUpdate.cpp', 'src/ota/HttpsGet.cpp', '--',
          '-Itests/ota', *mbedtls, *flags],
     ]
-    results = [subprocess.run([*tidy, *group]).returncode for group in groups]
+    # Clang 18 loses track of va_start in Log.cpp when Health.cpp runs in the same process.
+    results = []
+    for group in groups:
+        separator = group.index('--')
+        for source in group[:separator]:
+            results.append(subprocess.run([*tidy, source, *group[separator:]]).returncode)
     raise SystemExit(1 if any(results) else 0)
 else:
     compiler = [os.environ.get('CXX', 'clang++'), '-Wall', '-Wextra', '-Werror',
@@ -55,5 +60,5 @@ else:
         subprocess.run([packets], check=True, timeout=60)
         concurrency = Path(tmp, 'firmware_concurrency')
         subprocess.run([*compiler, '-std=c++20', '-pthread', *profile, '-Itests/firmware',
-                        '-Isrc', *core, 'tests/firmware_concurrency.cpp', '-o', concurrency], check=True)
+                        '-Isrc', 'src/state/FlowMeter.cpp', 'tests/firmware_concurrency.cpp', '-o', concurrency], check=True)
         subprocess.run([concurrency], check=True, timeout=60)

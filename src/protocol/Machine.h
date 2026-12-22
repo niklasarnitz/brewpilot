@@ -7,7 +7,7 @@
 class PreferenceHelper;
 class ShotHistory;
 class StateHandler;
-class VolumetricsHelper;
+class MachineSettings;
 
 namespace protocol
 {
@@ -46,7 +46,7 @@ struct Session
 
 struct Machine
 {
-    VolumetricsHelper &settings;
+    MachineSettings &settings;
     StateHandler &state;
     ShotHistory &history;
     PreferenceHelper &store;

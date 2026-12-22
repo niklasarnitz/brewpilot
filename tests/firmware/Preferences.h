@@ -164,6 +164,15 @@ public:
             testBlobs[key].assign(static_cast<const char *>(data), size);
         }) ? size : 0;
     }
+    bool remove(const char *key) const
+    {
+        if (!_started || _readOnly || testFailWrite || testFailWriteKey == key || !testStorage.count(key))
+            return false;
+        return commitToFlash(key, [key] {
+            testStorage.erase(key);
+            testBlobs.erase(key);
+        });
+    }
     size_t putULong(const char *key, uint32_t value) const
     {
         if (!_started || _readOnly || testFailWrite || testFailWriteKey == key)

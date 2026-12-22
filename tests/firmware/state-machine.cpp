@@ -8,10 +8,10 @@ void bleTelemetry()
 {
     const uint8_t mac[]{0, 1, 0xab, 0xcd, 0xef, 0x23};
     const std::string name = telemetry::deviceName(mac).data();
-    require(name == (machineConfig.groupTwoActive ? "BrewPilot-M29-0001ABCDEF23" : "BrewPilot-S27-0001ABCDEF23"),
+    require(name == (bool(GROUP_TWO_ACTIVE) ? "BrewPilot-M29-0001ABCDEF23" : "BrewPilot-S27-0001ABCDEF23"),
             "advertised name must preserve factory MAC order and leading zeros");
     const std::string info = telemetry::info(mac).data();
-    require(info == (machineConfig.groupTwoActive
+    require(info == (bool(GROUP_TWO_ACTIVE)
                          ? R"({"protocol":4,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"
                          : R"({"protocol":4,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"),
             "info exposes the factory ID and network modes without changing the model and update fields");
@@ -33,9 +33,9 @@ void bleTelemetry()
     if constexpr (GROUP_TWO_ACTIVE)
         machine.pulses(2, 0x345);
     testProbe = 1001;
-    machine.volumes.writeTeaWaterSetting(3000);
+    machine.volumes.tea.setDuration(3000, false);
     machine.tick(Event::NONE, Event::NONE, true);
-    const Frame expected = machineConfig.groupTwoActive
+    const Frame expected = bool(GROUP_TWO_ACTIVE)
         ? Frame{2, 0xff, 0, 3, 0, 0, 0, 2, 2, 1, 0x34, 0x12, 0x45, 3, 255, 255, 0x78, 0x56, 0x34, 0x12}
         : Frame{2, 0xaf, 0, 7, 0, 0, 0, 1, 2, 1, 0x34, 0x12, 0, 0, 0, 0, 0x78, 0x56, 0x34, 0x12};
     require(frame() == expected, "full-cycle status frame layout changed");
@@ -62,7 +62,7 @@ void bleTelemetry()
         if (cycle < 5)
         {
             require(frame()[2] == 6 && frame()[5] == cycle && !(frame()[1] & 26) &&
-                        frame()[6] == (machineConfig.groupTwoActive ? cycle : 0), "pause retains button and cycle only");
+                        frame()[6] == (bool(GROUP_TWO_ACTIVE) ? cycle : 0), "pause retains button and cycle only");
             machine.tick(Event::NONE, Event::NONE, false, 5000);
         }
     }
@@ -75,7 +75,7 @@ void outputStateMatrix()
     {
         StateMachineFixture machine;
         testProbe = mask & 1 ? 1001 : 0;
-        machine.volumes.writeTeaWaterSetting(3000);
+        machine.volumes.tea.setDuration(3000, false);
         machine.tick();
         machine.tick(mask & 2 ? Event::CONTINUOUS : Event::NONE, mask & 4 ? Event::CONTINUOUS : Event::NONE, mask & 8);
         machine.handler.applyOutputs(machine.actor);
@@ -91,7 +91,7 @@ void outputStateMatrix()
         require(testPins[pins::RELAY_TEA] == ((bool(mask & 8) != machineConfig.relayConfig.teaInverted) ? HIGH : LOW),
                 "tea valve must follow only tea state");
         // An absent group's state never runs the pump.
-        const unsigned pumpMask = 1u | (machineConfig.groupOneActive ? 2u : 0u) | (machineConfig.groupTwoActive ? 4u : 0u);
+        const unsigned pumpMask = 1u | 2u | (GROUP_TWO_ACTIVE ? 4u : 0u);
         require(testPins[pins::RELAY_PUMP] == ((bool(mask & pumpMask) != machineConfig.relayConfig.pumpInverted) ? HIGH : LOW),
                 "pump must serve either group or boiler, but not tea alone");
         machine.handler.applyOutputs(machine.actor); // Stable output must also remain correct without a transition.
@@ -125,7 +125,7 @@ void simultaneousProgrammingHasOneOwner()
     StateMachineFixture machine;
     machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 9, false);
     machine.volumes.dose.setTarget(Preset(Event::RIGHT_DOUBLE_ESPRESSO), DoseMode::Volumetric, 15, false);
-    machine.volumes.writeTeaWaterSetting(3000);
+    machine.volumes.tea.setDuration(3000, false);
     machine.selectProgramming();
     machine.tick(Event::LEFT_SINGLE_ESPRESSO, Event::RIGHT_DOUBLE_ESPRESSO, true);
     require(machine.state.programming.keypad() == ProgrammingTarget::GROUP_ONE,
@@ -140,7 +140,7 @@ void simultaneousProgrammingHasOneOwner()
             "owner stop must leave programming and unrelated tea must keep its timer");
     require(pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 11 &&
                 pulseTarget(machine.volumes, Event::RIGHT_DOUBLE_ESPRESSO) == 15 &&
-                machine.volumes.getTeaWaterSetting() == 3000,
+                machine.volumes.tea.duration() == 3000,
             "simultaneous drinks must not overwrite each other's settings");
 
     StateMachineFixture pending;
@@ -223,7 +223,7 @@ void teaAndGroupProgrammingAreExclusive()
         {
             StateMachineFixture machine;
             machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 5, false);
-            machine.volumes.writeTeaWaterSetting(3000);
+            machine.volumes.tea.setDuration(3000, false);
             machine.selectProgramming(group);
             const auto owner = group == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO;
             if (learning)
@@ -237,7 +237,7 @@ void teaAndGroupProgrammingAreExclusive()
             require(machine.state.programming.keypad() == owner && machine.state.outputs().tea,
                     "Tea hold cannot steal a waiting or learning group's programming session");
             machine.tick(Event::NONE, Event::NONE, false, 1000);
-            require(!machine.state.outputs().tea && machine.volumes.getTeaWaterSetting() == 3000 &&
+            require(!machine.state.outputs().tea && machine.volumes.tea.duration() == 3000 &&
                         machine.state.programming.keypad() == owner,
                     "Tea remains normally timed while a group owns programming");
             machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE,
@@ -251,7 +251,7 @@ void teaAndGroupProgrammingAreExclusive()
     {
         StateMachineFixture machine;
         machine.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 5, false);
-        machine.volumes.writeTeaWaterSetting(3000);
+        machine.volumes.tea.setDuration(3000, false);
         machine.tick(Event::NONE, Event::NONE, false, 2000, true);
         if (learning)
             machine.tick(Event::NONE, Event::NONE, true);
@@ -259,7 +259,7 @@ void teaAndGroupProgrammingAreExclusive()
         machine.tick(Event::CONTINUOUS_HELD, Event::CONTINUOUS_HELD);
         require(machine.state.programming.keypad() == ProgrammingTarget::TEA &&
                     machine.state.groupOne.open() &&
-                    machine.state.groupTwo.open() == machineConfig.groupTwoActive &&
+                    machine.state.groupTwo.open() == bool(GROUP_TWO_ACTIVE) &&
                     machine.state.outputs().tea == learning,
                 "neither group hold can steal waiting or learning Tea programming");
         machine.tick(Event::CONTINUOUS, Event::CONTINUOUS);
@@ -271,7 +271,7 @@ void teaAndGroupProgrammingAreExclusive()
         machine.tick(Event::NONE, Event::NONE, true, 4100);
         require(machine.state.programming.keypad() == ProgrammingTarget::NONE &&
                     !machine.state.outputs().tea &&
-                    machine.volumes.getTeaWaterSetting() == (learning ? 4250 : 4100),
+                    machine.volumes.tea.duration() == (learning ? 4250 : 4100),
                 "Tea can save and release ownership after competing group holds");
         const int lastGroup = activeGroups[std::size(activeGroups) - 1];
         machine.selectProgramming(lastGroup);
@@ -348,7 +348,7 @@ int main(int argc, char **argv)
         SCENARIO(normalDosesAndBoilerStillStop);
     SCENARIO(extractionNoPulseLimit);
     SCENARIO(backflushRemainsBoundedWithoutFlow);
-    SCENARIO(shotHistory);
+    SCENARIO(shotHistoryRecords);
     SCENARIO(machineProtocol);
     SCENARIO(flashWritesWaitForClosedValves);
     SCENARIO(rollingCorrection);
@@ -384,9 +384,6 @@ int main(int argc, char **argv)
     SCENARIO(firmwareUpdateEntry);
     SCENARIO(firmwareUpdateTransfer);
     SCENARIO(firmwareUpdateRejections);
-    SCENARIO(firmwareReleaseSelection);
-    SCENARIO(firmwareReleaseAssetPair);
-    SCENARIO(firmwareReleaseInstalledVersion);
     SCENARIO(haFirmwareDiscovery);
     SCENARIO(haFirmwareSchedule);
     SCENARIO(haFirmwareInstall);

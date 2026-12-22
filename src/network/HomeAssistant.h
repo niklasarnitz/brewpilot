@@ -1,11 +1,13 @@
 #pragma once
 
-#include "ble/Doses.h"
-#include "ble/Scale.h"
-#include "ble/Shots.h"
-#include "ble/Telemetry.h"
+#include "domain/Doses.h"
+#include "domain/Scale.h"
+#include "domain/Shots.h"
+#include "protocol/Telemetry.h"
 #include "config/SelectedMachine.h"
-#include "network/Maintenance.h"
+#include "network/HomeAssistantDetails.h"
+#include "utils/Json.h"
+#include <cstdio>
 #include <ctime>
 #include <iterator>
 #include <string>
@@ -22,7 +24,7 @@ inline const char *component(EntityKind kind)
     return kind >= EntityKind::Target ? "number" : "sensor";
 }
 
-inline void legacyProperties(std::string &json, EntityKind kind, std::string_view base, std::string_view key)
+inline void entityProperties(std::string &json, EntityKind kind, std::string_view base, std::string_view key)
 {
     using Kind = EntityKind;
     const auto range = [&json](unsigned low, unsigned high, const char *step) {
@@ -142,11 +144,11 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         }
 
         auto json = configJson(device, displayName, entity.name, entity.key, "state");
-        legacyProperties(json, entity.kind, base, entity.key);
+        entityProperties(json, entity.kind, base, entity.key);
         if (json.size() >= 1400 || !publish(topic.c_str(), json.c_str()))
             return false;
     }
-    return discoverMaintenance(device, displayName, publish, ticket, revision);
+    return discoverDetails(device, displayName, publish, ticket, revision);
 }
 
 // The key of a command topic <prefix><key>/set, where prefix is brewpilot/<device>/; empty for any other topic.
@@ -178,7 +180,7 @@ inline network::Command command(std::string_view key, const char *data, size_t l
             return pulses ? network::Command{Kind::Dose, i, *pulses} : network::Command{};
         }
     }
-    return maintenanceCommand(key, value);
+    return detailsCommand(key, value);
 }
 
 struct StateWriter
@@ -204,9 +206,10 @@ struct StateWriter
             return;
         }
         std::tm utc{};
-        char text[32]{};
+        char text[96]{};
         gmtime_r(&when, &utc);
-        std::strftime(text, sizeof(text), "\"%Y-%m-%dT%H:%M:%S+00:00\"", &utc);
+        std::snprintf(text, sizeof(text), "\"%04d-%02d-%02dT%02d:%02d:%02d+00:00\"",
+                      utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec);
         value += text;
     }
 
@@ -235,7 +238,7 @@ struct StateWriter
         binary(key[1], extracting);
         binary(key[2], phase == scale::Phase::Taring);
         label(key[8], phases, uint8_t(phase));
-        quote(field(key[3]), doseLabel(names, group.button));
+        json::quote(field(key[3]), doseLabel(names, group.button));
         field(key[4]) += std::to_string(group.cycle);
         field(key[5]) += std::to_string(group.current);
         field(key[6]) += std::to_string(group.target);
@@ -259,7 +262,13 @@ struct StateWriter
         }
         label("scale_link", scaleLinks, uint8_t(group->link));
         for (unsigned i = 0; i < std::size(targets); ++i)
-            grams(targets[i], mode == DoseMode::BrewByWeight ? values[i] : 0);
+        {
+            // Home Assistant rejects numbers below the announced minimum and keeps the old value; null clears it.
+            if (mode == DoseMode::BrewByWeight && values[i])
+                grams(targets[i], values[i]);
+            else
+                field(targets[i]) += "null";
+        }
         if (group->link == scale::Link::Ready && group->tenths != INT32_MIN)
             grams("scale_weight", group->tenths);
         else
@@ -271,7 +280,7 @@ struct StateWriter
         static constexpr const char *keys[] = {"dose_left_single", "dose_left_double",
                                                "dose_right_single", "dose_right_double"};
         for (unsigned i = 0; i < std::size(keys); ++i)
-            field(keys[i]) += std::to_string(mode == DoseMode::Volumetric ? values[i] : 0);
+            field(keys[i]) += mode == DoseMode::Volumetric && values[i] ? std::to_string(values[i]) : "null";
     }
 
     void writeShots(const shots::Record &shot)
@@ -284,7 +293,7 @@ struct StateWriter
             return;
         }
         field("last_shot_group") += std::to_string(shot.group);
-        quote(field("last_shot_button"), doseLabel(names, shot.button));
+        json::quote(field("last_shot_button"), doseLabel(names, shot.button));
         field("last_shot_duration");
         json.append(std::to_string(shot.durationTenths / 10)).append(".").append(1, char('0' + shot.durationTenths % 10));
         field("last_shot_pulses") += std::to_string(shot.pulses);
@@ -301,7 +310,7 @@ inline time_t bootTime(int64_t nowUs, int64_t uptimeUs)
 }
 
 inline std::string state(const telemetry::Snapshot &machine, DoseMode mode, const DoseValues &values,
-                         const scale::Activity &activity, const shots::Record &shot, uint32_t uptime, uint8_t cycles,
+                         const scale::Activity &activity, const shots::Record &shot, uint32_t uptime,
                          const DoseNames &names = {}, time_t boot = 0)
 {
     static constexpr const char *programming[] = {"Off", "Group 1", "Group 2", "Hot water"};
@@ -327,7 +336,6 @@ inline std::string state(const telemetry::Snapshot &machine, DoseMode mode, cons
     writer.writeShots(shot);
     writer.field("uptime") += std::to_string(uptime / 60 * 60);
     writer.timestamp("last_boot", boot);
-    writer.field("backflush_cycles") += cycles ? std::to_string(cycles) : "null";
     json += '}';
     return json;
 }
