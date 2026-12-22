@@ -6,6 +6,7 @@
 #include "protocol/Telemetry.h"
 #include "config/SelectedMachine.h"
 #include "network/Maintenance.h"
+#include "utils/Json.h"
 #include <ctime>
 #include <iterator>
 #include <string>
@@ -235,7 +236,7 @@ struct StateWriter
         binary(key[1], extracting);
         binary(key[2], phase == scale::Phase::Taring);
         label(key[8], phases, uint8_t(phase));
-        quote(field(key[3]), doseLabel(names, group.button));
+        json::quote(field(key[3]), doseLabel(names, group.button));
         field(key[4]) += std::to_string(group.cycle);
         field(key[5]) += std::to_string(group.current);
         field(key[6]) += std::to_string(group.target);
@@ -290,7 +291,7 @@ struct StateWriter
             return;
         }
         field("last_shot_group") += std::to_string(shot.group);
-        quote(field("last_shot_button"), doseLabel(names, shot.button));
+        json::quote(field("last_shot_button"), doseLabel(names, shot.button));
         field("last_shot_duration");
         json.append(std::to_string(shot.durationTenths / 10)).append(".").append(1, char('0' + shot.durationTenths % 10));
         field("last_shot_pulses") += std::to_string(shot.pulses);

@@ -54,7 +54,7 @@ if [ "$mbedtls_prefix" != /usr ]; then
 fi
 mbedtls_ldflags="$mbedtls_ldflags -lmbedcrypto"
 
-# Exercise GitHub response parsing with the same JSON library as ESP-IDF.
+# Exercise manifest parsing with the same JSON library as ESP-IDF.
 cjson_prefix=${CJSON_PREFIX:-$(brew --prefix cjson 2>/dev/null || true)}
 cjson_prefix=${cjson_prefix:-/usr}
 cjson_include="$cjson_prefix/include"
@@ -94,9 +94,11 @@ sources=$(find "$project_dir/src" -name '*.cpp' \
     ! -path '*/ble/Ble.cpp' ! -path '*/ota/FirmwareUpdate.cpp' ! -path '*/ota/Signature.cpp' \
     ! -path '*/ble/ScaleClient.cpp' \
     ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' ! -path '*/network/Lan.cpp' \
-    ! -path '*/ota/ReleaseService.cpp' ! -path '*/ota/GitHubFirmware.cpp' | LC_ALL=C sort)
+    ! -path '*/ota/ReleaseService.cpp' ! -path '*/ota/HttpsGet.cpp' ! -path '*/ota/Manifest.cpp' | LC_ALL=C sort)
 firmware_tests=$(find "$project_dir/tests/firmware" -name '*.cpp' ! -name 'AcceptanceNetwork.cpp' | LC_ALL=C sort)
 "${CC:-cc}" -std=c99 -DUNITY_EXCLUDE_SETJMP_H -c "$unity/unity.c" -o "$build_dir/unity.o"
+
+text_utils="$project_dir/src/utils/Json.cpp $project_dir/src/utils/Hex.cpp"
 
 adapter() {
     test_name=$1
@@ -116,7 +118,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     export LLVM_PROFILE_FILE="$out/%m-%p.profraw"
     # shellcheck disable=SC2086
     adapter firmware_update_loop $mbedtls_cflags -I "$project_dir/tests/ota" -include "$project_dir/tests/ota/SignatureFaults.h" \
-        "$project_dir/src/ota/FirmwareUpdate.cpp" "$project_dir/src/ota/Signature.cpp" $mbedtls_ldflags
+        "$project_dir/src/ota/FirmwareUpdate.cpp" "$project_dir/src/ota/HttpsGet.cpp" "$project_dir/src/ota/Signature.cpp" $mbedtls_ldflags
     # The default run covers a pending image. Each other boot needs fresh static state.
     for boot in download usb factory valid read-error mark-error no-slot; do
         "$out/firmware_update_loop" "$boot"
@@ -125,18 +127,18 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     # shellcheck disable=SC2086
     adapter lan_loop $mbedtls_cflags -I "$project_dir/tests/lan" -I "$project_dir/tests/firmware" \
         -include "$project_dir/tests/lan/CryptoFaults.h" "$project_dir/src/network/Lan.cpp" \
-        "$project_dir/src/protocol/Envelope.cpp" -lmbedx509 $mbedtls_ldflags
+        "$project_dir/src/protocol/Envelope.cpp" "$project_dir/src/utils/Hex.cpp" -lmbedx509 $mbedtls_ldflags
+    # shellcheck disable=SC2086 # $text_utils is a list.
     adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -idirafter "$project_dir/tests/ble" \
         "$project_dir/src/network/Network.cpp" "$project_dir/src/network/Maintenance.cpp" "$project_dir/src/storage/DoseSettings.cpp" \
-        "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/ota/FirmwareReleases.cpp"
-    # shellcheck disable=SC2086 # The include path is passed as part of the adapter flags.
+        "$project_dir/src/network/HomeAssistantUpdate.cpp" $text_utils
+    # shellcheck disable=SC2086
     adapter release_update_loop -pthread -I "$project_dir/tests/release" -I "$project_dir/tests/ota" \
         -I "$project_dir/tests/firmware" -isystem "$cjson_include" \
-        "-DBREWPILOT_RELEASE_FIXTURE=\"$project_dir/tests/release/fixtures/github-page-1.json\"" \
-        "$project_dir/src/ota/ReleaseService.cpp" "$project_dir/src/ota/GitHubFirmware.cpp" \
-        "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/ota/FirmwareReleases.cpp" \
-        "-L$cjson_prefix/lib" -lcjson
+        "$project_dir/src/ota/ReleaseService.cpp" "$project_dir/src/ota/HttpsGet.cpp" "$project_dir/src/ota/Manifest.cpp" \
+        "$project_dir/src/ota/UpdateController.cpp" $text_utils "-L$cjson_prefix/lib" -lcjson
     "$out/release_update_loop" lan-check
+    "$out/release_update_loop" broken-manifest
     "$out/release_update_loop" reboot
     "$out/release_update_loop" 2 v1.1.0 failed
     "$out/release_update_loop" 2 v1.0.0 confirmed
@@ -150,11 +152,9 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     "$out/release_update_loop" 8 v1.0.0 none
     "$out/release_update_loop" 9 v1.0.0 none
     "$out/release_update_loop" closed
-    for catalog in terminal retained better invalid disconnect timed busy heap install age limit late; do
-        "$out/release_update_loop" pagination "$catalog"
-    done
     adapter network_settings
-    adapter home_assistant "$project_dir/src/network/Maintenance.cpp" "$project_dir/src/storage/DoseSettings.cpp"
+    # shellcheck disable=SC2086
+    adapter home_assistant "$project_dir/src/network/Maintenance.cpp" "$project_dir/src/storage/DoseSettings.cpp" $text_utils
     python3 -c 'import json, sys; [json.loads(line) for line in sys.stdin]' < "$build_dir/$variant/home_assistant.jsonl"
     # Integration check: actual machine loop and scale drivers, with only the hardware boundaries replaced.
     # The separately instrumented firmware and scale suites supply the coverage report.
@@ -200,7 +200,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         -DTEST_OTA_MACHINE_LOOP -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
         $mbedtls_cflags -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -I "$project_dir/src" \
         "$project_dir/tests/firmware/boot.cpp" "$project_dir/tests/firmware/PanelModel.cpp" \
-        "$project_dir/src/ota/FirmwareUpdate.cpp" "$project_dir/src/ota/Signature.cpp" \
+        "$project_dir/src/ota/FirmwareUpdate.cpp" "$project_dir/src/ota/HttpsGet.cpp" "$project_dir/src/ota/Signature.cpp" \
         $mbedtls_ldflags -o "$out/ota_machine_loop"
     IFS='
 '

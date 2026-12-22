@@ -9,6 +9,8 @@
 // One firmware update, from admission to restart. The caller serialises every call.
 namespace ota
 {
+using AttachTrust = int (*)(void *); // ESP-IDF certificate-bundle attach callback (esp_err_t).
+
 enum class Phase : uint8_t
 {
     Idle,

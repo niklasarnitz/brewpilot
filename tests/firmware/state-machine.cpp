@@ -384,9 +384,6 @@ int main(int argc, char **argv)
     SCENARIO(firmwareUpdateEntry);
     SCENARIO(firmwareUpdateTransfer);
     SCENARIO(firmwareUpdateRejections);
-    SCENARIO(firmwareReleaseSelection);
-    SCENARIO(firmwareReleaseAssetPair);
-    SCENARIO(firmwareReleaseInstalledVersion);
     SCENARIO(haFirmwareDiscovery);
     SCENARIO(haFirmwareSchedule);
     SCENARIO(haFirmwareInstall);

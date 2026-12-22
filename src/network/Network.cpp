@@ -225,9 +225,12 @@ void queueSetting(const esp_mqtt_event_handle_t message)
     if (key.empty())
         return;
     std::string_view value{message->data_len ? message->data : "", size_t(message->data_len)};
-    if (key == homeAssistant::firmware::installKey || key == homeAssistant::firmware::checkKey)
+    if (key == homeAssistant::firmware::installKey)
+        return releaseService::mqttInstall(value);
+    if (key == homeAssistant::firmware::checkKey)
     {
-        releaseService::mqttCommand(key, value);
+        if (value == homeAssistant::firmware::checkPayload)
+            releaseService::mqttCheck();
         return;
     }
     const bool destructive = destructiveKey(key);

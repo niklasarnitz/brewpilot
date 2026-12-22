@@ -20,7 +20,7 @@
 
 #ifdef TEST_OTA_MACHINE_LOOP
 #include <Update.h>
-#include <esp_transport_ssl.h>
+#include <esp_http_client.h>
 #endif
 
 static std::string bleLine;
@@ -2471,7 +2471,7 @@ int main()
                     reply.bytes == machineReply.bytes, "real direct OTA keeps health available on both transports");
         return -1; // Simulate a dropped connection; no image should be selected.
     };
-    require(firmwareUpdate::download("https://releases.example/firmware.bin", 512, {}) == ota::Result::Disconnected,
+    require(firmwareUpdate::download("https://releases.example/firmware.bin", 512, {}, nullptr) == ota::Result::Disconnected,
             "the real direct adapter reports interruption");
     loop();
     require(!state.updatingFirmware && !commandsBusy && !fake::updateEnded, "interruption unlocks settings without selecting an image");

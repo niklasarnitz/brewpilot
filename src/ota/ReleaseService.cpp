@@ -1,7 +1,9 @@
 #include "ota/ReleaseService.h"
-#include "network/HomeAssistantUpdate.h"
-#include "ota/FirmwareUpdate.h"
 #include "config/BuildIdentity.h"
+#include "ota/FirmwareUpdate.h"
+#include "ota/HttpsGet.h"
+#include "ota/UpdateController.h"
+#include "utils/Hex.h"
 
 #include <algorithm>
 #include <atomic>
@@ -18,11 +20,7 @@ namespace releaseService
 {
 namespace
 {
-using homeAssistant::firmware::Controller;
-using homeAssistant::firmware::Command;
-using firmware_releases::Selector;
-using firmware_releases::ScanResult;
-using firmware_releases::Update;
+enum class CheckResult : uint8_t { Complete, Transport, Format };
 constexpr uint32_t busy = 1, sampling = 2, epochStep = 4;
 std::atomic<uint32_t> readiness{busy}; // Epoch plus low state bits; only the machine loop writes it.
 std::atomic<bool> confirmedBoot{false};
@@ -30,8 +28,7 @@ std::atomic<bool> directRestartBlocked{false};
 std::atomic<uint32_t> brokerEpoch{0};
 std::atomic<uint32_t> wifiEpoch{0};
 constexpr int64_t lanTicketLifetimeUs = 60000000;
-constexpr unsigned secondsPerGitHubRequest = 90; // Sustained budget: 40 release-list requests per hour.
-constexpr unsigned maxScanSeconds = 6 * 60 * 60; // Includes cooldowns and waits for idle.
+constexpr unsigned checkCooldownSeconds = 90;
 constexpr int workerStackBytes = 12288; // TLS and the shared verifier run on this task.
 constexpr auto attemptKey = "OTA_ATTEMPT";
 
@@ -76,7 +73,7 @@ struct Attempt
 
 bool releaseHeapAvailable()
 {
-    // Reserve space for TLS and JSON alongside the network services. Check again before each page.
+    // Reserve space for TLS and JSON alongside the network services.
     return heap_caps_get_free_size(MALLOC_CAP_8BIT) >= 72 * 1024 &&
            heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) >= 36 * 1024;
 }
@@ -104,13 +101,11 @@ struct Admission
 
 struct Work
 {
-    std::optional<Update> install;
+    std::optional<ota::Release> install; // Empty while checking for a release.
     Admission admission{};
-    firmware_releases::AttachTrust trust = nullptr;
-    std::optional<Selector> scan;
-    unsigned nextPage = 1;
-    unsigned requests = 0;
-    ScanResult scanResult = ScanResult::Transport;
+    ota::AttachTrust trust = nullptr;
+    std::optional<ota::Release> newer;
+    CheckResult checkResult = CheckResult::Transport;
     ota::Result outcome = ota::Result::None;
     Attempt attempt;
     ota::Result writeResult = ota::Result::None;
@@ -131,12 +126,6 @@ ota::Result install(Work &work)
 {
     if (const auto refusal = work.admission.refusal(); refusal != ota::Result::None)
         return refusal;
-    const auto download = firmware_releases::prepareGitHubDownload(*work.install, work.trust);
-    if (!download)
-        return ota::Result::Disconnected;
-    if (const auto refusal = work.admission.refusal(); refusal != ota::Result::None)
-        return refusal;
-
     // Write before the OTA session can change flash. A reset before recording selection
     // must never be advertised as a confirmed install, even if the target boots.
     work.attempt = {BootOutcome::Prepared};
@@ -151,7 +140,7 @@ ota::Result install(Work &work)
     {
         directRestartBlocked = true;
         work.downloading = true;
-        result = firmwareUpdate::download(download->url.c_str(), work.install->imageSize, download->signature);
+        result = firmwareUpdate::download(work.install->imageUrl.c_str(), work.install->imageSize, work.install->signature, work.trust);
         work.downloading = false;
     }
     work.attempt.outcome = result == ota::Result::Installed ? BootOutcome::Selected : BootOutcome::Failed;
@@ -161,18 +150,34 @@ ota::Result install(Work &work)
     return result;
 }
 
+CheckResult checkLatest(ota::AttachTrust trust, std::optional<ota::Release> &newer)
+{
+    ota::HttpsGet response(ota::manifestUrl, trust);
+    // The workflow attaches the manifest after it publishes a release, so a missing file is worth a retry too.
+    if (response.open() != ota::Result::None)
+        return CheckResult::Transport;
+    std::string manifest;
+    char chunk[512];
+    int bytes;
+    while ((bytes = response.read(chunk, sizeof(chunk))) > 0)
+    {
+        if (manifest.size() + size_t(bytes) > ota::maxManifestBytes)
+            return CheckResult::Format;
+        manifest.append(chunk, size_t(bytes));
+    }
+    if (bytes < 0 || !response.complete())
+        return CheckResult::Transport;
+    const ota::RunningImage running{build::version, build::machine, BREWPILOT_PCB_REV, firmwareUpdate::slotCapacity()};
+    return ota::parseManifest(manifest, running, newer) ? CheckResult::Complete : CheckResult::Format;
+}
+
 void run(void *argument)
 {
     auto &work = *static_cast<Work *>(argument);
     if (work.install)
         work.outcome = install(work);
     else
-        work.scanResult = firmware_releases::scanGitHub(*work.scan, work.nextPage, work.trust, work.requests, [&work] {
-            const auto refusal = work.admission.refusal();
-            if (refusal == ota::Result::Disconnected)
-                return ScanResult::Transport;
-            return refusal == ota::Result::Busy ? ScanResult::Incomplete : ScanResult::Complete;
-        });
+        work.checkResult = checkLatest(work.trust, work.newer);
     work.done = true;
     vTaskDelete(nullptr);
 }
@@ -181,20 +186,15 @@ std::string freshTicket()
 {
     std::array<uint8_t, ticketSize / 2> bytes{};
     esp_fill_random(bytes.data(), bytes.size());
-    constexpr std::string_view hex = "0123456789abcdef";
     std::string ticket(ticketSize, '0');
-    for (size_t i = 0; i < bytes.size(); ++i)
-    {
-        ticket[2 * i] = hex[bytes[i] >> 4];
-        ticket[2 * i + 1] = hex[bytes[i] & 15];
-    }
+    hex::encode(bytes.data(), bytes.size(), ticket.data());
     return ticket;
 }
 
 struct Service
 {
     std::mutex lock;
-    Controller controller{build::version};
+    ota::UpdateController controller{build::version};
     Work work;
     bool working = false;
     bool wifi = false;
@@ -203,9 +203,8 @@ struct Service
     bool lanCheckPending = false;
     uint64_t operatingSeconds = 0;
     uint64_t checkAfter = 0;
-    uint64_t scanExpiresAt = 0;
     unsigned failedChecks = 0;
-    std::optional<ScanResult> catalog;
+    std::optional<CheckResult> lastCheck;
     std::string_view commandStatus = "idle";
     std::optional<Attempt> recovered;
     Attempt lastAttempt;
@@ -248,11 +247,6 @@ struct Service
         work.install = std::move(install);
         work.admission = admission;
         work.attempt = {};
-        if (work.scan)
-        {
-            work.scan.reset();
-            catalog = ScanResult::Complete;
-        }
         mqttCheckPending = false;
         lanCheckPending = false;
         clearTickets();
@@ -266,7 +260,7 @@ struct Service
 
     std::string_view requestCheck(bool &pending) const
     {
-        if (!canCheck() || work.scan)
+        if (!canCheck())
             return "busy";
         if (operatingSeconds < checkAfter)
             return "rate_limited";
@@ -291,29 +285,21 @@ struct Service
         }
     }
 
-    void collectScan(uint64_t now, ScanResult result)
+    void collectCheck(uint64_t now)
     {
-        catalog = result;
-        const auto requestDelay = secondsPerGitHubRequest * work.requests;
-        checkAfter = std::max(checkAfter, now + requestDelay);
-        if (result == ScanResult::Incomplete)
+        lastCheck = work.admission.wifi == wifiEpoch ? work.checkResult : CheckResult::Transport;
+        internet = lastCheck == CheckResult::Complete;
+        controller.finishCheck(internet, std::move(work.newer));
+        if (internet)
         {
-            controller.pauseCheck();
+            failedChecks = 0;
+            checkAfter = now + checkCooldownSeconds;
             return;
         }
-
-        internet = result == ScanResult::Complete;
-        controller.finishCheck(internet ? &*work.scan : nullptr);
-        work.scan.reset();
-        if (internet)
-            failedChecks = 0;
-        else
-        {
-            clearTickets();
-            const unsigned base = result == ScanResult::Transport ? 120 : 900;
-            checkAfter = std::max(checkAfter, now + std::min(3600u, base << failedChecks));
-            failedChecks = std::min(failedChecks + 1, 5u);
-        }
+        clearTickets();
+        const unsigned base = lastCheck == CheckResult::Transport ? 120 : 900;
+        checkAfter = now + std::min(3600u, base << failedChecks);
+        failedChecks = std::min(failedChecks + 1, 5u);
     }
 
     void collect(uint64_t now)
@@ -328,10 +314,7 @@ struct Service
                 work.install.reset();
             }
             else
-            {
-                const auto result = work.admission.wifi == wifiEpoch ? work.scanResult : ScanResult::Transport;
-                collectScan(now, result != ScanResult::Transport && now >= scanExpiresAt ? ScanResult::Limit : result);
-            }
+                collectCheck(now);
             working = false;
         }
         else if (work.downloading)
@@ -405,21 +388,24 @@ void persist(bool idle, bool waterOff)
 
 void resetMqtt() { ++brokerEpoch; }
 
-void mqttCommand(std::string_view key, std::string_view payload)
+void mqttCheck()
 {
     auto &updates = service();
     std::lock_guard lock(updates.lock);
     updates.syncBroker();
-    const auto action = homeAssistant::firmware::command(key, payload, false, updates.mqttTicket);
-    if (action == Command::Install)
-        updates.commandStatus = updates.claim(payload, true) ? "accepted" : "busy";
-    else if (action == Command::Check)
-    {
-        if (const auto refusal = updates.requestCheck(updates.mqttCheckPending); !refusal.empty())
-            updates.commandStatus = refusal;
-    }
-    else if (key == homeAssistant::firmware::installKey)
+    if (const auto refusal = updates.requestCheck(updates.mqttCheckPending); !refusal.empty())
+        updates.commandStatus = refusal;
+}
+
+void mqttInstall(std::string_view ticket)
+{
+    auto &updates = service();
+    std::lock_guard lock(updates.lock);
+    updates.syncBroker();
+    if (updates.mqttTicket.empty() || ticket != updates.mqttTicket)
         updates.commandStatus = "stale";
+    else
+        updates.commandStatus = updates.claim(ticket, true) ? "accepted" : "busy";
 }
 
 void lanCheck()
@@ -464,7 +450,7 @@ std::string lanStatus()
     return json.append("}");
 }
 
-void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
+void poll(bool wifi, uint64_t seconds, ota::AttachTrust trust)
 {
     auto &updates = service();
     std::lock_guard lock(updates.lock);
@@ -484,11 +470,6 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
         ++wifiEpoch;
         updates.internet = false;
         updates.clearTickets();
-        if (!updates.working && updates.work.scan)
-        {
-            updates.work.requests = 0; // The last batch was already charged.
-            updates.collectScan(seconds, ScanResult::Transport);
-        }
     }
     updates.wifi = wifi;
     if (!wifi)
@@ -497,11 +478,6 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
         updates.collect(seconds);
     if (updates.working)
         return;
-    if (updates.work.scan && seconds >= updates.scanExpiresAt)
-    {
-        updates.work.requests = 0;
-        updates.collectScan(seconds, ScanResult::Limit);
-    }
 
     updates.work.trust = trust;
     if (updates.work.install)
@@ -517,18 +493,10 @@ void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust)
     }
     else if (seconds >= updates.checkAfter && updates.canCheck())
     {
-        const bool continuing = updates.work.scan.has_value();
         if (updates.controller.beginCheck(seconds, true, lanCheck || mqttCheck || updates.failedChecks))
         {
-            if (!continuing)
-            {
-                updates.work.scan.emplace(build::version, build::machine, BREWPILOT_PCB_REV, firmwareUpdate::slotCapacity());
-                updates.work.nextPage = 1;
-                updates.scanExpiresAt = seconds + maxScanSeconds;
-            }
             updates.work.admission = {readiness.load(), wifiEpoch.load(), std::nullopt};
-            updates.work.requests = 0;
-            updates.work.scanResult = ScanResult::Transport;
+            updates.work.checkResult = CheckResult::Transport; // Stands if the worker cannot start.
             updates.clearTickets();
             if (mqttCheck)
                 updates.commandStatus = "accepted";
@@ -546,12 +514,12 @@ Publication mqttStatus()
     if (updates.controller.ready(updates.internet, true) && updates.mqttTicket.empty())
         updates.mqttTicket = freshTicket();
 
-    constexpr std::string_view scanStatus[] = {"complete", "transport", "format", "incomplete", "limit"};
+    constexpr std::string_view checkStatus[] = {"complete", "transport", "format"};
     constexpr std::string_view outcomes[] = {"none", "pending", "pending", "failed", "confirmed", "unconfirmed"};
     const auto &attempt = updates.lastAttempt.outcome != BootOutcome::None ? updates.lastAttempt : updates.recovered.value_or(Attempt{});
     auto attributes = updates.controller.attributesJson(updates.internet, settled, false);
     attributes.pop_back();
-    attributes.append(R"(,"check_status":")").append(updates.catalog ? scanStatus[unsigned(*updates.catalog)] : "idle");
+    attributes.append(R"(,"check_status":")").append(updates.lastCheck ? checkStatus[unsigned(*updates.lastCheck)] : "idle");
     attributes.append(R"(","command_status":")").append(updates.commandStatus);
     attributes.append(R"(","boot_outcome":")").append(outcomes[unsigned(attempt.outcome)]);
     attributes.append(R"(","boot_target":)");

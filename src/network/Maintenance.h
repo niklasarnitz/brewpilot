@@ -35,7 +35,6 @@ struct Maintenance
 };
 
 using PublishConfig = std::function<bool(const char *, const char *)>;
-std::string &quote(std::string &json, std::string_view value);
 void appendGrams(std::string &json, int32_t tenths);
 inline constexpr const char *scaleLinks[]{"Off", "Searching", "Connecting", "Connected", "Signal lost"};
 std::string_view doseLabel(const DoseNames &names, unsigned button);

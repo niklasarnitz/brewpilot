@@ -555,6 +555,10 @@ Umgebungsvariable `FIRMWARE_SIGNING_KEY` (der PEM-Text, wie im GitHub-Secret des
 Namens) oder, wenn sie fehlt, aus `~/.brewpilot-keys/firmware-signing-key.pem`.
 Im Release-Workflow bekommt nur der Paketschritt den Schlüssel und signiert die
 Images selbst; der Build davor läuft ohne Schlüssel.
+Er schreibt außerdem `firmware.json` mit Version, Größen und Signaturen. Maschinen
+lesen diese Datei aus dem Release, das GitHub als „Latest“ führt. Der Workflow
+setzt deshalb nach jedem Release ohne `fw-v`-Tag das neueste stabile
+Firmware-Release wieder auf „Latest“.
 Ohne Schlüssel (zum Beispiel ein Pull Request aus einem Fork) baut die Firmware
 trotzdem, schreibt `UNSIGNED` ins Log und löscht eine alte `.sig`; ein solches
 Image lässt sich nur per USB flashen. Von Hand signiert

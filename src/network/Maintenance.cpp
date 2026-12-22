@@ -2,12 +2,15 @@
 #include "domain/Shots.h"
 #include "config/BuildIdentity.h"
 #include "config/SelectedMachine.h"
+#include "utils/Json.h"
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
 
 namespace homeAssistant
 {
+using json::quote;
+
 namespace
 {
 using Kind = network::Command::Kind;
@@ -71,26 +74,6 @@ static_assert(unsigned(DoseMode::Volumetric) == 0 && unsigned(DoseMode::BrewByWe
 constexpr auto diagnostic = R"(,"entity_category":"diagnostic","enabled_by_default":false)";
 constexpr auto problem = R"(,"device_class":"problem")";
 } // namespace
-
-std::string &quote(std::string &json, std::string_view value)
-{
-    json += '"';
-    constexpr char hex[] = "0123456789abcdef";
-    for (unsigned char c : value)
-    {
-        if (c == '"' || c == '\\')
-            json += '\\';
-        if (c < 32)
-        {
-            json += "\\u00";
-            json += hex[c >> 4];
-            json += hex[c & 15];
-        }
-        else
-            json += char(c);
-    }
-    return json += '"';
-}
 
 std::string_view doseLabel(const DoseNames &names, unsigned button)
 {

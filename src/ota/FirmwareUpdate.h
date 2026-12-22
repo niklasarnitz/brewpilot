@@ -18,14 +18,12 @@ void advertising();
 // Sends pending status changes. Call regularly from the BLE task, never from the loop.
 void publishPending();
 
-// One explicit HTTPS GET, with a known image size and detached signature. No redirects or retries.
-// The caller authorizes the install and selects the release before passing a NUL-terminated final URL
-// (DNS name or IPv4 address, optional port, at most 4096 bytes).
-// Call from a dedicated OTA worker, never the machine loop, BLE host, HTTPS listener or MQTT task.
-// On the supported ESP32 boards, pin the worker to core 0 (loopTask runs on core 1), use priority 1
-// and at least 12 KiB of stack. Confirm headroom on both boards under concurrent TLS and BLE traffic.
+// Downloads one image of a known size with a detached signature, without retries. The caller authorizes the
+// install and selects the release. Call from a dedicated OTA worker, never the machine loop, BLE host, HTTPS
+// listener or MQTT task. On the supported ESP32 boards, pin the worker to core 0 (loopTask runs on core 1),
+// use priority 1 and at least 12 KiB of stack.
 ota::Result download(const char *url, uint32_t size,
-                     const std::array<uint8_t, ota::Verifier::signatureSize> &signature);
+                     const std::array<uint8_t, ota::Verifier::signatureSize> &signature, ota::AttachTrust trust);
 
 // Sample the shared session without waiting for flash. The direct worker's return value is the
 // authoritative result for its request; a later session may replace this snapshot.

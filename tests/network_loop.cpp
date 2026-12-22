@@ -27,17 +27,12 @@ void appLog(const char *, const char *format, ...)
 static unsigned releaseCommands;
 static unsigned releaseChecks;
 static releaseService::Publication firmware{"{}", "{}", "ticket"};
-void releaseService::poll(bool, uint64_t, firmware_releases::AttachTrust) {}
+void releaseService::poll(bool, uint64_t, ota::AttachTrust) {}
 void releaseService::resetMqtt() {}
-void releaseService::mqttCommand(std::string_view key, std::string_view payload)
+void releaseService::mqttCheck() { ++releaseChecks; }
+void releaseService::mqttInstall(std::string_view ticket)
 {
-    if (key == "firmware_check")
-    {
-        assert(payload == "check");
-        ++releaseChecks;
-        return;
-    }
-    assert(key == "firmware_install" && (payload == "ticket" || payload.empty()));
+    assert(ticket == "ticket" || ticket.empty());
     ++releaseCommands;
 }
 releaseService::Publication releaseService::mqttStatus() { return firmware; }
@@ -532,6 +527,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(!releaseCommands && !releaseChecks);
         sendSetting("firmware_install", "ticket");
         sendSetting("firmware_check", "check");
+        sendSetting("firmware_check", "install");
         assert(releaseCommands == 1 && releaseChecks == 1);
         sendSetting("machine_name", "New Café");
         assert(network::takeCommand(command) && command.kind == network::Command::Kind::MachineName);

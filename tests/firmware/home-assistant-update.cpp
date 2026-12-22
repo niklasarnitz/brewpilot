@@ -1,12 +1,14 @@
 #include "Scenarios.h"
 #include "network/HomeAssistantUpdate.h"
+#include "ota/UpdateController.h"
 
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace
 {
-using homeAssistant::firmware::Controller;
+using ota::UpdateController;
 
 void require(bool condition, const char *message)
 {
@@ -14,13 +16,9 @@ void require(bool condition, const char *message)
         throw std::runtime_error(message);
 }
 
-firmware_releases::Selector scan(std::string_view notes = "Ready")
+ota::Release release(std::string_view notes = "Ready")
 {
-    firmware_releases::Selector releases("v1.9.0", "rancilio-s27", "0.3");
-    releases.consider({"fw-v1.10.0", false, false, notes,
-                       {{"BrewPilot-rancilio-s27-pcb-0.3-fw-v1.10.0.bin", 1200, true},
-                        {"BrewPilot-rancilio-s27-pcb-0.3-fw-v1.10.0.bin.sig", 64, true}}});
-    return releases;
+    return {"fw-v1.10.0", std::string(notes), "https://github.com/firmware.bin", 1200, {}};
 }
 
 bool contains(std::string_view value, std::string_view part)
@@ -62,37 +60,24 @@ void haFirmwareDiscovery()
     messages.clear();
     require(discovery("AABBCCDDEEFF", "Renamed", availability, {}, publish) &&
                 !contains(messages.front().second, "payload_install"), "no ticket means no install capability");
-
-    require(command("firmware_install", ticket, false, ticket) == Command::Install &&
-                command("firmware_check", "check", false, ticket) == Command::Check,
-            "the command parser accepts the exact discovered commands");
-    for (const auto &[key, payload] : {Config{"firmware_install", ticket}, Config{"firmware_check", "check"}})
-        require(command(key, payload, true, ticket) == Command::None, "retained commands must never run");
-    require(command("firmware_install", "install", false, ticket) == Command::None &&
-                command("firmware_install", "", false, {}) == Command::None &&
-                command("firmware_check", "install", false, ticket) == Command::None &&
-                command("other", "check", false, ticket) == Command::None,
-            "wrong keys and payloads must not trigger either action");
 }
 
 void haFirmwareSchedule()
 {
-    Controller controller("v1.9.0");
+    UpdateController controller("v1.9.0");
     require(!controller.beginCheck(8, false, true), "offline manual checks do not start or get queued");
     require(controller.beginCheck(10, true) && !controller.beginCheck(11, true, true),
             "the first online poll starts one check");
-    const auto releases = scan();
-    controller.finishCheck(&releases);
+    controller.finishCheck(true, release());
     require(!controller.beginCheck(86409, true) && controller.beginCheck(86410, true),
             "the next automatic check becomes due exactly after 24 operating hours");
-    controller.finishCheck(nullptr);
+    controller.finishCheck(false, std::nullopt);
     require(contains(controller.attributesJson(true, true), R"("check_failed":true)") &&
                 contains(controller.stateJson(), R"("latest_version":"v1.10.0")"),
-            "a failed check is reported without discarding the last complete scan");
+            "a failed check is reported without discarding the last offer");
     require(!controller.beginCheck(86411, true) && controller.beginCheck(86412, true, true),
             "only a manual request starts another check immediately");
-    firmware_releases::Selector noUpdates("v1.9.0", "rancilio-s27", "0.3");
-    controller.finishCheck(&noUpdates);
+    controller.finishCheck(true, std::nullopt);
     require(contains(controller.stateJson(), R"("latest_version":"v1.9.0")") &&
                 contains(controller.attributesJson(true, true), R"("check_failed":false)"),
             "a successful empty check clears the old offer and failure");
@@ -102,13 +87,13 @@ void haFirmwareSchedule()
 
 void haFirmwareInstall()
 {
-    Controller controller("v1.9.0");
-    const auto releases = scan("New \"flow\"\n\\");
-    controller.finishCheck(&releases); // Stale completion without a check.
+    UpdateController controller("v1.9.0");
+    const auto offered = release("New \"flow\"\n\\");
+    controller.finishCheck(true, offered); // Stale completion without a check.
     require(!controller.requestInstall(true, true), "there is no request without an offered version");
     require(controller.beginCheck(7, true) && !controller.requestInstall(true, true),
             "install is rejected while the offer is being refreshed");
-    controller.finishCheck(&releases);
+    controller.finishCheck(true, offered);
     require(!controller.requestInstall(true, false) && !controller.requestInstall(false, true),
             "busy and offline install requests are dropped");
     require(contains(controller.attributesJson(true, true), R"("phase":"idle","ready":true)") &&
@@ -143,19 +128,17 @@ void haFirmwareInstall()
                 contains(controller.attributesJson(true, true), R"("phase":"restarting")") &&
                 !controller.requestInstall(true, true),
             "selecting the next boot image does not yet change installed_version");
-    Controller rebooted("v1.10.0");
+    UpdateController rebooted("v1.10.0");
     require(contains(rebooted.stateJson(), R"("installed_version":"v1.10.0","latest_version":"v1.10.0")") &&
                 contains(rebooted.stateJson(), R"("update_percentage":null)"),
             "the initial retained state after boot replaces old progress with the running firmware version");
 
-    const auto longNotes = scan(std::string(254, 'x') + "émore");
-    Controller withNotes("v1.9.0");
+    UpdateController withNotes("v1.9.0");
     require(withNotes.beginCheck(0, true), "a fresh boot is eligible for a check");
-    withNotes.finishCheck(&longNotes);
+    withNotes.finishCheck(true, release(std::string(254, 'x') + "émore"));
     require(contains(withNotes.stateJson(), std::string(254, 'x') + "\""),
             "truncating long release notes preserves valid UTF-8");
-    const auto malformed = scan(std::string(260, char(0x80u)));
     require(withNotes.beginCheck(1, true, true), "explicit check replaces notes");
-    withNotes.finishCheck(&malformed);
+    withNotes.finishCheck(true, release(std::string(260, char(0x80u))));
     require(contains(withNotes.stateJson(), R"("release_summary":"")"), "malformed continuation bytes cannot underflow the limit");
 }

@@ -1,6 +1,9 @@
 #pragma once
 
-#include "ota/GitHubFirmware.h"
+#include "ota/UpdateSession.h"
+
+#include <string>
+#include <string_view>
 
 namespace releaseService
 {
@@ -13,15 +16,16 @@ void setMachineReady(bool safe, bool bootConfirmed, bool probeSettling = false);
 void persist(bool idle, bool waterOff);
 bool directRestartAllowed();
 
-// MQTT and LAN authorize the caller before dispatching. A broker reset revokes MQTT tickets and pending MQTT checks.
+// MQTT and LAN authorize the caller first. A broker reset revokes MQTT tickets and pending MQTT checks.
 void resetMqtt();
-void mqttCommand(std::string_view key, std::string_view payload);
-void lanCheck(); // Receipt only; consult lanStatus for scan progress.
+void mqttCheck();
+void mqttInstall(std::string_view ticket);
+void lanCheck(); // Receipt only; consult lanStatus for the outcome.
 bool lanInstall(std::string_view ticket);
 std::string lanStatus();
 
 // Network task only. Poll before publishing online availability, including with no MQTT broker.
-void poll(bool wifi, uint64_t seconds, firmware_releases::AttachTrust trust);
+void poll(bool wifi, uint64_t seconds, ota::AttachTrust trust);
 
 struct Publication
 {

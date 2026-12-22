@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from contextlib import redirect_stdout
 import io
@@ -103,7 +104,7 @@ class ReleaseFirmwareTests(unittest.TestCase):
             root = Path(temp)
             pem, point = throwaway_key()
             firmware_root(root, point)
-            signing_env = {**keyless_env(root), "FIRMWARE_SIGNING_KEY": pem}
+            signing_env = {**keyless_env(root), "FIRMWARE_SIGNING_KEY": pem, 'RELEASE_NOTES': 'Fixes "tea" für alle'}
             config = root / 'platformio.ini'
             output = root / 'release'
             command = [sys.executable, str(ROOT / 'tools/package-firmware.py'), 'fw-v1.2.3', str(output)]
@@ -124,7 +125,7 @@ class ReleaseFirmwareTests(unittest.TestCase):
                         self.assertIn('Incomplete firmware build', result.stderr)
                         self.assertFalse(output.exists())
             subprocess.run(command, cwd=root, env=signing_env, check=True, capture_output=True)
-            packaged = {p.name: p.read_bytes() for p in output.iterdir() if not p.name.endswith('.sig')}
+            packaged = {p.name: p.read_bytes() for p in output.glob('*.bin')}
             self.assertEqual(packaged, expected)
             # Every image ships with its own 64-byte signature.
             self.assertEqual({p.name for p in output.iterdir() if p.name.endswith('.sig')},
@@ -136,6 +137,10 @@ class ReleaseFirmwareTests(unittest.TestCase):
                     verdict = subprocess.run([SIGNATURE_CHECK, point.hex(), str(output / name),
                                               str(output / (name + '.sig'))], capture_output=True, text=True)
                     self.assertEqual(verdict.returncode, 0, name + verdict.stderr)
+            self.assertEqual(json.loads((output / 'firmware.json').read_text(encoding='utf-8')), {
+                'tag': 'fw-v1.2.3', 'notes': 'Fixes "tea" für alle',
+                'images': {name: {'size': len(data), 'signature': (output / (name + '.sig')).read_bytes().hex()}
+                           for name, data in expected.items()}})
 
     def test_a_release_without_a_signing_key_is_refused(self):
         with tempfile.TemporaryDirectory() as temp:
