@@ -261,7 +261,7 @@ void correctionSettlementDuringEdits()
         const auto tare = reachCutoff(volumes, 1, first, 240);
         if (modeChange)
         {
-            require(volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "change mode while a shot is settling");
+            require(volumes.dose.setMode(DoseMode::Volumetric, false) == 0, "change mode while a shot is settling");
             m.enableWeight(weightSettings);
         }
         else
@@ -315,7 +315,7 @@ void checkInvalidation(bool modeChange, bool published)
     }
     else
         testFailWriteKey = "DOSE_CFG";
-    const auto result = modeChange ? dose.setMode(DoseMode::Volumetric, true, false) : dose.setTarget(Preset(0), DoseMode::BrewByWeight, 260, false);
+    const auto result = modeChange ? dose.setMode(DoseMode::Volumetric, false) : dose.setTarget(Preset(0), DoseMode::BrewByWeight, 260, false);
     testFailAckKey.clear();
     testFailWriteKey.clear();
     require(result == 2 && dose.ready() != published, "keep confirmed old data or wait for durable reconciliation");
@@ -335,7 +335,7 @@ void checkInvalidation(bool modeChange, bool published)
         {
             require(mode.settings().mode == DoseMode::Volumetric && mode.settings().targets == DoseValues{},
                     "a published mode change clears every target with its corrections");
-            require(mode.setMode(DoseMode::BrewByWeight, true, false) == 0 && mode.setTarget(Preset(1), DoseMode::BrewByWeight, 240, false) == 0,
+            require(mode.setMode(DoseMode::BrewByWeight, false) == 0 && mode.setTarget(Preset(1), DoseMode::BrewByWeight, 240, false) == 0,
                     "re-enter weight mode and reprogram an old target");
             reachCutoff(*control, 2, second, 240);
             continue;

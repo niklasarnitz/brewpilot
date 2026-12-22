@@ -8,9 +8,7 @@ StateActor::StateActor()
     : pumpRelay(pins::RELAY_PUMP, "Pump", machineConfig.relayConfig.pumpInverted),
       boilerFillSolenoid(pins::RELAY_BOILER_FILL, "Boiler Fill", machineConfig.relayConfig.boilerFillInverted),
       groupValves{
-#if GROUP_ONE_ACTIVE
           {pins::RELAY_GROUP_ONE, "Group One", machineConfig.relayConfig.groupOneInverted},
-#endif
 #if GROUP_TWO_ACTIVE
           {pins::RELAY_GROUP_TWO, "Group Two", machineConfig.relayConfig.groupTwoInverted},
 #endif
@@ -38,7 +36,7 @@ void StateActor::apply(const State &state, const FlowMeter *const (&meters)[grou
     for (size_t i = 0; i < groupCount; ++i)
     {
         auto &valve = groupValves[i];
-        const bool open = demand[firstGroup - 1 + i];
+        const bool open = demand[i];
         const bool closing = valve.isOpen() && !open;
         // Count until the valve closes, and from the moment it has opened.
         if (closing)

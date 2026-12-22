@@ -28,6 +28,6 @@ struct DoseSettings
     // Both command adapters accept printable UTF-8, or empty to restore the physical label.
     static bool validName(std::string_view name);
 
-    // Compare user-editable settings, independently of buffered learning.
-    bool operator==(const DoseSettings &other) const;
+    // Compares what a user can edit. Learned corrections may still differ.
+    bool sameEditable(const DoseSettings &other) const;
 };

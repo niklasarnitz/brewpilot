@@ -45,7 +45,7 @@ void processCommand(VolumetricsHelper &settings, StateHandler &state, Preference
         break;
     case Kind::ConfirmMode:
         if (command.value == dose.editRevision())
-            dose.setMode(DoseMode(command.index), true, false);
+            dose.setMode(DoseMode(command.index), false);
         break;
     case Kind::Cleaning:
     {
@@ -138,7 +138,7 @@ void publishMaintenance(const VolumetricsHelper &settings, StateHandler &state, 
     maintenance.teaMs = settings.getTeaWaterSetting();
     maintenance.secondaryScale = control.secondaryIdentity();
     maintenance.calibrationGroup = uint8_t(control.calibrationTarget());
-    for (int group = firstGroup; group < int(firstGroup + groupCount); ++group)
+    for (int group = 1; group <= int(groupCount); ++group)
     {
         const auto &reading = activity.groups[group - 1];
         maintenance.groupScales[group - 1] = {reading.link, reading.tenths == INT32_MIN ? shots::unknownWeight : reading.tenths};

@@ -136,7 +136,7 @@ namespace
 // The same event on every group this machine has.
 std::pair<Event, Event> onGroups(Event event)
 {
-    return {machineConfig.groupOneActive ? event : Event::NONE, machineConfig.groupTwoActive ? event : Event::NONE};
+    return {event, GROUP_TWO_ACTIVE ? event : Event::NONE};
 }
 
 bool relayOn(uint8_t pin, bool inverted)
@@ -437,7 +437,7 @@ void teaProgramming()
         TeaTest machine;
         if (fail) require(machine.volumes.writeTeaWaterSetting(20000), "seed old tea duration");
         auto &scale = machine.volumes.scale;
-        require(machine.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm weight dosing");
+        require(machine.volumes.dose.setMode(DoseMode::BrewByWeight, false) == 0, "confirm weight dosing");
         reportScale(scale, {scale::Link::Ready, 1200, millis()});
         require(scale.begin(1, Event::LEFT_SINGLE_ESPRESSO, millis(), true), "reserve the scale while teaching tea");
         machine.step(false, 0, true);

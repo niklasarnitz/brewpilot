@@ -50,8 +50,8 @@ public:
     void recordCorrection(unsigned group, Preset preset, int32_t settled, uint16_t cutoff);
     void persistCorrection(); // Call only when idle.
 
-    Result setMode(DoseMode value, bool confirmed, bool busy);
-    Result repair(const DoseSettings &next, bool confirmed, bool busy);
+    Result setMode(DoseMode value, bool busy);
+    Result repair(const DoseSettings &next, bool busy);
     Result setName(Preset preset, std::string_view name, bool busy);
     Result setTarget(Preset preset, DoseMode mode, uint32_t value, bool busy);
     Result clearTarget(Preset preset, bool busy);

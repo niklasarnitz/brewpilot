@@ -41,7 +41,7 @@ uint32_t word(const Request &request, size_t offset)
     return bytes::get<uint32_t>(in);
 }
 
-bool installed(unsigned group) { return group >= unsigned(firstGroup) && group < firstGroup + groupCount; }
+bool installed(unsigned group) { return group >= 1 && group <= groupCount; }
 
 uint32_t doseRevision(const DoseControl &dose, uint32_t sessionToken)
 {
@@ -322,7 +322,7 @@ Result repairDoses(const Machine &machine, const uint8_t *in, size_t size, uint3
         std::copy(text.begin(), text.end(), name.begin());
         in += length;
     }
-    return in == end ? Result(machine.settings.dose.repair(next, true, machine.busy)) : Result::Invalid;
+    return in == end ? Result(machine.settings.dose.repair(next, machine.busy)) : Result::Invalid;
 }
 
 Result write(const Machine &machine, Operation operation, const uint8_t *data, size_t size, uint32_t revision)
@@ -336,7 +336,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
             return Result::Invalid;
         if (bytes::get<uint32_t>(in) != revision)
             return Result::Stale;
-        return Result(dose.setMode(DoseMode(data[4]), true, machine.busy));
+        return Result(dose.setMode(DoseMode(data[4]), machine.busy));
     case Operation::SetTargets:
         return setTargets(machine, data, size, revision);
     case Operation::SetName:

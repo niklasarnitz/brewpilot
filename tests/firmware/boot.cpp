@@ -1058,7 +1058,7 @@ void DualScaleRig::calibrationCutoff()
 void DualScaleRig::timedLearning()
 {
     auto &dose = volumetricsHelper.dose;
-    require(dose.setMode(DoseMode::Timed, true, false) == 0 &&
+    require(dose.setMode(DoseMode::Timed, false) == 0 &&
                 dose.setTargets(DoseMode::Timed, {345, 0, 0, 0}) == 0,
             "switch both heads to Timed mode and give the competing key a preset");
     teach(1);
@@ -1203,7 +1203,7 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     rig.timedLearning();
     timedLiveWeights();
 
-    require(volumetricsHelper.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "return to Brew for the shared radio check");
+    require(volumetricsHelper.dose.setMode(DoseMode::BrewByWeight, false) == 0, "return to Brew for the shared radio check");
     require(control.setScaleAssignments(right, std::nullopt, false, store) == 0, "restore the shared assignment");
     loop();
     loop();
@@ -1359,14 +1359,14 @@ void checkBootAndHardware(PreferenceHelper &bootStore, diagnostics::Journal &pre
                 "all installed valves and the pump must be inactive on boot");
     require(pulseTarget(volumetricsHelper, Event::LEFT_SINGLE_ESPRESSO) == 3,
             "boot must restore the stored dose before the first loop");
-    require(testPinModes[16] == INPUT && (testPinModes[35] == INPUT) == machineConfig.groupTwoActive,
+    require(testPinModes[16] == INPUT && (testPinModes[35] == INPUT) == bool(GROUP_TWO_ACTIVE),
             "setup must configure the flow meter input of each active group only");
     unsigned registrations = 0;
     for (const auto &interrupt : testInterrupts)
         registrations += interrupt.registrations;
     if constexpr (machineConfig.hasFlowMeters)
     {
-        const unsigned groupTwo = machineConfig.groupTwoActive;
+        const unsigned groupTwo = GROUP_TWO_ACTIVE;
         require(registrations == 1 + groupTwo && testInterrupts[16].registrations == 1 &&
                     testInterrupts[35].registrations == groupTwo && testInterrupts[16].callback &&
                     bool(testInterrupts[35].callback) == bool(groupTwo) && testInterrupts[16].mode == GPIO_INTR_NEGEDGE &&
@@ -1439,13 +1439,13 @@ void checkPanelDebounceAndBusyEdits()
 #endif
     require(state.groupOne.open() && testPins[4] == outputOn && testPins[5] == outputOn,
             "accepted dose must drive the group one valve and pump");
-    require(state.groupTwo.open() == machineConfig.groupTwoActive,
+    require(state.groupTwo.open() == bool(GROUP_TWO_ACTIVE),
             "a physical group two dose must start through the firmware loop exactly when group two exists");
     releasePanel();
     networkCommand = acceptanceCleaningCommand();
     machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
     loop();
-    require(published.cleaningCycles != 255 && commandResult() == Result::Busy && storedDoses(3, 4, 5, 6),
+    require(volumetricsHelper.cleaning().cycles != 255 && commandResult() == Result::Busy && storedDoses(3, 4, 5, 6),
             "an active dose must reject network cleaning and BLE target changes");
     sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
     require(published.mode == DoseMode::Volumetric &&
@@ -1471,7 +1471,7 @@ void checkVolumetricShotCompletion()
     networkCommand = {Kind::CancelArm};
     loop();
     require(!state.groupOne.open(), "GPIO16 callbacks must finish group one's dose");
-    if (machineConfig.groupTwoActive)
+    if constexpr (GROUP_TWO_ACTIVE)
     {
         require(state.groupTwo.open(), "GPIO16 callbacks must not advance group two");
         require(shots::newest(publishedHistory) == 1 && !testStorage.count("SHOT01"),
@@ -1485,11 +1485,11 @@ void checkVolumetricShotCompletion()
     require(busyAtDequeue && !commandsBusy && storedDoses(3, 44, 5, 6),
             "the final closure saves the reserved dose before reopening external admission");
     const time_t clockAfter = time(nullptr);
-    const unsigned shotCount = 1 + machineConfig.groupTwoActive;
+    const unsigned shotCount = 1 + GROUP_TWO_ACTIVE;
     require(shots::newest(publishedHistory) == shotCount && testStorage.count("SHOT01") && !testStorage.count("SHOT02"),
             "the last closure publishes all shots but writes only the oldest to flash");
     loop();
-    require(testStorage.count("SHOT02") == machineConfig.groupTwoActive,
+    require(testStorage.count("SHOT02") == bool(GROUP_TWO_ACTIVE),
             "the next idle pass persists the second group's shot");
     for (unsigned seq = 1; seq <= shotCount; ++seq)
     {
@@ -1518,10 +1518,10 @@ void checkSharedCommandSessions(protocol::Reply &lanReply)
     require(storedDoses(3, 44, 5, 6) && published.mode == DoseMode::Volumetric &&
                 !testStorage.count("SCALE"),
             "Home Assistant settings must wait while programming is selected");
-    const auto previousCycles = published.cleaningCycles;
+    const auto previousCycles = volumetricsHelper.cleaning().cycles;
     networkCommand = acceptanceCleaningCommand();
     loop();
-    require(published.cleaningCycles == previousCycles && previousCycles != 255,
+    require(volumetricsHelper.cleaning().cycles == previousCycles && previousCycles != 255,
             "a cleaning command cannot change the count while programming owns the panel");
     machineRequest = {{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
     require(!lan::submit(17, machineRequest), "LAN cannot claim commands before HTTPS starts");
@@ -1560,7 +1560,7 @@ void checkSharedCommandSessions(protocol::Reply &lanReply)
     readBoth({{protocol::version, uint8_t(protocol::Operation::History), 17, 0, 0, 0, 3}, 11});
     checkNamespace(21);
     require(lanReply.bytes[19] == 5, "the first namespaced history page scans five slots");
-    readBoth({{protocol::version, uint8_t(protocol::Operation::Live), 17, 0, 0, 0, 4, 0, 0, 0, firstGroup}, 27});
+    readBoth({{protocol::version, uint8_t(protocol::Operation::Live), 17, 0, 0, 0, 4, 0, 0, 0, 1}, 27});
     checkNamespace(44);
 
     volumetricsHelper.programming.release(ProgrammingTarget::TEA);
@@ -1650,8 +1650,8 @@ void checkSharedCommandSessions(protocol::Reply &lanReply)
 void checkIdleEditsAndOta(VolumetricsHelper &reboot, protocol::Reply &lanReply)
 {
     reboot.setup();
-    require(published.cleaningCycles == 255 && reboot.cleaning().cycles == 255,
-            "the HA cycle edit reaches MQTT state and flash without truncation when idle");
+    require(volumetricsHelper.cleaning().cycles == 255 && reboot.cleaning().cycles == 255,
+            "the HA cycle edit reaches RAM and flash without truncation when idle");
     machineRequest = doseTargets(volumetricsHelper.dose, {10, 20, 30, 40});
     loop();
     require(commandResult() == Result::Ok && storedDoses(10, 20, 30, 40) &&
@@ -1710,7 +1710,7 @@ void checkIdleEditsAndOta(VolumetricsHelper &reboot, protocol::Reply &lanReply)
 void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, VolumetricsHelper &reboot)
 {
     auto &control = volumetricsHelper.scale;
-    require(volumetricsHelper.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "invoke the internal confirmed mode operation");
+    require(volumetricsHelper.dose.setMode(DoseMode::BrewByWeight, false) == 0, "change the mode internally");
     machineRequest = doseTargets(volumetricsHelper.dose, {100, 110, 120, 130});
     loop();
     require(scaleWanted && !networkPaused, "a migrated or confirmed weight mode keeps the scale available");
@@ -1903,10 +1903,10 @@ void checkWeightDosingAndCalibration(PreferenceHelper &rebootStore)
     sharedScaleLiveWeights();
     if constexpr (groupCount == 1)
     {
-        require(volumetricsHelper.dose.setMode(DoseMode::Timed, true, false) == 0, "switch to Timed for live weight boundaries");
+        require(volumetricsHelper.dose.setMode(DoseMode::Timed, false) == 0, "switch to Timed for live weight boundaries");
         timedLiveWeights();
     }
-    require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm return to volumetric mode");
+    require(volumetricsHelper.dose.setMode(DoseMode::Volumetric, false) == 0, "confirm return to volumetric mode");
     require(volumetricsHelper.dose.setTarget(Preset(0), DoseMode::Volumetric, 10, false) == 0, "reprogram the diagnostic dose after the mode change");
     learningRecovery();
     cancelLearningPour();
@@ -2082,18 +2082,18 @@ void checkMaintenanceStorage(PreferenceHelper &bootStore)
     homeAssistantMaintenance(bootStore);
 
     const auto savedCleaning = testBlobs.at("CLEANING");
-    const auto previousCycles = published.cleaningCycles;
+    const auto previousCycles = volumetricsHelper.cleaning().cycles;
     networkCommand = {network::Command::Kind::Cleaning, 2, 29};
     testFailOpen = true;
     sampleMaintenance = true;
     loop();
     testFailOpen = false;
-    require(!published.cleaningCycles && maintenance.cleaningStorage == cleaning::Storage::Unavailable &&
+    require(maintenance.cleaningStorage == cleaning::Storage::Unavailable &&
                 testBlobs.at("CLEANING") == savedCleaning,
             "an unsuccessful save removes confirmed HA readback without changing the record");
     testMillis += 5000;
     loop();
-    require(published.cleaningCycles == previousCycles && previousCycles,
+    require(volumetricsHelper.cleaning().cycles == previousCycles && previousCycles,
             "the live HA count returns after idle storage recovery");
 }
 } // namespace
@@ -2282,7 +2282,7 @@ void trafficDuringStop()
 
     require(lan::submit(62, cleaning(62, 4, 183)), "a fresh write enters the LAN mailbox on the next idle pass");
     loop();
-    require(!lanIdentityPending && lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Ok) && published.cleaningCycles == 183 &&
+    require(!lanIdentityPending && lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Ok) && volumetricsHelper.cleaning().cycles == 183 &&
                 volumetricsHelper.cleaning().pumpMs == 10000 && volumetricsHelper.cleaning().pauseMs == 5000 &&
                 volumetricsHelper.cleaning().reminderEvery == 100,
             "the same LAN write succeeds with a fresh ID once idle");

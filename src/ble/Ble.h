@@ -15,7 +15,6 @@ struct Published
     telemetry::Snapshot machine;
     DoseNames names{};
     uint32_t doseFreshness = 0; // MQTT combines this with its action ticket; app edits use a session revision.
-    uint8_t cleaningCycles = 0; // Zero means settings are not reliable.
     scale::Activity activity{};
     DoseMode mode = DoseMode::Volumetric;
     DoseValues targets{};

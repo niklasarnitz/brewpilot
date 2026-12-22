@@ -56,7 +56,7 @@ public:
     void handleState(Input input, uint32_t now);
     // After driving the valve, on every pass it is open and on the pass that closed it.
     void outputsApplied(FlowMeter::Sample flow, bool open);
-    void saveCompleted();
+    void releaseSavedDose();
     telemetry::Group snapshot() const;
     const shots::LiveShot &liveShot() const;
 
@@ -80,5 +80,5 @@ private:
 
     void handleAutoBackflush(uint32_t now);
 
-    void stopAutoBackflush();
+    void resetOperation();
 };

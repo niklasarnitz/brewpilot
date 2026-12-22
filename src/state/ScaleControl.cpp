@@ -30,7 +30,7 @@ uint32_t perLitre(uint32_t pulses, int32_t tenths)
 
 ScaleControl::ScaleControl(Programming &reservation)
     : reservation(reservation), channels{{{*this, scale::ClientSlot::Primary},
-#if GROUP_TWO_ACTIVE && GROUP_ONE_ACTIVE
+#if GROUP_TWO_ACTIVE
                                            {*this, scale::ClientSlot::Secondary},
 #endif
                                           }} {}

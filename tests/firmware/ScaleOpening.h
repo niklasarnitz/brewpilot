@@ -11,7 +11,7 @@ inline uint32_t prepareScaleOpening(StateMachineFixture &m, int group, bool cali
         require(control.calibrate(1, group) == 0, "arm calibration");
     else
     {
-        require(m.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "enable weight dosing");
+        require(m.volumes.dose.setMode(DoseMode::BrewByWeight, false) == 0, "enable weight dosing");
         require(m.volumes.dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == 0, "set the weight target");
     }
     reportScale(control, {scale::Link::Ready, 500, millis()});

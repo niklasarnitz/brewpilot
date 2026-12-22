@@ -82,7 +82,7 @@ diagnostics::Health diagnostics::health()
                     esp_get_free_heap_size(), esp_get_minimum_free_heap_size(), resetReason,
                     loopWorkUs, maxLoopWorkUs, rssi, statsAvailable, storage.used_entries,
                     storage.free_entries, storage.total_entries, stateHandler.probe(), {}};
-    if constexpr (FLOWMETERS_ACTIVE && GROUP_ONE_ACTIVE)
+    if constexpr (FLOWMETERS_ACTIVE)
         snapshot.flow[0] = stateHandler.flowMeter(1).sample();
     if constexpr (FLOWMETERS_ACTIVE && GROUP_TWO_ACTIVE)
         snapshot.flow[1] = stateHandler.flowMeter(2).sample();
@@ -105,9 +105,8 @@ static bool setupFlowMeters()
         return gpio_set_intr_type(gpio_num_t(pin), GPIO_INTR_NEGEDGE) == ESP_OK &&
                gpio_isr_handler_add(gpio_num_t(pin), flowMeterHandler, &meter) == ESP_OK;
     };
-    if constexpr (GROUP_ONE_ACTIVE)
-        if (!attach(pins::GROUP_ONE_FLOW_METER, stateHandler.flowMeter(1)))
-            return false;
+    if (!attach(pins::GROUP_ONE_FLOW_METER, stateHandler.flowMeter(1)))
+        return false;
     if constexpr (GROUP_TWO_ACTIVE)
         return attach(pins::GROUP_TWO_FLOW_METER, stateHandler.flowMeter(2));
     else
@@ -223,15 +222,13 @@ void loop()
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::Network), network::settingsUnreadable());
     journal.condition(Code::SettingsUnreadable, uint8_t(diagnostics::Setting::LanIdentity), lan::identityCorrupt());
     journal.condition(Code::BoilerFill, 0, snapshot.boilerFillWarning, stateHandler.probe().raw);
-    if constexpr (FLOWMETERS_ACTIVE && GROUP_ONE_ACTIVE)
+    if constexpr (FLOWMETERS_ACTIVE)
         journal.condition(Code::NoFlow, 1, snapshot.one.noFlow, snapshot.one.current);
     if constexpr (FLOWMETERS_ACTIVE && GROUP_TWO_ACTIVE)
         journal.condition(Code::NoFlow, 2, snapshot.two.noFlow, snapshot.two.current);
-    const auto cleaningStorage = volumetricsHelper.cleaningStorage();
     const auto activity = volumetricsHelper.activity(state.updatingFirmware);
     publishSnapshot({snapshot, dose.settings().names,
                      dose.editRevision(),
-                     uint8_t(cleaningStorage == cleaning::Storage::Ready ? volumetricsHelper.cleaning().cycles : 0),
                      activity, dose.settings().mode, dose.settings().targets});
     homeAssistant::publishMaintenance(volumetricsHelper, stateHandler, activity);
     journal.persist(preferenceHelper, idle);

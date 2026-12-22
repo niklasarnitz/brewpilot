@@ -370,7 +370,7 @@ struct Connection
         std::string last;
         uint32_t sentAt = 0;
     } maintenanceState, diagnosticState;
-    std::array<uint8_t, 13> previous{};
+    std::array<uint8_t, 12> previous{};
     releaseService::Publication publishedFirmware;
 
     bool publishRetained(const char *topic, const char *payload) const
@@ -522,9 +522,8 @@ struct Connection
         const auto &machine = latest.machine;
         const auto &activity = latest.activity;
         // Send transitions promptly, but sample changing weights and pulse counters at 1 Hz.
-        const auto count = latest.cleaningCycles;
-        const std::array<uint8_t, 13> current{machine.flags, machine.programming, machine.one.button,
-            machine.two.button, machine.updatingFirmware, uint8_t(latest.mode), count,
+        const std::array<uint8_t, 12> current{machine.flags, machine.programming, machine.one.button,
+            machine.two.button, machine.updatingFirmware, uint8_t(latest.mode),
             uint8_t(activity.groups[0].link), uint8_t(activity.groups[1].link),
             uint8_t(activity.groups[0].phase), uint8_t(activity.groups[1].phase),
             uint8_t(latest.doseFreshness), uint8_t(shot.seq)};
@@ -540,7 +539,7 @@ struct Connection
             boot = homeAssistant::bootTime(int64_t(now.tv_sec) * 1000000 + now.tv_usec, uptimeUs);
         }
         const auto payload = homeAssistant::state(machine, latest.mode, latest.targets, activity, shot,
-                                                  uptimeUs / 1000000, count, latest.names, boot);
+                                                  uptimeUs / 1000000, latest.names, boot);
         esp_mqtt_client_publish(client, topic, payload.c_str(), 0, 0, false);
     }
 

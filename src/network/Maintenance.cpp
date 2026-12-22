@@ -277,7 +277,7 @@ bool discoverMaintenance(std::string_view id, std::string_view displayName, cons
         if (!config("sensor", key, counter.name, "") || !action(join({"reset_", key}), join({"Reset ", counter.name})))
             return false;
     }
-    for (unsigned group = firstGroup; group < firstGroup + groupCount; ++group)
+    for (unsigned group = 1; group <= groupCount; ++group)
     {
         const auto prefix = groupKey(group);
         const auto title = groupName(group);
@@ -426,7 +426,7 @@ network::Command maintenanceCommand(std::string_view key, std::string_view value
     for (uint8_t i = 0; i < std::size(machineCounters); ++i)
         if (key == join({"reset_usage_", machineCounters[i].key}))
             return {Kind::ResetMachineCounter, i};
-    for (uint8_t group = firstGroup; group < firstGroup + groupCount; ++group)
+    for (uint8_t group = 1; group <= groupCount; ++group)
     {
         const auto prefix = groupKey(group);
         if (FLOWMETERS_ACTIVE && key == join({"calibrate_", prefix}))
@@ -467,7 +467,7 @@ void maintenanceState(const Maintenance &snapshot, std::string &json, std::strin
         const auto value = snapshot.usage.machine[i];
         fields.number(join({"usage_", machineCounters[i].key}), i == size_t(usage::Machine::UptimeMs) ? value / 60000 * 60000 : value);
     }
-    for (unsigned group = firstGroup; group < firstGroup + groupCount; ++group)
+    for (unsigned group = 1; group <= groupCount; ++group)
     {
         const auto prefix = groupKey(group);
         const auto &flow = snapshot.health.flow[group - 1];

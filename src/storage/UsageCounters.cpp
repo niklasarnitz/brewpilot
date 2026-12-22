@@ -23,7 +23,7 @@ constexpr uint32_t qualifyingMs = 5000;
 
 bool installed(int group)
 {
-    return unsigned(group) - firstGroup < groupCount;
+    return unsigned(group) - 1 < groupCount;
 }
 } // namespace
 

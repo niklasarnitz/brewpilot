@@ -542,7 +542,6 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         network::setDisplayName("");
         network::setDisplayName("New Café");
         snapshot.doseFreshness = 1234;
-        snapshot.cleaningCycles = 255;
         assert(network::maintenanceRequested() && !network::maintenanceRequested());
         {
             homeAssistant::Maintenance maintenance{};
@@ -554,7 +553,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 21:
         assert(wait == 100 && broker.states == 1 && broker.lastState.find(R"("pump":"OFF")") != std::string::npos);
         assert(broker.lastState.find(R"("shots":0,"last_shot_group":null)") != std::string::npos);
-        assert(broker.lastState.find(R"("backflush_cycles":255)") != std::string::npos);
+        assert(broker.lastState.find("backflush_cycles") == std::string::npos);
         assert(broker.lastState.find(R"("scale_mode":"Volumetric")") != std::string::npos);
         assert(broker.lastMaintenance.find(R"("usage_pump_ms":9876543210)") != std::string::npos);
         assert(broker.lastMaintenance.find(R"("machine_name":"New Café")") != std::string::npos);

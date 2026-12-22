@@ -237,7 +237,7 @@ scale::Activity VolumetricsHelper::activity(bool updatingFirmware) const
     scale::Activity result{scale.teachingState(), uint8_t(scale.calibrationState()), uint8_t(scale.calibrationTarget()),
                            scale.calibrationValues(), {}};
     const uint32_t now = millis();
-    for (int group = firstGroup; group < int(firstGroup + groupCount); ++group)
+    for (int group = 1; group <= int(groupCount); ++group)
         result.groups[group - 1] = scale.observe(group, now, scaleEnabled() && !updatingFirmware);
     return result;
 }

@@ -527,7 +527,7 @@ void physicalDoseSettingChanges()
         auto &control = m.volumes.scale;
         const bool byWeight = source == Source::ScaleTarget;
         if (byWeight)
-            require(m.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm weight mode");
+            require(m.volumes.dose.setMode(DoseMode::BrewByWeight, false) == 0, "confirm weight mode");
         const auto scan = [&](int passes) {
             while (passes--)
             {
@@ -639,7 +639,7 @@ void physicalDoseIntentChanges()
         auto &control = machine.volumes.scale;
         testMillis = 0;
         if (change == Change::Mode)
-            require(machine.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm weight mode");
+            require(machine.volumes.dose.setMode(DoseMode::BrewByWeight, false) == 0, "confirm weight mode");
         else
         {
             machine.volumes.teach(scale::Program::Open, 0, false);
@@ -673,7 +673,7 @@ void physicalDoseIntentChanges()
                 machine.volumes.teach(scale::Program::Idle, 0, false);
             else
             {
-                require(machine.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm volumetric mode");
+                require(machine.volumes.dose.setMode(DoseMode::Volumetric, false) == 0, "confirm volumetric mode");
                 require(machine.volumes.dose.setTarget(Preset(0), DoseMode::Volumetric, 8, false) == 0, "program a new target after switching modes");
             }
         }
@@ -1071,13 +1071,9 @@ void timedDoseFromPanel()
     m.history.load(m.preferences);
     require(m.volumes.dose.setName(Preset::LeftDouble, "House", false) == 0, "name a shared dose");
     const auto pulseSettings = m.volumes.dose.settings();
-    const auto writes = testBlobWrites;
-    require(m.volumes.dose.setMode(DoseMode::Timed, false, false) == 3 &&
-                m.volumes.dose.settings() == pulseSettings && testBlobWrites == writes,
-            "unconfirmed Timed cannot clear the existing doses");
-    require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0 &&
+    require(m.volumes.dose.setMode(DoseMode::Timed, false) == 0 &&
                 m.volumes.dose.settings().targets == DoseValues{} && m.volumes.dose.settings().names == pulseSettings.names,
-            "confirmed Timed clears targets and keeps names");
+            "Timed clears targets and keeps names");
 
     panelKeys[0][1] = true;
     m.tickPanel();
@@ -1106,16 +1102,16 @@ void timedDoseFromPanel()
 
     const auto savedSettings = m.volumes.dose.settings();
     const auto savedWrites = testBlobWrites;
-    require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0 && testBlobWrites == savedWrites,
+    require(m.volumes.dose.setMode(DoseMode::Timed, false) == 0 && testBlobWrites == savedWrites,
             "reselecting Timed leaves the learned target in place");
     require(testBlobs.at("DOSE_CFG").compare(4, 4, "\x02\0\0\0", 4) == 0, "Timed still uses mode 2 in the persisted record");
     require(m.volumes.dose.setTarget(Preset(1), DoseMode::Volumetric, 22, false) == 3 && m.volumes.dose.setTarget(Preset(1), DoseMode::BrewByWeight, 180, false) == 3 &&
-                m.volumes.dose.setMode(DoseMode::BrewByWeight, false, false) == 3 && m.volumes.dose.settings() == savedSettings,
+                m.volumes.dose.settings().sameEditable(savedSettings),
             "pulse and weight edits cannot read milliseconds as pulses or edit Timed");
 
     VolumetricsHelper reboot{m.preferences};
     reboot.setup();
-    require(reboot.dose.ready() && reboot.dose.settings() == savedSettings,
+    require(reboot.dose.ready() && reboot.dose.settings().sameEditable(savedSettings),
             "reloading restores Timed and its target together");
     for (int group : activeGroups)
     {
@@ -1160,7 +1156,7 @@ void timedValveWindow()
 {
     StateMachineFixture m;
     m.history.load(m.preferences);
-    require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0, "select Timed");
+    require(m.volumes.dose.setMode(DoseMode::Timed, false) == 0, "select Timed");
     uint32_t expected = 0;
     constexpr uint64_t limit = UINT32_MAX;
     for (const uint64_t duration : std::array<uint64_t, 4>{7123, 0, limit, limit + 7})
@@ -1217,7 +1213,7 @@ void presetKeepsModeAtStart()
         const bool timed = mode == DoseMode::Timed;
         if (timed)
         {
-            require(m.volumes.dose.setMode(mode, true, false) == 0, "select Timed");
+            require(m.volumes.dose.setMode(mode, false) == 0, "select Timed");
             m.selectProgramming();
             m.tick(dose);
             m.tick(Event::CONTINUOUS, Event::NONE, false, duration);
@@ -1228,10 +1224,10 @@ void presetKeepsModeAtStart()
         m.tick(dose);
         require(m.state.outputs().one, "the preset opens before the mode changes");
         const auto next = timed ? DoseMode::Volumetric : DoseMode::Timed;
-        require(m.volumes.dose.setMode(next, true, m.state.settingsBlockedByOperation()) == 1,
+        require(m.volumes.dose.setMode(next, m.state.settingsBlockedByOperation()) == 1,
                 "normal admission still refuses a busy mode change");
         // Bypass busy admission at the internal test seam to exercise the running shot's snapshot.
-        require(m.volumes.dose.setMode(next, true, false) == 0 && m.volumes.dose.settings().targets == DoseValues{},
+        require(m.volumes.dose.setMode(next, false) == 0 && m.volumes.dose.settings().targets == DoseValues{},
                 "the confirmed change clears the shared targets");
         m.pulses(1, timed ? duration + 1 : 6);
         m.tick(Event::NONE, Event::NONE, false, duration - 1);
@@ -1253,12 +1249,12 @@ void failedTimedSaveKeepsPreviousDose()
 {
     StateMachineFixture m;
     constexpr auto dose = Event::LEFT_SINGLE_ESPRESSO;
-    require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0, "select Timed");
+    require(m.volumes.dose.setMode(DoseMode::Timed, false) == 0, "select Timed");
     m.selectProgramming();
     m.tick(dose);
     m.tick(Event::CONTINUOUS, Event::NONE, false, 3217);
     const DoseSettings previous{DoseMode::Timed, {3217, 0, 0, 0}};
-    require(m.volumes.dose.settings() == previous, "save the original duration");
+    require(m.volumes.dose.settings().sameEditable(previous), "save the original duration");
 
     m.selectProgramming();
     m.tick(dose);
@@ -1268,7 +1264,7 @@ void failedTimedSaveKeepsPreviousDose()
     VolumetricsHelper reboot{m.preferences};
     reboot.setup();
     require(!m.state.outputs().one && !m.state.programming.busy() && m.volumes.dose.ready() &&
-                m.volumes.dose.settings() == previous && reboot.dose.settings() == previous,
+                m.volumes.dose.settings().sameEditable(previous) && reboot.dose.settings().sameEditable(previous),
             "a rejected timed write exits programming and preserves the prior target in RAM and flash");
 }
 
@@ -1279,7 +1275,7 @@ void timedRelearnWhileOtherGroupPours()
     constexpr auto dose = Event::LEFT_SINGLE_ESPRESSO;
     constexpr uint32_t original = 9000;
     constexpr uint32_t replacement = 1300;
-    require(m.volumes.dose.setMode(DoseMode::Timed, true, false) == 0, "select Timed");
+    require(m.volumes.dose.setMode(DoseMode::Timed, false) == 0, "select Timed");
     m.selectProgramming();
     m.tick(dose);
     m.tick(Event::CONTINUOUS, Event::NONE, false, original);
@@ -1292,7 +1288,7 @@ void timedRelearnWhileOtherGroupPours()
     m.tick(Event::NONE, Event::CONTINUOUS, false, replacement);
     require(m.state.outputs().one && !m.state.outputs().two && m.state.programming.busy() &&
                 m.state.programming.keypad() == ProgrammingTarget::NONE && m.volumes.dose.settings().targets[0] == original &&
-                m.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 1,
+                m.volumes.dose.setMode(DoseMode::Volumetric, false) == 1,
             "the pending save holds programming through concurrent dispensing and blocks even a confirmed mode change");
 
     m.tick(Event::NONE, Event::NONE, false, original - 1 - (millis() - opened));

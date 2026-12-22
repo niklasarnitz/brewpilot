@@ -106,7 +106,7 @@ void DoseControl::persistCorrection()
 DoseControl::Result DoseControl::commit(DoseSettings next)
 {
     const bool repair = stored == StorageState::Unreadable;
-    if (!repair && next == doses)
+    if (!repair && next.sameEditable(doses))
         return Ok;
     preserveCorrections(doses, next, repair);
     const auto write = preferences.writeDoseSettings(next, repair ? nullptr : &doses, repair);
@@ -127,7 +127,7 @@ DoseControl::Result DoseControl::commit(DoseSettings next)
 
 bool DoseControl::editBlocked(bool busy) const { return busy || scale.anyActive() || reservation.busy(); }
 
-DoseControl::Result DoseControl::setMode(DoseMode value, bool confirmed, bool busy)
+DoseControl::Result DoseControl::setMode(DoseMode value, bool busy)
 {
     if (value > DoseMode::Timed)
         return Invalid;
@@ -135,8 +135,6 @@ DoseControl::Result DoseControl::setMode(DoseMode value, bool confirmed, bool bu
         return StorageError;
     if (value == doses.mode)
         return Ok;
-    if (!confirmed)
-        return Invalid;
     if (editBlocked(busy))
         return Busy;
     auto next = doses;
@@ -145,9 +143,9 @@ DoseControl::Result DoseControl::setMode(DoseMode value, bool confirmed, bool bu
     return commit(next);
 }
 
-DoseControl::Result DoseControl::repair(const DoseSettings &next, bool confirmed, bool busy)
+DoseControl::Result DoseControl::repair(const DoseSettings &next, bool busy)
 {
-    if (!confirmed || !validTargets(next.mode, next.targets))
+    if (!validTargets(next.mode, next.targets))
         return Invalid;
     for (const auto &name : next.names)
     {

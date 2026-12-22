@@ -130,7 +130,7 @@ void GroupHeadStateHandler::closeShot(uint32_t pulses, uint32_t elapsed, int16_t
     recording = false;
 }
 
-void GroupHeadStateHandler::saveCompleted()
+void GroupHeadStateHandler::releaseSavedDose()
 {
     if (group.phase == Phase::AwaitingSave)
         group.phase = Phase::Idle;
@@ -305,7 +305,7 @@ void GroupHeadStateHandler::stop()
     if (recording) releasedWeight = outputWeight();
     volumetricsHelper.scale.release(groupNumber);
     programming.release(group.phase == Phase::ClosingDose ? ProgrammingTarget::PENDING : ownTarget);
-    stopAutoBackflush();
+    resetOperation();
 }
 
 void GroupHeadStateHandler::startScaleExtraction(bool isContinuous, uint32_t now)
@@ -317,7 +317,7 @@ void GroupHeadStateHandler::startScaleExtraction(bool isContinuous, uint32_t now
         appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(activePreset) + 1);
         return;
     }
-    if constexpr (GROUP_ONE_ACTIVE && GROUP_TWO_ACTIVE)
+    if constexpr (GROUP_TWO_ACTIVE)
     {
         if (const auto owner = scale.forGroup(groupNumber).activeGroup(); owner != 0)
         {
@@ -384,7 +384,7 @@ void GroupHeadStateHandler::handleAutoBackflush(uint32_t now)
     if (event == GroupHeadButtonEvent::CONTINUOUS)
     {
         appLog("BACKFLUSH", "Group %d: auto backflush canceled", groupNumber);
-        stopAutoBackflush();
+        resetOperation();
         return;
     }
 
@@ -408,7 +408,7 @@ void GroupHeadStateHandler::handleAutoBackflush(uint32_t now)
     {
         appLog("BACKFLUSH", "Group %d: complete after %d cycles", groupNumber, washCycle);
         counters.backflush(groupNumber);
-        stopAutoBackflush();
+        resetOperation();
     }
     else
     {
@@ -418,7 +418,7 @@ void GroupHeadStateHandler::handleAutoBackflush(uint32_t now)
     }
 }
 
-void GroupHeadStateHandler::stopAutoBackflush()
+void GroupHeadStateHandler::resetOperation()
 {
     group = {};
     target = 0;

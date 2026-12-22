@@ -8,9 +8,7 @@ StateHandler::StateHandler(State &state, const ButtonEvent &buttonEvent, Volumet
                            ShotHistory &history)
     : state(state), volumes(volumetricsHelper), history(history), boilerStateHandler(state),
       groups{
-#if GROUP_ONE_ACTIVE
           {state.groupOne, buttonEvent.groupOne, volumetricsHelper, history, counters, 1},
-#endif
 #if GROUP_TWO_ACTIVE
           {state.groupTwo, buttonEvent.groupTwo, volumetricsHelper, history, counters, 2},
 #endif
@@ -71,10 +69,10 @@ bool StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
     {
         volumes.saveLearnedSettings();
         for (auto &group : groups)
-            group.saveCompleted();
+            group.releaseSavedDose();
     }
     std::array<std::optional<int16_t>, 2> weights{};
-    for (size_t i = firstGroup - 1; i < firstGroup - 1 + groupCount; ++i)
+    for (size_t i = 0; i < groupCount; ++i)
     {
         const auto &channel = volumes.scale.forGroup(int(i) + 1);
         if (channel.settled()) weights[i] = channel.lastShotWeight();
@@ -105,13 +103,13 @@ telemetry::Snapshot StateHandler::snapshot() const
     const auto frame = state.outputs();
     const uint8_t flags = frame.fill | (frame.pump() << 1) |
                           (frame.tea << 2) | (frame.one << 3) |
-                          (frame.two << 4) | (GROUP_ONE_ACTIVE << 5) |
+                          (frame.two << 4) | (1 << 5) |
                           (GROUP_TWO_ACTIVE << 6) | (FLOWMETERS_ACTIVE << 7);
     // The BLE packet always has two slots, even on a single-group machine.
     constexpr telemetry::Group idle{uint8_t(GroupHeadButtonEvent::NONE), 0, 0, 0};
     telemetry::Group slots[2]{idle, idle};
     for (size_t i = 0; i < groupCount; ++i)
-        slots[firstGroup - 1 + i] = groups[i].snapshot();
+        slots[i] = groups[i].snapshot();
     return {flags, uint8_t(state.programming.keypad()), slots[0], slots[1],
             state.updatingFirmware,
             boilerStateHandler.fillingTooLong(millis())};
@@ -119,20 +117,20 @@ telemetry::Snapshot StateHandler::snapshot() const
 
 FlowMeter &StateHandler::flowMeter(int group)
 {
-    return groups[group - firstGroup].meter;
+    return groups[group - 1].meter;
 }
 
 const shots::LiveShot &StateHandler::liveShot(int group) const
 {
-    return groups[group - firstGroup].liveShot();
+    return groups[group - 1].liveShot();
 }
 
 cleaning::Status StateHandler::cleaningStatus() const
 {
     cleaning::Status status{volumes.cleaning().reminderEvery, counters.values().sinceCleaning, {}, false, counters.countsReliable()};
-    for (size_t i = firstGroup - 1; i < firstGroup - 1 + groupCount; ++i)
+    for (size_t i = 0; i < groupCount; ++i)
         status.reminder[i] = status.reminderEvery != 0 && status.sinceCleaning[i] >= status.reminderEvery;
-    if constexpr (GROUP_ONE_ACTIVE && GROUP_TWO_ACTIVE)
+    if constexpr (GROUP_TWO_ACTIVE)
     {
         const bool oneWashing = state.groupOne.washing();
         const bool twoWashing = state.groupTwo.washing();

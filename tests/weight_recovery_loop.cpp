@@ -265,7 +265,7 @@ int main() try
     setup();
     auto &control = volumetricsHelper.scale;
     auto &dose = volumetricsHelper.dose;
-    require(dose.setMode(DoseMode::BrewByWeight, true, false) == 0 &&
+    require(dose.setMode(DoseMode::BrewByWeight, false) == 0 &&
             dose.setTarget(Preset(0), DoseMode::BrewByWeight, 100, false) == 0, "enable the ordinary weight dose");
     loop(); // Hand off the stored assignment while radio polling is disabled.
     loop();
@@ -282,7 +282,7 @@ int main() try
         overflowingAndInterrupted(group);
         ordinaryStops(group);
     }
-    require(dose.setMode(DoseMode::Volumetric, true, false) == 0, "switch to volumetric learning");
+    require(dose.setMode(DoseMode::Volumetric, false) == 0, "switch to volumetric learning");
     volumetricsHelper.teach(scale::Program::Open, 0, false);
     volumetricsHelper.teach(scale::Program::Armed, 180, false);
     lostLearningCup(activeGroups.front(), 0);

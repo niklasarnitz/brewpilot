@@ -27,7 +27,7 @@ bool DoseSettings::validName(std::string_view name)
     return true;
 }
 
-bool DoseSettings::operator==(const DoseSettings &other) const
+bool DoseSettings::sameEditable(const DoseSettings &other) const
 {
     return mode == other.mode && targets == other.targets && names == other.names;
 }

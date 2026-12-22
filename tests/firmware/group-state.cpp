@@ -174,7 +174,7 @@ void weightDoses()
     require(!f.observed.open() && control.owns(1) && f.state.groupOne.button() == doseKeys[1],
             "backflush cannot replace a scale dose during tare");
     require(!control.begin(2, doseKeys[0], millis(), true), "one cup cannot serve two groups");
-    require(f.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 1, "cannot change modes during tare");
+    require(f.volumes.dose.setMode(DoseMode::Volumetric, false) == 1, "cannot change modes during tare");
     weight(0);
     f.step();
     f.step(Event::NONE, 150);
@@ -576,7 +576,7 @@ struct TimedWeightFixture : GroupFixture
     TimedWeightFixture() : GroupFixture(number)
     {
         journal.clear();
-        require(volumes.dose.setMode(DoseMode::Timed, true, false) == 0 &&
+        require(volumes.dose.setMode(DoseMode::Timed, false) == 0 &&
                     volumes.dose.setTargets(DoseMode::Timed, {123, 97, 0, 456}) == 0 &&
                     volumes.dose.setName(Preset::LeftDouble, "House", false) == 0,
                 "seed a distinct Timed dose and its siblings");
@@ -605,7 +605,7 @@ struct TimedWeightFixture : GroupFixture
     {
         VolumetricsHelper reboot(preferences);
         reboot.setup();
-        require(reboot.dose.ready() && reboot.dose.settings() == expected, "reboot restores the complete Timed snapshot");
+        require(reboot.dose.ready() && reboot.dose.settings().sameEditable(expected), "reboot restores the complete Timed snapshot");
     }
 
     void expectPreset(uint32_t duration)
@@ -687,7 +687,7 @@ void timedWeightProgramming()
         TimedWeightFixture f;
         const auto duration = closeTimedProgram(f, scenario);
         f.save();
-        require(!f.observed.open() && f.volumes.dose.settings() == f.previous && testBlobs.at(f.doseKey) == f.persisted,
+        require(!f.observed.open() && f.volumes.dose.settings().sameEditable(f.previous) && testBlobs.at(f.doseKey) == f.persisted,
                 "closure alone never replaces the old dose");
         settleTimedProgram(f, scenario);
         if (scenario == Case::WriteFailure)
@@ -701,7 +701,7 @@ void timedWeightProgramming()
         if (saved)
             expected.targets[unsigned(f.dose)] = duration;
         require(f.session() == (saved ? Program::Saved : Program::Failed) && !f.state.programming.busy() &&
-                    f.volumes.dose.settings() == expected && !pulseTarget(f.volumes, f.dose),
+                    f.volumes.dose.settings().sameEditable(expected) && !pulseTarget(f.volumes, f.dose),
                 "only a validated timed result replaces the target and never reads back as pulses");
         for (const auto &group : f.volumes.dose.settings().corrections)
             for (const auto &correction : group)
@@ -738,7 +738,7 @@ void timedWeightCancel()
                 "STOP or cancel takes precedence over a target arriving on that pass");
         f.report(361, 1500);
         f.save();
-        require(f.volumes.dose.settings() == f.previous && testBlobs.at(f.doseKey) == f.persisted,
+        require(f.volumes.dose.settings().sameEditable(f.previous) && testBlobs.at(f.doseKey) == f.persisted,
                 "later weight reports cannot save a canceled program");
         require(!journal.entries().size, "operator cancellation does not emit a scale error");
     }
@@ -764,14 +764,14 @@ void timedWeightAmbiguousWrite()
         if (durable)
             expected.targets[unsigned(f.dose)] = learnedMs;
         require(f.session() == Program::Failed && !f.state.programming.busy() && !f.volumes.dose.ready() &&
-                    f.volumes.dose.settings() == f.previous && testStoredDose(unsigned(f.dose)) == expected.targets[unsigned(f.dose)],
+                    f.volumes.dose.settings().sameEditable(f.previous) && testStoredDose(unsigned(f.dose)) == expected.targets[unsigned(f.dose)],
                 "the durable outcome is independent of the failed acknowledgement and live readback stays unchanged");
         f.step(f.dose, 4999);
         f.save();
         require(!f.observed.open() && !f.volumes.dose.ready(), "presets stay blocked before the idle reload deadline");
         f.step(Event::NONE, 1);
         f.save();
-        require(f.volumes.dose.ready() && f.volumes.dose.settings() == expected && f.session() == Program::Failed,
+        require(f.volumes.dose.ready() && f.volumes.dose.settings().sameEditable(expected) && f.session() == Program::Failed,
                 "the idle reload restores the complete durable snapshot without retroactively acknowledging the save");
         f.expectReboot(expected);
     }
@@ -1303,7 +1303,7 @@ void timedCutoffWithOldFlowSample(int number)
 {
     GroupFixture f(number);
     constexpr uint32_t duration = 7123;
-    require(f.volumes.dose.setMode(DoseMode::Timed, true, false) == 0, "select Timed");
+    require(f.volumes.dose.setMode(DoseMode::Timed, false) == 0, "select Timed");
     f.select();
     f.step(doseKeys[0]);
     f.step(Event::CONTINUOUS, duration);
@@ -1499,7 +1499,7 @@ void noPulseContracts(int number)
         require(f.observed.open() && control.owns(number) && !f.group.snapshot().noFlow,
                 "a normal weight dose runs without a flow-meter warning");
         f.step(Event::CONTINUOUS);
-        require(f.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm volumetric mode");
+        require(f.volumes.dose.setMode(DoseMode::Volumetric, false) == 0, "confirm volumetric mode");
     }
 }
 } // namespace
@@ -1553,7 +1553,7 @@ void calibrationOf(int number)
     reportScale(control, {scale::Link::Ready, 50, millis()});
     require(!control.begin(other, Event::CONTINUOUS, millis(), false), "only the armed group can claim the scale with Continuous");
     require(state() == Calibration::Armed, "another group's shot keeps the calibration armed");
-    require(f.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 1 && state() == Calibration::Armed,
+    require(f.volumes.dose.setMode(DoseMode::BrewByWeight, false) == 1 && state() == Calibration::Armed,
             "an armed calibration blocks a mode change");
     require(send(0) == 0 && state() == Calibration::Idle, "cancel disarms");
 
@@ -1580,7 +1580,7 @@ void calibrationOf(int number)
         require(state() == Calibration::Failed && !control.required(Event::CONTINUOUS, number),
                 "reconnecting cannot reclaim Continuous without a new arm");
     }
-    require(f.volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0 &&
+    require(f.volumes.dose.setMode(DoseMode::BrewByWeight, false) == 0 &&
                 f.volumes.dose.setTarget(Preset(0), DoseMode::BrewByWeight, 190, false) == 0, "configure one weight dose for the calibration scenario");
     require(send(1) == 0, "calibration can arm with an already connected scale");
     f.step(doseKeys[1]);
@@ -1590,7 +1590,7 @@ void calibrationOf(int number)
     control.release(number);
     reportScale(control, interruptedReading(50));
     require(state() == Calibration::Failed, "a fast reconnect between polls cannot resume calibration");
-    require(f.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm volumetric mode");
+    require(f.volumes.dose.setMode(DoseMode::Volumetric, false) == 0, "confirm volumetric mode");
 
     uint32_t tare = 0;
     const auto weigh = [&](int tenths, unsigned ms = 100, Event event = Event::NONE) {
@@ -1779,7 +1779,7 @@ void weightShotRecords()
     m.tick(doseKeys[2]);
     m.tick(Event::NONE, Event::NONE, false, 3000);
     require(!control.owns(1) && !m.state.groupOne.open() && newest() == 3, "a failed tare is not a shot");
-    require(m.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "confirm volumetric mode");
+    require(m.volumes.dose.setMode(DoseMode::Volumetric, false) == 0, "confirm volumetric mode");
     m.tick(Event::CONTINUOUS);
     m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
     shot = last();
@@ -1793,8 +1793,8 @@ void confirmedDoseChanges()
     {
         GroupFixture f(number);
         auto &control = f.volumes.scale;
-        const auto select = [&](DoseMode mode, bool confirmed = true, bool busy = false) {
-            return f.volumes.dose.setMode(mode, confirmed, busy);
+        const auto select = [&](DoseMode mode, bool busy = false) {
+            return f.volumes.dose.setMode(mode, busy);
         };
         const auto rename = [&](unsigned i, std::string_view name, bool busy = false) {
             return f.volumes.dose.setName(Preset(i), name, busy);
@@ -1810,13 +1810,13 @@ void confirmedDoseChanges()
         f.volumes.teach(scale::Program::Idle, 0, false);
         require(f.volumes.dose.setTarget(Preset(2), DoseMode::Volumetric, 19, false) == 0, "program a pulse dose");
         f.step(doseKeys[2]);
-        require(f.observed.open() && select(DoseMode::BrewByWeight, true, f.state.settingsBlockedByOperation()) == 1,
+        require(f.observed.open() && select(DoseMode::BrewByWeight, f.state.settingsBlockedByOperation()) == 1,
                 "a running extraction blocks a confirmed mode change");
         f.flow(19);
         f.step();
         require(!f.observed.open(), "the open shot retains its original target");
-        require(select(DoseMode::BrewByWeight, false) == 3 && select(DoseMode::Volumetric) == 0 && doses().targets[2] == 19,
-                "canceling or reselecting preserves the existing dose");
+        require(select(DoseMode::Volumetric) == 0 && doses().targets[2] == 19,
+                "reselecting preserves the existing dose");
         require(select(DoseMode::BrewByWeight) == 0 && doses().targets == DoseValues{}, "a confirmed change leaves all targets unset");
         journal.clear();
         reportScale(control, {scale::Link::Ready, 0, millis()});
@@ -1838,7 +1838,7 @@ void confirmedDoseChanges()
         };
         auto tare = start();
         require(select(DoseMode::Volumetric) == 1 && rename(2, "Busy") == 1, "a scale owner blocks a confirmed change");
-        require(f.volumes.dose.repair({}, true, false) == 1, "a scale owner also blocks confirmed repair");
+        require(f.volumes.dose.repair({}, false) == 1, "a scale owner also blocks confirmed repair");
         require(f.volumes.dose.setTarget(Preset(2), DoseMode::BrewByWeight, 250, false) == 1, "an active shot keeps its weight target");
         weigh(240, tare, 50);
         weigh(252, tare, 600);
@@ -1848,8 +1848,8 @@ void confirmedDoseChanges()
         names[1].fill('Z');
         names[2] = {'H', 'o', 'u', 's', 'e'};
         const auto before = testBlobWrites;
-        require(select(DoseMode::Volumetric, false) == 3 && select(DoseMode::BrewByWeight) == 0 && testBlobWrites == before,
-                "cancel and same-mode selection write nothing");
+        require(select(DoseMode::BrewByWeight) == 0 && testBlobWrites == before,
+                "same-mode selection writes nothing");
         tare = start();
         weigh(228, tare, 50);
         require(!f.observed.open() && control.forGroup(number).lastShotCorrection() == 12, "cancel and same-mode selection preserve learned correction");

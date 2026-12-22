@@ -461,7 +461,7 @@ void usageWeightOutcomes()
     key(Event::CONTINUOUS);
     expect(4, 3, "only STOP closes and counts this preset");
 
-    require(m.volumes.dose.setMode(DoseMode::Volumetric, true, false) == 0, "program a volumetric dose by weight");
+    require(m.volumes.dose.setMode(DoseMode::Volumetric, false) == 0, "program a volumetric dose by weight");
     const auto learn = [&](unsigned pulses) {
         m.volumes.teach(scale::Program::Open, 0, false);
         m.volumes.teach(scale::Program::Armed, 181, false);

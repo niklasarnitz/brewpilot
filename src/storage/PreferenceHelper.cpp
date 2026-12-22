@@ -302,7 +302,7 @@ PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettin
             // A config edit always changes editable settings. A buffered correction
             // can differ from the durable window even when the edit did not publish.
             DoseSettings observed;
-            if (store.readDoseRecord(observed) == Read::Loaded && observed == *previous)
+            if (store.readDoseRecord(observed) == Read::Loaded && observed.sameEditable(*previous))
                 outcome = DoseWrite::Failed;
         }
         store.end();

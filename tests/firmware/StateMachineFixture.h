@@ -15,10 +15,9 @@ using Event = GroupHeadButtonEvent;
 
 // Group numbers this machine has; whole-machine scenarios loop over these.
 inline constexpr auto activeGroups = [] {
-    std::array<int, GROUP_ONE_ACTIVE + GROUP_TWO_ACTIVE> groups{};
+    std::array<int, groupCount> groups{};
     size_t next = 0;
-    if constexpr (GROUP_ONE_ACTIVE)
-        groups[next++] = 1;
+    groups[next++] = 1;
     if constexpr (GROUP_TWO_ACTIVE)
         groups[next++] = 2;
     return groups;
@@ -99,13 +98,13 @@ struct StateMachineFixture
 
     void enableWeight(const DoseValues &targets)
     {
-        require(volumes.dose.setMode(DoseMode::BrewByWeight, true, false) == 0, "confirm weight dosing");
+        require(volumes.dose.setMode(DoseMode::BrewByWeight, false) == 0, "confirm weight dosing");
         require(volumes.dose.setTargets(DoseMode::BrewByWeight, targets) == 0, "program the active weight targets");
     }
 
     void pulses(int group, unsigned count)
     {
-        if (group < firstGroup || group >= firstGroup + int(groupCount))
+        if (group < 1 || group > int(groupCount))
             throw std::logic_error("this machine has no flow meter for that group");
         while (count--)
             handler.flowMeter(group).pulse();

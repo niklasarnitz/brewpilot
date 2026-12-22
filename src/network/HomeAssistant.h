@@ -23,7 +23,7 @@ inline const char *component(EntityKind kind)
     return kind >= EntityKind::Target ? "number" : "sensor";
 }
 
-inline void legacyProperties(std::string &json, EntityKind kind, std::string_view base, std::string_view key)
+inline void entityProperties(std::string &json, EntityKind kind, std::string_view base, std::string_view key)
 {
     using Kind = EntityKind;
     const auto range = [&json](unsigned low, unsigned high, const char *step) {
@@ -143,7 +143,7 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         }
 
         auto json = configJson(device, displayName, entity.name, entity.key, "state");
-        legacyProperties(json, entity.kind, base, entity.key);
+        entityProperties(json, entity.kind, base, entity.key);
         if (json.size() >= 1400 || !publish(topic.c_str(), json.c_str()))
             return false;
     }
@@ -308,7 +308,7 @@ inline time_t bootTime(int64_t nowUs, int64_t uptimeUs)
 }
 
 inline std::string state(const telemetry::Snapshot &machine, DoseMode mode, const DoseValues &values,
-                         const scale::Activity &activity, const shots::Record &shot, uint32_t uptime, uint8_t cycles,
+                         const scale::Activity &activity, const shots::Record &shot, uint32_t uptime,
                          const DoseNames &names = {}, time_t boot = 0)
 {
     static constexpr const char *programming[] = {"Off", "Group 1", "Group 2", "Hot water"};
@@ -334,7 +334,6 @@ inline std::string state(const telemetry::Snapshot &machine, DoseMode mode, cons
     writer.writeShots(shot);
     writer.field("uptime") += std::to_string(uptime / 60 * 60);
     writer.timestamp("last_boot", boot);
-    writer.field("backflush_cycles") += cycles ? std::to_string(cycles) : "null";
     json += '}';
     return json;
 }
