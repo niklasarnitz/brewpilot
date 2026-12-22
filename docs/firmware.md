@@ -149,7 +149,9 @@ Werksreihenfolge, als zwölf große Hexzeichen ohne Trennzeichen und mit führen
 Nullen. Sie bleibt bei einer Namensänderung gleich.
 
 [Protokoll 4](machine-protocol.md) nutzt den aktuellen Status und Aktivitätsfeed
-sowie die Maschinenbefehle. Die App lehnt eine nicht passende Schnittstelle ab.
+sowie die Maschinenbefehle. Bei älterer Firmware ab Protokoll 2 (0.1.2) bietet die
+App nur das Firmware-Update an, alles andere bleibt gesperrt. Firmware, die neuer
+als die App ist, lehnt sie ab.
 Status und Befehle erfordern eine verschlüsselte Verbindung.
 
 
@@ -487,7 +489,9 @@ angegebene Maschine auf und meldet „Installed“ erst, wenn die Maschine den N
 bestätigt. Fehlt die Signaturdatei oder sind es nicht 64 Bytes, verbindet es gar
 nicht erst. Meldet die Maschine ein Ergebnis wie „bad signature“ oder „image is for
 another machine or PCB revision“, zeigt es den Klartext und endet mit Fehler.
-Für ein Gerät mit älterer Schnittstelle das passende Firmware-Image per USB einspielen.
+Firmware mit Protokoll 1 (0.1.0 und 0.1.1) kennt die signierte Anfrage nicht: das passende
+Image per USB einspielen. Ändert sich die Anfrage oder die Übertragung, `oldestUpdatableProtocol`
+in `mobile/src/ble/protocol.ts` anheben. Ältere Firmware braucht dann ebenfalls USB.
 
 ### Während des Updates und beim Neustart
 

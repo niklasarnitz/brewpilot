@@ -9,6 +9,7 @@ import Animated, { FadeIn, FadeOutUp, useReducedMotion } from 'react-native-rean
 import { StatusBar } from 'expo-status-bar';
 import { AppUpdate } from '@/components/app-update';
 import { Connect } from '@/components/connect';
+import { OutdatedFirmware } from '@/components/outdated-firmware';
 import { Steam } from '@/components/steam';
 import { Action } from '@/components/ui/action';
 import { Image } from '@/components/ui/image';
@@ -115,15 +116,16 @@ function MachineApp() {
     session.snapshot?.uptime,
   );
   const c = useColors();
+  const outdated = !!session.connection && !!session.board?.updateOnly;
   return (
     <ThemeProvider value={DarkTheme}>
       <SafeAreaView
         edges={session.snapshot ? ['top'] : ['top', 'bottom']}
-        className={session.snapshot ? 'flex-1 bg-page' : 'flex-1 bg-black'}
+        className={session.snapshot || outdated ? 'flex-1 bg-page' : 'flex-1 bg-black'}
       >
         <StatusBar style="light" />
         {Platform.OS === 'android' && (
-          <AppUpdate hidden={!!session.snapshot && (isBusy(session) || !!session.notice || !!session.installNotice)} />
+          <AppUpdate hidden={!!session.updating || (!!session.snapshot && (isBusy(session) || !!session.notice || !!session.installNotice))} />
         )}
         {session.snapshot ? (
           <Animated.View key="monitor" entering={FadeIn.duration(260)} style={{ flex: 1 }}>
@@ -151,6 +153,8 @@ function MachineApp() {
               </NativeTabs>
             </MachineContext>
           </Animated.View>
+        ) : outdated ? (
+          <OutdatedFirmware session={session} firmware={firmware} />
         ) : (
           <Animated.View key="connect" exiting={FadeOutUp.duration(180)} style={{ flex: 1 }}>
             <Connect {...session} />

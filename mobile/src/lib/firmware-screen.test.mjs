@@ -39,6 +39,7 @@ function requireNative(name) {
     case '@/components/ui/notice': return { Notice };
     case '@/components/ui/settings-scroll': return { SettingsScroll: childrenOnly };
     case '@/components/ui/text': return { Text: childrenOnly };
+    case '@/components/machine/bluetooth-firmware': return bluetoothFirmware;
     case '@/components/ui/action': return { Action: ({ label, run }) => button(label, run, label) };
     case '@/components/update-progress': return { Installation: ({ progress, version }) => `${version}: ${progress.phase}` };
     case '@/lib/activities': return { isBusy: () => false };
@@ -60,10 +61,12 @@ function loadComponent(path) {
   return exports;
 }
 
+const bluetoothFirmware = loadComponent('../components/machine/bluetooth-firmware.tsx');
 const firmware = loadComponent('../app/settings/firmware.tsx').default;
 const { Notice } = loadComponent('../components/ui/notice.tsx');
 const { Banner } = loadComponent('../components/machine/banner.tsx');
 const { Connect } = loadComponent('../components/connect.tsx');
+const { OutdatedFirmware } = loadComponent('../components/outdated-firmware.tsx');
 
 function render(updating, release) {
   return renderToStaticMarkup(React.createElement(context, { value: {
@@ -125,4 +128,23 @@ test('Connect keeps the permission notice and Open settings alongside the firmwa
   const remaining = connect();
   assert.doesNotMatch(remaining, /Allow Bluetooth access|Open settings/);
   assert.ok(remaining.includes(installNotice));
+});
+
+test('outdated firmware offers the Bluetooth update and shows its result and progress', async () => {
+  const installs = [];
+  const release = { version: 'v0.2.2', notes: 'Notes' };
+  const session = {
+    board: { name: 'BrewPilot', firmware: 'v0.1.5', pcb: '0.3', updateOnly: true, install: async (item) => { installs.push(item); } },
+    notice: '', installNotice, reconnecting: false,
+  };
+  const outdated = () => renderToStaticMarkup(React.createElement(OutdatedFirmware, {
+    session, firmware: { release, error: '', setError: () => {} },
+  }));
+  const offer = outdated();
+  assert.match(offer, /Installed v0\.1\.5/);
+  assert.ok(offer.includes(installNotice));
+  await actions.get('Install v0.2.2 over Bluetooth')();
+  assert.deepEqual(installs, [release]);
+  session.updating = { phase: 'download', version: 'v0.2.2' };
+  assert.equal(outdated(), 'v0.2.2: download');
 });

@@ -6,6 +6,7 @@ import {
   decodeNetworkConfig,
   decodeNetworkTlsIssue,
   defaultMqttPort,
+  firmwareSupport,
   mqttPortDraft,
   networkPayload,
   saveNetwork,
@@ -268,4 +269,12 @@ test('network: untouched saved passwords become the keep marker, edited ones are
   assert.equal(networkSettings(draft, { wifiPassword: false, mqttPassword: true }).wifiPassword, '');
   // Without a username the MQTT password is dropped, not kept.
   assert.equal(networkSettings({ ...draft, username: '' }, kept).mqttPassword, '');
+});
+
+test('older firmware with the current update request can only be updated', () => {
+  assert.equal(firmwareSupport(4), 'full');
+  assert.equal(firmwareSupport(3), 'update-only');
+  assert.equal(firmwareSupport(2), 'update-only');
+  assert.equal(firmwareSupport(1), 'none');
+  assert.equal(firmwareSupport(5), 'app-outdated');
 });
