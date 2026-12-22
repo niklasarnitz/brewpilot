@@ -43,7 +43,12 @@ if args.check == 'tidy':
         ['src/ota/Signature.cpp', 'src/ota/FirmwareUpdate.cpp', 'src/ota/HttpsGet.cpp', '--',
          '-Itests/ota', *mbedtls, *flags],
     ]
-    results = [subprocess.run([*tidy, *group]).returncode for group in groups]
+    # Clang 18 loses track of va_start in Log.cpp when Health.cpp runs in the same process.
+    results = []
+    for group in groups:
+        separator = group.index('--')
+        for source in group[:separator]:
+            results.append(subprocess.run([*tidy, source, *group[separator:]]).returncode)
     raise SystemExit(1 if any(results) else 0)
 else:
     compiler = [os.environ.get('CXX', 'clang++'), '-Wall', '-Wextra', '-Werror',

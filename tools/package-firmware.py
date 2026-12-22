@@ -160,14 +160,29 @@ def package(tag, output, notes, history=None):
     (output / 'firmware.json').write_text(text, encoding='utf-8')
 
 
+def release_path(argument):
+    path = Path(argument).resolve()
+    roots = [Path.cwd()]
+    if os.environ.get('RUNNER_TEMP'):
+        roots.append(Path(os.environ['RUNNER_TEMP']).resolve())
+    for root in roots:
+        if path.is_relative_to(root):
+            relative = path.relative_to(root).as_posix()
+            match = re.fullmatch(r'(?:[\w-][\w.-]*/)*[\w-][\w.-]*', relative)
+            if match:
+                return root / match.group()
+    raise ValueError(f'Invalid release path: {argument}')
+
+
 if __name__ == '__main__':
     try:
         if sys.argv[1] == '--collect-history':
             sizes = {pair: image.stat().st_size for pair, image in build_images().items()}
-            history = collect_history(sys.argv[2], json.loads(Path(sys.argv[3]).read_text(encoding='utf-8')), sizes)
-            Path(sys.argv[4]).write_text(json.dumps(history, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+            pages = json.loads(release_path(sys.argv[3]).read_text(encoding='utf-8'))
+            history = collect_history(sys.argv[2], pages, sizes)
+            release_path(sys.argv[4]).write_text(json.dumps(history, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
         else:
-            package(sys.argv[1], Path(sys.argv[2]), os.environ.get('RELEASE_NOTES', ''),
-                    Path(sys.argv[3]) if len(sys.argv) > 3 else None)
+            package(sys.argv[1], release_path(sys.argv[2]), os.environ.get('RELEASE_NOTES', ''),
+                    release_path(sys.argv[3]) if len(sys.argv) > 3 else None)
     except (ValueError, signer.SigningError, subprocess.CalledProcessError) as error:
         sys.exit(f'Error: {error}')

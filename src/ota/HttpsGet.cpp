@@ -103,7 +103,7 @@ Result HttpsGet::open(uint32_t start)
         if ((status != 302 && status != 307) || redirects == maxRedirects || location.size() > maxLocation ||
             location.compare(0, 8, "https://") != 0)
             return Result::BadRequest;
-        url = std::move(location);
+        url.swap(location);
     }
 }
 

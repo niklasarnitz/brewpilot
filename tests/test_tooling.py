@@ -222,6 +222,16 @@ class ReleaseFirmwareTests(unittest.TestCase):
                 packager.collect_history('fw-v3.0.0', [[release]], {})
             get.assert_not_called()
 
+    def test_release_paths_cannot_escape_the_build_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'outside').symlink_to(root.parent, target_is_directory=True)
+            for path in ('../release', 'outside/history.json', str(root.parent / 'release')):
+                result = subprocess.run([sys.executable, str(ROOT / 'tools/package-firmware.py'),
+                                         'fw-v1.2.3', path], cwd=root, env=keyless_env(root),
+                                        capture_output=True, text=True)
+                self.assertIn('Invalid release path', result.stderr)
+
     def test_packages_only_complete_machine_revision_sets(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

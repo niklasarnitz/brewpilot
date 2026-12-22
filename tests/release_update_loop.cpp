@@ -102,7 +102,7 @@ void testHttpsGet()
     assert(attempt({{200, -ESP_ERR_HTTP_EAGAIN, {}}}) == Result::Timeout);
     for (const int status : {301, 403, 404, 500})
         assert(attempt({{status, 0, {}, storageUrl}}) == Result::BadRequest);
-    for (const auto &location : {std::string{}, std::string("http://github.com/x"), "https://" + std::string(4089, 'x')})
+    for (const auto &location : {std::string{}, std::string("http://localhost/x"), "https://" + std::string(4089, 'x')})
         assert(attempt({{302, 0, {}, location}}) == Result::BadRequest);
     assert(attempt({{302, 0, {}, taggedManifest}, {302, 0, {}, storageUrl}, {302, 0, {}, storageUrl}}) == Result::BadRequest);
 }
