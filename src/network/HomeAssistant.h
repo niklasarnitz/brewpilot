@@ -7,6 +7,7 @@
 #include "config/SelectedMachine.h"
 #include "network/HomeAssistantDetails.h"
 #include "utils/Json.h"
+#include <cstdio>
 #include <ctime>
 #include <iterator>
 #include <string>
@@ -205,9 +206,10 @@ struct StateWriter
             return;
         }
         std::tm utc{};
-        char text[32]{};
+        char text[96]{};
         gmtime_r(&when, &utc);
-        std::strftime(text, sizeof(text), "\"%Y-%m-%dT%H:%M:%S+00:00\"", &utc);
+        std::snprintf(text, sizeof(text), "\"%04d-%02d-%02dT%02d:%02d:%02d+00:00\"",
+                      utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec);
         value += text;
     }
 

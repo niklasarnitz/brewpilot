@@ -123,4 +123,3 @@ inline bool xQueueSend(QueueHandle_t queue, const void *in, TickType_t wait)
     return true;
 }
 inline void xQueueReset(QueueHandle_t) { pending.clear(); }
-inline void configTime(long, int, const char *, const char *) {}

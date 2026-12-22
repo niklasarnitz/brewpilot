@@ -64,6 +64,9 @@ static std::string testState()
     assert(named.find(R"("group1_button":"Café \"Nord\"")") != std::string::npos);
     assert(named.find(R"("last_shot_button":"Café \"Nord\"")") != std::string::npos);
     assert(named.find(R"("last_boot":"2026-01-01T00:00:00+00:00")") != std::string::npos);
+    assert(state.find(R"("last_boot":null)") != std::string::npos);
+    const auto leapDay = homeAssistant::state(machine, mode, targets, activity, shot, 0, names, 1709251199);
+    assert(leapDay.find(R"("last_boot":"2024-02-29T23:59:59+00:00")") != std::string::npos);
     // Home Assistant rejects numbers below the announced minimum, so unset and inactive targets publish null.
     const auto pulses = homeAssistant::state(machine, DoseMode::Volumetric, {65537, 300, 0, 4660}, activity, shot, 0);
     for (auto expected : {R"("scale_mode":"Volumetric")", R"("dose_left_single":65537)",

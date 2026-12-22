@@ -17,6 +17,7 @@
 #include <ctime>
 #include <esp_crt_bundle.h>
 #include <esp_random.h>
+#include <esp_sntp.h>
 #include <esp_timer.h>
 #include <mqtt_client.h>
 #include <mutex>
@@ -439,7 +440,13 @@ struct Connection
         {
             appLog("WIFI", "Connected");
             // Shot history records the wall clock once SNTP has set it.
-            configTime(0, 0, "pool.ntp.org", "time.google.com");
+            if (esp_sntp_enabled())
+                esp_sntp_stop();
+            esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+            esp_sntp_setservername(0, "pool.ntp.org");
+            esp_sntp_setservername(1, "time.google.com");
+            esp_sntp_setservername(2, nullptr);
+            esp_sntp_init();
             link = settings.port ? Link::Broker : Link::Online;
         }
         return true;

@@ -1,5 +1,6 @@
 #include <NimBLEDevice.h>
 #include <WiFi.h>
+#include <esp_sntp.h>
 #include <mqtt_client.h>
 #include "domain/CommandResult.h"
 #include "protocol/Published.h"
@@ -18,6 +19,7 @@
 static constexpr std::time_t syncedTime = 1767225600; // 2026-01-01 00:00:00 UTC
 static std::time_t wallClock = syncedTime;
 std::time_t diagnostics::synchronizedTime() { return wallClock; }
+static void clockSyncCallback(timeval *) {}
 
 static std::string_view tlsLog;
 void appLog(const char *, const char *format, ...)
@@ -422,9 +424,12 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         return true;
     }
     case 1:
+        assert((testSntpCalls == std::vector<std::string>{"poll", "0:pool.ntp.org", "1:time.google.com", "2:null", "init"}));
+        testSntpCalls.clear();
         testSettingsReplacement(*settings);
         return true;
     case 2:
+        assert((testSntpCalls == std::vector<std::string>{"stop", "poll", "0:pool.ntp.org", "1:time.google.com", "2:null", "init"}));
         assert(broker.host == "old" && linkStatus() == 1); // A superseded connection is never reported online.
         sendSetting("cleaning_cycles", "9");
         assert(!network::takeCommand(command));
@@ -479,8 +484,11 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         broker.subscriptions = 0;
         WiFi.available = true;
         broker.failure = FakeBroker::Failure::Init;
+        testSntpCalls.clear();
         break;
     case 13:
+        assert((testSntpCalls == std::vector<std::string>{"stop", "poll", "0:pool.ntp.org", "1:time.google.com", "2:null", "init"}));
+        testSntpCalls.clear();
         assert(wait == 1000 && broker.host.empty() && !broker.destroys && lanOnline);
         lanStops = 0;
         WiFi.event(ARDUINO_EVENT_WIFI_STA_DISCONNECTED); // The station has recovered before the next poll.
@@ -488,6 +496,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         broker.failure = FakeBroker::Failure::Register;
         break;
     case 14:
+        assert(testSntpCalls.empty()); // A recovered disconnect between polls does not reconfigure SNTP.
         assert(wait == 1000 && broker.host.empty() && !broker.event && broker.destroys == 1);
         assert(lanStops == 1 && lanOnline);
         broker.failure = FakeBroker::Failure::Start;
@@ -624,6 +633,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 25:
     {
         assert(wait == 1000 && broker.states == 3 && !lanOnline);
+        testSntpCalls.clear();
         WiFi.available = true;
         const auto oldUnusedReset = actionPayload("reset_usage");
         sendSetting("cleaning_cycles", "9");
@@ -639,6 +649,8 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         break;
     }
     case 26:
+        assert((testSntpCalls == std::vector<std::string>{"stop", "poll", "0:pool.ntp.org", "1:time.google.com", "2:null", "init"}));
+        assert(testClockSync == clockSyncCallback);
         assert(wait == 1000 && broker.states == 3 && lanOnline);
         sendSetting("firmware_install", "ticket");
         assert(releaseCommands == 1);
@@ -858,6 +870,7 @@ int main()
     stored = enabled;
     start(service);
     assert(networkTask && service.characteristics.size() == 4 && saved.port == 1883);
+    esp_sntp_set_time_sync_notification_cb(clockSyncCallback);
     try { networkTask(nullptr); }
     catch (const Finished &)
     {
