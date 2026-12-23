@@ -27,15 +27,16 @@ export function programStep(state: ProgramState, phase: Phase) {
   }
 }
 
-// One bar for the pour and the drip after it, as fractions of its width: the cup up to the
-// target, the drip past it and where the target sits. Overshoot widens the scale instead of
+// One bar for the pour and the drip after it, as fractions of its width: the cup up to the weight
+// that closes the valve, the drip past it and where the target sits. Overshoot widens the scale instead of
 // running off the end.
 export function weightBar(grams: number | null, target: number) {
   const weight = Math.max(0, grams ?? 0);
+  const closed = closesAt(target);
   const full = Math.max(target * 1.15, weight);
   return {
-    fill: Math.min(weight, target) / full,
-    drip: Math.max(0, weight - target) / full,
+    fill: Math.min(weight, closed) / full,
+    drip: Math.max(0, weight - closed) / full,
     target: target / full,
   };
 }

@@ -58,7 +58,7 @@ const dripColor = '#30D158';
 const trackColor = '#8E8E9340';
 const markColor = '#8E8E93';
 
-// One bar for the pour and the drip: the cup up to the target, then the drip past it.
+// One bar for the pour and the drip: the cup until the valve closes, then the drip up to and past the target.
 function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: number }>) {
   const [width, setWidth] = useState(0);
   const height = 16;
@@ -113,7 +113,7 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
         <>
           <WeightBar grams={last} target={armed} />
           <Text variant="detail">
-            {`Target ${tenths(armed)} g · Final ${last.toFixed(1)} g · Drip ${Math.max(0, last - armed / 10).toFixed(1)} g`}
+            {`Target ${tenths(armed)} g · Final ${last.toFixed(1)} g · Drip ${Math.max(0, last - closesAt(armed) / 10).toFixed(1)} g`}
           </Text>
           {Math.abs(Math.round(last * 10) - armed) >= 5 && (
             <Text variant="detail">
