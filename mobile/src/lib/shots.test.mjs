@@ -1,14 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { flowOf } from './shots.ts';
+import { chartAxis, flowOf } from './shots.ts';
 import { weighedTarget, weighedTenths } from './doses.ts';
 
 test('flow: grams per second over about a second, skipping unknown weights', () => {
   const curve = [0, 250, 500, 750, 1000, 1250].map((t, i) => ({ t, grams: i === 2 ? null : i, pulses: 0 }));
   const flow = flowOf(curve);
   assert.deepEqual(flow.map((p) => p.t), [750, 1000, 1250]);
-  assert.equal(flow[1].flow, 4);
-  assert.ok(Math.abs(flow[2].flow - 4) < 1e-9);
+  assert.equal(flow[1].v, 4);
+  assert.ok(Math.abs(flow[2].v - 4) < 1e-9);
+});
+
+test('chart axis: ordinary shots share one scale and larger ones extend it in round steps', () => {
+  const steps = [10, 20, 50];
+  for (const grams of [0, 18, 40]) assert.deepEqual(chartAxis(grams, 40, steps), { step: 10, top: 40 });
+  assert.deepEqual(chartAxis(40.1, 40, steps), { step: 20, top: 60 });
+  assert.deepEqual(chartAxis(230, 40, steps), { step: 50, top: 250 }); // Beyond the largest step it adds steps.
 });
 
 test('doses: a weighed shot and its flow give the weight of a target and the target of a weight', () => {

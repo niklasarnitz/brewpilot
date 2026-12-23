@@ -105,10 +105,10 @@ export function useMachine() {
   }, [request]);
   const machineId = request && 'id' in request ? request.id : undefined;
   const { transport, commandsOnline } = commandAvailability(available, !!updating);
-  const shotHistory = useShotHistory(machineId, commandsOnline ? send : undefined, snapshot);
   const [settings, setSettings] = useState<MachineSettings>();
   const [activity, setActivity] = useState<ReturnType<typeof decodeScaleActivity>>();
   const [activityFresh, setActivityFresh] = useState(false);
+  const shotHistory = useShotHistory(machineId, commandsOnline ? send : undefined, snapshot, activity);
   const edits = useMemo(() => ({
     program: (...args: Parameters<ReturnType<typeof machineSettings>['teach']>) => machineSettings(send).teach(...args),
     endProgram: () => machineSettings(send).teach('disarm'),
@@ -865,6 +865,8 @@ export function useMachine() {
     removeShot: shotHistory.remove,
     removeLegacyShot: removeArchivedShot,
     live: shotHistory.live,
+    finishedShots: shotHistory.finished,
+    closeFinishedShot: shotHistory.closeFinished,
     notice,
     installNotice,
     reconnecting,

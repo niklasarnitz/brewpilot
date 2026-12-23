@@ -8,7 +8,7 @@ import { MachineContext } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
 import { pulseCount, shotAmount, shotOutcome, shotTime, shotTitle, tenths } from '@/lib/shot-format';
 import { loadShots } from '@/lib/shot-store';
-import type { Shot } from '@/lib/shots';
+import { weightsOf, type Shot } from '@/lib/shots';
 
 export default function ShotDetail() {
   const { key, archive, machineId: routeMachineId } = useLocalSearchParams<{ key: string; archive?: string; machineId?: string }>();
@@ -42,7 +42,8 @@ function Details({ shot, remove }: Readonly<{
         <Text tone="muted">This shot is no longer in the history.</Text>
       </View>
     );
-  const curve = shot.curve;
+  // Without weights a curve would only show pulses climbing steadily.
+  const curve = shot.curve && weightsOf(shot.curve).length ? shot.curve : undefined;
   const last = curve?.at(-1);
   const incomplete = !!last && (shot.duration * 100 - last.t > 1000 ||
     curve?.some((sample, i) => {
@@ -82,13 +83,13 @@ function Details({ shot, remove }: Readonly<{
       <Stack.Screen options={{ title: shotTime(shot) }} />
       <Card className="gap-3">
         <Text variant="headline">{shotTitle(shot)}</Text>
-        {curve?.length ? (
-          <ShotChart curve={curve} seconds={shot.duration / 10} />
-        ) : (
+        {curve && <ShotChart curve={curve} seconds={shot.duration / 10} target={shot.targetWeight / 10}
+          final={shot.weight === null ? undefined : shot.weight / 10} />}
+        {!curve && shot.byWeight ? (
           <Text variant="detail" tone="muted">
-            No curve saved. The machine summary does not contain samples.
+            No weight curve. The app has to be connected during the shot to record one.
           </Text>
-        )}
+        ) : null}
         {incomplete ? <Text variant="detail" tone="muted">Some samples are missing from this curve.</Text> : null}
       </Card>
       <Card className="py-0.5">

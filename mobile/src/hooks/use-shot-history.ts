@@ -1,17 +1,26 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { buttons, type Snapshot } from '@/ble/protocol';
-import type { LiveShot, Shot } from '@/lib/shots';
+import type { FinishedShot, LiveShot, Shot } from '@/lib/shots';
 import { applyShotChanges } from '@/lib/shot-history';
 import { openShotHistory } from '@/lib/shot-store';
+import type { decodeScaleActivity } from '@/ble/machine-settings';
 import type { MachineRequest } from '@/lib/machine-commands';
 import { shotSync } from '@/lib/shot-sync';
 
-type State = { machineId: string; shots: Shot[]; live: LiveShot[]; issue: string };
+type State = { machineId: string; shots: Shot[]; live: LiveShot[]; finished: FinishedShot[]; issue: string };
 
 // The selected hardware ID outlives a command link or a pause for OTA.
-export function useShotHistory(machineId?: string, request?: MachineRequest, snapshot?: Snapshot) {
+export function useShotHistory(
+  machineId?: string, request?: MachineRequest, snapshot?: Snapshot, activity?: ReturnType<typeof decodeScaleActivity>,
+) {
   const [state, setState] = useState<State>();
+  const [closed, setClosed] = useState<string[]>([]);
+  const watching = useRef<ReturnType<typeof shotSync>>(undefined);
   const current = useEffectEvent(() => ({ machineId, request, snapshot }));
+
+  useEffect(() => {
+    if (activity) watching.current?.settle(activity.groups, Date.now());
+  }, [activity]);
 
   useEffect(() => {
     if (!machineId) return;
@@ -72,6 +81,7 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
         const store = await openShotHistory();
         signal.throwIfAborted();
         sync ??= shotSync(id, store);
+        watching.current = sync;
         unsubscribe ??= store.subscribe((owner, changes) => {
           if (owner !== id || signal.aborted || !loaded) return;
           setState((old) => old?.machineId === id ? { ...old, shots: applyShotChanges(old.shots, changes) } : old);
@@ -80,7 +90,7 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
           const shots = await store.load(id);
           signal.throwIfAborted();
           loaded = true;
-          setState({ machineId: id, shots, live: [], issue: '' });
+          setState({ machineId: id, shots, live: [], finished: [], issue: '' });
         }
         const latest = current();
         const { snapshot } = latest;
@@ -93,19 +103,20 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
         const update = await pollMachineHistory(sync, request, snapshot);
         delay = update.delay;
         const { live } = update;
+        const finished = sync.finished();
         if (!signal.aborted) {
           const issue = fault ? 'The machine could not read all of its saved shots.' : update.issue;
           setState((old) => {
             if (old?.machineId !== id) return old;
-            if (!live.length && !old.live.length && issue === old.issue) return old;
-            return { ...old, live, issue };
+            if (!live.length && !old.live.length && !finished.length && !old.finished.length && issue === old.issue) return old;
+            return { ...old, live, finished, issue };
           });
         }
       } catch {
         loaded = false;
         if (!signal.aborted) setState((old) => ({
           machineId: id, shots: old?.machineId === id ? old.shots : [],
-          live: [], issue: 'Could not load shot history on this phone. The app will retry.',
+          live: [], finished: [], issue: 'Could not load shot history on this phone. The app will retry.',
         }));
       } finally {
         if (!signal.aborted) timer = setTimeout(() => void poll(), delay);
@@ -115,6 +126,7 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
     void poll();
     return () => {
       abort.abort();
+      watching.current = undefined;
       unsubscribe?.();
       clearTimeout(timer);
     };
@@ -124,6 +136,8 @@ export function useShotHistory(machineId?: string, request?: MachineRequest, sna
   return {
     shots: selected?.shots ?? [],
     live: request ? selected?.live ?? [] : [],
+    finished: (selected?.finished ?? []).filter(({ key }) => !closed.includes(key)),
+    closeFinished: (key: string) => setClosed((old) => [...old, key]),
     issue: selected?.issue ?? '',
     remove: machineId ? async (id: string) => (await openShotHistory()).remove(machineId, id) : undefined,
   };

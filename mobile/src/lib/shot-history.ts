@@ -9,7 +9,7 @@ type Changes = ReadonlyMap<string, Shot | undefined>;
 type Listener = (machineId: string, changes: Changes) => void;
 
 // Keep the same table so unnamespaced rows remain readable without ever matching a new reply.
-const storedId = (namespace: bigint, id: string) => `${namespace}:${id}`;
+export const storedId = (namespace: bigint, id: string) => `${namespace}:${id}`;
 
 function mergeCurve(saved?: Sample[], incoming?: Sample[]) {
   if (!incoming?.length) return saved;
@@ -50,7 +50,7 @@ function mergeEntry(saved: Entry | undefined, incoming: Entry): Entry {
 }
 
 function captureRow(key: string, capture: ShotCapture): Shot | undefined {
-  const last = capture.curve.at(-1);
+  const last = capture.curve.findLast((sample) => !sample.settling);
   // An open or abandoned window proves only a lower bound on the pour's duration.
   if (!last || last.t < 5000) return;
   return {
