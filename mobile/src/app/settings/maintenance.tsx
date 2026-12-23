@@ -44,24 +44,6 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Main
       {!counts.reliable && <Text accessibilityRole="alert" tone="error">Stored counters are unavailable or not yet saved. Displayed counts may be incomplete.</Text>}
       {counts.concurrent && <Text accessibilityRole="alert" tone="error">Cleaning and brewing are active at the same time.</Text>}
       <Card className="gap-3">
-        <Text variant="headline">Cleaning status</Text>
-        {active.map((groupNumber) => {
-          const interval = settings?.cleaningState === 'ready' ? settings.cleaning.reminderEvery : undefined;
-          const due = counts.reminders[groupNumber - 1];
-          return (
-            <View key={groupNumber} className="gap-1">
-              <Text tone={due ? 'error' : 'text'}>Group {groupNumber}{due ? ' · Cleaning due' : ''}</Text>
-              <Text variant="detail" tone="muted">
-                {counts.sinceCleaning[groupNumber - 1].toString()} extractions since cleaning{interval ? ` / ${interval}` : ''}
-                {interval === 0 ? ' · Reminder off' : ''}
-              </Text>
-              <Action label={`Reset group ${groupNumber} cleaning count`} off={blocked}
-                run={() => reset({ scope: 'cleaning', group: groupNumber }, `group ${groupNumber} cleaning count`, 'Usage counters stay unchanged.')} />
-            </View>
-          );
-        })}
-      </Card>
-      <Card className="gap-3">
         <Text variant="headline">Usage counters</Text>
         <Choice label="Show counters for" options={areas} value={area} onChange={(value) => { setArea(value); setCounter(0); }} />
         {ids.map((id, index) => (
