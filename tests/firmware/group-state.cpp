@@ -398,21 +398,25 @@ void weightProgramming()
             f.save();
         };
     };
-    for (int end : {384, -100, 368})
+    const auto weighed = [&] { return f.volumes.dose.settings().weighed[0]; };
+    struct Settled { int end; uint32_t pulses; };
+    // The valve closes at 34.2 g, 5 % early. From 200 to 365 pulses the cup gains 16.4 g, so every
+    // tenth it ends beside 36.0 g moves the dose by 165/164 pulses.
+    for (const auto [end, pulses] : {Settled{384, 341}, {350, 375}, {460, 264}, {360, 365}, {-100, 365}, {461, 365}})
     {
         const auto report = startProgram();
-        if (end == 384)
-        {
-            report(330, 390, 100);
-            report(350, 15, 100);
-        }
-        report(359, 10, 100);
-        require(f.observed.open(), "a previous shot never advances the program cutoff");
-        report(362, 5, 100);
+        report(200, 150, 100); // A knock past the middle does not start the second half.
+        report(100, 0, 100);
+        report(180, 50, 100);
+        report(330, 150, 100);
+        report(341, 10, 100);
+        require(f.observed.open(), "the program pours up to 0.1 g below its early cutoff");
+        report(344, 5, 100);
         require(!f.observed.open() && session() == Program::Saving,
-                "shut off immediately and keep weighing without saving the raw count");
+                "shut off early and keep weighing without saving the raw count");
         report(end, 7, 600);
-        if (session() == Program::Saving)
+        const bool saved = end != -100 && end != 461; // More than 10 g above target is no drip.
+        if (saved)
         {
             report(end, 0, 899);
             require(session() == Program::Saving, "wait at least 1.5 seconds after closure");
@@ -420,30 +424,19 @@ void weightProgramming()
             require(session() == Program::Saving, "and for one second of steady weight");
             report(end, 0, 100);
         }
-        // 36.2 - (38.4 - 36.0) = 33.8 g, 40% from 390 to 405 pulses.
-        require(session() == (end == 384 ? Program::Saved : Program::Failed) &&
-                    pulseTarget(f.volumes, doseKeys[0]) == 396,
-                "interpolate this shot only; reject cup removal and missing history");
+        require(session() == (saved ? Program::Saved : Program::Failed) &&
+                    pulseTarget(f.volumes, doseKeys[0]) == pulses && weighed() == WeighedDose{pulses, 360, 99394},
+                "correct over- and undershoot by the flow of the second half; a failed shot keeps the dose and its weight");
     }
-    for (int end : {440, 460, 461})
     {
-        // Close at 36.2 g. A 44 g reading puts us 8 g over target, so look up 28.2 g (312 pulses).
-        // At 46 g look up 26.2 g (292 pulses). At 46.1 g even a 9.9 g post-stop gain is too much.
         const auto report = startProgram();
-        report(250, 280, 100);
-        for (int weight = 251; weight < 360; ++weight)
-            report(weight, 1, 100);
-        report(362, 5, 100);
-        report(end, 0, 600);
-        if (end == 461)
-        {
-            require(session() == Program::Failed && pulseTarget(f.volumes, doseKeys[0]) == 396,
-                    "more than 10 g above target keeps the previous dose");
-            continue;
-        }
-        report(end, 0, 1000);
-        require(session() == Program::Saved && pulseTarget(f.volumes, doseKeys[0]) == (end == 440 ? 312u : 292u),
-                "up to 10 g above target teaches the dose from the longer history");
+        report(150, 200, 100);
+        report(350, 200, 100);
+        report(368, 0, 600);
+        report(368, 0, 1000);
+        // 400 pulses for 35.0 g, 0.8 g over target: 9.14 pulses less.
+        require(session() == Program::Saved && weighed() == WeighedDose{391, 360, 87500},
+                "without a reading in the second half the whole shot gives the flow");
         f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 396, false);
     }
 
@@ -465,8 +458,8 @@ void weightProgramming()
         journal.clear();
         uint32_t id = 0;
         settle(id);
-        report(id, 359, 10);
-        report(id, 362, 5);
+        report(id, 180, 10);
+        report(id, 344, failure == 2 ? 0 : 5);
         testMillis += failure == 2 ? 5000 : 600;
         if (failure == 0)
             reportScale(control, {scale::Link::Scanning, 0, millis()});
@@ -475,7 +468,7 @@ void weightProgramming()
         f.step();
         f.save();
         require(session() == Program::Failed && pulseTarget(f.volumes, doseKeys[0]) == 396,
-                "a lost scale, a new tare or a drip beyond the measured history discard the program shot");
+                "a lost scale, a new tare or a second half without pulses discard the program shot");
         expectDiagnostic(Code::ScaleAborted, number,
                          int32_t(failure == 2 ? ScaleAbort::NoLearnableFlow : ScaleAbort::InvalidSettlement));
     }
@@ -485,19 +478,11 @@ void weightProgramming()
         uint32_t id = 0;
         settle(id);
         report(id, 1, 0);
-        report(id, 300, 300);
-        report(id, 350, 50);
-        report(id, 359, 9);
-        report(id, 362, 3);
-        require(session() == Program::Saving, "the program shot closes at its target");
+        report(id, 180, 180);
+        report(id, 341, 161);
+        report(id, 344, 3);
+        require(session() == Program::Saving, "the program shot closes before its target");
         const int high = noisy ? 366 : 364;
-        if (noisy)
-        {
-            // A batch spread wider than the jitter allowance restarts the wait.
-            testMillis += 100;
-            reportScale(control, {scale::Link::Ready, 363, millis(), id, 360, 364});
-            f.step();
-        }
         for (int i = 0; i < 6 && control.owns(number); ++i)
         {
             report(id, i % 2 ? high : 363, 0, noisy ? 900 : 400);
@@ -505,9 +490,25 @@ void weightProgramming()
             require(!noisy || i == 5 || control.owns(number), "a moving weight waits up to 5 s");
         }
         f.save();
-        // Settled at 36.4 g: 36.2 - 0.4 = 35.8 g. After 5 s at 36.6 g: 36.2 - 0.6 = 35.6 g.
-        require(session() == Program::Saved && pulseTarget(f.volumes, doseKeys[0]) == (noisy ? 356u : 358u),
+        // 344 pulses at 0.1 g each. Settled at 36.4 g: 4 fewer. After 5 s at 36.6 g: 6 fewer.
+        require(session() == Program::Saved && pulseTarget(f.volumes, doseKeys[0]) == (noisy ? 338u : 340u),
                 "a jittering or still dripping weight teaches its dose instead of failing");
+        f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 396, false);
+    }
+    {
+        uint32_t id = 0;
+        settle(id);
+        report(id, 180, 180);
+        report(id, 344, 164);
+        report(id, 363, 0, 600);
+        testMillis += 600;
+        reportScale(control, {scale::Link::Ready, 363, millis(), id, 360, 364});
+        f.step();
+        report(id, 363, 0, 600);
+        require(session() == Program::Saving, "a batch spread wider than the jitter allowance restarts the wait");
+        report(id, 363, 0, 400);
+        f.save();
+        require(session() == Program::Saved && pulseTarget(f.volumes, doseKeys[0]) == 341, "and the weight settles after it");
         f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 396, false);
     }
     for (bool failWrite : {true, false})
@@ -515,19 +516,15 @@ void weightProgramming()
         uint32_t id = 0;
         settle(id);
         report(id, 1, 0);
-        // More rising tenths than the history holds; equal readings add no point.
-        for (int weight = 100; weight < 220; ++weight)
-            report(id, weight, 1);
-        report(id, 219, 0);
-        report(id, 330, 390);
-        report(id, 350, 15);
-        report(id, 359, 10);
-        report(id, 362, 5);
+        report(id, 180, 200);
+        report(id, 330, 150);
+        report(id, 341, 10);
+        report(id, 344, 5);
         f.volumes.queueLearnedDose(presetFor(doseKeys[1]), 5);
         f.save();
         require(session() == Program::Saving, "another dose's save cannot finish a settling program shot");
         report(id, 364, 0, 600);
-        report(id, 364, 0, 900);
+        report(id, 364, 0, 1000);
         require(!f.observed.open() && session() == Program::Saving && !control.begin(1, doseKeys[0], millis(), std::nullopt),
                 "no weight shot starts before the learned count is written");
         f.step(Event::CONTINUOUS);
@@ -540,10 +537,11 @@ void weightProgramming()
         testFailWrite = failWrite;
         f.save();
         testFailWrite = false;
-        // 36.2 - (36.4 - 36.0) = 35.8 g, 8/9 of the way from 525 to 535 pulses.
+        // 0.4 g over target at 165 pulses per 16.4 g: 4 of 365 pulses less.
         require(session() == (failWrite ? Program::Failed : Program::Saved) &&
-                    pulseTarget(f.volumes, doseKeys[0]) == (failWrite ? 396u : 534u),
-                "a failed write ends the session unsaved; a small drip interpolates near the stop");
+                    pulseTarget(f.volumes, doseKeys[0]) == (failWrite ? 396u : 361u) &&
+                    (weighed() == WeighedDose{361, 360, 99394}) == !failWrite,
+                "a failed write ends the session unsaved; a small drip corrects the count and keeps its weight");
     }
 
     command(Program::Open, CommandResult::Ok);
@@ -577,6 +575,16 @@ void weightProgramming()
     f.select();
     f.step(Event::CONTINUOUS);
     require(f.state.programming.keypad() == ProgrammingTarget::NONE, "keypad programming works again after expiry");
+
+    require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 400, false) == CommandResult::Ok &&
+                weighed() == WeighedDose{361, 360, 99394},
+            "editing the pulses keeps the measurement its weight follows from");
+    f.select();
+    f.step(doseKeys[0]);
+    f.flow(20);
+    f.step(Event::CONTINUOUS);
+    f.save();
+    require(pulseTarget(f.volumes, doseKeys[0]) == 20 && weighed() == WeighedDose{}, "a dose learned on the keypad has no weight");
 
     // In Brew by Weight, learning a pulse target would silently create an inactive dose.
     f.enableWeight(brew);
@@ -648,35 +656,36 @@ struct TimedWeightFixture : GroupFixture
 
 enum class TimedCase { NoPulses, Pulses, Zero, Overflow, PourLoss, SettleLoss, InvalidWeight, WriteFailure };
 
-uint32_t closeTimedProgram(TimedWeightFixture &f, TimedCase scenario)
+// Returns the dose expected once the weight settles.
+WeighedDose closeTimedProgram(TimedWeightFixture &f, TimedCase scenario)
 {
     if (scenario == TimedCase::NoPulses)
     {
         testMillis = 7150;
         testTimerEpochMs = int64_t(UINT32_MAX) + 1;
-        f.report(359, 0);
+        f.report(341, 0);
         require(f.observed.open() && !f.group.snapshot().noFlow, "Timed learning ignores a 15-second pulse gap");
         testMillis += 11;
         reportScale(f.control, {scale::Link::Ready, 360, millis(), f.tareId});
         f.group.handleState(f.group.sample(), millis());
         testMillis += 7; // The valve's applied closure, not the decision time, ends learning.
         f.applyValve();
-        return 15069;
+        // Closed after 15069 ms. The last 18 ms gained 1.9 g and the cup ends 0.5 g over target: 4.7 ms less.
+        return {15064, 360, 105556};
     }
     if (scenario == TimedCase::PourLoss)
     {
         testMillis += 500;
         reportScale(f.control, {scale::Link::Scanning, 0, millis()});
         f.step();
-        return 0;
+        return {};
     }
     if (scenario == TimedCase::Pulses)
         f.flow(250); // Neither the old target nor the pulse count determines the new target.
     if (scenario == TimedCase::Overflow)
         testTimerEpochMs = int64_t(UINT32_MAX) + 1; // Valid low word, unrepresentable duration.
-    const uint32_t duration = scenario == TimedCase::Zero ? 0 : 1;
-    f.report(360, duration);
-    return duration;
+    f.report(360, scenario == TimedCase::Zero ? 0 : 1);
+    return {1, 360, 36000000}; // 36 g in one millisecond.
 }
 
 void settleTimedProgram(TimedWeightFixture &f, TimedCase scenario)
@@ -693,7 +702,7 @@ void settleTimedProgram(TimedWeightFixture &f, TimedCase scenario)
     else if (scenario == TimedCase::NoPulses)
     {
         // Fresh but moving readings delay settlement. At five seconds the
-        // final reading validates the shot without changing its duration.
+        // final reading validates the shot and corrects its duration.
         for (int i = 0; i < 5; ++i)
             f.report(i % 2 ? 370 : 361, 900);
         f.report(375, 499);
@@ -701,7 +710,8 @@ void settleTimedProgram(TimedWeightFixture &f, TimedCase scenario)
         f.report(365, 1);
     }
     else if (f.session() == Program::Saving)
-        f.report(scenario == TimedCase::InvalidWeight ? 461 : 361, 1500); // 46.1 g is 10.1 g above target.
+        // 46.1 g is 10.1 g above target. At the target itself an overflowing duration stays uncorrected.
+        f.report(scenario == TimedCase::InvalidWeight ? 461 : scenario == TimedCase::Overflow ? 360 : 361, 1500);
 }
 } // namespace
 
@@ -712,7 +722,7 @@ void timedWeightProgramming()
                           Case::SettleLoss, Case::InvalidWeight, Case::WriteFailure})
     {
         TimedWeightFixture f;
-        const auto duration = closeTimedProgram(f, scenario);
+        const auto learned = closeTimedProgram(f, scenario);
         f.save();
         require(!f.observed.open() && f.volumes.dose.settings().sameEditable(f.previous) && testBlobs.at(f.doseKey) == f.persisted,
                 "closure alone never replaces the old dose");
@@ -726,7 +736,10 @@ void timedWeightProgramming()
         const bool saved = scenario == Case::NoPulses || scenario == Case::Pulses;
         auto expected = f.previous;
         if (saved)
-            expected.targets[unsigned(f.dose)] = duration;
+        {
+            expected.targets[unsigned(f.dose)] = learned.amount;
+            expected.weighed[unsigned(f.dose)] = learned;
+        }
         require(f.session() == (saved ? Program::Saved : Program::Failed) && !f.state.programming.busy() &&
                     f.volumes.dose.settings().sameEditable(expected) && !pulseTarget(f.volumes, f.dose),
                 "only a validated timed result replaces the target and never reads back as pulses");
@@ -744,7 +757,7 @@ void timedWeightProgramming()
 
         f.expectReboot(expected);
         if (saved)
-            f.expectPreset(duration);
+            f.expectPreset(learned.amount);
     }
     journal.clear();
 }
@@ -754,8 +767,8 @@ void timedWeightCancel()
     for (const bool stopKey : {true, false})
     {
         TimedWeightFixture f;
-        f.report(359, 250);
-        require(f.observed.open(), "the program is still pouring below its weight target");
+        f.report(341, 250);
+        require(f.observed.open(), "the program is still pouring below its cutoff");
         if (!stopKey)
         {
             require(f.volumes.dose.teach(scale::Program::Idle, 0, false) == CommandResult::Ok, "app cancel is accepted during the pour");
@@ -776,8 +789,8 @@ void timedWeightAmbiguousWrite()
     for (const bool durable : {false, true})
     {
         TimedWeightFixture f;
-        constexpr uint32_t learnedMs = 617;
-        f.report(360, learnedMs);
+        constexpr WeighedDose learned{615, 360, 58347}; // 36 g in 617 ms, 0.1 g over target: 1.7 ms less.
+        f.report(360, 617);
         f.report(361, 1500);
         require(f.session() == Program::Saving, "the settled result is ready for flash");
         testFailReadKey = f.doseKey;
@@ -789,7 +802,10 @@ void timedWeightAmbiguousWrite()
 
         auto expected = f.previous;
         if (durable)
-            expected.targets[unsigned(f.dose)] = learnedMs;
+        {
+            expected.targets[unsigned(f.dose)] = learned.amount;
+            expected.weighed[unsigned(f.dose)] = learned;
+        }
         require(f.session() == Program::Failed && !f.state.programming.busy() && !f.volumes.dose.ready() &&
                     f.volumes.dose.settings().sameEditable(f.previous) && testStoredDose(unsigned(f.dose)) == expected.targets[unsigned(f.dose)],
                 "the durable outcome is independent of the failed acknowledgement and live readback stays unchanged");
@@ -1237,13 +1253,13 @@ void weightedLearningGap(int number)
         f.step(doseKeys[0]);
         const auto tare = f.tare();
         f.flow(100);
-        reportScale(control, {scale::Link::Ready, 359, ++testMillis, tare});
+        reportScale(control, {scale::Link::Ready, 341, ++testMillis, tare});
         f.step();
         f.flow(10);
-        reportScale(control, {scale::Link::Ready, 358, ++testMillis, tare, 358, 360});
+        reportScale(control, {scale::Link::Ready, 340, ++testMillis, tare, 340, 342});
         f.step();
         require(!f.observed.open(), "a peak in a batch must cut water");
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < 3; ++i)
         {
             testMillis += 750;
             reportScale(control, {scale::Link::Ready, 360, millis(), tare});
@@ -1252,7 +1268,7 @@ void weightedLearningGap(int number)
         f.save();
         require(f.volumes.scale.teachingState() == scale::Program::Saved &&
                     pulseTarget(f.volumes, doseKeys[0]) == 110,
-                "a batch peak at the target teaches the pulses of that pass");
+                "a batch peak at the cutoff teaches the pulses of that pass");
         require(!journal.entries().size, "an accepted batch peak never reports a scale failure");
     }
     for (uint32_t cutoff : {18000u, 15000u, 14999u, 10000u})
@@ -1275,7 +1291,7 @@ void weightedLearningGap(int number)
         for (uint32_t elapsed = 500; elapsed < cutoff; elapsed += 500)
         {
             testMillis = opened + elapsed;
-            report(elapsed / 50);
+            report(elapsed / 60);
             if (elapsed == noPulseLimit)
                 require(f.observed.open() && f.group.snapshot().noFlow, "stalled weight learning warns without closing");
         }
@@ -1541,211 +1557,6 @@ void prolongedGroupExtractions()
     }
 }
 
-namespace
-{
-void calibrationOf(int number)
-{
-    using doses::Calibration;
-    GroupFixture f(number);
-    const int other = 3 - number;
-    const std::string perLitreKey = "FM_PPL_" + std::to_string(number);
-    auto &control = f.volumes.scale;
-    auto &v = f.volumes;
-    const auto state = [&] { return control.calibrationState(); };
-    const auto perLitre = [&] { return v.scale.activity(v.scaleEnabled()).pulsesPerLitre[number - 1]; };
-    const auto send = [&](uint8_t command) { return control.calibrate(command, number); };
-    require(send(0) == CommandResult::Ok && state() == Calibration::Idle, "canceling without a session is harmless");
-    require(!f.volumes.scaleEnabled() && !control.required(Event::CONTINUOUS, number), "volumetric mode leaves the scale off");
-    require(send(1) == CommandResult::Ok && state() == Calibration::Armed && control.calibrationTarget() == number && f.volumes.scaleEnabled() &&
-                control.required(Event::CONTINUOUS, number) && !control.required(doseKeys[0], number) &&
-                !control.required(Event::CONTINUOUS, other),
-            "arming connects the scale and claims only this group's Continuous key");
-    require(f.volumes.dose.teach(scale::Program::Open, 0, false) == CommandResult::Busy, "a program-by-weight session waits for calibration");
-    require(f.volumes.dose.teach(scale::Program::Armed, 9, false) == CommandResult::Invalid, "an invalid weight remains invalid during calibration");
-    require(f.volumes.dose.teach(scale::Program::Armed, 181, false) == CommandResult::Busy && state() == Calibration::Armed && control.calibrationTarget() == number,
-            "a valid program target reports busy without changing calibration");
-    journal.clear();
-    testMillis += scale::sessionTimeoutMs - 1;
-    reportScale(control, {scale::Link::Scanning, 0, millis()});
-    require(state() == Calibration::Armed, "an armed calibration lasts two minutes");
-    testMillis += 1;
-    reportScale(control, {scale::Link::Scanning, 0, millis()});
-    require(state() == Calibration::Failed && !f.volumes.scaleEnabled(), "an unused calibration times out");
-    require(!journal.entries().size, "routine calibration expiry is not an error");
-    f.volumes.dose.teach(scale::Program::Open, 0, false);
-    require(send(1) == CommandResult::Busy, "calibration waits for a program-by-weight session");
-    testMillis += scale::sessionTimeoutMs;
-    reportScale(control, {scale::Link::Scanning, 0, millis()});
-    require(send(1) == CommandResult::Ok, "an ended program session no longer blocks calibration");
-    reportScale(control, {scale::Link::Ready, 50, millis()});
-    require(!control.begin(other, Event::CONTINUOUS, millis(), std::nullopt), "only the armed group can claim the scale with Continuous");
-    require(state() == Calibration::Armed, "another group's shot keeps the calibration armed");
-    require(f.volumes.dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Busy && state() == Calibration::Armed,
-            "an armed calibration blocks a mode change");
-    require(send(0) == CommandResult::Ok && state() == Calibration::Idle, "cancel disarms");
-
-    require(send(1) == CommandResult::Ok, "arm before the first reading");
-    scale::Sample lost{scale::Link::Scanning, 0, millis()};
-    lost.interrupted = true;
-    reportScale(control, lost);
-    require(state() == Calibration::Failed, "a first reading followed by loss within one poll disarms calibration");
-    expectDiagnostic(Code::ScaleSessionFailed, number, 2);
-    for (auto loss : {scale::Link::Scanning, scale::Link::Stale, scale::Link::Ready})
-    {
-        reportScale(control, {scale::Link::Off, 0, millis()});
-        require(send(1) == CommandResult::Ok, "a new calibration can wait for discovery");
-        reportScale(control, {scale::Link::Scanning, 0, millis()});
-        reportScale(control, {scale::Link::Connecting, 0, millis()});
-        reportScale(control, {scale::Link::Ready, 50, millis()});
-        require(state() == Calibration::Armed, "initial connection keeps calibration armed");
-        const auto at = millis();
-        if (loss == scale::Link::Ready) testMillis += scale::staleAfterMs;
-        reportScale(control, {loss, 50, at});
-        require(state() == Calibration::Failed && !f.state.programming.busy(),
-                "losing a ready scale disarms calibration and releases programming");
-        reportScale(control, {scale::Link::Ready, 50, millis()});
-        require(state() == Calibration::Failed && !control.required(Event::CONTINUOUS, number),
-                "reconnecting cannot reclaim Continuous without a new arm");
-    }
-    require(f.volumes.dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Ok &&
-                f.volumes.dose.setTarget(Preset(0), DoseMode::BrewByWeight, 190, false) == CommandResult::Ok, "configure one weight dose for the calibration scenario");
-    require(send(1) == CommandResult::Ok, "calibration can arm with an already connected scale");
-    f.step(doseKeys[1]);
-    require(!control.forGroup(number).tareRequest() && state() == Calibration::Armed, "an unset weight dose cannot start or cancel calibration");
-    require(control.begin(number, doseKeys[0], millis(), ScaleControl::WeightDose{360, 0}) && !control.forGroup(number).calibrating(),
-            "a dose key does not start the armed calibration");
-    control.release(number);
-    reportScale(control, interruptedReading(50));
-    require(state() == Calibration::Failed, "a fast reconnect between polls cannot resume calibration");
-    require(f.volumes.dose.setMode(DoseMode::Volumetric, false) == CommandResult::Ok, "confirm volumetric mode");
-
-    uint32_t tare = 0;
-    const auto weigh = [&](int tenths, unsigned ms = 100, Event event = Event::NONE) {
-        testMillis += ms;
-        reportScale(control, {scale::Link::Ready, tenths, millis(), tare});
-        f.step(event);
-    };
-    const auto start = [&] {
-        send(1);
-        reportScale(control, {scale::Link::Ready, 50, millis()});
-        f.step(Event::CONTINUOUS);
-        require(state() == Calibration::Running && !f.observed.open(), "Continuous on the armed group starts taring");
-        tare = f.tare();
-    };
-    // Save a new calibration after a failed boot open, before the first idle retry.
-    testStorage["FM_PPL_" + std::to_string(other)] = 1777;
-    testFailOpen = true;
-    v.setup();
-    testFailOpen = false;
-    const auto recoveryAt = testMillis + 5000;
-    require(v.tea.setDuration(3100, false) == CommandResult::Ok, "confirm tea before calibration recovery");
-    start();
-    require(send(1) == CommandResult::Busy, "a running calibration cannot be armed again");
-    f.flow(399);
-    weigh(1999);
-    require(f.observed.open(), "keep filling the bowl below 200 g");
-    f.flow(1);
-    weigh(2003);
-    require(!f.observed.open() && state() == Calibration::Settling, "close at 200 g and wait for the drip");
-    require(send(0) == CommandResult::Busy && state() == Calibration::Settling, "cancel cannot discard a full bowl");
-    f.flow(20); // Settlement changes the weight, never the closed valve's count.
-    weigh(2010, 600, Event::CONTINUOUS);
-    weigh(2010, 899);
-    require(state() == Calibration::Settling && control.owns(number), "wait 1.5 s after closing");
-    weigh(2010, 1);
-    require(!control.owns(number) && state() == Calibration::Settling, "a stable weight ends the shot");
-    f.save();
-    // 400 pulses for 201.0 g: 1990.05 pulses per litre.
-    require(state() == Calibration::Saved && perLitre() == 1990 &&
-                testStorage.at(perLitreKey) == 1990 && !shots::newest(f.history.entries()),
-            "save pulses per litre, rounded, without recording a shot");
-    journal.clear();
-    testFailReadKey = perLitreKey;
-    testMillis = recoveryAt;
-    f.save();
-    testFailReadKey.clear();
-    require(perLitre() == 1990 && v.scale.activity(v.scaleEnabled()).pulsesPerLitre[other - 1] == 1777 && journal.entries().size == 0,
-            "idle recovery reads the other calibration and skips the newly saved one");
-    const auto &usage = f.handler.usageCounters().values().groups[number - 1];
-    require(usage[size_t(usage::Group::Pulses)] == 400 && usage[size_t(usage::Group::ValveMs)] == 200 &&
-                usage[size_t(usage::Group::Continuous)] == 0 && usage[size_t(usage::Group::Extractions)] == 0,
-            "calibration counts valve time and pulses before closure, but never counts as a drink");
-
-    start();
-    for (unsigned elapsed = 500; elapsed < noPulseLimit; elapsed += 500)
-        weigh(elapsed / 10, 500);
-    require(f.observed.open() && !f.group.snapshot().noFlow, "calibration times from water opening, not tare");
-    weigh(1500, 500);
-    require(f.observed.open() && f.group.snapshot().noFlow, "a gap warns without stopping calibration");
-    f.flow(400);
-    weigh(2000, 0);
-    weigh(2000, 1500);
-    f.save();
-    require(!f.observed.open() && !control.owns(number) && state() == Calibration::Saved &&
-                testStorage.at(perLitreKey) == 2000 && perLitre() == 2000,
-            "calibration can save valid measurements after the warning");
-
-    start();
-    f.flow(1);
-    weigh(2000);
-    require(state() == Calibration::Failed && perLitre() == 2000, "one edge cannot calibrate a meter");
-
-    start();
-    f.flow(400);
-    weigh(2000);
-    for (int i = 1; i <= 10; ++i) weigh(2000 + 5 * i, 500);
-    f.save();
-    require(state() == Calibration::Failed && perLitre() == 2000 && testStorage.at(perLitreKey) == 2000,
-            "five seconds of moving weight cannot replace the meter calibration");
-
-    for (int failure = 0; failure < 5; ++failure)
-    {
-        start();
-        if (failure == 0)
-            weigh(500, 100, Event::CONTINUOUS);
-        else if (failure == 1)
-        {
-            send(0);
-            weigh(500);
-        }
-        else
-        {
-            // 13200 pulses for 200 g would be 66000 pulses per litre.
-            f.flow(failure == 3 ? 13200 : 400);
-            weigh(2000);
-            weigh(failure == 2 ? 500 : 2000, 1500);
-            weigh(2000, 500);
-        }
-        testFailWrite = failure == 4;
-        f.save();
-        testFailWrite = false;
-        require(!f.observed.open() && !control.owns(number) && state() == Calibration::Failed &&
-                    testStorage.at(perLitreKey) == 2000 && perLitre() == 2000,
-                "STOP, cancel, a removed bowl, an impossible count and a failed write keep the old calibration");
-    }
-}
-} // namespace
-
-void calibration()
-{
-    for (int group : activeGroups)
-    {
-        StateMachineFixture m;
-        const auto token = prepareCalibration(m, group);
-        m.handler.applyOutputs(m.actor);
-        m.pulses(group, 400);
-        testMillis += noPulseLimit - 1;
-        reportScale(m.volumes.scale, {scale::Link::Ready, 2000, millis(), token});
-        m.handler.handleState();
-        ++testMillis;
-        m.handler.applyOutputs(m.actor);
-        require(m.volumes.scale.calibrationState() == doses::Calibration::Settling && m.state.programming.busy(),
-                "a gap expiring in the closing frame does not prevent calibration settlement");
-        require(!m.handler.cleaningStatus().sinceCleaning[group - 1], "a 15-second calibration pour never qualifies for cleaning");
-        calibrationOf(group);
-    }
-}
-
 void weightShotRecords()
 {
     StateMachineFixture m;
@@ -1953,11 +1764,6 @@ void weightSessionsAreGroupScoped()
                 shot.flags == 0 && shot.targetPulses == 7 && shot.outcome == uint8_t(shots::Outcome::Target),
             "a program shot on group two leaves group one's dose an ordinary shot with its target");
     m.tick(Event::NONE, Event::CONTINUOUS);
-
-    require(control.calibrate(1, 2) == CommandResult::Ok, "arm the calibration of group two");
-    shot = pourBoth(Event::CONTINUOUS);
-    require(control.forGroup(2).calibrating() && shot.group == 1 && shot.flags == 0 && shot.targetPulses == 7 && shot.seq == 3,
-            "a calibration shot on group two does not keep group one's dose out of the history");
 
     for (int weighed : activeGroups)
     {

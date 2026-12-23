@@ -279,7 +279,7 @@ void lostLearningCup(int group, unsigned button)
     auto &control = machineSettings.scale;
     pour(group, button);
     report(-30);
-    require(!testPins[valve(group)] && !testPins[pump], "learning and calibration cut water on the next pass");
+    require(!testPins[valve(group)] && !testPins[pump], "learning cuts water on the next pass");
     require(!control.anyActive(), "a failed learning workflow releases its reservation");
 }
 }
@@ -315,18 +315,11 @@ int main() try
     dose.teach(scale::Program::Armed, 180, false);
     disconnectBeforeOpening(0);
     require(control.teachingState() == scale::Program::Failed, "a late disconnect fails learning");
-    require(control.calibrate(1, 1) == CommandResult::Ok, "arm calibration before disconnect");
-    loop();
-    connect();
-    disconnectBeforeOpening(stopKey);
-    require(control.calibrationState() == doses::Calibration::Failed, "a late disconnect fails calibration");
     dose.teach(scale::Program::Open, 0, false);
     dose.teach(scale::Program::Armed, 180, false);
     loop();
     connect();
     lostLearningCup(activeGroups.front(), 0);
-    require(control.calibrate(1, activeGroups.front()) == CommandResult::Ok, "arm flow calibration");
-    lostLearningCup(activeGroups.front(), stopKey);
     client->disconnect();
     stepUntil([] { return !client; });
     fake::stop();

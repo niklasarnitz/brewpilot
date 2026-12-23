@@ -27,7 +27,6 @@ void MachineSettings::setup()
     dose.load();
     cleaning.load();
     tea.load();
-    scale.loadCalibration(preferences);
     logDoses();
 }
 
@@ -54,9 +53,7 @@ void MachineSettings::queueLearnedTea(uint32_t elapsed)
 
 void MachineSettings::saveLearned()
 {
-    if (const auto learned = scale.learned(); learned.pulses && learned.preset == Preset::None)
-        scale.saveCalibration(preferences, learned);
-    else if (const auto result = dose.persistLearnedTarget(); result && learned.group)
+    if (const auto result = dose.persistLearnedTarget(); result && scale.learned().group)
         scale.finishSession(*result == CommandResult::Ok);
     if (tea.learnedPending() && !scale.anyActive())
         tea.persistLearned();

@@ -25,13 +25,12 @@ void InputHandler::setup()
     buttonMatrix.initializePins();
 }
 
-void InputHandler::readInputs(const State &state, CalibrationArm arm, DoseIntent doseIntent)
+void InputHandler::readInputs(const State &state, DoseIntent doseIntent)
 {
     // Boot and OTA already require a settled release; the first scan establishes the baseline.
     const bool doseChanged = !waitForRelease && doseIntent != previousDoseIntent;
     // A first contact on this scan belongs to the new intent if the panel was already clear.
     const bool wasReleased[] = {groupReleased[0], groupReleased[1]};
-    const bool continuousWasReleased[] = {continuousReleased[0], continuousReleased[1]};
     const uint32_t now = sampleKeys();
 
     // Require a full debounce interval with every raw key up. A bouncing contact, or an
@@ -64,11 +63,6 @@ void InputHandler::readInputs(const State &state, CalibrationArm arm, DoseIntent
         using Event = GroupHeadButtonEvent;
         const bool idle = head.acceptsStart();
         const int index = group - 1;
-        // BLE arms after the previous scan. Only a contact already in progress belongs to the old intent.
-        const bool armed = previousCalibrationGroup != group && arm.afterPoll == group;
-        const bool disarmed = (previousCalibrationGroup == group || arm.beforePoll == group) && arm.afterPoll != group;
-        if (idle && (disarmed || (armed && !continuousWasReleased[index])))
-            handler.requireContinuousRelease();
 
         // Discard the whole gesture, including an S27 press pending replay on the release scan.
         // Keep tracking edges so an active group's Stop still works during the lockout.
@@ -76,8 +70,7 @@ void InputHandler::readInputs(const State &state, CalibrationArm arm, DoseIntent
                              (idle && blockedContact[index]) || waitForGroupRelease[index];
         blockedContact[index] = !idle && !groupReleased[index];
         waitForGroupRelease[index] = discard && !groupReleased[index];
-        handler.handle(now, !locked && !discard && idle && state.programming.keypad() == ProgrammingTarget::NONE,
-                       continuousReleased[index]);
+        handler.handle(now, !locked && !discard && idle && state.programming.keypad() == ProgrammingTarget::NONE);
         if (discard)
         {
             if (event == Event::CONTINUOUS_HELD && head.button() == Event::CONTINUOUS)
@@ -89,7 +82,6 @@ void InputHandler::readInputs(const State &state, CalibrationArm arm, DoseIntent
     handleGroup(1, handlers[0], state.groupOne, buttonEvent.groupOne);
     if constexpr (GROUP_TWO_ACTIVE)
         handleGroup(2, handlers[groupCount - 1], state.groupTwo, buttonEvent.groupTwo);
-    previousCalibrationGroup = arm.afterPoll;
     previousDoseIntent = doseIntent;
     if (locked)
         buttonEvent = ButtonEvent{};
@@ -113,10 +105,10 @@ uint32_t InputHandler::sampleKeys()
     const auto settleGroup = [&](int index, const GroupButtonMatrixState &raw, GroupButtonMatrixState &stable) {
         bool released = settle(raw.leftSingleDose, stable.leftSingleDose);
         released &= settle(raw.leftDoubleDose, stable.leftDoubleDose);
-        continuousReleased[index] = settle(raw.continuous, stable.continuous);
+        released &= settle(raw.continuous, stable.continuous);
         released &= settle(raw.rightSingleDose, stable.rightSingleDose);
         released &= settle(raw.rightDoubleDose, stable.rightDoubleDose);
-        groupReleased[index] = released && continuousReleased[index];
+        groupReleased[index] = released;
     };
     settleGroup(0, rawKeys.groupOne, buttonMatrixState.groupOne);
     if constexpr (GROUP_TWO_ACTIVE)

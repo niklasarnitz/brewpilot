@@ -20,7 +20,7 @@ const char *commandName(Kind kind)
     constexpr const char *names[]{
         "None", "Weight target", "Pulse target", "Cleaning setting", "Reset all usage", "Reset group usage",
         "Reset group counter", "Reset machine counter", "Reset cleaning count", "Clear diagnostics", "Dose name",
-        "Timed target", "Program by weight", "Calibration", "Scale assignment", "Dose mode", "Machine name",
+        "Timed target", "Program by weight", "Scale assignment", "Dose mode", "Machine name",
         "Hot water duration", "Clear target", "Cancel"};
     static_assert(std::size(names) == size_t(Kind::CancelArm) + 1);
     return size_t(kind) < std::size(names) ? names[size_t(kind)] : "Unknown command";
@@ -60,7 +60,6 @@ Result execute(const network::Command &command, MachineSettings &settings, State
     {
         if (waterOperationBlocked)
             return Result::Busy;
-        control.disarmCalibration(control.calibrationTarget());
         control.disarmTeaching();
         return Result::Ok;
     }
@@ -115,8 +114,6 @@ Result execute(const network::Command &command, MachineSettings &settings, State
         // Both transitions enforce the same scale reservation; Armed also requires Open.
         dose.teach(scale::Program::Open, 0, false);
         return Result(dose.teach(scale::Program::Armed, uint16_t(command.value), false));
-    case Kind::Calibrate:
-        return Result(control.calibrate(true, command.index));
     case Kind::AssignScale:
         return assignScale(command, control, store);
     default:
@@ -153,10 +150,8 @@ void publishDetails(const MachineSettings &settings, StateHandler &state, const 
     details.doses = settings.dose.settings();
     details.scale = control.scaleIdentity();
     details.program = activity.teaching;
-    details.calibration = control.calibrationState();
     details.teaMs = settings.tea.duration();
     details.secondaryScale = control.secondaryIdentity();
-    details.calibrationGroup = uint8_t(control.calibrationTarget());
     for (int group = 1; group <= int(groupCount); ++group)
     {
         const auto &reading = activity.groups[group - 1];

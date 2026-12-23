@@ -4,6 +4,8 @@ Each numbered slice delivers part of the [specification](specification.md). The 
 
 The migration and rollback notes below are historical and superseded. See [Upgrade, repair, and rollback](machine-protocol.md#upgrade-repair-and-rollback) for current firmware and app behavior.
 
+Flow meter calibration, which several slices mention, was removed after 0.2.3 together with the uncorrected Timed programming of slice 10. The [decision record](decisions.md) gives the reason.
+
 ## Each branch builds on the previous one (Q129–139)
 
 Start from current `origin/master`. Open a stacked PR as each slice is ready, targeting its immediate predecessor. Keep every branch buildable. Split a slice if necessary, keeping preparatory refactors separate and behavior-preserving. Prefer deleting complexity over introducing new layers. Keep existing clients functional until their replacements land, but target the latest app and firmware together.

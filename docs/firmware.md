@@ -16,8 +16,7 @@ Maschine keinen Bezug fort. Gehaltene Tasten erst loslassen und dann neu drücke
 Zum Stoppen **Continuous (STOP) an derselben Gruppe neu drücken**, auch wenn
 eine Dosistaste den Bezug gestartet hat. Die anderen Dosistasten stoppen einen
 laufenden Bezug nicht. Manueller Dauerbezug braucht keine Waage und erfasst
-auch bei verbundener Waage kein Bezugsgewicht. Eine ausdrücklich vorbereitete
-[Kalibrierung](#dosen-und-flowmeter-kalibrierung) ist ein eigener Ablauf.
+auch bei verbundener Waage kein Bezugsgewicht.
 Im Gewichtsmodus bleibt auch beim Halten von Continuous der Dauerbezug aktiv.
 Bei [Waagenausfall](#bezug-mit-bluetooth-waage) kann auch eine Gewichtsdosis
 ohne Zeitlimit weiterlaufen. Dann sofort an derselben Gruppe stoppen.
@@ -32,12 +31,12 @@ Zeit gibt die Teetaste im normalen Betrieb kein Wasser aus.
 Beim ersten Start mit dem gemeinsamen Dosisformat übernimmt die Firmware den
 aktiven Modus und seine vier Ziele: Gewichte in **Brew by weight**, sonst Impulse.
 Der frühere Waagenmodus 2 wird zu **Volumetric**. Unbelegte Tasten bleiben frei. Ein Update
-ohne Löschen des Einstellungsbereichs erhält Teedauer, Kalibrierung, Kopplungen,
+ohne Löschen des Einstellungsbereichs erhält Teedauer, Kopplungen,
 Netzwerkeinstellungen und Bezugsverlauf. Eine gültige alte Rückspülzykluszahl
 wird übernommen. Neue Nutzungs- und Reinigungszähler beginnen bei null.
 
 Die alte Waagenkonfiguration enthält keine feste Zuordnung. Ohne gespeicherte
-Zuordnung sind Gewichtsbezug, Gewichtsprogrammierung und Kalibrierung nicht
+Zuordnung sind Gewichtsbezug und Gewichtsprogrammierung nicht
 verfügbar; Continuous bleibt nutzbar. Die Waage unter **Settings → Scale assignment**
 zuweisen. Sind die Dosiseinstellungen nicht lesbar, bleiben die Dosistasten
 gesperrt und Continuous bleibt nutzbar. Ist der Speicher nur vorübergehend nicht
@@ -174,7 +173,7 @@ Einheit Gramm per BLE bestätigen.
 
 * **Volumetric (0):** Werkseinstellung. Die Dosistaste stoppt nach der gespeicherten
   Zahl von Flowmeter-Impulsen. Die Waage bleibt außer beim Programmieren nach
-  Gewicht oder bei der Kalibrierung getrennt.
+  Gewicht getrennt.
 * **Timed:** Die Dosistaste stoppt nach der gespeicherten Ventilöffnungszeit.
   Dafür sind keine Flowmeter-Impulse nötig. Die Ziele werden in Millisekunden eingestellt.
 * **Brew by weight (1):** Tasse aufstellen, auf aktuelle Messwerte warten und
@@ -198,25 +197,24 @@ Einheit Gramm per BLE bestätigen.
   und die Waage nicht berühren. Die Gruppe ignoriert weitere Tastendrücke,
   bis der Vorgang abgeschlossen ist. Gespeichert wird erst, wenn alle
   Wasserausgänge geschlossen sind.
-  * **Volumetric** speichert Impulse. Der ESP32 zieht das Mehrgewicht vom Gewicht beim
-    Stopp ab und schätzt die Impulszahl zwischen den benachbarten Messpunkten.
-    Erreicht der Spitzenwert einer Messserie das Ziel, gilt die Impulszahl dieses
-    Durchlaufs. Fehlen passende Messpunkte oder ergeben sich weniger als zwei
-    Impulse, bleibt die alte Dosis.
-  * **Timed** speichert die tatsächliche Ventilöffnungszeit in Millisekunden.
-    Tara und Wartezeit nach dem Schließen zählen nicht. Nachtröpfeln verkürzt
-    die Zeit nicht; bei späteren Bezügen kann das Endgewicht also abweichen.
+  * Das Ventil schließt 5 % vor dem Ziel, höchstens 2 g davor. Das Nachtröpfeln
+    bringt die Tasse näher an das Ziel.
+  * Weicht das Endgewicht ab, korrigiert der ESP32 die gespeicherte Menge auf das
+    Zielgewicht. Maßstab ist der Durchfluss ab dem halben Zielgewicht bis zum Stopp.
+  * **Volumetric** speichert Impulse. Ohne Impulse in der zweiten Hälfte oder bei
+    weniger als zwei Impulsen bleibt die alte Dosis.
+  * **Timed** speichert die Ventilöffnungszeit in Millisekunden.
+    Tara und Wartezeit nach dem Schließen zählen nicht.
 
 Nachtröpfeln oder ein leichter Stoß gegen die Waage kann die Auswertung
 verzögern. Bei Verbindungsverlust oder unplausiblen Werten bleibt die alte
 Dosis erhalten, etwa wenn die Tasse abgenommen wird oder der Messwert mehr
 als 10 g über dem Ziel liegt. Bei einem Ziel von 36 g sind also bis zu 46 g
-zulässig, auch wenn das Ventil erst bei 36,2 g schließt. Das Endgewicht gilt
+zulässig, auch wenn das Ventil schon bei 34,2 g schließt. Das Endgewicht gilt
 als stabil, sobald es eine Sekunde lang innerhalb von ±0,2 g bleibt und seit
 dem Schließen mindestens 1,5 Sekunden vergangen sind. Sind die Werte nach fünf Sekunden noch in
 Bewegung, aber weiterhin plausibel und frisch, verwendet die Firmware den
-letzten Messwert. In Timed dient er nur zur Prüfung; die Ventilzeit steht
-seit dem Schließen fest.
+letzten Messwert.
 
 Der ESP32 sendet den Tara-Befehl auch bei bereits genullter Waage oder negativem
 Gewicht. Vor dem Bezug gilt ein negatives Gewicht nicht als Verbindungsverlust. Das Ventil
@@ -253,8 +251,8 @@ stoppt der Bezug sofort. Ein veränderter Nullpunkt kann den Bezug zu früh oder
 zu spät stoppen. Ein Messwert unter −2 g stoppt den Bezug
 mit Warnung. Nach einem Stopp öffnet das Ventil bei späteren Messwerten nicht
 wieder. Der ESP32 lernt nach einem Messausfall keine Nachlaufkorrektur.
-Gewichtsprogrammierung und Kalibrierung brechen dagegen bei Messausfall oder
-nach 90 Sekunden Wasserlauf ab und behalten die bisherigen Einstellungen.
+Die Gewichtsprogrammierung bricht dagegen bei Messausfall oder
+nach 90 Sekunden Wasserlauf ab und behält die bisherigen Einstellungen.
 
 Die verschlüsselte Charakteristik `6E40000E-B5A3-F393-E0A9-E50E24DCCA9E`
 liefert die Aktivität beider Gruppen per READ und NOTIFY (4 Hz).
@@ -262,37 +260,23 @@ Die App liest Modus und Ziele über Settings, ändert Ziele über Set Targets
 und steuert das Einlernen mit Teach. Das [Maschinenprotokoll](machine-protocol.md)
 beschreibt das Paket und die getrennten Befehle für Abbruch und Ende der Freigabe.
 
-### Dosen und Flowmeter-Kalibrierung
+### Dosen
 
 Die vier Dosen gelten für beide Gruppen. Die App liest und ändert die Ziele
-über Settings und Set Targets. Calibrate steuert die Kalibrierung; das
-Aktivitätsformat liefert den Zustand und die ermittelten Impulse pro Liter.
-Alle drei Befehle sind im [Maschinenprotokoll](machine-protocol.md) beschrieben.
-
-Kalibrieren: Waage verbinden, Tasse aufstellen, Befehl 1 senden und an der
-bereiten Gruppe **Continuous** neu drücken (die Waage tariert wie bei jedem Gewichtsbezug).
-War die Taste schon gedrückt, zuerst vollständig loslassen.
-**Cancel** in der Bluetooth-App oder **Continuous (STOP)** an der Gruppe stoppt
-nur den Kalibrierlauf. Die bisherige Kalibrierung bleibt erhalten.
-Home Assistant kann die laufende Kalibrierung nicht stoppen.
-Bei 200 g schließt das Ventil. Danach zählt nur noch das Gewicht, keine weiteren
-Impulse. Nach stabilem Gewicht speichert die Firmware
-`Impulse × 10000 / Gewicht in 0,1 g` als Impulse pro Liter (1 g zählt als 1 ml); Zustand
-4 bestätigt das. Zustand 5 meldet den Fehler: kein Start innerhalb von 120 Sekunden,
-90 Sekunden Wasserlauf ohne Abschluss, Verbindungsverlust der Waage, Befehl 0 während des Bezugs, weniger als zwei Impulse bis zum Stopp, ein Ergebnis über 65535
-Impulse pro Liter. Befehl 0 vor dem Bezug setzt auf Zustand 0 zurück, nach dem
-Schließen bei 200 g lehnt die Firmware ihn mit Ergebnis 1 ab. Dosen und
-Kalibrierung speichert die Firmware erst, wenn alle Wasserventile geschlossen sind. Bis
-die Kalibrierung gespeichert ist, ignoriert die kalibrierte Gruppe jede Taste wie
-nach der Programmierung nach Gewicht.
+über Settings und Set Targets. Eine mit **Program by weight** eingelernte Dosis
+merkt sich dazu ihr Gewicht und den gemessenen Durchfluss. Unter
+**Doses & hot water** zeigt die App das Gewicht an und ändert das Ziel in
+Schritten von 0,5 g. Der Durchfluss gilt für den Kaffee und Mahlgrad des
+Lernbezugs. **Program by weight** bietet die gemerkten Gewichte wieder an.
+Gelöscht werden sie mit dem Ziel, bei einem Moduswechsel und beim Einlernen am Tastenfeld.
 
 ### Bezugsverlauf
 
 Die Firmware speichert die letzten 20 Bezüge beider Gruppen im Flash. Die App
 synchronisiert Zusammenfassungen und Messpunkte über die
 [Maschinenbefehle](machine-protocol.md) und behält ihre bisherigen lokalen Bezüge
-und Kurven. Der Verlauf enthält Gruppenbezüge ab fünf Sekunden. Rückspülen,
-Kalibrierung und Tee fehlen. Lernbezüge sind mit Bit 1 der Flags markiert.
+und Kurven. Der Verlauf enthält Gruppenbezüge ab fünf Sekunden. Rückspülen
+und Tee fehlen. Lernbezüge sind mit Bit 1 der Flags markiert.
 
 | Datensatz | Typ | Inhalt |
 | --- | --- | --- |
@@ -362,10 +346,9 @@ prüft dieselbe Dosis-Revision.
 Home Assistant zeigt Verbindung und Gewicht je vorhandener Gruppe an. Ohne zweite
 Zuweisung teilen sich beide Gruppen die primäre Waage. Bei zwei Waagen verwendet
 Gruppe 2 die sekundäre Waage; Änderungen an einer Zuweisung lassen die andere stehen.
-Home Assistant kann eine Kalibrierung oder Program by Weight für Impuls- und Zeitdosen
-vorbereiten. Erst ein Tastendruck an der Maschine startet den Vorgang.
-**Program by Weight status** und **Calibration status** zeigen, ob die Maschine bereit
-ist. **Cancel armed program or calibration** beendet nur die Vorbereitung.
+Home Assistant kann Program by Weight für Impuls- und Zeitdosen vorbereiten. Erst ein Tastendruck an der Maschine startet den Vorgang.
+**Program by Weight status** zeigt, ob die Maschine bereit ist.
+**Cancel armed program** beendet nur die Vorbereitung.
 **Hot water duration** ändert die Zeit für spätere manuelle Betätigung. Weder
 Bezug, Heißwasser noch Rückspülen lassen sich aus der Ferne starten oder stoppen.
 Beschäftigte Maschinen verwerfen Befehle; die gespeicherten Werte bleiben sichtbar.
@@ -402,7 +385,7 @@ Retain As Published nicht.
 | `tea_ms` | Dauer in positiven ganzen Millisekunden; startet keinen Bezug |
 | `scale_assignment` | BLE-Adresse im Format `06:05:04:03:02:01/1/1` (Adresse/Adresstyp/Treiber). Treiber: 0 Acaia, 1 Bookoo, 2 Felicita |
 | `secondary_scale_assignment` | Auf Zweigruppenmaschinen dasselbe Format für die zweite Waage; leer für gemeinsame Nutzung der primären Waage |
-| `program_weight`, `calibrate_group1`, `calibrate_group2` | Zielgewicht in g bzw. `PRESS` zur Vorbereitung an einer vorhandenen Gruppe |
+| `program_weight` | Zielgewicht in g zur Vorbereitung |
 | `cancel_arm` | `PRESS` beendet nur eine noch nicht laufende Vorbereitung |
 | `cleaning_pump_ms`, `cleaning_pause_ms`, `cleaning_cycles`, `cleaning_reminder_every` | Reinigungsparameter; Intervall `0` schaltet die Erinnerung ab |
 | `reset_*`, `clear_diagnostics` | Das veröffentlichte `payload_press` mit Einmal-Ticket |
@@ -504,8 +487,7 @@ Bezug, kein Tee, kein Rückspülen, kein Programmieren, und die laufende Firmwar
 ist mindestens 30 Sekunden alt. Sonst antwortet die Firmware mit „nicht
 bereit“. **Während des Updates den Dampfhahn nicht öffnen.**
 
-Schon eine in der App geöffnete Programmierung oder eine bereitstehende
-Kalibrierung blockiert das Update. Im Update-Modus bleiben die Gruppen- und
+Schon eine in der App geöffnete Programmierung blockiert das Update. Im Update-Modus bleiben die Gruppen- und
 Teeventile geschlossen und die Tasten ohne Wirkung. Die Waagensuche pausiert.
 Bei Bluetooth-Übertragung pausieren auch WLAN und MQTT; nach einem Abbruch
 verbinden sie sich wieder. Nur wenn
@@ -701,8 +683,8 @@ Konfiguration mit eigenem Maschinen-Makro und PlatformIO-Environment anlegen.
 schaltet nicht auf Timed um. Ohne Impulse kann ein Impulsbezug sein Ziel nicht
 erreichen. Mit Continuous stoppen und keine Impulsdosen einlernen.
 
-**15 s ohne Impuls:** Bei einem impulsabhängigen Bezug, Lernbezug oder einer
-Kalibrierung warnen App und Home Assistant. Die Warnung stoppt das Wasser nicht.
+**15 s ohne Impuls:** Bei einem impulsabhängigen Bezug oder Lernbezug
+warnen App und Home Assistant. Die Warnung stoppt das Wasser nicht.
 Sie verschwindet beim nächsten Impuls oder am Ende des Bezugs. Zeitdosen und
 normale Gewichtsbezüge lösen diese Warnung nicht aus. Die Grenze steht als
 `noPulseLimitMs` in der Maschinenkonfiguration, bei S27 und M29 gleich.
@@ -742,7 +724,7 @@ Das funktioniert auch ohne gespeicherte Teezeit oder wenn diese kürzer als die
 Haltezeit ist. Ein Continuous-Hold an einer Gruppe aktiviert keine Teeprogrammierung.
 
 Es kann nur eine Programmiersitzung gleichzeitig geben, von der Auswahl bis
-zum Speicherversuch. Das gilt auch für die Waage und die Kalibrierung.
+zum Speicherversuch. Das gilt auch für die Waage.
 Bei gleichzeitiger Auswahl prüft die Firmware zuerst Gruppe 1, dann Gruppe 2,
 dann Tee. Andere normale Bezüge können weiterhin gestartet und unabhängig
 gestoppt werden.

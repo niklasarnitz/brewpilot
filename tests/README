@@ -33,7 +33,7 @@ backflush without flow, and prolonged probe-controlled boiler filling.
 A dose or learning shot with no flow-meter pulse for 15 s warns without stopping.
 Tests check the 15 s boundary, clearing the warning on a new pulse or STOP, and
 that the boiler fill warns at 120 s without interrupting its normal operation.
-Learned doses, tea durations, calibrations and shot records reach flash only while no
+Learned doses, tea durations and shot records reach flash only while no
 group valve is open; the tests check that they wait in RAM and are written in the pass
 that closes the last valve.
 
@@ -48,7 +48,7 @@ representative events, mirrored on the second M29 group. The failure message
 includes the input sequence. These bounds cover 152,688 sequences across both
 profiles, not arbitrary timings, radio traffic or hardware faults. The raw panel
 tests separately sweep all 31 nonempty key masks in the four scans through
-weight-program and calibration saves on each installed group.
+weight-program saves on each installed group.
 Continuous hold reserves only its own group before dose selection; the other
 group cannot learn, cancel or save that session. Tea's own hold arms Tea
 programming, followed by one press to start learning and one to stop/save.

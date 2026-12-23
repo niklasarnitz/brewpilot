@@ -12,16 +12,16 @@ void bleTelemetry()
             "advertised name must preserve factory MAC order and leading zeros");
     const std::string info = telemetry::info(mac).data();
     require(info == (bool(GROUP_TWO_ACTIVE)
-                         ? R"({"protocol":4,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"
-                         : R"({"protocol":4,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"),
+                         ? R"({"protocol":5,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"
+                         : R"({"protocol":5,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"),
             "info exposes the factory ID and network modes without changing the model and update fields");
 
     using Frame = std::array<uint8_t, 20>;
-    const scale::Activity activity{scale::Program::Armed, 1, 2, {0x1234, 0x5678},
+    const scale::Activity activity{scale::Program::Armed,
         {{{scale::Link::Ready, scale::Phase::Running, -258}, {scale::Link::Off, scale::Phase::Idle, INT32_MIN}}}};
-    require(telemetry::encodeActivity(activity) == Frame{1, 2, 1, 2, 0x34, 0x12, 0x78, 0x56,
+    require(telemetry::encodeActivity(activity) == std::array<uint8_t, 14>{2, 2,
                 uint8_t(scale::Link::Ready), 2, 0xfe, 0xfe, 0xff, 0xff, 0, 0, 0, 0, 0, 0x80},
-            "scale activity preserves signed weights, calibration words and the absent-weight sentinel");
+            "scale activity preserves signed weights and the absent-weight sentinel");
 
     StateMachineFixture machine;
     auto frame = [&] { return telemetry::encode(machine.handler.snapshot(), 0x12345678); };
@@ -329,7 +329,7 @@ int main(int argc, char **argv)
     SCENARIO(doseSnapshotValidation);
     SCENARIO(unconfirmedModeCommit);
     SCENARIO(doseRecoveryAndRepair);
-    SCENARIO(teaAndCalibrationRecovery);
+    SCENARIO(teaRecovery);
     SCENARIO(corruptStorageIsIsolated);
     SCENARIO(cleaningSettings);
     SCENARIO(cleaningPausedRecovery);
@@ -357,7 +357,6 @@ int main(int argc, char **argv)
     SCENARIO(correctionPowerCuts);
     SCENARIO(correctionSettlementDuringEdits);
     SCENARIO(correctionInvalidation);
-    SCENARIO(calibration);
     SCENARIO(weightShotRecords);
     SCENARIO(confirmedDoseChanges);
     if constexpr (GROUP_TWO_ACTIVE) // Interaction between two groups.

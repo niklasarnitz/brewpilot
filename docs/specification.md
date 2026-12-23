@@ -4,16 +4,16 @@ This describes the agreed target for the S27 and M29 Select. See the [operating 
 
 ## The operator controls water locally (Q1–8, Q13–14, Q44–53, Q55–60, Q90–91)
 
-BrewPilot assumes an attended machine with independent hardware safety devices. Café staff can operate and program volumetric or timed doses without a phone. The app and Home Assistant (HA) handle advanced settings, diagnostics and scale workflows. Neither can start water or stop ordinary dispensing. The app can cancel an active calibration or Program by Weight pour; HA can only disarm before it starts. Losing the phone, Wi-Fi or MQTT must not interrupt local operation.
+BrewPilot assumes an attended machine with independent hardware safety devices. Café staff can operate and program volumetric or timed doses without a phone. The app and Home Assistant (HA) handle advanced settings, diagnostics and scale workflows. Neither can start water or stop ordinary dispensing. The app can cancel an active Program by Weight pour; HA can only disarm before it starts. Losing the phone, Wi-Fi or MQTT must not interrupt local operation.
 
 - A fresh Continuous press manually stops a group shot. Consume that press until release. Ignore other dose presses during extraction. Groups, tea and boiler filling may operate concurrently. Never resume an interrupted operation on boot or treat a held key as a fresh press.
-- Continuous starts manual water without a runtime limit, scale, tare or weight tracking. The sole scale exception is an explicitly armed calibration on that group. A long press in volumetric or timed mode flushes the line before entering programming, as below.
+- Continuous starts manual water without a runtime limit, scale, tare or weight tracking. A long press in volumetric or timed mode flushes the line before entering programming, as below.
 - A boiler fill lasting 120 seconds or a pulse-dependent operation missing pulses for 15 seconds warns without stopping. Clear on fill completion or the next pulse/end of operation respectively. A no-flow warning alone does not invalidate a learned dose. No keypad warning patterns.
 - Tea stays time-based. An unprogrammed Tea key dispenses nothing in ordinary use. Retain physical hold-to-program, press to learn, press again to save, and early stop with Tea.
 
 ## All groups use the same four doses (Q34–51, Q109–113)
 
-One machine-wide mode selects volumetric (raw pulses), timed (milliseconds), or Brew by Weight (grams). Each physical dose position has one optional name and one active target shared across groups. Show names in the app, HA, history and statistics, falling back to the physical button label. Calibration must not rescale stored pulses.
+One machine-wide mode selects volumetric (raw pulses), timed (milliseconds), or Brew by Weight (grams). Each physical dose position has one optional name and one active target shared across groups. Show names in the app, HA, history and statistics, falling back to the physical button label. A dose taught by weight also keeps that weight and its measured flow, so clients can show and edit it in grams.
 
 Changing mode requires explicit confirmation in the app or a deliberate confirmed HA action. Clear all four targets and learned corrections atomically, retaining names and counters. Re-selecting the current mode clears nothing. An unset dose starts no water and reports a Notice. Do not silently convert or restore old targets.
 
@@ -25,7 +25,7 @@ Changing mode requires explicit confirmation in the app or a deliberate confirme
 
 Wait indefinitely for selection. Continuous before selection cancels. Stop learning after one dose and leave programming. Reject zero or unrepresentable results without replacing a valid target. Reserve one programming session at a time. Other groups continue normal service. A saved change must not alter an extraction already underway.
 
-Program by Weight is a one-shot learning session for volumetric or timed mode. Arm it in the app or HA, then start with a physical dose key. Learn pulses or elapsed time for the requested weight. Preserve the previous value on failure. Calibration similarly requires a fresh physical Continuous press after arming. Both workflows limit the pour to 90 seconds. A scale disconnect or pour timeout stops the operation, discards the result and reports an Error with an app popup.
+Program by Weight is a one-shot learning session for volumetric or timed mode. Arm it in the app or HA, then start with a physical dose key. Learn pulses or elapsed time for the requested weight. Close the valve 5 % before the target, at most 2 g, then correct the amount to the target by the flow measured in the second half of the shot. Preserve the previous value on failure. Limit the pour to 90 seconds. A scale disconnect or pour timeout stops the operation, discards the result and reports an Error with an app popup.
 
 While taring or pouring, app Cancel aborts only the addressed learning session, closes its valve if open and discards the result. Other pours continue. Once the target is reached and the valve closes, Cancel cannot discard the result while the machine settles and saves it.
 
@@ -37,7 +37,7 @@ Select a scale explicitly on first use, remember it and allow reassignment in se
 2. Stop on reaching the corrected cutoff. A valid reading below −2 g stops the shot, warns and disqualifies it from learning.
 3. **On lost or stale readings during ordinary weight dispensing, water continues with no timeout.** Keep retrying the assigned scale until stopped. Continuous must work throughout. An operator must manually stop if the scale never returns. Never act on cached readings or re-tare on recovery.
 4. On the first fresh valid reading from the assigned scale at or above cutoff, stop immediately, even after a scale reboot. Below cutoff, continue monitoring. A reboot may change the scale's zero, so the reading can stop the shot early or leave water running past the intended weight. Never let a late reconnect reopen water after a stop. Exclude any interrupted shot from correction learning.
-5. Persist correction separately per group and dose. Use the last five eligible stable measurements as the initial rolling-window design. Limit outlier influence and favor recent samples. Retain the existing correction cap of 5 g or one quarter of target, whichever is smaller. Reset both groups’ learning for a changed target. Do not learn from canceled shots, unstable results, calibration or programming.
+5. Persist correction separately per group and dose. Use the last five eligible stable measurements as the initial rolling-window design. Limit outlier influence and favor recent samples. Retain the existing correction cap of 5 g or one quarter of target, whichever is smaller. Reset both groups’ learning for a changed target. Do not learn from canceled shots, unstable results or programming.
 
 ## Cleaning and usage survive reboot (Q59–81)
 
@@ -48,7 +48,7 @@ Groups can backflush simultaneously or alongside extraction on another group. Wa
 | Each group | Each of four dose buttons, Continuous, total extractions, interrupted extractions, completed backflush programs, extractions since cleaning, extraction time, flowmeter pulses |
 | Machine | Tea dispensations, boiler fill count and time, pump runtime, cumulative uptime |
 
-Count actual dispensing, including short doses, manual stops and dose-learning pours. Exclude calibration, backflush and programming-entry flushes from beverage counts. Count physical use in wear metrics, counting shared pump time only once. Renaming or reprogramming never resets usage.
+Count actual dispensing, including short doses, manual stops and dose-learning pours. Exclude backflush and programming-entry flushes from beverage counts. Count physical use in wear metrics, counting shared pump time only once. Renaming or reprogramming never resets usage.
 
 Enable a per-group cleaning warning at 100 qualifying extractions by default. Count pours lasting at least five seconds. Allow changing or disabling the interval. Show the warning, count and interval in app/HA. Only a completed cleaning program or explicit cleaning reset clears that group’s count. No cleaning timestamp or diagnostic slot.
 
@@ -68,7 +68,7 @@ Remember multiple machines by immutable hardware ID. Merge BLE and mDNS discover
 
 BLE pairing remains open without physical confirmation. Expose only identification and version before authorization. Any nearby phone can pair and gain full access. Provision machine-specific local API credentials over BLE and store securely on the phone. Require authorization and encrypted communication on the LAN. Never return stored passwords.
 
-Wi-Fi works without MQTT. Support optional MQTT TLS alongside trusted-network plain MQTT. HA supports status, named doses, settings, scale assignment, programming, calibration, cleaning, statistics, diagnostic history and resets. Keep Wi-Fi credentials and phone authorization in the app. No dedicated cloud service.
+Wi-Fi works without MQTT. Support optional MQTT TLS alongside trusted-network plain MQTT. HA supports status, named doses, settings, scale assignment, programming, cleaning, statistics, diagnostic history and resets. Keep Wi-Fi credentials and phone authorization in the app. No dedicated cloud service.
 
 ## Firmware upgrades require an explicit request (Q89, Q98–104, Q108, Q113)
 
@@ -76,4 +76,4 @@ Check compatible stable releases on internet availability, every 24 operating ho
 
 The ESP32 downloads directly for HA and Wi-Fi app requests. Retain phone-assisted BLE transfer without machine internet access. Share readiness checks, image writing, machine/PCB validation, signature verification, boot selection and rollback. Keep MQTT available for HA progress where possible. Reject stale retained commands. Abort stalled downloads, restore service with the old firmware and require a new explicit install request.
 
-Keep existing boot confirmation: at least 30 seconds running, BLE visible, idle and boiler confirmed full. Never require network access for confirmation. Migrate existing settings, doses, calibration, pairing, Wi-Fi and history without treating upgrade as a mode change. Initialize new counters at zero. Preserve rollback readability wherever possible.
+Keep existing boot confirmation: at least 30 seconds running, BLE visible, idle and boiler confirmed full. Never require network access for confirmation. Migrate existing settings, doses, pairing, Wi-Fi and history without treating upgrade as a mode change. Initialize new counters at zero. Preserve rollback readability wherever possible.

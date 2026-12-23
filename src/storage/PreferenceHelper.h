@@ -19,8 +19,6 @@ enum class PreferenceKey
 {
     INVALID,
     TeaWaterMilliseconds,
-    PulsesPerLitreGroupOne,
-    PulsesPerLitreGroupTwo,
 };
 
 class PreferenceHelper

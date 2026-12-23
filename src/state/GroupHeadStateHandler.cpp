@@ -56,9 +56,9 @@ void GroupHeadStateHandler::openShot(const ScaleControl::Channel &scale, FlowMet
     programmingEntry = false;
     interrupted = false;
     releasedWeight.reset();
-    // A calibration or program shot on the other group says nothing about this one.
+    // A program shot on the other group says nothing about this one.
     const bool ownsScale = scale.owns(groupNumber);
-    recording = group.active != GroupHeadButtonEvent::AUTO_BACKFLUSH && !(ownsScale && scale.calibrating());
+    recording = group.active != GroupHeadButtonEvent::AUTO_BACKFLUSH;
     shot = {};
     shot.group = uint8_t(groupNumber);
     shot.button = uint8_t(group.active);
@@ -111,13 +111,9 @@ void GroupHeadStateHandler::finishAppliedPour(ScaleControl::Channel &scale, int1
         stop();
         machineSettings.queueLearnedDose(activePreset, timed ? elapsed : pulses);
     }
-    else if (group.phase == Phase::Settling)
-    {
-        settledPourMs = elapsed;
-    }
     const bool awaitingWeight = (shot.flags & shots::ByWeight) && !scale.settled();
-    if (group.phase == Phase::Settling || awaitingWeight)
-        scale.confirmClosure(wearSample.at, pulses);
+    if (awaitingWeight)
+        scale.confirmClosure(wearSample.at, timed ? elapsed : pulses);
     closeShot(pulses, uint32_t(std::min<uint64_t>(elapsed, UINT32_MAX)), weight, awaitingWeight);
 }
 
@@ -186,7 +182,8 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     auto &control = machineSettings.scale;
     auto &scale = control.forGroup(groupNumber);
     const bool cancel = event == GroupHeadButtonEvent::CONTINUOUS && scale.phase() != scale::Phase::Settling;
-    auto progress = cancel ? Progress::Abort : scale.progress(activePreset, flow.count - baseline.count, now);
+    const uint64_t amount = timed ? flow.at - baseline.at : flow.count - baseline.count;
+    auto progress = cancel ? Progress::Abort : scale.progress(activePreset, amount, now);
     if (progress == Progress::Reached && scale.programming() && !queueScaleDose())
     {
         control.finishSession(false);
@@ -194,7 +191,7 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     }
     if (progress == Progress::Abort)
     {
-        interrupted = !cancel || group.active != GroupHeadButtonEvent::CONTINUOUS;
+        interrupted = true;
         if (!cancel)
             outcome = shots::Outcome::Aborted;
         if (group.phase == Phase::Settling)
@@ -223,7 +220,7 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
 bool GroupHeadStateHandler::queueScaleDose()
 {
     using diagnostics::ScaleAbort;
-    const auto value = timed ? settledPourMs : machineSettings.scale.learned().pulses;
+    const auto [learnedGroup, value, tenths, flow] = machineSettings.scale.learned();
     if (timed ? !value || value > UINT32_MAX : value < 2)
     {
         const auto cause = timed ? ScaleAbort::InvalidDuration : ScaleAbort::NoLearnableFlow;
@@ -231,7 +228,7 @@ bool GroupHeadStateHandler::queueScaleDose()
         return false;
     }
     // The scale already owns the reservation through the pending save.
-    machineSettings.dose.queueLearnedTarget(activePreset, value);
+    machineSettings.dose.queueLearnedTarget(activePreset, value, {uint32_t(value), tenths, flow});
     return true;
 }
 
@@ -297,7 +294,7 @@ telemetry::Group GroupHeadStateHandler::snapshot() const
     {
         const auto flow = meter.sample();
         const auto &scale = machineSettings.scale.forGroup(groupNumber);
-        const bool usesPulses = !timed && (scale.owns(groupNumber) ? scale.programming() || scale.calibrating()
+        const bool usesPulses = !timed && (scale.owns(groupNumber) ? scale.programming()
                                                                  : group.active != GroupHeadButtonEvent::CONTINUOUS);
         status.current = flow.count - baseline.count;
         status.noFlow = usesPulses && FlowMeter::stalled(baseline, flow);
@@ -315,11 +312,11 @@ void GroupHeadStateHandler::stop()
     resetOperation();
 }
 
-void GroupHeadStateHandler::startScaleExtraction(bool isContinuous, uint32_t now)
+void GroupHeadStateHandler::startScaleExtraction(uint32_t now)
 {
     auto &scale = machineSettings.scale;
     const auto &settings = machineSettings.dose.settings();
-    if (!isContinuous && !settings.targets[unsigned(activePreset)] && !scale.armedWeight())
+    if (!settings.targets[unsigned(activePreset)] && !scale.armedWeight())
     {
         appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(activePreset) + 1);
         return;
@@ -333,7 +330,7 @@ void GroupHeadStateHandler::startScaleExtraction(bool isContinuous, uint32_t now
         }
     }
     std::optional<ScaleControl::WeightDose> dose;
-    if (!isContinuous && settings.mode == DoseMode::BrewByWeight)
+    if (settings.mode == DoseMode::BrewByWeight)
         dose = machineSettings.dose.weightDose(unsigned(groupNumber - 1), activePreset);
     if (!scale.begin(groupNumber, event, now, dose))
     {
@@ -356,7 +353,7 @@ void GroupHeadStateHandler::startExtraction(Preset preset, Input input, uint32_t
     if (!isContinuous && !dose.ready())
         return;
     if (input.requiresScale)
-        return startScaleExtraction(isContinuous, now);
+        return startScaleExtraction(now);
     timed = settings.mode == DoseMode::Timed;
     const bool learning = programming.keypad() == ownTarget;
     target = isContinuous || learning ? 0 : settings.targets[unsigned(activePreset)];

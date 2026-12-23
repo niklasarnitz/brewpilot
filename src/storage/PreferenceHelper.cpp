@@ -7,6 +7,7 @@
 #include "storage/DoseSettings.h"
 #include "storage/UsageCounters.h"
 #include <algorithm>
+#include <cstddef>
 #include <esp_random.h>
 #include <type_traits>
 #ifdef ESP_PLATFORM
@@ -222,8 +223,11 @@ struct DoseRecord
     DoseValues targets;
     decltype(DoseSettings::names) names;
     decltype(DoseSettings::corrections) corrections;
+    decltype(DoseSettings::weighed) weighed; // Since version 3.
 };
-static_assert(sizeof(DoseRecord) == 192 && std::has_unique_object_representations_v<DoseRecord>);
+constexpr size_t unweighedDoseSize = offsetof(DoseRecord, weighed); // Version 2.
+static_assert(unweighedDoseSize == 192 && sizeof(DoseRecord) == 240 &&
+              std::has_unique_object_representations_v<DoseRecord>);
 } // namespace
 
 bool PreferenceHelper::CheckedPreferences::markDoseSettings(bool replaceUnreadable)
@@ -278,23 +282,27 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseSettings(Do
 PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseRecord(DoseSettings &settings)
 {
     DoseRecord record{};
-    if (const auto status = readSnapshot(doseKey, &record, sizeof(record)); status != Read::Loaded)
+    size_t size = 0;
+    if (const auto status = readSnapshot(doseKey, &record, sizeof(record), &size); status != Read::Loaded)
         return status;
-    const auto &[version, mode, targets, names, corrections] = record;
-    if (version != 2 || mode > uint8_t(DoseMode::Timed))
+    const auto &[version, mode, targets, names, corrections, weighed] = record;
+    if (size != (version == 2 ? unweighedDoseSize : sizeof(record)))
+        return Read::Unreadable;
+    if (version < 2 || version > 3 || mode > uint8_t(DoseMode::Timed))
         return Read::Unreadable;
     if (!DoseSettings::validTargets(DoseMode(mode), targets))
         return Read::Unreadable;
     for (const auto &group : corrections)
         if (!std::all_of(group.begin(), group.end(), [](const RollingCorrection &window) { return window.valid(); }))
             return Read::Unreadable;
-    settings = {DoseMode(mode), targets, names, corrections};
+    settings = {DoseMode(mode), targets, names, corrections, weighed};
     return Read::Loaded;
 }
 
 bool PreferenceHelper::CheckedPreferences::putDoseRecord(const DoseSettings &settings)
 {
-    const DoseRecord record{2, uint8_t(settings.mode), settings.targets, settings.names, settings.corrections};
+    const DoseRecord record{3, uint8_t(settings.mode), settings.targets, settings.names, settings.corrections,
+                            settings.weighed};
     return putBytes(doseKey, &record, sizeof(record)) == sizeof(record);
 }
 
@@ -520,10 +528,6 @@ ScalarSetting scalarSetting(PreferenceKey key)
     {
     case PreferenceKey::TeaWaterMilliseconds:
         return {"T_M", Setting::Tea};
-    case PreferenceKey::PulsesPerLitreGroupOne:
-        return {"FM_PPL_1", Setting::CalibrationOne};
-    case PreferenceKey::PulsesPerLitreGroupTwo:
-        return {"FM_PPL_2", Setting::CalibrationTwo};
     case PreferenceKey::INVALID:
         break;
     }

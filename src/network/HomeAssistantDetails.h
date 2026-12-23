@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Health.h"
-#include "domain/Doses.h"
 #include "domain/RecordState.h"
 #include "domain/Scale.h"
 #include "domain/Usage.h"
@@ -26,11 +25,9 @@ struct Details
     DoseSettings doses;
     std::optional<scale::Identity> scale;
     scale::Program program;
-    doses::Calibration calibration;
     struct ScaleReading { scale::Link link; int32_t tenths; };
     std::array<ScaleReading, 2> groupScales{};
     std::optional<scale::Identity> secondaryScale{};
-    uint8_t calibrationGroup = 0;
     uint32_t teaMs = 0;
     RecordState cleaningStorage = RecordState::Ready;
 };

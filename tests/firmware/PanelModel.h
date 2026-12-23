@@ -36,7 +36,7 @@ inline bool panelTea = false;
 int readPanelPin(int pin);
 void releasePanel();
 
-// Raw 10 ms scans starting with an accepted calibration tare.
+// Raw 10 ms scans starting with an accepted tare.
 struct TareOracle
 {
     unsigned downSamples = 0, zeroSamples = 0;

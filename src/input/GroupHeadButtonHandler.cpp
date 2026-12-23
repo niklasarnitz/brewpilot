@@ -73,34 +73,13 @@ bool GroupHeadButtonHandler::handleChord(uint32_t now, ButtonState &dose, Button
     return false;
 }
 
-void GroupHeadButtonHandler::requireContinuousRelease()
-{
-    waitForContinuousRelease = true;
-    // The chord decoder can replay Continuous even after the contact is up.
-    if constexpr (machineConfig.backflushChord == BackflushChord::FirstDoseAndStop)
-    {
-        if (pending == GroupHeadButtonEvent::CONTINUOUS)
-            pending = GroupHeadButtonEvent::NONE;
-    }
-}
-
-void GroupHeadButtonHandler::handle(uint32_t now, [[maybe_unused]] bool idle, bool continuousReleased)
+void GroupHeadButtonHandler::handle(uint32_t now, [[maybe_unused]] bool idle)
 {
     ButtonState leftSingleDoseState = leftSingleDoseButtonHandler.getEvent(now);
     ButtonState leftDoubleDoseState = leftDoubleDoseButtonHandler.getEvent(now);
     ButtonState continuousState = continuousButtonHandler.getEvent(now);
     ButtonState rightSingleDoseState = rightSingleDoseButtonHandler.getEvent(now);
     ButtonState rightDoubleDoseState = rightDoubleDoseButtonHandler.getEvent(now);
-
-    if (waitForContinuousRelease)
-    {
-        waitForContinuousRelease = !continuousReleased;
-        if (waitForContinuousRelease)
-        {
-            pending = event = GroupHeadButtonEvent::NONE;
-            return;
-        }
-    }
 
     if constexpr (machineConfig.backflushChord == BackflushChord::FirstDoseAndStop)
     {
