@@ -787,7 +787,10 @@ void shotHistoryRecords()
     testBlobs["SHOT17"].resize(shots::recordSize + 1);
     std::fill_n(testBlobs["SHOT18"].begin() + shots::recordSize + 4, 4, '\0');
     std::fill_n(testBlobs["SHOT19"].begin() + shots::recordSize, 4, '\0');
-    const auto beforeReboot = testBlobs;
+    // Startup deletes the invalid slots and leaves the valid ones byte for byte.
+    auto kept = testBlobs;
+    for (const auto *key : {"SHOT07", "SHOT09", "SHOT10", "SHOT17", "SHOT18", "SHOT19"})
+        kept.erase(key);
     PreferenceHelper rebootPreferences;
     ShotHistory reboot;
     reboot.load(rebootPreferences);
@@ -797,9 +800,6 @@ void shotHistoryRecords()
                 !log.records[7].seq && !log.records[9].seq && !log.records[10].seq &&
                 !log.records[17].seq && !log.records[18].seq && !log.records[19].seq,
             "the log survives reboot without damaged slots, including invalid ID extensions");
-    auto kept = beforeReboot;
-    for (const auto *key : {"SHOT07", "SHOT09", "SHOT10", "SHOT17", "SHOT18", "SHOT19"})
-        kept.erase(key);
     require(testBlobs == kept, "startup deletes invalid slots and never rewrites valid ones");
     // A failed flash write keeps the shot in RAM.
     testFailWrite = true;
