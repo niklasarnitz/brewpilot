@@ -27,7 +27,6 @@ std::atomic<bool> confirmedBoot{false};
 std::atomic<bool> directRestartBlocked{false};
 std::atomic<uint32_t> brokerEpoch{0};
 std::atomic<uint32_t> wifiEpoch{0};
-constexpr int64_t lanTicketLifetimeUs = 60000000;
 constexpr unsigned checkCooldownSeconds = 90;
 constexpr int workerStackBytes = 12288; // TLS and the shared verifier run on this task.
 constexpr auto attemptKey = "OTA_ATTEMPT";
@@ -87,11 +86,11 @@ struct Admission
 {
     uint32_t machine;
     uint32_t wifi;
-    std::optional<uint32_t> broker;
+    uint32_t broker;
 
     ota::Result refusal() const
     {
-        if (wifiEpoch != wifi || (broker && brokerEpoch != *broker))
+        if (wifiEpoch != wifi || brokerEpoch != broker)
             return ota::Result::Disconnected;
         if ((machine & busy) || (readiness.load() & ~sampling) != (machine & ~sampling) || !releaseHeapAvailable())
             return ota::Result::Busy;
@@ -199,7 +198,6 @@ struct Service
     bool wifi = false;
     bool internet = false;
     bool mqttCheckPending = false;
-    bool lanCheckPending = false;
     uint64_t operatingSeconds = 0;
     uint64_t checkAfter = 0;
     unsigned failedChecks = 0;
@@ -209,15 +207,6 @@ struct Service
     Attempt lastAttempt;
     uint32_t issuedBrokerEpoch = 0;
     std::string mqttTicket;
-    std::string lanTicket;
-    int64_t lanExpiresAt = 0;
-    std::string requestId;
-
-    void clearTickets()
-    {
-        mqttTicket.clear();
-        lanTicket.clear();
-    }
 
     void syncBroker()
     {
@@ -230,25 +219,17 @@ struct Service
         }
     }
 
-    bool claim(std::string_view supplied, bool mqtt)
+    bool claim()
     {
-        if (!mqtt)
-            expireLanTicket();
-        auto &expected = mqtt ? mqttTicket : lanTicket;
-        if (expected.empty() || supplied != expected)
-            return false;
-        const auto ticket = std::exchange(expected, {});
-        const Admission admission{readiness.load(), wifiEpoch.load(), mqtt ? std::optional{issuedBrokerEpoch} : std::nullopt};
+        mqttTicket.clear();
+        const Admission admission{readiness.load(), wifiEpoch.load(), issuedBrokerEpoch};
         auto install = controller.requestInstall(internet, !(admission.machine & sampling) && admission.refusal() == ota::Result::None);
         if (!install)
             return false;
-        requestId = mqtt ? std::string{} : ticket;
         work.install = std::move(install);
         work.admission = admission;
         work.attempt = {};
         mqttCheckPending = false;
-        lanCheckPending = false;
-        clearTickets();
         return true;
     }
 
@@ -257,20 +238,14 @@ struct Service
         return wifi && !working && !work.install && settledForReleaseWork();
     }
 
-    std::string_view requestCheck(bool &pending) const
+    std::string_view requestCheck()
     {
         if (!canCheck())
             return "busy";
         if (operatingSeconds < checkAfter)
             return "rate_limited";
-        pending = true; // Handoff to the next network poll only.
+        mqttCheckPending = true; // Handoff to the next network poll only.
         return {};
-    }
-
-    void expireLanTicket()
-    {
-        if (esp_timer_get_time() >= lanExpiresAt)
-            lanTicket.clear();
     }
 
     void launch()
@@ -295,7 +270,7 @@ struct Service
             checkAfter = now + checkCooldownSeconds;
             return;
         }
-        clearTickets();
+        mqttTicket.clear();
         const unsigned base = lastCheck == CheckResult::Transport ? 120 : 900;
         checkAfter = now + std::min(3600u, base << failedChecks);
         failedChecks = std::min(failedChecks + 1, 5u);
@@ -334,14 +309,6 @@ Service &service()
     return updates;
 }
 
-void appendTicket(std::string &json, std::string_view key, const std::string &ticket)
-{
-    json.append(",\"").append(key).append("\":");
-    if (ticket.empty())
-        json += "null";
-    else
-        json.append("\"").append(ticket).append("\"");
-}
 } // namespace
 
 void setMachineReady(bool safe, bool bootConfirmed, bool probeSettling)
@@ -392,7 +359,7 @@ void mqttCheck()
     auto &updates = service();
     std::lock_guard lock(updates.lock);
     updates.syncBroker();
-    if (const auto refusal = updates.requestCheck(updates.mqttCheckPending); !refusal.empty())
+    if (const auto refusal = updates.requestCheck(); !refusal.empty())
         updates.commandStatus = refusal;
 }
 
@@ -404,49 +371,7 @@ void mqttInstall(std::string_view ticket)
     if (updates.mqttTicket.empty() || ticket != updates.mqttTicket)
         updates.commandStatus = "stale";
     else
-        updates.commandStatus = updates.claim(ticket, true) ? "accepted" : "busy";
-}
-
-void lanCheck()
-{
-    auto &updates = service();
-    std::lock_guard lock(updates.lock);
-    updates.requestCheck(updates.lanCheckPending);
-}
-
-bool lanInstall(std::string_view ticket)
-{
-    auto &updates = service();
-    std::lock_guard lock(updates.lock);
-    return updates.claim(ticket, false);
-}
-
-std::string lanStatus()
-{
-    auto &updates = service();
-    std::lock_guard lock(updates.lock);
-    const bool settled = settledForReleaseWork();
-    const bool ready = updates.controller.ready(updates.internet, settled);
-    updates.expireLanTicket();
-    if (ready && updates.lanTicket.empty())
-    {
-        refreshTicket(updates.lanTicket);
-        updates.lanExpiresAt = esp_timer_get_time() + lanTicketLifetimeUs;
-    }
-    auto json = updates.controller.stateJson();
-    json.back() = ',';
-    const auto attributes = updates.controller.attributesJson(updates.internet, settled);
-    json.append(attributes, 1, attributes.size() - 2);
-    static const auto bootId = [] {
-        uint32_t id;
-        esp_fill_random(&id, sizeof(id));
-        return id;
-    }();
-    json.append(",\"boot_id\":").append(std::to_string(bootId));
-    json.append(",\"boot_confirmed\":").append(confirmedBoot ? "true" : "false");
-    appendTicket(json, "ticket", ready ? updates.lanTicket : std::string{});
-    appendTicket(json, "request_id", updates.requestId);
-    return json.append("}");
+        updates.commandStatus = updates.claim() ? "accepted" : "busy";
 }
 
 void poll(bool wifi, uint64_t seconds, ota::AttachTrust trust)
@@ -461,14 +386,13 @@ void poll(bool wifi, uint64_t seconds, ota::AttachTrust trust)
         persistenceService = &updates;
     }
     const bool mqttCheck = std::exchange(updates.mqttCheckPending, false);
-    const bool lanCheck = std::exchange(updates.lanCheckPending, false);
     if (mqttCheck)
         updates.commandStatus = "busy"; // A state change before this poll drops the press.
     if (updates.wifi && !wifi)
     {
         ++wifiEpoch;
         updates.internet = false;
-        updates.clearTickets();
+        updates.mqttTicket.clear();
     }
     updates.wifi = wifi;
     if (!wifi)
@@ -492,11 +416,11 @@ void poll(bool wifi, uint64_t seconds, ota::AttachTrust trust)
     }
     else if (seconds >= updates.checkAfter && updates.canCheck())
     {
-        if (updates.controller.beginCheck(seconds, true, lanCheck || mqttCheck || updates.failedChecks))
+        if (updates.controller.beginCheck(seconds, true, mqttCheck || updates.failedChecks))
         {
-            updates.work.admission = {readiness.load(), wifiEpoch.load(), std::nullopt};
+            updates.work.admission = {readiness.load(), wifiEpoch.load(), brokerEpoch.load()};
             updates.work.checkResult = CheckResult::Transport; // Stands if the worker cannot start.
-            updates.clearTickets();
+            updates.mqttTicket.clear();
             if (mqttCheck)
                 updates.commandStatus = "accepted";
             updates.launch();
@@ -516,7 +440,7 @@ Publication mqttStatus()
     constexpr std::string_view checkStatus[] = {"complete", "transport", "format"};
     constexpr std::string_view outcomes[] = {"none", "pending", "pending", "failed", "confirmed", "unconfirmed"};
     const auto &attempt = updates.lastAttempt.outcome != BootOutcome::None ? updates.lastAttempt : updates.recovered.value_or(Attempt{});
-    auto attributes = updates.controller.attributesJson(updates.internet, settled, false);
+    auto attributes = updates.controller.attributesJson(updates.internet, settled);
     attributes.pop_back();
     attributes.append(R"(,"check_status":")").append(updates.lastCheck ? checkStatus[unsigned(*updates.lastCheck)] : "idle");
     attributes.append(R"(","command_status":")").append(updates.commandStatus);

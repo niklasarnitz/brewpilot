@@ -58,7 +58,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const colors = useColors();
   const { config, configFailed } = mqtt;
   const busy = isBusy(session);
-  const needsBluetooth = !session.available.includes('ble');
+  const needsBluetooth = !session.connected;
   const brokerMode = config?.tls ? 'tls' : 'plain';
   const initialMode = config?.port ? brokerMode : 'wifi';
   const [mode, setMode] = useState<NetworkMode>(initialMode);

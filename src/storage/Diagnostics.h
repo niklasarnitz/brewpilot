@@ -25,7 +25,7 @@ enum class Setting : uint8_t
 {
     // Older firmware recorded flow meter calibrations as 4 and 5.
     Doses, Scale, Tea, Backflush, Network = 6, ShotBoot, Usage, ShotIdentity, ShotNamespace,
-    LanIdentity,
+    LanIdentity, // No longer recorded, but stored journals can still hold it.
 };
 // ScaleAborted uses measurement for the cause, not a potentially stale weight.
 // WaterInterlock means the tared scale moved outside zero tolerance before opening.

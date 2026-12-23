@@ -307,13 +307,7 @@ löscht die gespeicherte Konfiguration und schaltet WLAN aus. Die App liest SSID
 Broker, Port und Benutzername zurück, Passwörter nie. Ein gespeichertes Passwort
 bleibt nur für dieselbe SSID bzw. denselben Broker-Host, Port und Benutzernamen erhalten.
 
-Für den App-Zugriff im lokalen WLAN die Maschine einmal per Bluetooth koppeln.
-Die App bevorzugt danach lokales WLAN und wechselt bei Bedarf zurück zu Bluetooth.
-Ist eine gespeicherte Maschine nicht auffindbar, lässt sich ihre IP-Adresse
-über **Connect by IP address** eingeben. Der App-Zugriff braucht keinen MQTT-Broker.
-Über WLAN immer nur ein Handy gleichzeitig zum Bedienen verwenden. Die Maschine
-hat eine gemeinsame LAN-Befehlssitzung; ein zweites Handy kann die erste ablösen.
-Bei HTTP `503` oder `Duplicate` den betroffenen Wert neu lesen, bevor man erneut schreibt.
+Die App verbindet sich nur über Bluetooth. WLAN dient MQTT und der Suche nach Firmware-Updates.
 
 Auf neuer Firmware schaltet **Use MQTT** den Broker ein oder aus. **Require TLS**
 prüft die Broker-Adresse gegen das Zertifikat, die Zertifikatskette gegen das
@@ -356,8 +350,9 @@ Das Live-Log nennt bei jedem abgelehnten Befehl den Grund.
 
 Unter `brewpilot/<Hardware-ID>/` veröffentlicht die Maschine `state`, `maintenance`
 und den getrennten Diagnoseverlauf `diagnostics` als JSON sowie `availability` als
-`online` oder `offline` (Retain und Last Will). Unveränderte Wartungs- und
-Diagnosedaten werden einmal pro Minute für neu verbundene Abonnenten wiederholt.
+`online` oder `offline` (Retain und Last Will). Unveränderte Wartungsdaten werden
+einmal pro Minute für neu verbundene Abonnenten wiederholt. Der Diagnoseverlauf
+wird mit Retain nur bei Änderungen und nach einer neuen Broker-Verbindung gesendet.
 Befehle gehen an `brewpilot/<Hardware-ID>/<Schlüssel>/set`, **ohne Retain**.
 Die Maschine ignoriert als retained zugestellte Nachrichten. Sie verwendet eine
 Clean Session mit Befehls-QoS 0 und verwirft ausstehende Befehle der alten Verbindung.
@@ -429,26 +424,19 @@ Bedientasten und STOP dabei auch ohne erreichbaren Broker prüfen.
 
 ## Firmware aktualisieren
 
-In der App unter **Settings → Firmware** im Abschnitt **Install over Wi-Fi**
-mit **Check for updates over Wi-Fi** eine Online-Suche an der Maschine anfragen.
-Die Suche startet keine Installation. Eine angebotene Version mit
-**Install … over Wi-Fi** wählen und bestätigen. Die Maschine lädt selbst übers
-Internet; das Handy braucht eine lokale WLAN-Verbindung zur Maschine, aber kein MQTT.
-
-Mit **Check for updates over Bluetooth** (nach einem Fehler **Retry over Bluetooth**)
+In der App unter **Settings → Firmware** mit **Check for updates over Bluetooth** (nach einem Fehler **Retry over Bluetooth**)
 sucht das Handy selbst online. Erst **Install … over Bluetooth** überträgt das
 Image an die Maschine. Dafür braucht die Maschine kein Internet. Während der
 Übertragung in Reichweite bleiben und die App geöffnet lassen.
 
 In Home Assistant beim BrewPilot-Gerät **Firmware** öffnen und **Installieren**
-wählen. **Check for firmware update** stößt die Suche an. Die Maschine lädt wie
-bei der App-WLAN-Installation selbst; ein Handy ist nicht nötig. WLAN und MQTT
+wählen. **Check for firmware update** stößt die Suche an. Die Maschine lädt
+selbst übers Internet; ein Handy ist nicht nötig. WLAN und MQTT
 bleiben bei der direkten Übertragung für Status und Fortschritt verfügbar, soweit
-die Verbindungen bestehen. Beide direkten Wege bieten nur neuere passende stabile
-Releases an und installieren nicht automatisch. Ist die Maschine beschäftigt oder
+die Verbindungen bestehen. Dieser Weg bietet nur neuere passende stabile
+Releases an und installiert nicht automatisch. Ist die Maschine beschäftigt oder
 bricht der Download ab, den aktuellen Stand prüfen und einen neuen Versuch
 ausdrücklich starten. Die Annahme der Anfrage bestätigt die Installation noch nicht.
-Details für Clients stehen im [LAN-Protokoll](machine-protocol.md#install-a-compatible-firmware-release-over-lan).
 
 ### Firmware über Bluetooth aktualisieren
 

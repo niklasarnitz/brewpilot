@@ -2,7 +2,6 @@
 #include "Settings.h"
 #include "HomeAssistant.h"
 #include "network/HomeAssistantUpdate.h"
-#include "Lan.h"
 #include "Log.h"
 #include "ble/NimBLE.h"
 #include "domain/CommandResult.h"
@@ -37,7 +36,6 @@ namespace
 constexpr auto networkSettingId = "6E40000A-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto networkConfigId = "6E40000B-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto networkTlsIssueId = "6E400011-B5A3-F393-E0A9-E50E24DCCA9E";
-constexpr auto lanEnrollmentId = "6E400010-B5A3-F393-E0A9-E50E24DCCA9E";
 
 enum class Link : uint8_t { Off, Wifi, Broker, Online };
 enum class TlsIssue : uint8_t { None = 0, Clock = 1, Dates = 2, Certificate = 3, TrustBundle = 4 };
@@ -154,42 +152,7 @@ public:
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
 };
 
-using lan::EnrollmentState;
-std::atomic<EnrollmentState> enrollmentState{EnrollmentState::Idle};
-lan::Enrollment enrollment;
-
-class LanEnrollment : public NimBLECharacteristic
-{
-    void readEvent(NimBLEConnInfo &connection) override
-    {
-        if (!connection.isEncrypted())
-        {
-            const uint8_t denied = 0;
-            setValue(&denied, 1);
-            return;
-        }
-        const auto state = lan::identityCorrupt() ? EnrollmentState::Corrupt : enrollmentState.load();
-        if (state == EnrollmentState::Idle || state == EnrollmentState::Retry)
-            enrollmentState = EnrollmentState::Pending;
-        if (state != EnrollmentState::Ready)
-        {
-            const uint8_t bytes[]{1, uint8_t(state == EnrollmentState::Idle ? EnrollmentState::Pending : state)};
-            setValue(bytes, sizeof(bytes));
-            return;
-        }
-        uint8_t bytes[2 + 32 + 64]{1, 0};
-        auto *bearer = std::copy(enrollment.certificateSha256.begin(), enrollment.certificateSha256.end(), bytes + 2);
-        std::copy_n(enrollment.bearer.begin(), enrollment.bearer.size() - 1, bearer);
-        setValue(bytes, sizeof(bytes));
-    }
-
-public:
-    LanEnrollment() : NimBLECharacteristic(lanEnrollmentId,
-        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
-};
-
 std::string device;
-std::string deviceId;
 std::string displayName;
 std::mutex nameLock;
 std::atomic<bool> nameChanged{false};
@@ -332,6 +295,7 @@ esp_err_t attachBrokerTrust(void *config)
 
 esp_mqtt_client_handle_t startBroker(const Settings &settings)
 {
+    constexpr int plainStackBytes = 4096; // About 2 KB used. TLS handshakes keep the SDK default of 6 KB.
     // The previous client and its callbacks have stopped. A newer save may already be pending.
     clientGeneration = settings.generation;
     esp_mqtt_client_config_t config{};
@@ -353,6 +317,8 @@ esp_mqtt_client_handle_t startBroker(const Settings &settings)
     config.session.keepalive = 30;
     config.network.timeout_ms = 3000;
     config.task.priority = 1; // The SDK default (5) can preempt the Arduino control loop during TLS handshakes.
+    if (!settings.tls)
+        config.task.stack_size = plainStackBytes;
     auto client = esp_mqtt_client_init(&config);
     if (client && (esp_mqtt_client_register_event(client, MQTT_EVENT_ANY, onMqttEvent, nullptr) != ESP_OK ||
                    esp_mqtt_client_start(client) != ESP_OK))
@@ -385,7 +351,6 @@ struct Connection
         bool sent = false;
         bool skipped = false;
         uint32_t hash = 0;
-        uint32_t sentAt = 0;
     } diagnosticState; // A hash instead of a copy: a full journal takes several kilobytes.
     std::array<uint8_t, 12> previous{};
     releaseService::Publication publishedFirmware;
@@ -403,7 +368,6 @@ struct Connection
 
     void restart(bool held)
     {
-        lan::stop();
         if (client)
         {
             publishRetained(availability.c_str(), "offline");
@@ -431,13 +395,9 @@ struct Connection
     {
         // The event also catches a disconnect and reconnect between network task polls.
         if (wifiDisconnected.exchange(false))
-        {
             releaseService::poll(false, seconds, attachBrokerTrust);
-            lan::stop();
-        }
         if (!WiFi.isConnected())
         {
-            lan::stop();
             if (link != Link::Wifi)
                 appLog("WIFI", "Disconnected");
             link = Link::Wifi;
@@ -445,7 +405,6 @@ struct Connection
                 connectWifi();
             return false;
         }
-        lan::poll(device.c_str(), deviceId.c_str(), millis());
         if (link == Link::Wifi)
         {
             appLog("WIFI", "Connected");
@@ -576,6 +535,7 @@ struct Connection
         }
     }
 
+    // Retained, so new subscribers get the journal without repeats that need a large block of memory.
     void publishDiagnostics(const char *topic, const diagnostics::Log &log)
     {
         size_t size = 0;
@@ -585,8 +545,7 @@ struct Connection
             for (const char c : part)
                 hash = (hash ^ uint8_t(c)) * 16777619u;
         });
-        const auto now = millis();
-        if (diagnosticState.sent && hash == diagnosticState.hash && now - diagnosticState.sentAt < 60000)
+        if (diagnosticState.sent && hash == diagnosticState.hash)
             return;
         // Exceptions are off, so a failed new or string growth would abort. The next sample retries.
         const std::unique_ptr<char, decltype(&heap_caps_free)> payload(
@@ -601,11 +560,10 @@ struct Connection
         homeAssistant::diagnosticState(log, [out = payload.get()](std::string_view part) mutable {
             out = std::copy(part.begin(), part.end(), out);
         });
-        if (esp_mqtt_client_publish(client, topic, payload.get(), int(size), 0, false) >= 0)
+        if (esp_mqtt_client_publish(client, topic, payload.get(), int(size), 0, true) >= 0)
         {
             diagnosticState.sent = true;
             diagnosticState.hash = hash;
-            diagnosticState.sentAt = now;
         }
     }
 
@@ -649,11 +607,8 @@ struct Connection
             connection.restart(held);
             appliedGeneration = connection.settings.generation;
         }
-        if (!held && enrollmentState == EnrollmentState::Pending)
-            enrollmentState = lan::enroll(enrollment);
         if (!connection.settings.ssid[0] || held)
         {
-            // BLE enrollment must run even with no Wi-Fi settings.
             releaseService::poll(false, seconds, attachBrokerTrust);
             wait = pdMS_TO_TICKS(250);
             continue;
@@ -678,10 +633,9 @@ struct Connection
 }
 } // namespace
 
-void start(const char *name, const char *factoryId)
+void start(const char *name)
 {
     device = name;
-    deviceId = factoryId;
     const auto nameRead = PreferenceHelper::readMachineName(displayName);
     if (nameRead == Read::Unavailable || nameRead == Read::Unreadable)
         appLog("Network", "Could not load saved display name");
@@ -707,11 +661,11 @@ void start(const char *name, const char *factoryId)
     requests = queue;
 }
 
-std::array<NimBLECharacteristic *, 4> characteristics()
+std::array<NimBLECharacteristic *, 3> characteristics()
 {
     if (!requests.load())
         return {};
-    return {new NetworkSetting(), new NetworkConfig(), new NetworkTlsIssue(), new LanEnrollment()};
+    return {new NetworkSetting(), new NetworkConfig(), new NetworkTlsIssue()};
 }
 
 bool detailsRequested() { return sampleDetails.exchange(false); }

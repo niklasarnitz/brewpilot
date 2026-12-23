@@ -314,7 +314,7 @@ void startBle(const uint8_t factoryMac[6])
     protocolRequests = xQueueCreate(1, sizeof(protocol::Request));
     protocolReplies = xQueueCreate(1, sizeof(protocol::Reply));
     if (!lines || !protocolRequests || !protocolReplies ||
-        xTaskCreatePinnedToCore(runBle, "ble", 8192, nullptr, 1, nullptr, 0) != pdPASS)
+        xTaskCreatePinnedToCore(runBle, "ble", 5120, nullptr, 1, nullptr, 0) != pdPASS)
     {
         for (auto allocated : {lines, protocolRequests, protocolReplies})
             if (allocated)

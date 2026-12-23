@@ -34,7 +34,6 @@ function requireNative(name) {
     case '@/ble/protocol': return protocol;
     case '@/components/steam': return { Steam: () => null };
     case '@/components/ui/card': return { Card: 'section' };
-    case '@/components/ui/field': return { Field: () => null };
     case '@/components/ui/image': return { Image: () => null };
     case '@/components/ui/notice': return { Notice };
     case '@/components/ui/settings-scroll': return { SettingsScroll: childrenOnly };
@@ -44,9 +43,6 @@ function requireNative(name) {
     case '@/components/update-progress': return { Installation: ({ progress, version }) => `${version}: ${progress.phase}` };
     case '@/lib/activities': return { isBusy: () => false };
     case '@/lib/app-build': return { appBuild: 'test' };
-    case '@/lib/confirm-change': return {};
-    case '@/lib/lan-firmware': return {};
-    case '@/theme/colors': return { useColors: () => ({}) };
     default: throw new Error(`Unexpected module: ${name}`);
   }
 }
@@ -70,7 +66,7 @@ const { OutdatedFirmware } = loadComponent('../components/outdated-firmware.tsx'
 
 function render(updating, release) {
   return renderToStaticMarkup(React.createElement(context, { value: {
-    snapshot: { uptime: 42 }, updating, firmware: { release }, lanFirmware: {},
+    snapshot: { uptime: 42 }, updating, firmware: { release },
   } }, React.createElement(firmware)));
 }
 

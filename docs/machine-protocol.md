@@ -38,13 +38,13 @@ Encode all integers little endian. The request header is `u8 version=2, u8 opera
 
 Strings carry a `u8` byte length unless stated otherwise. Names are at most 32 UTF-8 bytes and empty clears the name. Targets use pulses, tenths of a gram or milliseconds depending on mode; zero is unset. A confirmed mode change clears targets and corrections while retaining names. Counter scopes 0–4 are one group counter, one machine counter, all counters in a group, one group's cleaning count, and all usage counters excluding cleaning. Unused group and counter fields must be zero. Counter resets and diagnostic clears update RAM and schedule persistence through their existing idle-write policies.
 
-Dose fault 2 means wait and re-read Settings after idle recovery; do not offer Repair. Fault 1 allows a deliberate full replacement with op 14. The opaque dose revision belongs to the session that read it. After reconnecting or switching transports, fetch Settings again and ask for a new confirmation before submitting a stale edit. Name, cleaning, tea and scale assignment writes have no revision and use last-writer-wins semantics. Editing a name does not change the mode/target revision.
+Dose fault 2 means wait and re-read Settings after idle recovery; do not offer Repair. Fault 1 allows a deliberate full replacement with op 14. The opaque dose revision belongs to the session that read it. After reconnecting, fetch Settings again and ask for a new confirmation before submitting a stale edit. Name, cleaning, tea and scale assignment writes have no revision and use last-writer-wins semantics. Editing a name does not change the mode/target revision.
 
 Cleaning state `0` is reliable, including defaults for a confirmed absent `CLEANING` record. Op 10 requires this state. Its nonzero mask selects fields with bits 0–3 in payload order; unselected words are ignored. State `1` means a known unreadable record; only an explicit full replacement with op 17 can save it. State `2` means storage is temporarily unavailable, including after an uncertain write. Neither command can save then; wait for idle recovery and read Settings again. In states 1 and 2 the read values are runtime fallbacks, not confirmed stored values. Cycles are 1–255, pump time must be positive, and reminder interval 0 disables reminders. Firmware retains existing `CLEANING` v1 records; machines that only stored `BF_CYCLES` start with defaults and need their old custom count re-entered.
 
 Diagnostics events (op 4 kind 0) are a mutable index scan. Insertion at capacity or a clear can shift the events between reads without changing the count. Treat each scan as best effort: rescan from index zero, merge by stamp and event contents, and do not infer completeness from an unchanged count. History (op 5) also scans a changing ring; rescan from slot zero and deduplicate by durable identity rather than slot.
 
-Each scale identity is six address bytes in NimBLE order, `u8 address type, u8 driver`. Op 11 accepts exactly 0, 8, 9 or 17 bytes as described above. To swap a pair, send both assignments in one 17-byte request; firmware saves the pair atomically. To edit Group 2 alone, use op 21: the machine merges the change with its current primary on the machine task and rejects the edit if no primary is assigned. One assignment is shared across an M29; with two, primary serves group 1 and secondary serves group 2. A shared scale contributes live weight only to the group that owns it. S27 rejects a secondary. Op 22 needs a command session. The first request starts a search with an empty list; each further request returns the scales found so far and keeps the search running for another five seconds. Repeat it about once a second and stop to end the search. Assigned scales are disconnected during a search so that they advertise too, and reconnect when it ends. An assignment or a firmware update ends it early. The search recognizes Acaia, Bookoo and Felicita scales by advertised name and never connects to or assigns one. It returns busy under the same conditions as an assignment. The encrypted BLE read/notify characteristic `6E40000E-B5A3-F393-E0A9-E50E24DCCA9E` and passive LAN op 18 return the same frame. The app checks this frame before accepting the transport. Op 20 (flow meter calibration, up to protocol 4) is invalid and its number stays unused. The retired scale settings, dose and history characteristics are not registered.
+Each scale identity is six address bytes in NimBLE order, `u8 address type, u8 driver`. Op 11 accepts exactly 0, 8, 9 or 17 bytes as described above. To swap a pair, send both assignments in one 17-byte request; firmware saves the pair atomically. To edit Group 2 alone, use op 21: the machine merges the change with its current primary on the machine task and rejects the edit if no primary is assigned. One assignment is shared across an M29; with two, primary serves group 1 and secondary serves group 2. A shared scale contributes live weight only to the group that owns it. S27 rejects a secondary. Op 22 needs a command session. The first request starts a search with an empty list; each further request returns the scales found so far and keeps the search running for another five seconds. Repeat it about once a second and stop to end the search. Assigned scales are disconnected during a search so that they advertise too, and reconnect when it ends. An assignment or a firmware update ends it early. The search recognizes Acaia, Bookoo and Felicita scales by advertised name and never connects to or assigns one. It returns busy under the same conditions as an assignment. The encrypted BLE read/notify characteristic `6E40000E-B5A3-F393-E0A9-E50E24DCCA9E` and op 18 return the same frame. The app checks this frame before accepting the transport. Op 20 (flow meter calibration, up to protocol 4) is invalid and its number stays unused. The retired scale settings, dose and history characteristics are not registered.
 
 | Offset | Field |
 | ---: | --- |
@@ -94,61 +94,7 @@ SNTP starts after Wi-Fi connects even without a broker. A cold boot needs a sync
 
 Firmware from before these modes cannot read Wi-Fi-only or TLS records. It leaves networking off and the record in storage; reinstall compatible firmware to read it again, unless it was replaced or erased in the meantime.
 
-## Enroll for LAN over encrypted BLE
-
-Read characteristic `6E400010-B5A3-F393-E0A9-E50E24DCCA9E` on an encrypted BLE connection. Reads start enrollment when needed and return one of these byte sequences:
-
-| Bytes | Meaning |
-| --- | --- |
-| `[0]` | Unauthorized if the callback runs without encryption. The GATT security gate normally rejects the read before the callback runs. |
-| `[1, 1]` | Pending. Read again until ready or failed. |
-| `[1, 2]` | Retryable enrollment failure. This read requests another attempt. If a save failed after key generation, the network task retries with the same credentials while the machine stays powered. |
-| `[1, 3]` | Stored identity is corrupt, or the identity is missing but its issued marker survives. Stop polling and show a setup error. The machine keeps the stored record, logs `SettingsUnreadable` with setting context 11 (`LanIdentity`), and provides no automatic rotation or repair. |
-| `[1, 0, 32-byte certificate SHA-256, 64 lowercase ASCII hex bearer bytes]` | Ready. The 98-byte GATT value has no terminator; use a long read if needed. |
-
-Enrollment works without Wi-Fi or MQTT. Store the pin and bearer securely against the immutable machine identity from BLE. Repeated enrollment returns the same machine credentials. The certificate private key and Wi-Fi/MQTT passwords never leave the machine.
-
-## LAN carries the same command envelopes over HTTPS
-
-Discover `_brewpilot._tcp` or enter the machine's IP. Port is 443. TXT `id` matches the factory ID in BLE Info: 12 uppercase hex characters in eFuse MAC byte order, including leading zeros (for example `0001ABCDEF23`). The ID stays fixed when a name changes. Discovery is untrusted: verify SHA-256 of the presented leaf certificate's DER against the BLE pin during the TLS handshake, **before** sending the bearer. The machine uses a self-signed certificate; hostname and IP are not its trust anchors. Never fall back to HTTP, accept an unknown pin, or forward credentials on redirects.
-
-Send `Authorization: Bearer <64 ASCII hex bytes>` on every route. Success responses use `Content-Type: application/octet-stream` and `Cache-Control: no-store`.
-
-Use **one HTTPS connection per machine and serialize all routes**, including status polls, session creation and commands. The firmware supports one socket and one LAN editing session across all enrolled phones. Status and passive reads leave the editing session alone. Open a session only for a write or to read the dose revision before an edit. A second phone opening an editing session replaces the first phone’s LAN token; a new connection can also evict an idle socket. Use BLE as a fallback when LAN is contended or unavailable.
-
-| Route | Body | HTTP 200 response |
-| --- | --- | --- |
-| `POST /v3/session` | Empty | The same 11-byte `Hello` reply as BLE, with a new nonzero LAN session token and request ID zero. Opens a session that survives HTTP connections and replaces any previous LAN session. It does not replace a BLE session. |
-| `POST /v3/command` | One 10–172 byte v2 request envelope, with `Content-Length` | One complete v2 reply envelope (11–244 bytes), including the dispatcher result. |
-| `GET /v3/status` | Empty | The same 20-byte v2 snapshot as BLE. No envelope, session token, or version-negotiation header. |
-
-On LAN, a command envelope with token zero and a nonzero request ID can use the read operations. The reply echoes the zero token and request ID. These reads never consume IDs from the editing session and may reuse request ID 1. A passive Settings read returns zero in the revision field; fetch Settings with the editing token before using a dose revision. A token-zero write is invalid.
-
-HTTP 401 means the bearer is missing or incorrect; 400 means the body was too short or the route requires an empty body; 408 means the body read failed or timed out; 413 means the request exceeds the size limit. A command with a body in range gets its validation result in the HTTP 200 protocol reply. HTTP 503 means no snapshot, a busy command slot, or no command reply within 500 ms. Non-200 responses are not protocol envelopes.
-
-A request already claimed by the machine can complete after a timeout or disconnect. If the outcome of a write is uncertain, read back the affected setting or counter through LAN or BLE before deciding whether to write again. Never replay the original request automatically. `Duplicate` means the current request ID was consumed and carries no original result; `Stale` does not tell you whether an earlier write succeeded either.
-
-The network task withdraws discovery and stops HTTPS on Wi-Fi disconnect, reconfiguration, or radio pause. A station disconnect event latches until the task can act, even if Wi-Fi reconnects between polls. Shutdown is asynchronous; it drops unclaimed work and invalidates the LAN session when the listener stops. Open a new session after reconnect. MQTT availability does not control HTTPS or mDNS.
-
-## Install a compatible firmware release over LAN
-
-Both methods on `/v3/firmware` use the same pinned HTTPS and bearer as the binary routes. Neither needs a LAN session token. `GET` takes an empty body and returns `application/json` with `Cache-Control: no-store` and a body of at most 4096 bytes:
-
-| Members | Meaning |
-| --- | --- |
-| `installed_version`, `latest_version`, `release_summary`, `release_url` | Firmware running now, newest compatible stable release (or installed version if none), release notes excerpt, and GitHub release page. Decoded limits: 96, 96, 255, and 100 UTF-8 bytes, respectively. |
-| `phase`, `update_percentage`, `install_result` | `idle`, `checking`, `installing` or `restarting`; transfer percent or `null`; numeric result from the firmware update protocol, with 0 until a result is available. |
-| `ready`, `check_failed` | Whether an install can be admitted now and whether the last release check failed. |
-| `boot_id`, `boot_confirmed` | A random unsigned 32-bit JSON integer stable for the current boot, and a boolean that becomes true once probation passes. The boot ID is independent of the diagnostics counter. |
-| `ticket`, `request_id` | Lowercase 32-character hex strings or `null`. A ticket authorizes one install and expires after 60 seconds. `request_id` echoes the accepted LAN ticket and clears on reboot or HA admission. Rejected requests leave the current outcome unchanged. |
-
-`POST` takes exactly the 32 ASCII bytes of `ticket`, with no terminator, wrapper, URL, or signature. An empty `202` means the machine admitted the request; it does not mean the new firmware booted. `409` means the offer is stale, unavailable, or the machine is busy. Incorrect bodies get `400`, invalid authorization gets `401`, and incomplete reads get `408`. A new check, loss of Wi-Fi, or admission through LAN or Home Assistant revokes outstanding tickets. Reading an outstanding ticket does not extend its expiry.
-
-Record `boot_id` before `POST`. If the response is lost, a matching `request_id` on the same boot confirms admission. On a changed boot ID, wait for `boot_confirmed` and compare `installed_version` with the requested release. If an admitted attempt comes back on the old version, it did not complete; an uncertain `POST` with no admission evidence stays unconfirmed. Do not replay the `POST` automatically. The machine chooses and verifies the signed image itself; this route does not accept an upload or cancel an install.
-
 ## Firmware discovery and Home Assistant status
-
-`POST /v3/firmware/check` uses the same pinned HTTPS and bearer, needs no session token, and takes an empty body. An empty `202` acknowledges the request. It does not guarantee that a check started: the machine drops the request when busy or on cooldown. Poll `GET /v3/firmware` for status. This route never installs firmware and does not require an MQTT broker.
 
 The machine fetches one file, `https://github.com/niklasarnitz/brewpilot/releases/latest/download/firmware.json`, at most 8 KiB:
 

@@ -27,7 +27,7 @@ public:
 
     bool ready(bool online, bool settled) const;
     std::string stateJson() const;
-    std::string attributesJson(bool online, bool settled, bool reportBootSelection = true) const;
+    std::string attributesJson(bool online, bool settled) const;
 
 private:
     enum class Phase { Idle, Checking, Installing, Restarting };

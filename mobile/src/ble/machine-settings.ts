@@ -275,7 +275,6 @@ export function machineCommands(request: MachineRequest) {
   };
   return {
     settings: async () => decodeSettings(await read(op.settings)),
-    settingsForEdit: async () => decodeSettings(await request(op.settings, new Uint8Array(0), true)),
     health: async () => decodeHealth(await read(op.health)),
     counters: async () => decodeCounters(await read(op.counters)),
     event: async (index: number) => decodeEvent(await read(op.diagnostics, [0, ordinal(index, 0, 19)]), index),

@@ -1,27 +1,18 @@
-import { use, useState } from 'react';
-import { Alert } from 'react-native';
+import { use } from 'react';
 import { Stack } from 'expo-router';
 import { BluetoothFirmware } from '@/components/machine/bluetooth-firmware';
-import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { Installation } from '@/components/update-progress';
 import { MachineContext } from '@/context/machine';
-import type { useLanFirmware } from '@/hooks/use-lan-firmware';
 import { isBusy } from '@/lib/activities';
 import { appBuild } from '@/lib/app-build';
-import { confirmChange } from '@/lib/confirm-change';
-import { FirmwareHttpError } from '@/lib/lan-firmware';
 
 export default function FirmwareSettings() {
   const session = use(MachineContext)!;
-  const { snapshot, updating, firmware, lanFirmware, board } = session;
+  const { snapshot, updating, firmware, board } = session;
   const busy = isBusy(session) || !snapshot || snapshot.uptime < 30;
-  const lanWorking = lanFirmware.state?.phase === 'installing' || lanFirmware.state?.phase === 'restarting' ||
-    lanFirmware.attempt?.stage === 'sending' || lanFirmware.attempt?.stage === 'accepted';
-
-  const installed = lanFirmware.state?.installed || board?.firmware;
   if (updating)
     return (
       <>
@@ -34,89 +25,11 @@ export default function FirmwareSettings() {
       <Stack.Screen options={{ headerShown: true, gestureEnabled: true }} />
       <Card className="gap-1">
         <Text variant="headline">{snapshot?.model}</Text>
-        {installed && <Text selectable variant="detail" tone="muted">Installed {installed}</Text>}
+        {board && <Text selectable variant="detail" tone="muted">Installed {board.firmware}</Text>}
         {board && <Text variant="detail" tone="muted">PCB {board.pcb}</Text>}
         <Text selectable variant="detail" tone="muted">App {appBuild}</Text>
       </Card>
-      <WifiFirmware busy={busy} />
-      <BluetoothFirmware board={board} firmware={firmware} busy={busy} blocked={lanWorking} />
+      <BluetoothFirmware board={board} firmware={firmware} busy={busy} />
     </SettingsScroll>
   );
-}
-
-function WifiFirmware({ busy }: Readonly<{ busy: boolean }>) {
-  const { lanFirmware: wifi } = use(MachineContext)!;
-  const { state, offer, attempt } = wifi;
-  const [sendingCheck, setSendingCheck] = useState(false);
-  if (!wifi.connected && !attempt) return null;
-
-  const messages = {
-    sending: 'Sending your install request…',
-    accepted: 'Install accepted. Waiting for machine status…',
-    installing: 'The machine is installing the update.',
-    restarting: 'Waiting for the machine to restart…',
-    booted: `${attempt?.offer.version} booted. Boot confirmation is not available yet.`,
-    installed: `${attempt?.offer.version} booted and the machine confirmed it.`,
-    unconfirmed: 'Could not confirm the install. BrewPilot will check again without resending it.',
-    failed: 'The update did not complete. Check the installed version before trying again.',
-    declined: 'The machine rejected the install. Wait for a new offer before trying again.',
-  };
-
-  async function submit() {
-    if (offer && !(await wifi.install(offer))) {
-      Alert.alert('Install request not sent', 'The Wi-Fi offer or machine readiness changed. Check the current status before trying again.');
-    }
-  }
-
-  async function requestCheck() {
-    setSendingCheck(true);
-    try {
-      if (await wifi.check()) {
-        Alert.alert('Check requested', 'The machine skips checks while busy or if it checked recently. Watch the Wi-Fi status for updates.');
-      }
-    } catch (error) {
-      const unsupported = error instanceof FirmwareHttpError && error.status === 404;
-      Alert.alert('Could not request a check', unsupported
-        ? 'This firmware does not support manual checks over Wi-Fi.'
-        : 'Check the Wi-Fi status before trying again.');
-    } finally {
-      setSendingCheck(false);
-    }
-  }
-
-  return (
-    <Card className="gap-3">
-      <Text variant="headline">Install over Wi-Fi</Text>
-      <Text variant="detail" tone="muted">The machine downloads the update using its own internet connection.</Text>
-      <Text accessibilityLiveRegion="polite">{wifiStatus(wifi)}</Text>
-      {offer && !!state?.summary && <Text selectable>{state.summary}</Text>}
-      {attempt && <Text variant="detail" tone="muted">{messages[attempt.stage]}</Text>}
-      {offer && (
-        <Action primary label={`Install ${offer.version} over Wi-Fi`} off={busy} run={() => {
-          confirmChange(`Install ${offer.version} over Wi-Fi?`,
-            'The machine will download this version and restart. Keep it powered on.',
-            'Install over Wi-Fi', () => void submit(), { destructive: false });
-        }} />
-      )}
-      {state && (
-        <Action label={sendingCheck ? 'Requesting check…' : 'Check for updates over Wi-Fi'}
-          off={busy || sendingCheck || state.phase !== 'idle' || attempt?.stage === 'sending' || attempt?.stage === 'accepted'}
-          run={() => void requestCheck()} />
-      )}
-    </Card>
-  );
-}
-
-function wifiStatus({ connected, unsupported, error, state, offer }: ReturnType<typeof useLanFirmware>) {
-  if (!connected) return 'Waiting for the machine to reconnect over Wi-Fi.';
-  if (unsupported) return 'This firmware does not support updates over Wi-Fi.';
-  if (error) return error;
-  if (!state) return 'Reading firmware status…';
-  if (state.phase === 'checking') return 'The machine is checking for updates…';
-  if (state.phase === 'installing') return state.percentage === null ? 'Installing…' : `Installing · ${state.percentage}%`;
-  if (state.phase === 'restarting') return 'The machine is restarting…';
-  if (offer) return `Available · ${offer.version}`;
-  if (state.checkFailed) return 'The machine could not check for updates. You can use Bluetooth if it has no internet.';
-  if (state.latest && state.latest !== state.installed) return `${state.latest} is not ready to install.`;
-  return 'No compatible Wi-Fi update available.';
 }

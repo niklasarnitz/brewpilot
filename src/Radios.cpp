@@ -4,7 +4,6 @@
 #include "Log.h"
 #include "ble/Ble.h"
 #include "network/HomeAssistantMachine.h"
-#include "network/LanCommands.h"
 #include "network/Network.h"
 #include "protocol/Published.h"
 #include "state/StateHandler.h"
@@ -18,7 +17,7 @@ void Radios::start()
         appLog("BLE", "Factory MAC unavailable; continuing with USB only");
         return;
     }
-    network::start(telemetry::deviceName(mac).data(), telemetry::factoryId(mac).data());
+    network::start(telemetry::deviceName(mac).data());
     startBle(mac);
 }
 
@@ -44,7 +43,6 @@ void Radios::processCommands(const State &state, bool waterOperationBlocked, boo
             bleSession = {token, 0};
         publishProtocolReply(protocol::execute(access(), bleSession, request));
     }
-    lan::processCommands(access());
     network::setCommandBusy(state.settingsBlockedByOperation(), state.programming.busy());
 }
 

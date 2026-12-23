@@ -5,7 +5,7 @@
 #include "protocol/Telemetry.h"
 #include "storage/DoseSettings.h"
 
-// What the machine loop publishes for BLE, MQTT and the LAN, replaced as a whole on every pass.
+// What the machine loop publishes for BLE and MQTT, replaced as a whole on every pass.
 struct Published
 {
     telemetry::Snapshot machine;

@@ -3,7 +3,6 @@
 #include "Log.h"
 #include "config/BuildIdentity.h"
 #include "config/SelectedMachine.h"
-#include "network/Lan.h"
 #include "network/Network.h"
 #include "state/StateHandler.h"
 #include "storage/Diagnostics.h"
@@ -48,7 +47,6 @@ bool begin(PreferenceHelper &store)
 void journalConditions(const telemetry::Snapshot &snapshot, int rawProbe)
 {
     journal.condition(Code::SettingsUnreadable, uint8_t(Setting::Network), network::settingsUnreadable());
-    journal.condition(Code::SettingsUnreadable, uint8_t(Setting::LanIdentity), lan::identityCorrupt());
     journal.condition(Code::BoilerFill, 0, snapshot.boilerFillWarning, rawProbe);
     if constexpr (FLOWMETERS_ACTIVE)
         journal.condition(Code::NoFlow, 1, snapshot.one.noFlow, snapshot.one.current);

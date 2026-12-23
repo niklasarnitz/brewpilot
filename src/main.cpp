@@ -6,7 +6,6 @@
 #include "Radios.h"
 #include "input/FlowMeterPins.h"
 #include "input/InputHandler.h"
-#include "network/Lan.h"
 #include "ota/FirmwareUpdate.h"
 #include "ota/ReleaseService.h"
 #include "output/StateActor.h"
@@ -88,8 +87,6 @@ void loop()
     diagnostics::journalConditions(snapshot, stateHandler.probe().raw);
     radios.publish(snapshot);
     journal.persist(preferenceHelper, idle);
-    if (idle)
-        lan::persistIdentity();
     const auto outputs = state.outputs();
     releaseService::persist(idle, !outputs.pump() && !outputs.tea);
     diagnostics::recordLoopWork(uint32_t(esp_timer_get_time() - startedAt));

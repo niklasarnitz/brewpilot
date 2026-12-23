@@ -211,24 +211,22 @@ void serve(std::string body) { replies = {{302, 0, {}, taggedManifest}, {200, 0,
 
 std::string ticket()
 {
-    const auto status = releaseService::lanStatus();
-    assert(status.size() < 4096);
-    const std::string marker = R"("ticket":")";
-    const auto start = status.find(marker);
-    assert(start != std::string::npos);
-    return status.substr(start + marker.size(), releaseService::ticketSize);
+    const auto offered = releaseService::mqttStatus().ticket;
+    assert(offered.size() == releaseService::ticketSize);
+    return offered;
 }
 
-bool statusContains(const std::string &payload) { return releaseService::lanStatus().find(payload) != std::string::npos; }
+bool statusContains(const std::string &payload)
+{
+    const auto status = releaseService::mqttStatus();
+    return status.state.find(payload) != std::string::npos || status.attributes.find(payload) != std::string::npos;
+}
 bool haContains(const std::string &payload) { return releaseService::mqttStatus().attributes.find(payload) != std::string::npos; }
 
-unsigned long bootId()
+bool install(const std::string &offered)
 {
-    const auto status = releaseService::lanStatus();
-    constexpr std::string_view marker = R"("boot_id":)";
-    const auto start = status.find(marker);
-    assert(start != std::string::npos);
-    return std::stoul(status.substr(start + marker.size()));
+    releaseService::mqttInstall(offered);
+    return haContains(R"("command_status":"accepted")");
 }
 } // namespace
 
@@ -281,7 +279,7 @@ int main(int argc, char **argv)
 {
     releaseService::persist(true, true); // Machine loop can precede any network or NVS access here.
     const std::string_view scenario = argc > 1 ? argv[1] : "";
-    if (argc > 1 && scenario != "lan-check" && scenario != "broken-manifest")
+    if (argc > 1 && scenario != "manual-check" && scenario != "broken-manifest")
     {
         bool recorded = false;
         if (argc == 4)
@@ -306,8 +304,6 @@ int main(int argc, char **argv)
         testFailOpen = std::string_view(argv[1]) == "closed";
         poll(false);
         testFailOpen = false;
-        assert(statusContains(R"("request_id":null)"));
-        assert(statusContains(R"("boot_confirmed":false)") && bootId() <= UINT32_MAX);
         assert(statusContains(R"("installed_version":")" BREWPILOT_FIRMWARE_VERSION "\""));
         assert(statusContains(R"("update_percentage":null)"));
         if (recorded && argv[1][0] <= '2')
@@ -321,7 +317,6 @@ int main(int argc, char **argv)
         {
             if (argv[1][0] <= '2')
                 assert(haContains(R"("boot_outcome":"pending")"));
-            assert(!statusContains("boot_outcome")); // HA evidence does not change the mobile contract.
             poll(false);
             if (argv[1][0] <= '2')
             {
@@ -373,38 +368,30 @@ int main(int argc, char **argv)
         if (!replies.empty())
             replies.pop_front();
     };
-    if (scenario == "lan-check")
+    if (scenario == "manual-check")
     {
         releaseService::setMachineReady(true, true);
         poll();
         serve(compatible);
         runWorker();
-        releaseService::mqttInstall("stale-ticket");
-        const auto haUnchanged = [] { assert(haContains(R"("command_status":"stale")")); };
 
         poll(true, 90);
-        releaseService::lanCheck(); // Rejected while still on cooldown; never queued.
-        haUnchanged();
+        releaseService::mqttCheck(); // Rejected while still on cooldown; never queued.
+        assert(haContains(R"("command_status":"rate_limited")"));
         poll(true, 91);
         assert(!task);
 
         releaseService::mqttCheck();
         releaseService::resetMqtt();
         poll(true, 92);
-        assert(!task); // The same broker reset still cancels an MQTT-only request.
+        assert(!task); // A broker reset cancels the request.
 
         releaseService::mqttCheck();
-        releaseService::lanCheck();
-        releaseService::resetMqtt();
-        haUnchanged(); // A status read can observe the reset before the network poll.
         poll(true, 93);
-        assert(task && statusContains(R"("phase":"checking")"));
-        haUnchanged();
-        releaseService::lanCheck(); // A rejected LAN request must not report HA busy.
-        haUnchanged();
+        assert(task && statusContains(R"("phase":"checking")") && haContains(R"("command_status":"accepted")"));
         serve(upToDate);
         runWorker(true, 93);
-        assert(statusContains(R"("latest_version":"v1.0.0")") && !statusContains("command_status"));
+        assert(statusContains(R"("latest_version":"v1.0.0")"));
         poll(true, 183);
         assert(!task);
         return 0;
@@ -443,18 +430,17 @@ int main(int argc, char **argv)
     testManifest();
 
     poll(false);
-    const auto initialBoot = bootId();
-    assert(!task && statusContains(R"("ticket":null)"));
+    assert(!task && releaseService::mqttStatus().ticket.empty());
     releaseService::setMachineReady(true, false);
     poll();
-    assert(!task && statusContains(R"("boot_confirmed":false)") && releaseService::mqttStatus().ticket.empty());
+    assert(!task && releaseService::mqttStatus().ticket.empty());
     releaseService::setMachineReady(false, true);
     poll();
     assert(!task);
     releaseService::setMachineReady(true, true);
     fake::freeHeap = 48 * 1024;
     poll();
-    assert(!task && statusContains(R"("boot_confirmed":true)") && releaseService::mqttStatus().ticket.empty());
+    assert(!task && releaseService::mqttStatus().ticket.empty());
     fake::freeHeap = 100 * 1024;
     fake::largestBlock = 32 * 1024;
     poll();
@@ -470,19 +456,14 @@ int main(int argc, char **argv)
     releaseService::setMachineReady(true, true); // Stable samples from the machine loop do not change the epoch.
     const auto busy = ticket();
     releaseService::setMachineReady(false, true);
-    assert(!releaseService::lanInstall(busy));
+    assert(!install(busy));
     releaseService::setMachineReady(true, true);
     const auto beforeSample = ticket();
     releaseService::setMachineReady(true, true, true);
-    assert(!releaseService::lanInstall(beforeSample)); // The ticket was issued before the probe began settling.
+    assert(!install(beforeSample)); // The ticket was issued before the probe began settling.
     releaseService::setMachineReady(true, true);
-    const auto previous = ticket();
-    assert(previous == ticket());
-    fake::now += 60000;
-    const auto fresh = ticket();
-    assert(previous != fresh && !releaseService::lanInstall(previous));
-    const auto oldMqtt = releaseService::mqttStatus().ticket;
-    assert(oldMqtt != fresh && oldMqtt == releaseService::mqttStatus().ticket);
+    const auto oldMqtt = ticket();
+    assert(oldMqtt != beforeSample && oldMqtt == ticket());
     releaseService::setMachineReady(false, true);
     assert(releaseService::mqttStatus().ticket == oldMqtt && haContains(R"("ready":false)"));
     releaseService::setMachineReady(true, true);
@@ -490,29 +471,19 @@ int main(int argc, char **argv)
     assert(releaseService::mqttStatus().ticket == oldMqtt && haContains(R"("ready":false)"));
     fake::largestBlock = 50 * 1024;
     releaseService::resetMqtt();
-    releaseService::mqttInstall(oldMqtt);
-    assert(!task && statusContains(R"("request_id":null)"));
+    assert(!install(oldMqtt) && haContains(R"("command_status":"stale")"));
+    poll();
+    assert(!task);
 
-    // Concurrent brokers and clients share one slot, regardless of who wins the mutex.
-    const auto ha = releaseService::mqttStatus().ticket;
-    bool admitted = false;
-    std::thread mqtt([&] { releaseService::mqttInstall(ha); });
-    std::thread lan([&] { admitted = releaseService::lanInstall(fresh); });
-    mqtt.join();
-    lan.join();
-    assert(!releaseService::lanInstall(fresh) && releaseService::mqttStatus().ticket.empty());
-    if (admitted)
-        assert(statusContains(R"("request_id":")" + fresh + "\""));
-    else
-        assert(statusContains(R"("request_id":null)"));
+    const auto claimed = ticket();
+    assert(install(claimed) && !install(claimed) && releaseService::mqttStatus().ticket.empty());
     releaseService::setMachineReady(false, true);
     releaseService::setMachineReady(true, true);
     poll();
     assert(!task && !downloads && statusContains(R"("install_result":1)"));
 
     const auto lostResponse = ticket();
-    assert(releaseService::lanInstall(lostResponse));
-    assert(statusContains(R"("request_id":")" + lostResponse + "\"") && !releaseService::lanInstall(lostResponse));
+    assert(install(lostResponse) && !install(lostResponse));
     releaseService::mqttCheck();
     assert(haContains(R"("command_status":"busy")"));
     poll();
@@ -524,7 +495,7 @@ int main(int argc, char **argv)
     runWorker(true, 91);
     const auto rejected = ticket();
     releaseService::setMachineReady(false, true);
-    assert(!releaseService::lanInstall(rejected) && statusContains(R"("install_result":5)"));
+    assert(!install(rejected) && statusContains(R"("install_result":5)"));
     const auto busyMqtt = releaseService::mqttStatus().ticket;
     releaseService::mqttInstall(busyMqtt);
     assert(haContains(R"("command_status":"busy")") && haContains(R"("install_result":5)"));
@@ -533,7 +504,7 @@ int main(int argc, char **argv)
     assert(haContains(R"("command_status":"stale")") && !task);
     const auto lowHeap = ticket();
     fake::freeHeap = 48 * 1024;
-    assert(!releaseService::lanInstall(lowHeap) && statusContains(R"("install_result":5)"));
+    assert(!install(lowHeap) && statusContains(R"("install_result":5)"));
     fake::freeHeap = 100 * 1024;
 
     releaseService::mqttInstall(releaseService::mqttStatus().ticket);
@@ -542,21 +513,21 @@ int main(int argc, char **argv)
     runWorker();
     assert(!downloads && statusContains(R"("install_result":5)"));
 
-    assert(releaseService::lanInstall(ticket()));
+    assert(install(ticket()));
     poll();
     fake::freeHeap = 48 * 1024;
     runWorker();
     fake::freeHeap = 100 * 1024;
     assert(!downloads && statusContains(R"("install_result":1)"));
 
-    assert(releaseService::lanInstall(ticket()));
+    assert(install(ticket()));
     poll();
     releaseService::setMachineReady(false, true);
     runWorker();
     assert(!downloads && statusContains(R"("install_result":1)"));
     releaseService::setMachineReady(true, true);
 
-    assert(releaseService::lanInstall(ticket()));
+    assert(install(ticket()));
     poll();
     busyBeforePreparationWrite = true;
     runWorker();
@@ -566,7 +537,7 @@ int main(int argc, char **argv)
 
     for (const bool namespaceUnavailable : {false, true})
     {
-        assert(releaseService::lanInstall(ticket()));
+        assert(install(ticket()));
         poll();
             testFailOpen = namespaceUnavailable;
         testFailWriteKey = namespaceUnavailable ? "" : "OTA_ATTEMPT";
@@ -576,7 +547,7 @@ int main(int argc, char **argv)
         assert(!downloads && statusContains(R"("install_result":7)"));
     }
 
-    assert(releaseService::lanInstall(ticket()));
+    assert(install(ticket()));
     poll();
     testBeforeFlashCommit = [](const char *key) {
         if (std::string_view(key) == "OTA_ATTEMPT")
@@ -592,15 +563,14 @@ int main(int argc, char **argv)
     assert(haContains(R"("boot_outcome":"failed")"));
     releaseService::setMachineReady(true, true);
 
-    assert(releaseService::lanInstall(ticket()));
+    assert(install(ticket()));
     poll();
     releaseService::setMachineReady(true, true, true);
     samplingBeforePreparationWrite = true;
     runWorker();
     samplingBeforePreparationWrite = false;
     assert(downloads == 1 && statusContains(R"("install_result":4)") && statusContains(R"("update_percentage":null)"));
-    const auto lastLanTicket = ticket();
-    assert(releaseService::lanInstall(lastLanTicket));
+    assert(install(ticket()));
     failTask = true;
     poll();
     poll();
@@ -609,11 +579,10 @@ int main(int argc, char **argv)
     failTask = false;
 
     const auto preDisconnect = ticket();
-    const auto preDisconnectMqtt = releaseService::mqttStatus().ticket;
-    assert(releaseService::lanInstall(preDisconnect));
+    assert(install(preDisconnect));
     poll();
     poll(false);
-    assert(!releaseService::lanInstall(preDisconnect) && releaseService::mqttStatus().ticket.empty());
+    assert(!install(preDisconnect) && releaseService::mqttStatus().ticket.empty());
     runWorker(false);
     assert(downloads == 1 && statusContains(R"("install_result":5)"));
     poll(true, 180);
@@ -629,7 +598,7 @@ int main(int argc, char **argv)
     reconnectWhenCheckCloses = true;
     runWorker(true, 301);
     reconnectWhenCheckCloses = false;
-    assert(statusContains(R"("check_failed":true)") && statusContains(R"("ticket":null)"));
+    assert(statusContains(R"("check_failed":true)") && releaseService::mqttStatus().ticket.empty());
     releaseService::mqttCheck();
     assert(haContains(R"("command_status":"rate_limited")"));
     poll(true, 540);
@@ -663,21 +632,19 @@ int main(int argc, char **argv)
     serve(compatible);
     runWorker(true, 4235);
     assert(statusContains(R"("check_failed":false)"));
-    releaseService::mqttInstall(preDisconnectMqtt);
-    assert(statusContains(R"("phase":"idle")") && !releaseService::lanInstall(preDisconnect));
+    releaseService::mqttInstall(preDisconnect);
+    assert(statusContains(R"("phase":"idle")") && !install(preDisconnect));
     poll(true, 4325);
     assert(!task); // Reaching the request budget alone does not trigger an early periodic check.
 
     releaseService::mqttInstall(releaseService::mqttStatus().ticket);
-    assert(statusContains(R"("request_id":null)"));
     poll();
     result = ota::Result::Installed;
     runWorker();
     assert(releaseService::directRestartAllowed());
     assert(downloads == 2 && statusContains(R"("phase":"restarting")") && statusContains(R"("update_percentage":100)"));
-    assert(statusContains(R"("installed_version":"v1.0.0")") && statusContains(R"("ticket":null)"));
-    assert(statusContains(R"("install_result":10)") && haContains(R"("install_result":0)"));
+    assert(statusContains(R"("installed_version":"v1.0.0")") && releaseService::mqttStatus().ticket.empty());
+    assert(haContains(R"("install_result":0)"));
     assert(haContains(R"("boot_outcome":"pending")") && haContains(R"("boot_target":"v1.1.0")"));
     assert(testBlobs.at("OTA_ATTEMPT").substr(0, 7) == "\x02v1.1.0");
-    assert(bootId() == initialBoot);
 }

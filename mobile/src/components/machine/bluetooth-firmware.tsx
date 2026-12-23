@@ -4,17 +4,16 @@ import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
 import type { useFirmware } from '@/hooks/use-firmware';
 
-export function BluetoothFirmware({ board, firmware, busy = false, blocked = false }: Readonly<{
+export function BluetoothFirmware({ board, firmware, busy = false }: Readonly<{
   board: Session['board'];
   firmware: ReturnType<typeof useFirmware>;
   busy?: boolean;
-  blocked?: boolean;
 }>) {
   const { release, checking, error, setError, check } = firmware;
   const checkLabel = error ? 'Retry' : 'Check for updates';
 
   async function install() {
-    if (!board?.install || !release || busy || blocked) return;
+    if (!board?.install || !release || busy) return;
     setError('');
     try {
       await board.install(release);
@@ -28,7 +27,7 @@ export function BluetoothFirmware({ board, firmware, busy = false, blocked = fal
     <>
       {release ? (
         <Card className="gap-3">
-          <Text variant="detail" tone="muted">Bluetooth · Phone downloads the update</Text>
+          <Text variant="detail" tone="muted">Phone downloads the update</Text>
           <Text variant="headline">
             {development ? 'Stable firmware' : 'Update available'} · {release.version}
           </Text>
@@ -61,7 +60,7 @@ export function BluetoothFirmware({ board, firmware, busy = false, blocked = fal
         </Text>
       )}
       {release && (
-        <Action label={`Install ${release.version} over Bluetooth`} off={busy || blocked} run={() => void install()} />
+        <Action label={`Install ${release.version} over Bluetooth`} off={busy} run={() => void install()} />
       )}
       {board?.install && !release && (
         <Action

@@ -5,7 +5,6 @@ import { router, type Href } from 'expo-router';
 import { doseModeLabels, networkStatus } from '@/ble/protocol';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { TabHeader } from '@/components/machine/tab-header';
-import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
@@ -26,7 +25,7 @@ function machineRows({ balance }: Session): Row[] {
 
 export default function Settings() {
   const session = use(MachineContext)!;
-  const { board, updating, firmware, lanFirmware, snapshot, machineId, mqtt, connection, renewLan, setRequest } = session;
+  const { board, updating, firmware, snapshot, machineId, mqtt, setRequest } = session;
   const c = useColors();
   const locked = !!updating;
   const modern = supportsCommands(session);
@@ -37,11 +36,11 @@ export default function Settings() {
       value: networkStatus(mqtt.link, mqtt.config),
       href: '/settings/network',
     });
-  const nextFirmware = lanFirmware.offer?.version ?? firmware.release?.version;
-  if (board || lanFirmware.connected || lanFirmware.attempt)
+  const nextFirmware = firmware.release?.version;
+  if (board)
     rows.push({
       title: 'Firmware',
-      value: nextFirmware ? `Update ${nextFirmware}` : lanFirmware.state?.installed || board?.firmware || 'View status',
+      value: nextFirmware ? `Update ${nextFirmware}` : board.firmware,
       href: '/settings/firmware',
       highlight: !!nextFirmware,
     });
@@ -92,9 +91,6 @@ export default function Settings() {
         </Card>
       )}
       {!modern && <ExportDiagnostics />}
-      {connection && 'id' in connection && (
-        <Action label="Set up Wi-Fi access again" off={locked} run={() => renewLan(connection)} />
-      )}
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ disabled: locked }}
