@@ -2,10 +2,8 @@ import { fromByteArray, toByteArray } from 'base64-js';
 import type { BleManager, Device } from 'react-native-ble-plx';
 import { service } from '@/ble/protocol';
 import { commandSession, pendingBleReply } from '@/lib/machine-commands';
-import { pollLanEnrollment } from '@/lib/machine-identity';
 
 export const commandCharacteristic = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
-export const enrollmentCharacteristic = '6e400010-b5a3-f393-e0a9-e50e24dcca9e';
 const interval = 125;
 let transaction = 0;
 
@@ -55,14 +53,4 @@ export async function openBleCommands(device: Device, manager: BleManager, signa
       await pause();
     }
   }));
-}
-
-export function enrollLan(device: Device, manager: BleManager, signal: AbortSignal) {
-  return bleExchange(manager, signal)(async (id, check) => {
-    const { digest, bearer } = await pollLanEnrollment(async () => {
-      const { value } = await device.readCharacteristicForService(service, enrollmentCharacteristic, id);
-      return toByteArray(value ?? '');
-    }, pause, check);
-    return { pin: fromByteArray(digest), bearer };
-  });
 }

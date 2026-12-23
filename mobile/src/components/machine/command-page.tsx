@@ -49,7 +49,7 @@ function writeIssue(error: unknown) {
 
 function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
   const session = use(MachineContext)!;
-  const online = !!session.transport && !session.reconnecting;
+  const online = session.connected && !session.reconnecting;
   const request = online && session.machineId && supportsCommands(session) ? session.request : undefined;
   const commands = useMemo(() => request && machineCommands(request), [request]);
   const [loaded, setLoaded] = useState<{ commands: MachineCommands; data: T; version: number }>();
@@ -104,7 +104,7 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
       if (writeVersion.current === attempt) setIssue(writeIssue(error));
     }
     if (operation.current !== owner) return;
-    // Never replay a write. A read may reconcile through the fallback transport.
+    // Never replay a write. A read may reconcile after a reconnect.
     try {
       if (readBack) store(owner, await load(commands));
     } catch {

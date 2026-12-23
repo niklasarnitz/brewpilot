@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  commandSession, machineLanRequests, machineCommands as commandRouter, MachineCommandRejected, UncertainMachineWrite,
+  commandSession, machineCommands as commandRouter, MachineCommandRejected, UncertainMachineWrite,
 } from '../lib/machine-commands.ts';
 import {
   decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
@@ -238,11 +238,11 @@ test('settings read back the current revision after rejection and the applied va
   const commands = machineCommands(router.request);
   const sent = [];
   let current = settings;
-  router.attach('lan', router.machineId, {
+  router.attach(router.machineId, {
     failed: () => {},
     request: async (operation, payload) => {
       if (operation === 1) return current;
-      sent.push(['lan', operation, ...payload]);
+      sent.push(['old', operation, ...payload]);
       if (sent.length === 1) {
         current = current.with(0, 0x79);
         throw new MachineCommandRejected(4);
@@ -251,52 +251,47 @@ test('settings read back the current revision after rejection and the applied va
       throw new Error('Reply lost after applying the change');
     },
   });
-  router.attach('ble', router.machineId, {
-    failed: () => {},
-    request: async (operation, payload) => {
-      sent.push(['ble', operation, ...payload]);
-      return current;
-    },
-  });
 
-  const before = await commands.settingsForEdit();
+  const before = await commands.settings();
   await assert.rejects(commands.setMode(before.revision, 0), { name: 'MachineCommandRejected', result: 4 });
-  const fresh = await commands.settingsForEdit();
+  const fresh = await commands.settings();
   assert.equal(fresh.revision, 0x12345679);
   assert.equal(fresh.mode, 2);
 
   await assert.rejects(commands.setMode(fresh.revision, 0), UncertainMachineWrite);
-  const recovered = await commands.settingsForEdit();
+  router.attach(router.machineId, {
+    failed: () => {},
+    request: async (operation, payload) => {
+      sent.push(['new', operation, ...payload]);
+      return current;
+    },
+  });
+  const recovered = await commands.settings();
   assert.equal(recovered.revision, 0x1234567a);
   assert.equal(recovered.mode, 0);
   assert.deepEqual(recovered.targets, [0, 0, 0, 0]);
   assert.deepEqual(sent, [
-    ['lan', 7, 0x78, 0x56, 0x34, 0x12, 0, 1],
-    ['lan', 7, 0x79, 0x56, 0x34, 0x12, 0, 1],
-    ['ble', 1],
+    ['old', 7, 0x78, 0x56, 0x34, 0x12, 0, 1],
+    ['old', 7, 0x79, 0x56, 0x34, 0x12, 0, 1],
+    ['new', 1],
   ]);
 });
 
-test('a payload-free LAN duplicate leaves a write uncertain and keeps its session for read-back', async () => {
+test('a payload-free duplicate leaves a write uncertain and keeps its session for read-back', async () => {
   const router = commandRouter('A0123456789B');
   const commands = machineCommands(router.request);
   const frames = [];
-  const routes = [];
-  const link = machineLanRequests()(router.machineId, new AbortController().signal, async (route, frame) => {
-    routes.push(route);
-    if (route === 'session') return hex('0200 78563412 00000000 00');
+  const request = commandSession(hex('0200 78563412 00000000 00'), async (frame) => {
     frames.push(Buffer.from(frame));
     return frame[1] === 7 ? Uint8Array.of(...frame.slice(0, 10), 5)
       : Uint8Array.of(...frame.slice(0, 10), 0, ...settings.with(0, 0x79));
   });
-  router.attach('lan', router.machineId, { request: link.commands, failed: () => assert.fail('LAN was detached') });
-  router.attach('ble', router.machineId, { request: () => assert.fail('replayed over BLE'), failed: () => {} });
+  router.attach(router.machineId, { request, failed: () => assert.fail('the link was dropped') });
 
   await assert.rejects(commands.setMode(0x12345678, 0), UncertainMachineWrite);
-  const current = await commands.settingsForEdit();
+  const current = await commands.settings();
   assert.equal(current.revision, 0x12345679);
   assert.equal(current.mode, 2);
-  assert.deepEqual(routes, ['session', 'command', 'command']);
   assert.deepEqual(frames, [hex('0207 78563412 01000000 78563412 0001'), hex('0201 78563412 02000000')]);
 });
 

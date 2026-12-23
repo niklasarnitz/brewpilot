@@ -18,7 +18,6 @@ import { Banner } from '@/components/machine/banner';
 import { DiagnosticAlerts } from '@/components/machine/diagnostic-alerts';
 import { MachineContext } from '@/context/machine';
 import { useFirmware } from '@/hooks/use-firmware';
-import { useLanFirmware } from '@/hooks/use-lan-firmware';
 import { useMachine } from '@/hooks/use-machine';
 import { useShotActivity } from '@/hooks/use-shot-activity';
 import { isBusy } from '@/lib/activities';
@@ -106,9 +105,6 @@ function App() {
 function MachineApp() {
   const session = useMachine();
   const firmware = useFirmware(session.board);
-  const lanFirmware = useLanFirmware(session.machineId, session.wifiFirmware,
-    session.available.includes('ble') ? session.board : undefined,
-    isBusy(session) || !session.snapshot || session.snapshot.uptime < 30);
   useShotActivity(
     session.live,
     !!session.snapshot?.meters,
@@ -129,7 +125,7 @@ function MachineApp() {
         )}
         {session.snapshot ? (
           <Animated.View key="monitor" entering={FadeIn.duration(260)} style={{ flex: 1 }}>
-            <MachineContext value={{ ...session, firmware, lanFirmware }}>
+            <MachineContext value={{ ...session, firmware }}>
               <Banner />
               <DiagnosticAlerts />
               <NativeTabs tintColor={c.accent}>

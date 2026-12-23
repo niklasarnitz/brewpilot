@@ -58,7 +58,7 @@ function DoseForm({ onSaved }: Readonly<{ onSaved: () => void }>) {
     setError('');
     try {
       const commands = machineCommands(session.request);
-      const current = await commands.settingsForEdit();
+      const current = await commands.settings();
       if (current.mode !== 0 || current.targets.some((value, i) => value !== dosing.pulses[i]))
         throw new Error('Dose settings changed. Review the current values before saving.');
       await commands.setTargets(current.revision, pulses);

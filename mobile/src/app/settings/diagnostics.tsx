@@ -96,14 +96,14 @@ function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
 }
 
 function Totals({ readVersion }: Readonly<{ readVersion: number }>) {
-  const { request, machineId, transport, reconnecting } = use(MachineContext)!;
+  const { request, machineId, connected, reconnecting } = use(MachineContext)!;
   const [code, setCode] = useState(0);
   const [result, setResult] = useState<{
     code: number; readVersion: number; request: typeof request;
     total?: Awaited<ReturnType<MachineCommands['total']>>;
   }>();
   useEffect(() => {
-    if (!machineId || !transport || reconnecting) return;
+    if (!machineId || !connected || reconnecting) return;
     let active = true;
     const current = { code, readVersion, request };
     void machineCommands(request).total(code).then(
@@ -111,7 +111,7 @@ function Totals({ readVersion }: Readonly<{ readVersion: number }>) {
       () => { if (active) setResult(current); },
     );
     return () => { active = false; };
-  }, [request, machineId, transport, reconnecting, code, readVersion]);
+  }, [request, machineId, connected, reconnecting, code, readVersion]);
   const current = result?.code === code && result.readVersion === readVersion && result.request === request ? result : undefined;
   const total = current?.total;
   return (
