@@ -760,6 +760,6 @@ Einstellungen. Das frühere MQTT-Thema `backflush/set` wird nicht mehr angenomme
 Die Firmware zählt Bezüge ab fünf Sekunden je Gruppe. Ab 100 solchen Bezügen
 ist standardmäßig eine Reinigung fällig. Ein vollständiger Rückspülgang setzt
 den Zähler dieser Gruppe zurück, ein Abbruch lässt ihn unverändert. Das Intervall
-0 schaltet nur die Erinnerung aus. Die App zeigt den Stand unter **Maintenance**.
-Dort und in Home Assistant lässt sich der Reinigungszähler getrennt von den
-Nutzungszählern zurücksetzen.
+0 schaltet nur die Erinnerung aus. Die App zeigt den Stand unter
+**Cleaning settings**. Dort und in Home Assistant lässt sich der Reinigungszähler
+getrennt von den Nutzungszählern zurücksetzen.
