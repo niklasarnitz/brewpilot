@@ -13,7 +13,7 @@ These decisions explain the [specification](specification.md) and constrain the 
 | Q31, Q40–42 | Persist weight correction across reboots but relearn after a target change. No volumetric overshoot compensation. |
 | Q24, Q70, Q81, Q89 | App and HA may clear diagnostics and reset statistics. HA reset controls default to disabled. Retained commands must never repeat a reset. |
 | Q62–81 | Count usage offline. No backflush timestamp or calendar trigger. Cleaning reminders use qualifying pours. Broader maintenance calculations belong in the app. Avoid arbitrary backflush limits. |
-| Q82–88, Q93–96, Q106 | Anyone nearby may pair. Encryption protects traffic but does not establish ownership. Pairing also authorizes LAN enrollment. No roles, physical pairing gate or device-management UI. |
+| Q82–88, Q93–96, Q106 | Anyone nearby may pair. Encryption protects traffic but does not establish ownership. No roles, physical pairing gate or device-management UI. LAN access for the app was [dropped to free memory](https://github.com/niklasarnitz/brewpilot/issues/112). |
 | Q89, Q98–104 | HA can initiate a signed firmware download through its native update entity. No automatic installs, beta channel or user-requested downgrade. Automatic rollback remains essential. |
 | Q121–123 | Keep detailed curves and long-term history on the phone to limit ESP32 flash use. Diagnostic export does not include configuration backup or restore. |
 
