@@ -11,12 +11,7 @@ export const op = {
   repairCleaning: 17, scaleActivity: 18, teach: 19, setSecondaryScale: 21, searchScales: 22,
 } as const;
 
-type Transport = 'lan' | 'ble';
-export type MachineRequest = (operation: number, payload: Uint8Array, forEdit?: boolean) => Promise<Uint8Array>;
-
-export function commandAvailability(available: readonly Transport[], locked: boolean) {
-  return { transport: available.at(0), commandsOnline: available.length > 0 && !locked };
-}
+export type MachineRequest = (operation: number, payload: Uint8Array) => Promise<Uint8Array>;
 
 const reads = new Set<number>([op.settings, op.health, op.counters, op.diagnostics,
   op.shotHistory, op.liveSamples, op.scaleAssignments, op.scaleActivity]);
@@ -47,17 +42,13 @@ function readReply(bytes: Uint8Array) {
 }
 
 export function commandSession(hello: Uint8Array, exchange: (frame: Uint8Array) => Promise<Uint8Array>): MachineRequest {
-  const { operation, token, id, result } = readReply(hello);
-  if (hello.length !== replyHeader || operation !== 0 || token === 0 || id !== 0 || result !== 0)
+  const { token, ...head } = readReply(hello);
+  if (hello.length !== replyHeader || head.operation !== 0 || token === 0 || head.id !== 0 || head.result !== 0)
     throw new Error('Invalid machine session');
-  return commandFrames(token, exchange);
-}
-
-function commandFrames(token: number, exchange: (frame: Uint8Array) => Promise<Uint8Array>): MachineRequest {
   let nextId = 1;
   return async (operation, payload) => {
-    if (token && nextId > 0xffffffff) throw new Error('Machine session expired');
-    const id = token ? nextId++ : 1; // Sessionless reads have no replay state.
+    if (nextId > 0xffffffff) throw new Error('Machine session expired');
+    const id = nextId++;
     const frame = new Uint8Array(requestHeader + payload.length);
     frame[0] = version;
     frame[1] = operation;
@@ -76,57 +67,6 @@ function commandFrames(token: number, exchange: (frame: Uint8Array) => Promise<U
   };
 }
 
-type LanRoute = 'status' | 'session' | 'command' | 'firmware' | 'firmwareInstall' | 'firmware/check';
-type LanExchange = (route: LanRoute, body: Uint8Array) => Promise<Uint8Array>;
-
-export function machineLanRequests() {
-  const pending = new Map<string, Promise<void>>();
-  const empty = new Uint8Array(0);
-
-  return function connect(id: string, signal: AbortSignal, send: LanExchange) {
-    function exchange(route: LanRoute, body: Uint8Array = empty) {
-      const run = (pending.get(id) ?? Promise.resolve()).then(async () => {
-        if (signal.aborted) throw new Error('LAN connection ended');
-        const reply = await send(route, body);
-        if (signal.aborted) throw new Error('LAN connection ended');
-        return reply;
-      });
-      // An aborted link can still own the native HTTPS socket until its exchange settles.
-      const tail = run.then(() => {}, () => {});
-      pending.set(id, tail);
-      void tail.then(() => {
-        if (pending.get(id) === tail) pending.delete(id);
-      });
-      return run;
-    }
-
-    const post = (frame: Uint8Array) => exchange('command', frame);
-    const observe = commandFrames(0, post);
-    let session: MachineRequest | undefined;
-    const commands: MachineRequest = async (operation, payload, forEdit) => {
-      const editingSettings = operation === op.settings && forEdit;
-      if (reads.has(operation) && !editingSettings) return observe(operation, payload);
-      for (let attempt = 0; ; attempt++) {
-        session ??= commandSession(await exchange('session'), post);
-        try {
-          return await session(operation, payload);
-        } catch (error) {
-          if (!(error instanceof MachineCommandRejected) || error.result !== 4) throw error;
-          session = undefined;
-          if (attempt || !editingSettings) throw error;
-        }
-      }
-    };
-    return {
-      status: () => exchange('status'),
-      commands,
-      firmware: () => exchange('firmware'),
-      installFirmware: (ticket: Uint8Array) => exchange('firmwareInstall', ticket.slice()),
-      checkFirmware: () => exchange('firmware/check'),
-    };
-  };
-}
-
 export function pendingBleReply(bytes: Uint8Array, frame: Uint8Array) {
   const reply = readReply(bytes);
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
@@ -138,53 +78,46 @@ export function pendingBleReply(bytes: Uint8Array, frame: Uint8Array) {
 
 type Link = { request: MachineRequest; failed: () => void };
 
-// A router lives for one selection. Replacing a transport never changes its machine ID.
+// A router lives for one selection. Reconnecting replaces its link, never its machine ID.
 export function machineCommands(machineId: string) {
-  const links: Partial<Record<Transport, Link>> = {};
+  let link: Link | undefined;
   let closed = false;
   let tail: Promise<unknown> = Promise.resolve();
 
-  function detach(transport: Transport, link: Link) {
-    if (links[transport] !== link) return;
-    delete links[transport];
-    return link;
-  }
-
   return {
     machineId,
-    attach(transport: Transport, peerId: string, link: Link) {
+    attach(peerId: string, next: Link) {
       if (closed || peerId !== machineId) return () => {};
-      links[transport] = link;
-      return () => { detach(transport, link); };
+      link = next;
+      return () => { if (link === next) link = undefined; };
     },
     close() {
       closed = true;
-      delete links.lan;
-      delete links.ble;
+      link = undefined;
     },
-    request(operation: number, payload: Uint8Array, forEdit?: boolean) {
+    request(operation: number, payload: Uint8Array) {
       if (!Number.isInteger(operation) || operation < 1 || operation > 255 || payload.length > requestLimit - requestHeader)
         return Promise.reject(new Error('Invalid machine command'));
       const bytes = payload.slice();
       const readOnly = reads.has(operation);
       const run = tail.then(async () => {
-        for (const transport of ['lan', 'ble'] as const) {
-          const link = links[transport];
-          if (!link || closed) continue;
-          try {
-            const reply = await link.request(operation, bytes, forEdit);
-            if (closed) throw new Error('Machine selection changed');
-            return reply;
-          } catch (error) {
-            if (error instanceof MachineCommandRejected) {
-              if (!readOnly && error.result === 5) throw new UncertainMachineWrite(error);
-              throw error;
-            }
-            detach(transport, link)?.failed();
-            if (!readOnly) throw new UncertainMachineWrite(error);
+        const current = link;
+        if (!current) throw new Error('No command connection to the selected machine');
+        try {
+          const reply = await current.request(operation, bytes);
+          if (closed) throw new Error('Machine selection changed');
+          return reply;
+        } catch (error) {
+          if (error instanceof MachineCommandRejected) {
+            if (!readOnly && error.result === 5) throw new UncertainMachineWrite(error);
+            throw error;
           }
+          if (link === current) {
+            link = undefined;
+            current.failed();
+          }
+          throw readOnly ? error : new UncertainMachineWrite(error);
         }
-        throw new Error('No command connection to the selected machine');
       });
       tail = run.catch(() => {});
       return run;

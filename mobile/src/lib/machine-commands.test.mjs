@@ -24,7 +24,7 @@ test('command v2 emits little-endian envelopes and consumes an ID even on dispat
   assert.deepEqual(await send(5, bytes(17)), bytes(19, 0));
 });
 
-test('command v2 refuses a foreign session, wrong operation, pending HTTP reply and malformed hello', async () => {
+test('command v2 refuses a foreign session, wrong operation, pending reply and malformed hello', async () => {
   const cases = [
     () => bytes(2, 1, 0, ...token.slice(1), 1, 0, 0, 0, 0),
     () => bytes(2, 2, ...token, 1, 0, 0, 0, 0),
@@ -49,43 +49,43 @@ test('BLE polls past an earlier reply and stops only on the matching definitive 
   await send(2, bytes());
 });
 
-test('an interrupted write is never replayed and a caller can reconcile on BLE', async () => {
+test('an interrupted write is never replayed and a caller can reconcile after reconnecting', async () => {
   const target = machineCommands('A0123456789B');
-  const writes = [];
-  const ble = [];
-  target.attach('lan', 'A0123456789B', {
-    request: async (op, payload) => { writes.push([op, ...payload]); throw new Error('reply lost'); }, failed: () => {},
-  });
-  target.attach('ble', 'A0123456789B', {
-    request: async (op) => { ble.push(op); return bytes(98); }, failed: () => {},
+  const calls = [];
+  let failures = 0;
+  target.attach('A0123456789B', {
+    request: async (op, payload) => { calls.push([op, ...payload]); throw new Error('reply lost'); }, failed: () => { failures++; },
   });
   await assert.rejects(target.request(12, bytes(2, 1, 0, 1)), UncertainMachineWrite);
-  assert.deepEqual(writes, [[12, 2, 1, 0, 1]]);
-  assert.deepEqual(ble, []);
+  assert.equal(failures, 1);
+  await assert.rejects(target.request(3, bytes()), /selected machine/);
+  assert.deepEqual(calls, [[12, 2, 1, 0, 1]]);
+  target.attach('A0123456789B', { request: async (op) => { calls.push([op]); return bytes(98); }, failed: () => {} });
   assert.deepEqual(await target.request(3, bytes()), bytes(98));
-  assert.deepEqual(ble, [3]);
+  assert.deepEqual(calls, [[12, 2, 1, 0, 1], [3]]);
 });
 
-test('op 16 falls back on transport loss, but not on application rejection', async () => {
+test('a rejected command keeps the link, and a duplicate leaves a write uncertain', async () => {
   const target = machineCommands('A');
-  const calls = [];
-  target.attach('ble', 'A', { request: async () => { calls.push('ble'); return bytes(99); }, failed: () => {} });
-  target.attach('lan', 'A', { request: async () => { throw new MachineCommandRejected(1); }, failed: () => {} });
+  let result = 1;
+  target.attach('A', {
+    request: async () => { throw new MachineCommandRejected(result); }, failed: () => assert.fail('link was dropped'),
+  });
   await assert.rejects(target.request(16, bytes()), MachineCommandRejected);
-  assert.deepEqual(calls, []);
-  target.attach('lan', 'A', { request: async () => { calls.push('lan'); throw new Error('lost'); }, failed: () => {} });
-  assert.deepEqual(await target.request(16, bytes()), bytes(99));
-  assert.deepEqual(calls, ['lan', 'ble']);
+  await assert.rejects(target.request(7, bytes()), MachineCommandRejected);
+  result = 5;
+  await assert.rejects(target.request(16, bytes()), MachineCommandRejected);
+  await assert.rejects(target.request(7, bytes()), UncertainMachineWrite);
 });
 
 test('queued commands are isolated by machine and cannot run after a selection change', async () => {
   const target = machineCommands('A');
   let writes = 0;
-  target.attach('lan', 'B', { request: async () => { writes++; return bytes(); }, failed: () => {} });
+  target.attach('B', { request: async () => { writes++; return bytes(); }, failed: () => {} });
   await assert.rejects(target.request(1, bytes()), /selected machine/);
   const started = Promise.withResolvers();
   const first = Promise.withResolvers();
-  target.attach('ble', 'A', { request: async () => { writes++; started.resolve(); return first.promise; }, failed: () => {} });
+  target.attach('A', { request: async () => { writes++; started.resolve(); return first.promise; }, failed: () => {} });
   const reading = target.request(1, bytes());
   const queued = target.request(9, bytes(3, 65));
   await started.promise;

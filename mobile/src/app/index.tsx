@@ -47,7 +47,7 @@ function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: Ma
 
 export default function Dashboard() {
   const session = use(MachineContext)!;
-  const { snapshot, balance, reconnecting, live, finishedShots, closeFinishedShot, shots, transport, available, settings } = session;
+  const { snapshot, balance, reconnecting, live, finishedShots, closeFinishedShot, shots, settings } = session;
   const names = settings?.doseState === 'loaded' ? settings.names.map((name) => name.trim()) : undefined;
   const targetWeights = settings?.doseState === 'loaded' && settings.mode === 1 ? settings.targets : undefined;
   const { fontScale } = useWindowDimensions();
@@ -64,7 +64,6 @@ export default function Dashboard() {
   const status = reconnecting ? 'Reconnecting…' : activities.join(' · ') || 'Idle';
   const activityTone = activities.length ? 'live' : 'muted';
   const warnings = machineWarnings(state, settings?.doseState);
-  const [activeLink, standbyLink] = transport === 'lan' ? ['Wi-Fi', 'Bluetooth'] : ['Bluetooth', 'Wi-Fi'];
   return (
     <ScrollView
       className="bg-page"
@@ -81,12 +80,6 @@ export default function Dashboard() {
           Up {Math.floor(uptime / 3600)}h {Math.floor(uptime / 60) % 60}m
         </Text>
       </View>
-      {transport && (
-        <Text accessibilityLiveRegion="polite" variant="detail" tone="muted">
-          {activeLink} active
-          {available.length > 1 ? ` · ${standbyLink} available` : ''}
-        </Text>
-      )}
       {!reconnecting && warnings.length > 0 && (
         <Card className="gap-2" accessibilityLiveRegion="polite">
           <Text variant="headline" tone="error">Machine warnings</Text>

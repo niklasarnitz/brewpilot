@@ -17,10 +17,10 @@ async function changedEvents(commands: MachineCommands, previous: DiagnosticEven
 
 export function DiagnosticAlerts() {
   const session = use(MachineContext)!;
-  const { request, machineId, transport, reconnecting, updating } = session;
+  const { request, machineId, reconnecting, updating } = session;
   const recent = useRef<{ machineId: string; events: DiagnosticEvent[] }>(null);
   const [observed, setObserved] = useState<{ machineId: string; mask?: number; events?: DiagnosticEvent[] }>();
-  const ready = !!transport && !reconnecting && !updating && supportsCommands(session);
+  const ready = supportsCommands(session) && !reconnecting && !updating;
   useEffect(() => {
     if (!machineId || !ready) return;
     const commands = machineCommands(request);
@@ -48,7 +48,7 @@ export function DiagnosticAlerts() {
             ]);
         }
       } catch {
-        // The connection may be switching transports. Keep the last observed journal.
+        // The machine may be reconnecting. Keep the last observed journal.
       } finally {
         if (!stopped) timer = setTimeout(check, 8000);
       }

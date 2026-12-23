@@ -46,13 +46,5 @@ export function bleInstall(settle: (failure: string) => void) {
       if (attempt?.id === id && (running === attempt.version ||
         bootedAfterTransfer(attempt.transferStartedAt, requestedAt, uptime))) finish(attempt, running);
     },
-    async verifyLan(id: string, requestedAt: number, uptime: number, signal: AbortSignal,
-      readVersion: () => Promise<string>) {
-      const attempt = pending;
-      // LAN can stay up on the old boot, even if the version string is already a match.
-      if (attempt?.id !== id || signal.aborted || !bootedAfterTransfer(attempt.transferStartedAt, requestedAt, uptime)) return;
-      const running = await readVersion().catch(() => undefined);
-      if (!signal.aborted && running !== undefined) finish(attempt, running);
-    },
   };
 }

@@ -1,6 +1,6 @@
 type EndAttempt = (retryAfter?: number) => void;
 
-// One BLE attempt owns its callbacks. A retry never restarts the LAN connection or machine selection.
+// One BLE attempt owns its callbacks. A retry never restarts the machine selection.
 export function bleRecovery(attach: (signal: AbortSignal, end: EndAttempt) => void) {
   let attempt: AbortController | undefined;
   let pending: ReturnType<typeof setTimeout> | undefined;

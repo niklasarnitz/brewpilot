@@ -13,7 +13,7 @@ import { reconcileDoseFields, weighedTarget, weighedTenths } from '@/lib/doses';
 
 const unit = ['pulses', 'g', 'ms'];
 const labels = buttons.slice(0, 4);
-const loadSettings = (commands: MachineCommands) => commands.settingsForEdit();
+const loadSettings = (commands: MachineCommands) => commands.settings();
 
 function targetDraft(value: number, mode: number) {
   if (!value) return '';
