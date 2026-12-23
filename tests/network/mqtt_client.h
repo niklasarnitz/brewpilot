@@ -26,7 +26,7 @@ struct esp_mqtt_client_config_t
     struct { const char *client_id, *username; struct { const char *password; } authentication; } credentials;
     struct { struct { const char *topic, *msg; bool retain; } last_will; int keepalive; bool disable_clean_session; } session;
     struct { int timeout_ms; } network;
-    struct { int priority; } task;
+    struct { int priority, stack_size; } task;
 };
 
 struct FakeBroker
@@ -69,11 +69,13 @@ inline FakeBroker *esp_mqtt_client_init(const esp_mqtt_client_config_t *config)
     if (config->broker.address.transport == MQTT_TRANSPORT_OVER_SSL)
     {
         assert(broker.attachTrust && !config->broker.verification.skip_cert_common_name_check);
+        assert(!config->task.stack_size); // The SDK default leaves room for the handshake.
         ++broker.tlsClients;
     }
     else
     {
         assert(config->broker.address.transport == MQTT_TRANSPORT_OVER_TCP && !broker.attachTrust);
+        assert(config->task.stack_size == 4096);
         ++broker.plainClients;
     }
     return &broker;
@@ -123,7 +125,7 @@ inline int esp_mqtt_client_publish(FakeBroker *client, const char *topic, const 
     }
     else if (std::string(topic) == "brewpilot/test/diagnostics")
     {
-        assert(!retained && length > 0 && std::string_view(payload, length).find("diagnostic_history") != std::string_view::npos);
+        assert(retained && length > 0 && std::string_view(payload, length).find("diagnostic_history") != std::string_view::npos);
         ++client->diagnostics;
         client->lastDiagnostics.assign(payload, length);
     }

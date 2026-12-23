@@ -345,7 +345,7 @@ void Client::start()
     const auto queue = xQueueCreate(capacity, sizeof(Sample));
     if (!queue)
         return;
-    if (xTaskCreatePinnedToCore(runTask, "scale", 6144, this, 1, nullptr, 0) == pdPASS)
+    if (xTaskCreatePinnedToCore(runTask, "scale", 4096, this, 1, nullptr, 0) == pdPASS)
         samples = queue;
     else
         vQueueDelete(queue);

@@ -295,6 +295,7 @@ esp_err_t attachBrokerTrust(void *config)
 
 esp_mqtt_client_handle_t startBroker(const Settings &settings)
 {
+    constexpr int plainStackBytes = 4096; // About 2 KB used. TLS handshakes keep the SDK default of 6 KB.
     // The previous client and its callbacks have stopped. A newer save may already be pending.
     clientGeneration = settings.generation;
     esp_mqtt_client_config_t config{};
@@ -316,6 +317,8 @@ esp_mqtt_client_handle_t startBroker(const Settings &settings)
     config.session.keepalive = 30;
     config.network.timeout_ms = 3000;
     config.task.priority = 1; // The SDK default (5) can preempt the Arduino control loop during TLS handshakes.
+    if (!settings.tls)
+        config.task.stack_size = plainStackBytes;
     auto client = esp_mqtt_client_init(&config);
     if (client && (esp_mqtt_client_register_event(client, MQTT_EVENT_ANY, onMqttEvent, nullptr) != ESP_OK ||
                    esp_mqtt_client_start(client) != ESP_OK))
@@ -348,7 +351,6 @@ struct Connection
         bool sent = false;
         bool skipped = false;
         uint32_t hash = 0;
-        uint32_t sentAt = 0;
     } diagnosticState; // A hash instead of a copy: a full journal takes several kilobytes.
     std::array<uint8_t, 12> previous{};
     releaseService::Publication publishedFirmware;
@@ -533,6 +535,7 @@ struct Connection
         }
     }
 
+    // Retained, so new subscribers get the journal without repeats that need a large block of memory.
     void publishDiagnostics(const char *topic, const diagnostics::Log &log)
     {
         size_t size = 0;
@@ -542,8 +545,7 @@ struct Connection
             for (const char c : part)
                 hash = (hash ^ uint8_t(c)) * 16777619u;
         });
-        const auto now = millis();
-        if (diagnosticState.sent && hash == diagnosticState.hash && now - diagnosticState.sentAt < 60000)
+        if (diagnosticState.sent && hash == diagnosticState.hash)
             return;
         // Exceptions are off, so a failed new or string growth would abort. The next sample retries.
         const std::unique_ptr<char, decltype(&heap_caps_free)> payload(
@@ -558,11 +560,10 @@ struct Connection
         homeAssistant::diagnosticState(log, [out = payload.get()](std::string_view part) mutable {
             out = std::copy(part.begin(), part.end(), out);
         });
-        if (esp_mqtt_client_publish(client, topic, payload.get(), int(size), 0, false) >= 0)
+        if (esp_mqtt_client_publish(client, topic, payload.get(), int(size), 0, true) >= 0)
         {
             diagnosticState.sent = true;
             diagnosticState.hash = hash;
-            diagnosticState.sentAt = now;
         }
     }
 

@@ -719,7 +719,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
                 fake::now += 60000;
             break;
         }
-        assert(broker.details == 4 && broker.diagnostics == 4);
+        assert(broker.details == 4 && broker.diagnostics == 3); // The unchanged journal is retained, not repeated.
         sendSetting("firmware_install", "");
         assert(releaseCommands == 2);
         broker.connect();
@@ -755,22 +755,22 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         publishJournal(2);
         break;
     case 48:
-        assert(broker.diagnostics == 4);
+        assert(broker.diagnostics == 3);
         publishJournal(2); // Still no memory.
         break;
     case 49:
-        assert(broker.diagnostics == 4);
+        assert(broker.diagnostics == 3);
         fake::heapExhausted = false;
         broker.failedTopic = "brewpilot/test/diagnostics";
         publishJournal(2);
         break;
     case 50:
-        assert(broker.diagnostics == 4);
+        assert(broker.diagnostics == 3);
         broker.failedTopic.clear();
         publishJournal(2); // A failed send is not remembered as sent.
         break;
     default:
-        assert(broker.diagnostics == 5);
+        assert(broker.diagnostics == 4);
         assert(broker.firmwareState == firmware.state && broker.firmwareStatus == firmware.attributes);
         throw Finished{};
     }
