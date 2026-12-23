@@ -70,6 +70,8 @@ public:
     // Shot reads and boot reservation need an open handle; a slot write opens its own.
     Read readShot(unsigned slot, shots::Record &record);
     bool writeShot(unsigned slot, const shots::StoredBytes &bytes);
+    // Deletes a slot whose content is invalid. Needs an open handle like readShot.
+    bool removeShot(unsigned slot);
     // Numbers this boot, at least atLeast and above every stored shot.
     Read reserveBoot(uint32_t &boot, uint32_t atLeast, uint32_t highestStored, bool unreadableSlots);
     Read loadHistoryNamespace(uint64_t &value, bool bootReserved);

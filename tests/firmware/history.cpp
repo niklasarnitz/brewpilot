@@ -479,16 +479,23 @@ void shotEpochDamageWithoutHistory()
     const auto retired = shots::encode(old);
     testStorage["SHOT01"] = retired.size();
     testBlobs["SHOT01"].assign(retired.begin(), retired.end());
-    const auto before = testBlobs;
+    testFailWriteKey = "SHOT01";
+    ShotHistory undeletable;
+    undeletable.load(m.preferences);
+    testFailWriteKey.clear();
+    require(undeletable.storageFault() && testBlobs.count("SHOT01"),
+            "an invalid slot that cannot be deleted keeps blocking new slot writes");
     ShotHistory unsupported;
     unsupported.load(m.preferences);
+    require(!testBlobs.count("SHOT01") && !unsupported.entries().records[1].seq,
+            "a 30-byte slot from older firmware is deleted, not given a synthetic ID");
+    old.id = unsupported.startShot();
     unsupported.submit(old, false, millis());
     unsupported.commit({});
     testMillis += 5000;
     unsupported.save(m.preferences);
-    require(unsupported.storageFault() && !unsupported.startShot() &&
-                !shots::newest(unsupported.entries()) && testBlobs == before && !testStorage.count("SHOT_EPOCH"),
-            "a 30-byte slot is never assigned a synthetic ID, overwritten, or treated as evidence of a fresh ID space");
+    require(!unsupported.storageFault() && old.id && shots::newest(unsupported.entries()) == 1 && testBlobs.count("SHOT01"),
+            "history records again after the invalid slot is gone");
 }
 
 void shotHistoryOtaProbation()
@@ -812,17 +819,20 @@ void shotHistoryRecords()
     testBlobs["SHOT17"].resize(shots::recordSize + 1);
     std::fill_n(testBlobs["SHOT18"].begin() + shots::recordSize + 4, 4, '\0');
     std::fill_n(testBlobs["SHOT19"].begin() + shots::recordSize, 4, '\0');
-    const auto beforeReboot = testBlobs;
+    // Startup deletes the invalid slots and leaves the valid ones byte for byte.
+    auto kept = testBlobs;
+    for (const auto *key : {"SHOT07", "SHOT09", "SHOT10", "SHOT17", "SHOT18", "SHOT19"})
+        kept.erase(key);
     PreferenceHelper rebootPreferences;
     ShotHistory reboot;
     reboot.load(rebootPreferences);
     const auto &log = reboot.entries();
-    require(reboot.storageFault() && testStorage.at("SHOT_EPOCH") == 2 &&
+    require(!reboot.storageFault() && testStorage.at("SHOT_EPOCH") == 2 &&
                 shots::newest(log) == 25 && log.records[8].seq == 8 &&
                 !log.records[7].seq && !log.records[9].seq && !log.records[10].seq &&
                 !log.records[17].seq && !log.records[18].seq && !log.records[19].seq,
             "the log survives reboot without damaged slots, including invalid ID extensions");
-    require(testBlobs == beforeReboot, "startup never rewrites damaged or valid history slots");
+    require(testBlobs == kept, "startup deletes invalid slots and never rewrites valid ones");
     // A failed flash write keeps the shot in RAM.
     testFailWrite = true;
     m.tick(Event::CONTINUOUS);
@@ -841,13 +851,13 @@ void shotHistoryRecords()
     require(stored(26).seq == 26 && testBlobWrites == attempts + 1, "an idle pass retries without a new shot");
 
     // So does a flash that cannot be opened at all.
-    const auto slot7 = testBlobs.at("SHOT07");
+    const auto slot7 = testBlobs.count("SHOT07");
     testFailOpen = true;
     m.tick(Event::CONTINUOUS);
     m.tick(Event::CONTINUOUS, Event::NONE, false, 5000);
     testFailOpen = false;
     require(shots::newest(history.entries()) == 27 && history.entries().records[7].seq == 27 &&
-                testBlobs.at("SHOT07") == slot7,
+                testBlobs.count("SHOT07") == slot7,
             "when flash cannot be opened the shot stays in the log in RAM only");
     testMillis += 5000;
     m.save();
