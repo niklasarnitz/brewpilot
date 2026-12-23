@@ -28,7 +28,6 @@ struct esp_http_client_event_t
 struct esp_http_client {};
 using esp_http_client_handle_t = esp_http_client *;
 constexpr int ESP_ERR_HTTP_EAGAIN = 0x7007;
-constexpr int ESP_ERR_HTTP_CONNECTING = 0x7002;
 
 namespace fake
 {

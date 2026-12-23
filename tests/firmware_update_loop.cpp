@@ -191,7 +191,7 @@ struct TransferTests
         fake::httpHeaders = [] { fake::now += ota::stallTimeoutMs; };
         fake::failBegin = true;
         check(download() == Result::Timeout && fake::updateBegun == 0, "late headers never reach flash admission");
-        fake::httpOpenResult = ESP_ERR_HTTP_CONNECTING;
+        fake::httpOpenResult = ESP_ERR_HTTP_EAGAIN;
         fake::onDelay = [] { fake::now += ota::stallTimeoutMs; };
         check(download() == Result::Timeout && fake::httpConfig.is_async, "a slow TLS handshake exhausts preflight");
         fake::httpOpenResult = ESP_OK;
