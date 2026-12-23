@@ -27,7 +27,6 @@ class GroupHeadStateHandler
     Preset activePreset = Preset::None;
     uint32_t target = 0; // Pulses or milliseconds, latched when the valve is requested.
     bool timed = false; // Keep the unit until the closing frame has been recorded.
-    uint64_t settledPourMs = 0; // Applied interval, excluding tare and settlement.
     FlowMeter::Sample baseline{};
     FlowMeter::Sample wearSample{};
 
@@ -72,7 +71,7 @@ private:
     void closeShot(uint32_t pulses, uint32_t elapsed, int16_t weight, bool awaitingWeight);
 
     void startExtraction(Preset preset, Input input, uint32_t now);
-    void startScaleExtraction(bool isContinuous, uint32_t now);
+    void startScaleExtraction(uint32_t now);
     void handleScaleDose(FlowMeter::Sample flow, uint32_t now);
     bool queueScaleDose();
     void handleExtraction(FlowMeter::Sample flow);

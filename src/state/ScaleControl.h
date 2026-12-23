@@ -1,7 +1,6 @@
 #pragma once
 
 #include "domain/CommandResult.h"
-#include "domain/Doses.h"
 #include "domain/Scale.h"
 #include "config/SelectedMachine.h"
 #include "input/ButtonEvents.h"
@@ -15,9 +14,9 @@ namespace diagnostics { enum class ScaleAbort : int32_t; }
 class ScaleControl
 {
 public:
-    // A settled session's pulse estimate until finishSession(), or pulses per litre for CONTINUOUS.
-    // A nonzero group identifies the settled session even if no flow estimate was possible.
-    struct Learned { Preset preset; int group; uint32_t pulses; };
+    // A settled session's dose until finishSession(): pulses or milliseconds that pour the taught weight.
+    // A nonzero group identifies the settled session even if it measured no flow, which leaves amount at zero.
+    struct Learned { int group; uint64_t amount; uint32_t tenths; uint32_t flow; };
     // One shot's target and the overshoot learned for it, in tenths of a gram.
     struct WeightDose { uint16_t target; int correction; };
     // What a settled weight dose teaches about its overshoot. Group is zero-based.
@@ -32,7 +31,6 @@ public:
         bool owns(int group) const;
         uint8_t activeGroup() const;
         scale::Phase phase() const;
-        bool calibrating() const;
         bool programming() const;
         bool settled() const;
         int16_t lastShotWeight() const;
@@ -41,8 +39,9 @@ public:
         uint32_t tareRequest() const;
         bool confirmZero();
         int16_t liveWeight(uint32_t now) const;
-        void confirmClosure(uint32_t now, uint32_t pulses);
-        Progress progress(Preset preset, uint32_t pulses, uint32_t now);
+        // Amounts are pulses, or milliseconds of open valve for a timed dose.
+        void confirmClosure(uint32_t now, uint64_t amount);
+        Progress progress(Preset preset, uint64_t amount, uint32_t now);
 
     private:
         friend class ScaleControl;
@@ -67,10 +66,14 @@ public:
             int stableWeight = 0;
             uint32_t closedAt = 0;
             uint32_t stableAt = 0;
-            uint32_t pulses = 0;
+            uint64_t amount = 0;
         };
         Settlement settlement;
         bool sessionShot = false;
+        // Where the second half of a program shot began. The start of the shot stands in until a reading reaches it.
+        struct Point { int weight = 0; uint64_t amount = 0; };
+        Point halfway;
+        int stopWeight = 0;
         int shotWeight = 0, shotCorrection = 0;
         uint16_t shotTarget = 0;
         enum class Plateau { Waiting, Stable, Invalid };
@@ -78,10 +81,10 @@ public:
         int maxOvershootTenths() const;
         Progress abortShot(diagnostics::ScaleAbort cause) const;
         std::optional<diagnostics::ScaleAbort> zeroFailure() const;
-        Progress settleSession(Preset preset, uint32_t now);
+        Progress settleSession(uint32_t now);
         Progress progressTare(uint32_t now);
-        Progress progressPour(Preset preset, uint32_t pulses, uint32_t now);
-        uint32_t estimatePulses() const;
+        Progress progressPour(Preset preset, uint64_t amount, uint32_t now);
+        Learned learnedDose() const;
         bool saving() const;
         scale::Link link(uint32_t now) const;
         void update(scale::Sample reading);
@@ -101,33 +104,18 @@ private:
     std::array<Channel, groupCount> channels;
     unsigned channelIndex(int group) const;
     scale::Observation observe(int group, uint32_t now, bool enabled) const;
-    struct Point { int weight; uint32_t pulses; };
-    // One point per rising tenth of a gram covers the full program correction window.
-    std::array<Point, scale::programOvershootTenths + 2> history{};
-    unsigned points = 0;
-    // One app session at a time: program by weight teaches a dose key from one weighed shot; a calibration
-    // pours a continuous shot into a bowl that stops at 200 g. Saving waits for the weight to settle and
-    // the result to reach flash; a calibration has no Open state.
-    bool calibrationReady = false;
+    // Program by weight teaches a dose key from one weighed shot. Saving waits for the weight to settle
+    // and the result to reach flash.
     scale::Program session = scale::Program::Idle;
     uint32_t sessionAt = 0;
     uint16_t teachingTarget = 0; // Tenths of a gram.
-    uint8_t calibrationGroup = 0;
     Learned sessionResult{};
-    std::array<uint16_t, 2> pulsesPerLitre{};
-    std::array<StoredRecord, 2> calibrationRecords{StoredRecord{diagnostics::Setting::CalibrationOne},
-                                                   StoredRecord{diagnostics::Setting::CalibrationTwo}};
-    void readCalibration(PreferenceHelper &preferences, unsigned index);
 
-    bool startsArmedSession(GroupHeadButtonEvent dose, int group) const;
-    void updateSession(const Channel &channel, uint32_t now);
-    // Idle cancels a session of this kind, Open or Armed starts one.
-    CommandResult change(scale::Program state, uint16_t targetWeight, int targetGroup);
+    bool startsArmedSession(GroupHeadButtonEvent dose) const;
 
 public:
     ScaleControl(Programming &reservation, CorrectionSink corrections);
     void loadSelection(PreferenceHelper &preferences);
-    void loadCalibration(PreferenceHelper &preferences);
     void recover(PreferenceHelper &preferences); // Call only when idle.
     // Loop task only. Pass busy for active operations, OTA and the pass that stops them.
     CommandResult setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
@@ -147,21 +135,15 @@ public:
     void cancelCorrection();
     bool reservesProgramming() const;
     bool anyActive() const;
-    void saveCalibration(PreferenceHelper &preferences, const Learned &learned);
-    CommandResult program(scale::Program command, uint16_t weight);
+    // Idle cancels the session, Open or Armed starts one.
+    CommandResult program(scale::Program state, uint16_t weight);
     scale::Program teachingState() const;
     void disarmTeaching();
-    void disarmCalibration(int group);
     scale::Activity activity(bool enabled) const;
     bool enabled() const;
     bool required(GroupHeadButtonEvent dose, int group) const;
     // A finished result for this group is waiting to be written to flash.
     bool savingForGroup(int group) const;
-    // Arms the group, or cancels its session.
-    CommandResult calibrate(bool arm, int group);
-    doses::Calibration calibrationState() const;
-    int calibrationTarget() const;
-    int armedCalibrationGroup() const;
     Learned learned() const;
     void finishSession(bool saved);
     // False until the weight after the latest shot settles or that wait ends.

@@ -1,4 +1,5 @@
-import { use, useState } from 'react';
+import { Fragment, useState } from 'react';
+import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
 import { buttons, doseModeLabels } from '@/ble/protocol';
 import { type MachineCommands, type MachineSettings, parseTarget, parseUnsigned, validDoseName } from '@/ble/machine-settings';
@@ -8,8 +9,7 @@ import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
-import { reconcileDoseFields } from '@/lib/doses';
+import { reconcileDoseFields, weighedTarget, weighedTenths } from '@/lib/doses';
 
 const unit = ['pulses', 'g', 'ms'];
 const labels = buttons.slice(0, 4);
@@ -26,13 +26,9 @@ export default function MachineDoses() {
 
 function DoseContent(form: CommandForm<MachineSettings>) {
   const { mode, doseState, teaMs } = form.data;
-  const { snapshot, dosing } = use(MachineContext)!;
   return (
     <>
       <DoseEditor key={`${mode}:${doseState === 'unreadable'}`} {...form} />
-      {mode === 0 && doseState === 'loaded' && snapshot?.meters && dosing && (
-        <Action label="Edit volumes" run={() => router.push('/settings/doses')} />
-      )}
       <TeaEditor key={teaMs} {...form} />
       <Action label="Scale assignment" run={() => router.push('/settings/scale-assignment')} />
     </>
@@ -64,6 +60,15 @@ function DoseEditor({ data, blocked: busy, run }: CommandForm<MachineSettings>) 
   const targets = drafts.map((draft) => parseTarget(draft, targetMode));
   const validTargets = targets.every((value) => value !== undefined);
   const canSaveTargets = validTargets && targets.some((value, i) => value !== data.targets[i]);
+  // The weight each draft pours, from the last shot programmed by weight. Steps remount their field.
+  const weights = data.weighed.map((weighed, i) => replacing || mode === 1 ? undefined : weighedTenths(weighed, targets[i] ?? 0));
+  const [steps, setSteps] = useState([0, 0, 0, 0]);
+
+  function step(index: number, tenths: number) {
+    const target = String(weighedTarget(data.weighed[index], weights[index]! + tenths));
+    setEdit((old) => ({ ...old, targets: old.targets.map((item, i) => i === index ? target : item) }));
+    setSteps((old) => old.map((count, i) => i === index ? count + 1 : count));
+  }
 
   function changeMode() {
     confirmChange(`Switch to ${doseModeLabels[nextMode]}?`,
@@ -103,11 +108,27 @@ function DoseEditor({ data, blocked: busy, run }: CommandForm<MachineSettings>) 
         <Text variant="detail" tone={validTargets ? 'muted' : 'error'}>
           {targetMode === 1 ? 'Enter 1.0 to 100.0 g, with up to one decimal.' : `Enter a positive whole number of ${unit[targetMode]}.`} Leave blank to unset.
         </Text>
-        {labels.map((label, i) => (
-          <NumberField key={JSON.stringify([label, fields.targets[i]])} label={`${fields.names[i].trim() || label} (${unit[targetMode]})`}
-            initial={drafts[i]} blocked={blocked} decimal={targetMode === 1}
-            onChange={(value) => setEdit((old) => ({ ...old, targets: old.targets.map((item, index) => index === i ? value : item) }))} />
-        ))}
+        {labels.map((label, i) => {
+          const name = fields.names[i].trim() || label;
+          const weight = weights[i];
+          return (
+            <Fragment key={label}>
+              <NumberField key={JSON.stringify([label, fields.targets[i], steps[i]])} label={`${name} (${unit[targetMode]})`}
+                initial={drafts[i]} blocked={blocked} decimal={targetMode === 1}
+                onChange={(value) => setEdit((old) => ({ ...old, targets: old.targets.map((item, index) => index === i ? value : item) }))} />
+              {weight !== undefined && (
+                <View className="flex-row items-center justify-end">
+                  <Step sign="−" label={`${name}: 0.5 g less`} off={blocked || weight - 5 < 10} run={() => step(i, -5)} />
+                  <Text variant="detail" className="w-20 text-center">{`≈ ${(weight / 10).toFixed(1)} g`}</Text>
+                  <Step sign="+" label={`${name}: 0.5 g more`} off={blocked || weight + 5 > 1000} run={() => step(i, 5)} />
+                </View>
+              )}
+            </Fragment>
+          );
+        })}
+        {weights.some((weight) => weight !== undefined) && (
+          <Text variant="detail" tone="muted">Weights come from the last shot programmed by weight.</Text>
+        )}
         {!replacing && (
           <Action primary label="Save targets" off={blocked || !canSaveTargets}
             run={() => { if (validTargets) run((commands) => commands.setTargets(revision, targets)); }} />
@@ -140,6 +161,15 @@ function TeaEditor({ data, blocked, run }: CommandForm<MachineSettings>) {
       <Action label="Save duration" off={blocked || teaMs === undefined || teaMs === data.teaMs}
         run={() => { if (teaMs !== undefined) run((commands) => commands.setTea(teaMs)); }} />
     </Card>
+  );
+}
+
+function Step({ sign, label, off, run }: Readonly<{ sign: string; label: string; off: boolean; run: () => void }>) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off }} disabled={off}
+      onPress={run} hitSlop={6} className="px-4 py-1 active:opacity-60">
+      <Text variant="headline" tone={off ? 'muted' : 'accent'}>{sign}</Text>
+    </Pressable>
   );
 }
 

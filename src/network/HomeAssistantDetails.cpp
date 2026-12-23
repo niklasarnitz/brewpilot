@@ -314,9 +314,7 @@ bool discoverDetails(std::string_view id, std::string_view displayName, const Pu
             !config("sensor", join({prefix, "_flow_edge_ms"}), join({title, " last flowmeter edge (ms since boot)"}), diagnostic) ||
             !config("sensor", join({prefix, "_scale_link"}), join({title, " scale connection"}), "") ||
             !config("sensor", join({prefix, "_scale_weight"}), join({title, " scale weight"}),
-                    R"(,"device_class":"weight","unit_of_measurement":"g")") ||
-            (FLOWMETERS_ACTIVE && !config("button", join({"calibrate_", prefix}), join({"Arm ", title, " calibration"}),
-                    R"(,"payload_press":"PRESS","entity_category":"config")", true, false)))
+                    R"(,"device_class":"weight","unit_of_measurement":"g")"))
             return false;
     }
     for (size_t i = 0; i < 4; ++i)
@@ -345,10 +343,8 @@ bool discoverDetails(std::string_view id, std::string_view displayName, const Pu
                   R"(,"entity_category":"config","min":0,"max":32)", true) &&
            config("text", "scale_assignment", "Assigned scale (address/type/driver)",
                   R"(,"entity_category":"config","max":21)", true) &&
-           config("sensor", "calibration_status", "Calibration status", "") &&
-           config("sensor", "calibration_group", "Calibration group", "") &&
            config("sensor", "program_status", "Program by Weight status", "") &&
-           config("button", "cancel_arm", "Cancel armed program or calibration",
+           config("button", "cancel_arm", "Cancel armed program",
                   R"(,"payload_press":"PRESS","entity_category":"config")", true, false) &&
            config("number", "program_weight", "Arm Program by Weight",
                   R"(,"min":1,"max":100,"step":0.1,"mode":"box","unit_of_measurement":"g")", true, false) &&
@@ -441,8 +437,6 @@ network::Command detailsCommand(std::string_view key, std::string_view value)
     for (uint8_t group = 1; group <= groupCount; ++group)
     {
         const auto prefix = groupKey(group);
-        if (FLOWMETERS_ACTIVE && key == join({"calibrate_", prefix}))
-            return {Kind::Calibrate, group};
         if (key == join({"reset_", prefix, "_cleaning"}))
             return {Kind::ResetCleaning, group};
         const auto usage = join({"reset_usage_", prefix});
@@ -501,11 +495,8 @@ void detailsState(const Details &snapshot, std::string &json, std::string_view d
     fields.binary("cleaning_concurrent", snapshot.cleaning.concurrentBrewing);
     constexpr const char *modes[]{"Volumetric", "Brew by weight", "Timed"};
     constexpr const char *program[]{"Idle", "Open", "Armed", "Running", "Saving", "Saved", "Failed"};
-    constexpr const char *calibration[]{"Idle", "Armed", "Running", "Settling", "Saved", "Failed"};
     fields.text("dose_mode", modes[unsigned(snapshot.doses.mode)]);
     fields.text("program_status", program[unsigned(snapshot.program)]);
-    fields.text("calibration_status", calibration[unsigned(snapshot.calibration)]);
-    fields.available("calibration_group", snapshot.calibrationGroup != 0, snapshot.calibrationGroup);
     const auto assignment = [&](std::string_view key, const std::optional<scale::Identity> &scale, std::string_view unassigned) {
         if (!scale)
         {

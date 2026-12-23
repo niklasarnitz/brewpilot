@@ -77,7 +77,7 @@ scale::Identity getIdentity(const uint8_t *data)
 
 void settings(const MachineSettings &volumes, uint32_t revision, Writer out)
 {
-    static_assert(replyHeader + 6 + sizeof(DoseValues) + sizeof(DoseSettings::names) + 4 + 1 + 5 * 4 + 9 <= replyLimit);
+    static_assert(replyHeader + 6 + sizeof(DoseValues) + sizeof(DoseSettings::names) + 4 + 1 + 5 * 4 + 9 + 4 * 10 <= replyLimit);
     const auto &dose = volumes.dose;
     const auto &doses = dose.settings();
     out.put(revision);
@@ -92,6 +92,12 @@ void settings(const MachineSettings &volumes, uint32_t revision, Writer out)
         out.put(volumes.cleaning.settings().*field);
     out.put(volumes.tea.duration());
     putIdentity(out, volumes.scale.scaleIdentity());
+    for (const auto &weighed : doses.weighed)
+    {
+        out.put(weighed.amount);
+        out.put(uint16_t(weighed.tenths));
+        out.put(weighed.flow);
+    }
 }
 
 void health(StateHandler &state, Writer out)
@@ -395,21 +401,6 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         }
         constexpr Program commands[]{Program::Idle, Program::Open, Program::Armed};
         return Result(dose.teach(commands[data[0]], weight, machine.scaleStartBlocked));
-    }
-    case Operation::Calibrate:
-    {
-        if constexpr (!FLOWMETERS_ACTIVE)
-            return Result::Invalid;
-        if (size != 2 || data[0] > 2 || !installed(data[1]))
-            return Result::Invalid;
-        if (data[0] == 2)
-        {
-            machine.settings.scale.disarmCalibration(data[1]);
-            return Result::Ok;
-        }
-        if (data[0] && machine.scaleStartBlocked)
-            return Result::Busy;
-        return Result(machine.settings.scale.calibrate(data[0], data[1]));
     }
     default:
         return Result::Invalid;

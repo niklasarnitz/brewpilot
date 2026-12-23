@@ -4,8 +4,8 @@ import { machineCommands } from '../ble/machine-settings.ts';
 import { decode } from '../ble/protocol.ts';
 import { isBusy } from './activities.ts';
 import {
-  canArmWeight, doneStep, endWeightLearning, learnedDose, learnedDuration, programFailure, programStep, programSteps,
-  supportsWeightLearning, timedTargets, weightBar,
+  canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, programFailure, programStep, programSteps,
+  supportsWeightLearning, weightBar,
 } from './program-progress.ts';
 
 test('program steps follow the session state and the scale phase', () => {
@@ -23,21 +23,28 @@ test('program steps follow the session state and the scale phase', () => {
   assert.deepEqual(programStep('idle'), { step: 0, busy: true });
 });
 
-test('the weight bar fills to the target and shows the drip past it', () => {
+test('the weight bar shows the drip from where the valve closed', () => {
   assert.deepEqual(weightBar(null, 360), { fill: 0, drip: 0, target: 1 / 1.15 });
   assert.deepEqual(weightBar(-12, 360), { fill: 0, drip: 0, target: 1 / 1.15 });
   const pouring = weightBar(180, 360);
   assert.ok(Math.abs(pouring.fill - 180 / 414) < 1e-12);
   assert.equal(pouring.drip, 0);
+  // 42 g closes at 40 g: a shot that lands on its target dripped 2 g.
+  const landed = weightBar(420, 420);
+  assert.ok(Math.abs(landed.fill - 400 / 483) < 1e-12);
+  assert.ok(Math.abs(landed.drip - 20 / 483) < 1e-12);
+  assert.ok(Math.abs(landed.fill + landed.drip - landed.target) < 1e-12);
   // Far past the target the bar rescales so that fill and drip stay within its width.
   const over = weightBar(500, 360);
   assert.equal(over.fill + over.drip, 1);
   assert.equal(over.target, 360 / 500);
 });
 
-test('the learned dose is the key whose count changed', () => {
-  assert.deepEqual(learnedDose([10, 20, 30, 40], [10, 24, 30, 40]), { key: 1, before: 20, after: 24 });
-  assert.equal(learnedDose([10, 20, 30, 40], [10, 20, 30, 40]), undefined);
+test('the valve closes early by a twentieth of the target, at most 2.0 g', () => {
+  assert.equal(closesAt(420), 400);
+  assert.equal(closesAt(360), 342);
+  assert.equal(closesAt(1000), 980);
+  assert.equal(closesAt(10), 10);
 });
 
 test('leaving disarms through the reconnected balance only for the owning machine', async () => {
@@ -85,25 +92,48 @@ test('Timed learning can arm without meters, but needs live writable Bluetooth a
   ]) assert.equal(canArmWeight(opened, isBusy(busy)), false);
 });
 
-test('Timed result uses full 32-bit Settings durations, not legacy pulse or scale targets', async () => {
-  const reply = Buffer.alloc(48);
+test('the result names the key whose target or weighed record changed, from full 32-bit Settings', async () => {
+  // Settings without a scale: targets at 6 + 4i, names at 22, weighed records at 48 + 10i.
+  const reply = Buffer.alloc(88);
   reply[4] = 2;
   reply.writeUInt32LE(10000, 27);
   reply.writeUInt32LE(5, 35);
-  reply.writeUInt32LE(12345, 14);
+  reply.writeUInt32LE(12340, 14);
   const commands = machineCommands(async (op, payload) => {
     assert.equal(op, 1);
     assert.equal(payload.length, 0);
     return Uint8Array.from(reply);
   });
-  const before = timedTargets(await commands.settings());
+  const weigh = (key, amount, tenths, flow) => {
+    reply.writeUInt32LE(amount, 48 + 10 * key);
+    reply.writeUInt16LE(tenths, 52 + 10 * key);
+    reply.writeUInt32LE(flow, 54 + 10 * key);
+  };
+  const timed = await commands.settings();
   reply.writeUInt32LE(70031, 14);
-  assert.deepEqual(learnedDuration(before, await commands.settings()), { key: 2, change: '12345 ms → 70031 ms' });
-  assert.equal(learnedDuration(timedTargets(await commands.settings()), await commands.settings()), undefined);
-  for (const [mode, state] of [[2, 1], [2, 2], [0, 0], [1, 0]]) {
-    reply.set([mode, state], 4);
-    const settings = await commands.settings();
-    assert.throws(() => timedTargets(settings), /Timed dose settings are unavailable/);
-    assert.throws(() => learnedDuration(before, settings), /Timed dose settings are unavailable/);
+  weigh(2, 70031, 420, 600);
+  assert.deepEqual(learnedDose(timed, await commands.settings()),
+    { title: 'Right single saved for 42.0 g', change: '70.03 s (before: 12.34)' });
+  assert.equal(learnedDose(await commands.settings(), await commands.settings()), undefined);
+
+  // Volumetric with a custom name for the first key, which shifts the weighed records by 3 bytes.
+  reply.fill(0, 6, 22);
+  reply.fill(0, 48);
+  reply[4] = 0;
+  const named = Buffer.concat([reply.subarray(0, 22), Buffer.from([3, 0x41, 0x42, 0x43]), reply.subarray(23)]);
+  const volumetric = machineCommands(async () => Uint8Array.from(named));
+  const before = await volumetric.settings();
+  named.writeUInt32LE(2497, 6);
+  named.writeUInt32LE(2497, 51);
+  named.writeUInt16LE(420, 55);
+  named.writeUInt32LE(16000, 57);
+  assert.deepEqual(learnedDose(before, await volumetric.settings()), { title: 'ABC saved for 42.0 g', change: '2497 pulses' });
+  // The same amount saved again still names the key through its weighed record.
+  const again = await volumetric.settings();
+  named.writeUInt16LE(421, 55);
+  assert.deepEqual(learnedDose(again, await volumetric.settings()), { title: 'ABC saved for 42.1 g', change: '2497 pulses (before: 2497)' });
+  for (const [mode, state] of [[0, 1], [0, 2], [2, 0]]) {
+    named.set([mode, state], 4);
+    assert.equal(learnedDose(before, await volumetric.settings()), undefined);
   }
 });

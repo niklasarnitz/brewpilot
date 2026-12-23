@@ -1,12 +1,18 @@
 #include "DoseSettings.h"
 
 #include <algorithm>
+#include <tuple>
 
 bool isPreset(Preset preset) { return unsigned(preset) < unsigned(Preset::None); }
 
 bool validDoseWeight(uint32_t tenths)
 {
     return tenths >= minDoseWeightTenths && tenths <= maxDoseWeightTenths;
+}
+
+bool WeighedDose::operator==(const WeighedDose &other) const
+{
+    return std::tie(amount, tenths, flow) == std::tie(other.amount, other.tenths, other.flow);
 }
 
 bool DoseSettings::validTargets(DoseMode mode, const DoseValues &targets)
@@ -55,5 +61,5 @@ bool DoseSettings::validName(std::string_view name)
 
 bool DoseSettings::sameEditable(const DoseSettings &other) const
 {
-    return mode == other.mode && targets == other.targets && names == other.names;
+    return mode == other.mode && targets == other.targets && names == other.names && weighed == other.weighed;
 }

@@ -14,8 +14,6 @@ export default function SettingsLayout() {
     >
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="program" options={{ title: 'Program by weight' }} />
-      <Stack.Screen name="doses" options={{ title: 'Doses' }} />
-      <Stack.Screen name="calibrate" options={{ title: 'Calibrate' }} />
       <Stack.Screen name="machine-doses" options={{ title: 'Doses & hot water' }} />
       <Stack.Screen name="scale-assignment" options={{ title: 'Scale assignment' }} />
       <Stack.Screen name="cleaning" options={{ title: 'Cleaning settings' }} />

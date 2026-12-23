@@ -72,7 +72,7 @@ struct Sample
 
 // A one-time program-by-weight session started from the app. It is never saved.
 enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed };
-// An open or armed session of program by weight or calibration (domain/Doses.h) ends unused after two minutes.
+// An open or armed session ends unused after two minutes.
 constexpr uint32_t sessionTimeoutMs = 120000;
 enum class Phase : uint8_t { Idle, Taring, Running, Settling };
 
@@ -86,9 +86,6 @@ struct Observation
 struct Activity
 {
     Program teaching = Program::Idle;
-    uint8_t calibration = 0;
-    uint8_t calibrationGroup = 0;
-    std::array<uint16_t, 2> pulsesPerLitre{};
     std::array<Observation, 2> groups{};
 };
 } // namespace scale

@@ -8,16 +8,14 @@ import { flowOf, type Sample } from '@/lib/shots';
 const weightColor = '#0A84FF';
 const flowColor = '#30D158';
 
-// During calibration compare the two sensor readings instead of deriving flow from weight.
-export function ShotChart({ curve, seconds, calibration = false }: Readonly<{
+export function ShotChart({ curve, seconds }: Readonly<{
   curve: Sample[];
   seconds?: number;
-  calibration?: boolean;
 }>) {
   const [width, setWidth] = useState(0);
   const height = 160;
   const points = curve.filter((s): s is Sample & { grams: number } => s.grams !== null);
-  const showPulses = calibration || points.length === 0;
+  const showPulses = points.length === 0;
   const series = showPulses
     ? curve.map((s) => ({ t: s.t, v: s.pulses }))
     : flowOf(curve).map((p) => ({ t: p.t, v: p.flow }));
@@ -50,13 +48,13 @@ export function ShotChart({ curve, seconds, calibration = false }: Readonly<{
               path={line(series, Math.max(1, peak))}
               color={flowColor}
               style="stroke"
-              strokeWidth={calibration ? 4 : 2}
+              strokeWidth={2}
             />
             <Path
               path={line(points.map((s) => ({ t: s.t, v: s.grams })), top)}
               color={weightColor}
               style="stroke"
-              strokeWidth={calibration ? 2 : 3}
+              strokeWidth={3}
               strokeJoin="round"
             />
           </Canvas>

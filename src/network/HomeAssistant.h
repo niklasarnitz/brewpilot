@@ -1,6 +1,5 @@
 #pragma once
 
-#include "domain/Doses.h"
 #include "domain/Scale.h"
 #include "domain/Shots.h"
 #include "protocol/Telemetry.h"
@@ -83,7 +82,6 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"group1_cycle", "Group 1 backflush cycle", Kind::Sensor},
         {"group1_pulses", "Group 1 pulses", Kind::Sensor},
         {"group1_target", "Group 1 target pulses", Kind::Sensor},
-        {"group1_calibration", "Group 1 pulses per litre", Kind::Sensor},
         {"group2_enabled", "Group 2 enabled", Kind::Binary},
         {"group2_extracting", "Group 2 extracting", Kind::Binary},
         {"group2_no_flow", "Group 2 no flow", Kind::Problem},
@@ -93,7 +91,6 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"group2_cycle", "Group 2 backflush cycle", Kind::Sensor},
         {"group2_pulses", "Group 2 pulses", Kind::Sensor},
         {"group2_target", "Group 2 target pulses", Kind::Sensor},
-        {"group2_calibration", "Group 2 pulses per litre", Kind::Sensor},
         {"scale_link", "Scale connection", Kind::Sensor},
         {"scale_left_single", "Left single target", Kind::Target},
         {"scale_left_double", "Left double target", Kind::Target},
@@ -121,10 +118,17 @@ inline bool discovery(const char *device, const char *displayName, const Publish
     if (!publish(topic.c_str(), ""))
         return false;
     // Replace the old unconfirmed selector without changing the device or any other entity ID.
-    for (const auto *kind : {"select", "sensor"})
+    // Flow meter calibration is gone too.
+    static constexpr const char *retired[][2] = {
+        {"select", "scale_mode"}, {"sensor", "scale_mode"},
+        {"sensor", "group1_calibration"}, {"sensor", "group2_calibration"},
+        {"button", "calibrate_group1"}, {"button", "calibrate_group2"},
+        {"sensor", "calibration_status"}, {"sensor", "calibration_group"},
+    };
+    for (const auto &[kind, key] : retired)
     {
         topic = "homeassistant/";
-        topic.append(kind).append("/").append(device).append("/scale_mode/config");
+        topic.append(kind).append("/").append(device).append("/").append(key).append("/config");
         if (!publish(topic.c_str(), ""))
             return false;
     }
@@ -138,8 +142,8 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         // Firmware 0.1 announced targets as sensors; an empty retained config removes those.
         if (entity.kind == Kind::Target)
         {
-            const std::string retired = std::string("homeassistant/sensor/") + device + "/" + entity.key + "/config";
-            if (!publish(retired.c_str(), ""))
+            const std::string sensor = std::string("homeassistant/sensor/") + device + "/" + entity.key + "/config";
+            if (!publish(sensor.c_str(), ""))
                 return false;
         }
 
@@ -224,12 +228,12 @@ struct StateWriter
         appendGrams(field(key), tenths);
     }
 
-    void writeGroup(const telemetry::Group &group, uint8_t flags, unsigned i, uint16_t calibration, scale::Phase phase)
+    void writeGroup(const telemetry::Group &group, uint8_t flags, unsigned i, scale::Phase phase)
     {
         static constexpr const char *phases[]{"Idle", "Taring", "Running", "Settling"};
-        static constexpr const char *keys[][9]{
-            {"group1_enabled", "group1_extracting", "group1_taring", "group1_button", "group1_cycle", "group1_pulses", "group1_target", "group1_calibration", "group1_scale_phase"},
-            {"group2_enabled", "group2_extracting", "group2_taring", "group2_button", "group2_cycle", "group2_pulses", "group2_target", "group2_calibration", "group2_scale_phase"},
+        static constexpr const char *keys[][8]{
+            {"group1_enabled", "group1_extracting", "group1_taring", "group1_button", "group1_cycle", "group1_pulses", "group1_target", "group1_scale_phase"},
+            {"group2_enabled", "group2_extracting", "group2_taring", "group2_button", "group2_cycle", "group2_pulses", "group2_target", "group2_scale_phase"},
         };
         const auto &key = keys[i];
         const bool enabled = flags & (32 << i);
@@ -237,13 +241,12 @@ struct StateWriter
         binary(key[0], enabled);
         binary(key[1], extracting);
         binary(key[2], phase == scale::Phase::Taring);
-        label(key[8], phases, uint8_t(phase));
+        label(key[7], phases, uint8_t(phase));
         json::quote(field(key[3]), doseLabel(names, group.button));
         field(key[4]) += std::to_string(group.cycle);
         field(key[5]) += std::to_string(group.current);
         field(key[6]) += std::to_string(group.target);
-        field(key[7]) += std::to_string(calibration);
-    }
+        }
 
     void writeScale(DoseMode mode, const DoseValues &values, const scale::Activity &activity)
     {
@@ -328,9 +331,9 @@ inline std::string state(const telemetry::Snapshot &machine, DoseMode mode, cons
     writer.binary("meters", machine.flags & 128);
     writer.binary("updating", machine.updatingFirmware);
     writer.label("programming", programming, machine.programming);
-    writer.writeGroup(machine.one, machine.flags, 0, activity.pulsesPerLitre[0], activity.groups[0].phase);
+    writer.writeGroup(machine.one, machine.flags, 0, activity.groups[0].phase);
     if constexpr (GROUP_TWO_ACTIVE)
-        writer.writeGroup(machine.two, machine.flags, 1, activity.pulsesPerLitre[1], activity.groups[1].phase);
+        writer.writeGroup(machine.two, machine.flags, 1, activity.groups[1].phase);
     writer.writeScale(mode, values, activity);
     writer.writeDoses(mode, values);
     writer.writeShots(shot);

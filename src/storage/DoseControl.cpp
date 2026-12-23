@@ -89,6 +89,9 @@ void DoseControl::persistCorrection()
 CommandResult DoseControl::commit(DoseSettings next)
 {
     const bool repair = storage() == RecordState::Unreadable;
+    for (unsigned i = 0; i < next.targets.size(); ++i)
+        if (!next.targets[i])
+            next.weighed[i] = {};
     if (!repair && next.sameEditable(doses))
         return CommandResult::Ok;
     next.keepCorrections(doses, repair);
@@ -156,7 +159,7 @@ CommandResult DoseControl::setTargets(DoseMode mode, const DoseValues &values, b
     return commit(next);
 }
 
-CommandResult DoseControl::updateTarget(Preset preset, DoseMode mode, uint32_t value)
+CommandResult DoseControl::updateTarget(Preset preset, DoseMode mode, uint32_t value, const WeighedDose &weighed)
 {
     if (!ready())
         return CommandResult::StorageError;
@@ -164,6 +167,7 @@ CommandResult DoseControl::updateTarget(Preset preset, DoseMode mode, uint32_t v
         return CommandResult::Invalid;
     auto next = doses;
     next.targets[unsigned(preset)] = value;
+    next.weighed[unsigned(preset)] = weighed;
     return commit(next);
 }
 
@@ -171,21 +175,22 @@ CommandResult DoseControl::setTarget(Preset preset, DoseMode mode, uint32_t valu
 {
     if (!isPreset(preset) || !value || (mode == DoseMode::BrewByWeight && !validDoseWeight(value)))
         return CommandResult::Invalid;
-    return editBlocked(busy) ? CommandResult::Busy : updateTarget(preset, mode, value);
+    return editBlocked(busy) ? CommandResult::Busy : updateTarget(preset, mode, value, doses.weighed[unsigned(preset)]);
 }
 
 CommandResult DoseControl::clearTarget(Preset preset, bool busy)
 {
     if (!isPreset(preset))
         return CommandResult::Invalid;
-    return editBlocked(busy) ? CommandResult::Busy : updateTarget(preset, doses.mode, 0);
+    return editBlocked(busy) ? CommandResult::Busy : updateTarget(preset, doses.mode, 0, {});
 }
 
-CommandResult DoseControl::saveLearnedTarget(Preset preset, DoseMode mode, uint64_t value)
+CommandResult DoseControl::saveLearnedTarget(const LearnedTarget &learned)
 {
+    const auto &[preset, mode, value, weighed] = learned;
     if (!isPreset(preset) || !value || value > UINT32_MAX || mode == DoseMode::BrewByWeight)
         return CommandResult::Invalid;
-    return updateTarget(preset, mode, uint32_t(value));
+    return updateTarget(preset, mode, uint32_t(value), weighed);
 }
 
 CommandResult DoseControl::teach(scale::Program program, uint16_t weight, bool busy)
@@ -203,9 +208,9 @@ CommandResult DoseControl::teach(scale::Program program, uint16_t weight, bool b
     return scale.program(program, weight);
 }
 
-void DoseControl::queueLearnedTarget(Preset preset, uint64_t value)
+void DoseControl::queueLearnedTarget(Preset preset, uint64_t value, const WeighedDose &weighed)
 {
-    learnedTarget = {preset, doses.mode, value};
+    learnedTarget = {preset, doses.mode, value, weighed};
 }
 
 std::optional<CommandResult> DoseControl::persistLearnedTarget()
@@ -213,7 +218,7 @@ std::optional<CommandResult> DoseControl::persistLearnedTarget()
     const auto learned = std::exchange(learnedTarget, std::nullopt);
     if (!learned)
         return std::nullopt;
-    const auto result = saveLearnedTarget(learned->preset, learned->mode, learned->value);
+    const auto result = saveLearnedTarget(*learned);
     appLog("BREW", "Dose %u: %" PRIu64 " %s; %s", unsigned(learned->preset) + 1, learned->value,
            learned->mode == DoseMode::Timed ? "ms" : "pulses", result == CommandResult::Ok ? "saved" : "save not confirmed");
     return result;

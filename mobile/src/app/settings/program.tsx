@@ -2,7 +2,7 @@ import { use, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { Canvas, Rect, RoundedRect } from '@shopify/react-native-skia';
 import { router, Stack } from 'expo-router';
-import { machineCommands } from '@/ble/machine-settings';
+import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
 import { buttons, errorText } from '@/ble/protocol';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
@@ -13,10 +13,10 @@ import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { isBusy } from '@/lib/activities';
-import { formatDose } from '@/lib/doses';
+import { weighedTenths } from '@/lib/doses';
 import {
-  canArmWeight, doneStep, endWeightLearning, learnedDose, learnedDuration, programFailure, programStep,
-  programSteps, supportsWeightLearning, timedTargets, weightBar,
+  canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, programFailure, programStep,
+  programSteps, supportsWeightLearning, weightBar,
 } from '@/lib/program-progress';
 import { tenths } from '@/lib/shot-format';
 
@@ -58,7 +58,7 @@ const dripColor = '#30D158';
 const trackColor = '#8E8E9340';
 const markColor = '#8E8E93';
 
-// One bar for the pour and the drip: the cup up to the target, then the drip past it.
+// One bar for the pour and the drip: the cup until the valve closes, then the drip up to and past the target.
 function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: number }>) {
   const [width, setWidth] = useState(0);
   const height = 16;
@@ -83,63 +83,58 @@ function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: n
   );
 }
 
-type TimedBaseline = { targets: number[]; request: Session['request'] };
+type Baseline = { settings: MachineSettings; request: Session['request'] };
 
-function TimedResult({ baseline, request }: Readonly<{ baseline: TimedBaseline; request: Session['request'] }>) {
-  const [result, setResult] = useState<{
-    dose?: ReturnType<typeof learnedDuration>;
-    unavailable?: boolean;
-  }>();
+// Compares the settings from before arming with a fresh read to name the key and its new amount.
+function SavedDose({ armed, last, baseline, request }: Readonly<{
+  armed?: number;
+  last: number | null;
+  baseline?: Baseline;
+  request: Session['request'];
+}>) {
+  const [result, setResult] = useState<{ dose?: ReturnType<typeof learnedDose> }>();
   useEffect(() => {
-    if (baseline.request !== request) return;
+    if (!baseline || baseline.request !== request) return;
     let active = true;
     void machineCommands(request).settings().then(
-      (settings) => learnedDuration(baseline.targets, settings),
-    ).then(
-      (dose) => { if (active) setResult({ dose }); },
-      () => { if (active) setResult({ unavailable: true }); },
+      (settings) => { if (active) setResult({ dose: learnedDose(baseline.settings, settings) }); },
+      () => { if (active) setResult({}); },
     );
     return () => { active = false; };
   }, [baseline, request]);
 
-  if (result?.unavailable || baseline.request !== request)
-    return <Text variant="detail" tone="muted">Could not read the saved duration. Check Dose settings.</Text>;
-  if (!result) return <Text variant="detail" tone="muted">Reading the saved duration…</Text>;
-  if (!result.dose) return null;
-  return <Text variant="detail">{`${buttons[result.dose.key]}: ${result.dose.change}`}</Text>;
-}
-
-function SavedDose({ armed, last, timed, baseline, request, change }: Readonly<{
-  armed?: number;
-  last: number | null;
-  timed: boolean;
-  baseline?: TimedBaseline;
-  request: Session['request'];
-  change?: string;
-}>) {
+  const dose = result?.dose;
+  const reading = !result && baseline?.request === request;
   return (
     <Card className="gap-2">
-      <Text className="font-medium">Dose saved</Text>
+      <Text className="font-medium">{dose?.title ?? 'Dose saved'}</Text>
+      {dose && <Text variant="detail">{dose.change}</Text>}
       {armed !== undefined && last !== null && (
         <>
           <WeightBar grams={last} target={armed} />
           <Text variant="detail">
-            {`Target ${tenths(armed)} g · Final ${last.toFixed(1)} g · Drip ${Math.max(0, last - armed / 10).toFixed(1)} g`}
+            {`Target ${tenths(armed)} g · Final ${last.toFixed(1)} g · Drip ${Math.max(0, last - closesAt(armed) / 10).toFixed(1)} g`}
           </Text>
+          {Math.abs(Math.round(last * 10) - armed) >= 5 && (
+            <Text variant="detail">
+              {`This shot ended at ${last.toFixed(1)} g, so the saved amount was corrected to ${tenths(armed)} g.`}
+            </Text>
+          )}
         </>
       )}
-      {change && <Text variant="detail">{change}</Text>}
-      {baseline && <TimedResult baseline={baseline} request={request} />}
-      <Text variant="detail" tone="muted">
-        {timed ? 'The key now uses the saved pour duration.' : 'This key now uses the saved setting for the current dose mode.'}
-      </Text>
+      {!dose && (
+        <Text variant="detail" tone="muted">
+          {reading ? 'Reading the saved dose…' : 'Check Dose settings for the saved amount.'}
+        </Text>
+      )}
     </Card>
   );
 }
 
-function TargetWeight({ value, onChange, armed, armedOnMachine, connected, sending, blocked, arm }: Readonly<{
+function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, connected, sending, blocked, arm }: Readonly<{
   value: string;
   onChange: (value: string) => void;
+  remembered: { label: string; value: string }[];
   armed?: number;
   armedOnMachine: boolean;
   connected: boolean;
@@ -152,6 +147,8 @@ function TargetWeight({ value, onChange, armed, armedOnMachine, connected, sendi
     : 0;
   const invalid = target < 10 || target > 1000;
   const ready = armedOnMachine && armed === target;
+  // The field is uncontrolled, so a remembered weight remounts it.
+  const [fills, setFills] = useState(0);
 
   // Editing the field never changes the target already armed on the machine.
   function hint() {
@@ -180,6 +177,7 @@ function TargetWeight({ value, onChange, armed, armedOnMachine, connected, sendi
     <Card className="gap-3">
       <Text className="font-medium">Target weight (g)</Text>
       <Field
+        key={fills}
         textAlign="center"
         accessibilityLabel="Target weight in grams"
         keyboardType="decimal-pad"
@@ -188,6 +186,10 @@ function TargetWeight({ value, onChange, armed, armedOnMachine, connected, sendi
         defaultValue={value}
         onChangeText={onChange}
       />
+      {remembered.map((option, i) => (
+        <Action key={i} label={option.label} off={sending}
+          run={() => { onChange(option.value); setFills((count) => count + 1); }} />
+      ))}
       <Text variant="detail" tone={invalid ? 'error' : 'muted'}>{hint()}</Text>
       {armedOnMachine && (
         <Text variant="detail" tone="muted">Disarms after two minutes without a dose key.</Text>
@@ -195,15 +197,6 @@ function TargetWeight({ value, onChange, armed, armedOnMachine, connected, sendi
       <Action primary label={label()} off={blocked || sending || invalid || ready} run={() => arm(target)} />
     </Card>
   );
-}
-
-function volumetricChange(before: number[] | undefined, dosing: Session['dosing'], group: number) {
-  if (!before || !dosing) return undefined;
-  const learned = learnedDose(before, dosing.pulses);
-  if (!learned) return undefined;
-  const perLitre = dosing.perLitre[group - 1];
-  const dose = (pulses: number) => perLitre ? `${formatDose(pulses, perLitre)} ml` : `${pulses} pulses`;
-  return `${buttons[learned.key]}: ${dose(learned.before)} → ${dose(learned.after)}`;
 }
 
 // One weighed shot teaches a dose key its pulses or valve-open time.
@@ -222,20 +215,17 @@ export default function ProgramByWeight() {
   useLeaveGuard(false, shot);
   const progress = programStep(state, balance?.phase);
   // The machine lets go of the scale after the drip, so keep its last weight, the step a
-  // failure ended on and the doses from before the shot for the summary.
+  // failure ended on and the dose settings from before the shot for the summary.
   const [last, setLast] = useState<number | null>(null);
   // -1 until a dose key starts the shot.
   const [reached, setReached] = useState(-1);
-  const [before, setBefore] = useState<number[]>();
-  const [timedBefore, setTimedBefore] = useState<TimedBaseline>();
-  const timed = !!timedBefore;
-  const [group, setGroup] = useState(0);
+  const [baseline, setBaseline] = useState<Baseline>();
+  const timed = baseline?.settings.mode === 2;
   const connected = balance?.link === 3 && !balance.monitorLost;
   const live = connected ? balance.grams : null;
   const shown = live ?? last;
   // Derived from the previous render, as React recommends instead of an effect.
   if (shot && live !== null && live !== last) setLast(live);
-  if (shot && balance?.owner && balance.owner !== group) setGroup(balance.owner);
   if (shot && progress.step !== reached) setReached(progress.step);
   const latest = useRef({ session, blocked });
   const mounted = useRef(false);
@@ -247,7 +237,7 @@ export default function ProgramByWeight() {
 
   async function send(command: 'open' | 'arm' | 'cancel', targetTenths?: number) {
     const current = latest.current;
-    const { balance, request, dosing, machineId } = current.session;
+    const { balance, request, machineId } = current.session;
     const arming = command === 'arm';
     const canceling = command === 'cancel';
     const cancelWarning = 'Cancel not confirmed. If water is still running, press STOP on the machine.';
@@ -264,12 +254,11 @@ export default function ProgramByWeight() {
     setSending(true);
     setError('');
     try {
-      const targets = arming && balance.mode === 2
-        ? timedTargets(await machineCommands(request).settings()) : undefined;
+      const settings = arming ? await machineCommands(request).settings() : undefined;
       if (!sameConnection()) return;
       const { session: live, blocked } = latest.current;
-      const timedBlocked = blocked || live.balance?.mode !== 2;
-      if (targets && !canArmWeight(live.balance, timedBlocked)) {
+      if (settings && settings.doseState !== 'loaded') throw new Error('Dose settings are unavailable.');
+      if (settings && (settings.mode !== live.balance?.mode || !canArmWeight(live.balance, blocked))) {
         throw new Error('The machine or scale changed. Wait until it is ready and try again.');
       }
       await balance.program(command, targetTenths);
@@ -278,10 +267,8 @@ export default function ProgramByWeight() {
         setArmed(targetTenths);
         setLast(null);
         setReached(-1);
-        setGroup(0);
       }
-      setBefore(arming && !targets ? dosing?.pulses : undefined);
-      setTimedBefore(targets && { targets, request });
+      setBaseline(settings && { settings, request });
     } catch (e) {
       setError(canceling
         ? cancelWarning
@@ -307,11 +294,33 @@ export default function ProgramByWeight() {
   }, []);
 
   const finished = state === 'saved' || state === 'failed';
+  // Doses taught by weight, offered as targets while the user picks one. Opening again after a
+  // shot reads them again; a failed read offers none.
+  const choosing = state === 'open' || state === 'armed';
+  const [settings, setSettings] = useState<MachineSettings>();
+  useEffect(() => {
+    if (!choosing) return;
+    let active = true;
+    void machineCommands(session.request).settings().then(
+      (data) => { if (active) setSettings(data); },
+      () => { if (active) setSettings(undefined); },
+    );
+    return () => {
+      active = false;
+      setSettings(undefined);
+    };
+  }, [choosing, session.request]);
+  const remembered = settings?.doseState === 'loaded' ? settings.weighed.flatMap((weighed, i) => {
+    const weight = Math.round(weighedTenths(weighed, settings.targets[i]) ?? 0);
+    if (weight < 10 || weight > 1000) return [];
+    return [{ label: `${settings.names[i].trim() || buttons[i]} · ${tenths(weight)} g`, value: tenths(weight) }];
+  }) : [];
 
   function stepHint() {
     if (progress.step === 1) return 'Taring the scale…';
     if (progress.step === 2) {
-      const pouring = armed === undefined ? 'Pouring.' : `Stops at ${tenths(armed)} g.`;
+      const pouring = armed === undefined ? 'Pouring.'
+        : `Closes at ${tenths(closesAt(armed))} g; the drip carries it to about ${tenths(armed)} g.`;
       return `${pouring} Tap Cancel or press STOP on the machine.`;
     }
     if (progress.step === 3) return 'Measuring drip. Keep the cup on the scale.';
@@ -340,7 +349,7 @@ export default function ProgramByWeight() {
       )}
 
       {(state === 'open' || state === 'armed') && (
-        <TargetWeight value={value} onChange={setValue} armed={armed} armedOnMachine={state === 'armed'}
+        <TargetWeight value={value} onChange={setValue} remembered={remembered} armed={armed} armedOnMachine={state === 'armed'}
           connected={connected} sending={sending} blocked={!canArmWeight(balance, blocked)}
           arm={(target) => void send('arm', target)} />
       )}
@@ -363,8 +372,7 @@ export default function ProgramByWeight() {
       )}
 
       {state === 'saved' && (
-        <SavedDose armed={armed} last={last} timed={timed} baseline={timedBefore} request={session.request}
-          change={timed ? undefined : volumetricChange(before, session.dosing, group)} />
+        <SavedDose armed={armed} last={last} baseline={baseline} request={session.request} />
       )}
 
       {state === 'failed' && (

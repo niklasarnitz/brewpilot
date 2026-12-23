@@ -6,7 +6,6 @@ import type { LogLine } from '@/hooks/use-machine';
 type DiagnosticInput = {
   board?: Board;
   snapshot?: Snapshot;
-  dosing?: { perLitre: readonly number[] };
   balance?: { link: number; monitorLost?: boolean };
   mqtt?: { link: ReturnType<typeof decodeNetwork>['link'] | 'applying' | null };
   lines?: readonly LogLine[];
@@ -131,7 +130,7 @@ function reportAvailability({ settings, health, counters, events, totals, lines 
 // A support snapshot, not a configuration backup. Do not spread session or decoded objects:
 // protocol additions and app state can carry credentials, identifiers, or user-entered text.
 export function diagnosticReport(input: DiagnosticInput) {
-  const { board, snapshot, dosing, balance, mqtt, lines, settings, health, counters, events, totals } = input;
+  const { board, snapshot, balance, mqtt, lines, settings, health, counters, events, totals } = input;
   const cleaning = settings?.cleaningState === 'ready' ? settings.cleaning : undefined;
   return JSON.stringify({
     availability: reportAvailability(input),
@@ -145,7 +144,6 @@ export function diagnosticReport(input: DiagnosticInput) {
       doseMode: settings.mode,
       doseState: settings.doseState,
       targets: settings.doseState === 'loaded' ? Array.from(settings.targets) : undefined,
-      pulsesPerLitre: dosing && Array.from(dosing.perLitre),
       cleaningState: settings.cleaningState,
       backflushCycles: cleaning?.cycles,
       pumpMs: cleaning?.pumpMs,
@@ -153,9 +151,7 @@ export function diagnosticReport(input: DiagnosticInput) {
       reminderEvery: cleaning?.reminderEvery,
       teaMs: settings.teaMs,
       scaleDriver: settings.scale?.driver,
-    } : {
-      pulsesPerLitre: dosing && Array.from(dosing.perLitre),
-    },
+    } : {},
     health: {
       model: snapshot?.model,
       uptimeSeconds: snapshot?.uptime,

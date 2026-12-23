@@ -16,7 +16,7 @@ export function networkStatus(link: number | 'applying' | null, config?: ReturnT
   return link === null ? 'Status unavailable' : ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…'][link];
 }
 
-export const newestProtocol = 4;
+export const newestProtocol = 5;
 // First protocol with the update request in ota.ts. Raise it when that request or the transfer changes:
 // older firmware then needs USB.
 export const oldestUpdatableProtocol = 2;

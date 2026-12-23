@@ -17,13 +17,13 @@ class DoseControl
     uint32_t revision = 0;
     bool correctionDirty = false;
     std::optional<uint32_t> correctionWriteAt;
-    struct LearnedTarget { Preset preset; DoseMode mode; uint64_t value; };
+    struct LearnedTarget { Preset preset; DoseMode mode; uint64_t value; WeighedDose weighed; };
     std::optional<LearnedTarget> learnedTarget;
 
     CommandResult commit(DoseSettings next);
     bool editBlocked(bool busy) const;
-    CommandResult updateTarget(Preset preset, DoseMode mode, uint32_t value);
-    CommandResult saveLearnedTarget(Preset preset, DoseMode mode, uint64_t value);
+    CommandResult updateTarget(Preset preset, DoseMode mode, uint32_t value, const WeighedDose &weighed);
+    CommandResult saveLearnedTarget(const LearnedTarget &learned);
     void applySettings(const DoseSettings &next);
 
 public:
@@ -51,6 +51,7 @@ public:
     // Open, arm or cancel programming a dose by weight.
     CommandResult teach(scale::Program program, uint16_t weight, bool busy);
     // The keypad or teaching session owns the reservation until this write completes.
-    void queueLearnedTarget(Preset preset, uint64_t value);
+    // A dose learned on the keypad has no weight and drops the one an earlier shot taught.
+    void queueLearnedTarget(Preset preset, uint64_t value, const WeighedDose &weighed = {});
     std::optional<CommandResult> persistLearnedTarget();
 };

@@ -23,7 +23,8 @@ enum class Source : uint8_t { Storage, Boot, Boiler, Flow, Scale };
 enum class Severity : uint8_t { Warning, Error };
 enum class Setting : uint8_t
 {
-    Doses, Scale, Tea, Backflush, CalibrationOne, CalibrationTwo, Network, ShotBoot, Usage, ShotIdentity, ShotNamespace,
+    // Older firmware recorded flow meter calibrations as 4 and 5.
+    Doses, Scale, Tea, Backflush, Network = 6, ShotBoot, Usage, ShotIdentity, ShotNamespace,
     LanIdentity,
 };
 // ScaleAborted uses measurement for the cause, not a potentially stale weight.
