@@ -1,4 +1,4 @@
-import { use, useEffect, useState } from 'react';
+import { use } from 'react';
 import { Alert, Pressable, ScrollView, View } from 'react-native';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { ShotChart } from '@/components/shot-chart';
@@ -7,30 +7,13 @@ import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
 import { pulseCount, shotAmount, shotOutcome, shotTime, shotTitle, tenths } from '@/lib/shot-format';
-import { loadShots } from '@/lib/shot-store';
 import { weightsOf, type Shot } from '@/lib/shots';
 
 export default function ShotDetail() {
-  const { key, archive, machineId: routeMachineId } = useLocalSearchParams<{ key: string; archive?: string; machineId?: string }>();
+  const { key, machineId: routeMachineId } = useLocalSearchParams<{ key: string; machineId?: string }>();
   const { shots, machineId, removeShot } = use(MachineContext)!;
-  if (archive) return <ArchiveDetail key={JSON.stringify([archive, key])} name={archive} shotKey={key} />;
   const shot = machineId && machineId === routeMachineId ? shots.find((s) => s.key === key) : undefined;
   return <Details shot={shot} remove={removeShot} />;
-}
-
-function ArchiveDetail({ name, shotKey }: Readonly<{ name: string; shotKey: string }>) {
-  const { removeLegacyShot } = use(MachineContext)!;
-  const [shot, setShot] = useState<Shot | null>();
-  useEffect(() => {
-    let active = true;
-    void loadShots(name).then(
-      (shots) => { if (active) setShot(shots.find((s) => s.key === shotKey) ?? null); },
-      () => { if (active) setShot(null); },
-    );
-    return () => { active = false; };
-  }, [name, shotKey]);
-  if (shot === undefined) return <Text className="p-5" tone="muted">Loading shot…</Text>;
-  return <Details shot={shot ?? undefined} remove={(key) => removeLegacyShot(name, key)} />;
 }
 
 function Details({ shot, remove }: Readonly<{

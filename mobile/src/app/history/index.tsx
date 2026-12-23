@@ -21,11 +21,6 @@ export default function History() {
         <View className="gap-3">
           <TabHeader title="History" />
           {historyIssue ? <Text tone="muted" accessibilityRole="alert">{historyIssue}</Text> : null}
-          <Link href="/history/archive" asChild>
-            <Pressable accessibilityRole="link" className="self-start py-2 active:opacity-60">
-              <Text tone="accent">Earlier app history</Text>
-            </Pressable>
-          </Link>
         </View>
       )}
       renderItem={({ item }) => (

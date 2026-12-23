@@ -13,7 +13,6 @@ export default function HistoryLayout() {
       }}
     >
       <Stack.Screen name="index" options={{ headerShown: false }} />
-      <Stack.Screen name="archive" options={{ title: 'Earlier app history' }} />
       <Stack.Screen name="[key]" options={{ title: 'Shot' }} />
     </Stack>
   );
