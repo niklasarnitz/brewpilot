@@ -162,12 +162,12 @@ void firmwareUpdateNeedsSettledMachine()
     require(scale.reservesProgramming() && !ready(), "an armed weight session blocks OTA");
     machine.volumes.dose.teach(scale::Program::Idle, 0, false);
     require(ready(), "canceling the program releases OTA admission");
-    machine.volumes.scale.calibrate(1, 1);
-    require(!ready(), "calibration also blocks OTA");
+    machine.volumes.dose.teach(scale::Program::Open, 0, false);
+    require(!ready(), "an open program also blocks OTA");
     machine.state.updatingFirmware = true; // Force the interlock independently of admission.
     machine.tick();
     machine.state.updatingFirmware = false;
-    require(ready() && !scale.reservesProgramming(), "an OTA abort cannot revive calibration");
+    require(ready() && !scale.reservesProgramming(), "an OTA abort cannot revive the program");
 
     testAdcFailure = AdcFailure::Read;
     machine.tick(Event::NONE, Event::NONE, false, 2001);

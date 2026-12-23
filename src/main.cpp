@@ -69,11 +69,10 @@ void loop()
     const bool wasProgramming = state.programming.busy();
 
     auto &scale = machineSettings.scale;
-    const int beforePoll = scale.armedCalibrationGroup();
     if (state.updatingFirmware)
         scale.endSearch(); // The radio belongs to the update.
     scale.poll(stateHandler.scaleWanted());
-    inputHandler.readInputs(state, {beforePoll, scale.armedCalibrationGroup()}, machineSettings.dose.intent());
+    inputHandler.readInputs(state, machineSettings.dose.intent());
     stateHandler.handleState();
     stateHandler.applyOutputs(stateActor);
     stateHandler.persist(preferenceHelper, firmwareUpdate::canWriteNewShotSlots());

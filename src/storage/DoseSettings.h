@@ -17,6 +17,19 @@ constexpr uint16_t minDoseWeightTenths = 10;
 constexpr uint16_t maxDoseWeightTenths = 1000;
 bool validDoseWeight(uint32_t tenths);
 
+// What one weighed shot measured for a dose: this amount pours this weight, and near it every pulse
+// or millisecond adds flow micrograms. It outlasts edits of the target, whose weight follows from it.
+// All zero when the dose was not taught by weight.
+struct WeighedDose
+{
+    uint32_t amount = 0; // Pulses, or milliseconds of a timed dose.
+    uint32_t tenths = 0;
+    uint32_t flow = 0;
+
+    bool operator==(const WeighedDose &other) const;
+};
+constexpr int64_t microgramsPerTenth = 100000;
+
 struct DoseSettings
 {
     DoseMode mode = DoseMode::Volumetric;
@@ -24,6 +37,7 @@ struct DoseSettings
     // An empty name leaves display clients free to use the physical button label.
     DoseNames names{};
     std::array<std::array<RollingCorrection, 4>, 2> corrections{};
+    std::array<WeighedDose, 4> weighed{};
 
     // Both command adapters accept printable UTF-8, or empty to restore the physical label.
     static bool validName(std::string_view name);
@@ -32,6 +46,6 @@ struct DoseSettings
     // Takes over the learned corrections of every unchanged target. A new mode or a repair starts without any.
     void keepCorrections(const DoseSettings &before, bool repair);
 
-    // Compares what a user can edit. Learned corrections may still differ.
+    // Compares what a user can edit or teach. Learned corrections may still differ.
     bool sameEditable(const DoseSettings &other) const;
 };

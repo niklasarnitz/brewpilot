@@ -125,9 +125,9 @@ struct GpioMachine : StateMachineFixture
     {
         // Settled-contact scenarios begin with an already released panel, without shifting test deadlines.
         testMillis -= 20;
-        decoder.input.readInputs(state, {}, volumes.dose.intent());
+        decoder.input.readInputs(state, volumes.dose.intent());
         testMillis += 20;
-        decoder.input.readInputs(state, {}, volumes.dose.intent());
+        decoder.input.readInputs(state, volumes.dose.intent());
     }
 
     explicit GpioMachine(PanelDecoder &decoder, uint32_t teaDuration = 3000) : decoder(decoder)
@@ -144,7 +144,7 @@ struct GpioMachine : StateMachineFixture
     ~GpioMachine()
     {
         releasePanel();
-        decoder.input.readInputs(state, {}, volumes.dose.intent());
+        decoder.input.readInputs(state, volumes.dose.intent());
         testDigitalReadHook = nullptr;
     }
 
@@ -160,9 +160,9 @@ struct GpioMachine : StateMachineFixture
 
     void scanPanel() { scanPanel(volumes.dose.intent()); }
 
-    void scanPanel(DoseIntent doseIntent, InputHandler::CalibrationArm arm = {})
+    void scanPanel(DoseIntent doseIntent)
     {
-        decoder.input.readInputs(state, arm, doseIntent);
+        decoder.input.readInputs(state, doseIntent);
         events = decoder.events;
         handler.handleState();
         handler.applyOutputs(actor);
@@ -357,7 +357,7 @@ void scaleLossCutsOnlyItsWater()
         // No other demand, a dry boiler, or the opposite group pouring.
         if (other == group)
             testProbe = 3000;
-        const auto token = prepareCalibration(m, group);
+        const auto token = prepareScaleOpening(m, group, true);
         m.handler.applyOutputs(m.actor);
         if (other && other != group)
             m.tick(other == 1 ? Event::CONTINUOUS : Event::NONE, other == 2 ? Event::CONTINUOUS : Event::NONE);
@@ -381,20 +381,14 @@ void scaleLossCutsOnlyItsWater()
 void contactsAcrossSave()
 {
     for (int number : activeGroups)
-    for (bool calibration : {false, true})
     for (int offset : {-30, -20, -10, 0})
     for (unsigned mask = 1; mask < 32; ++mask)
     {
         PanelDecoder decoder;
         GpioMachine m(decoder);
         auto &s = m.volumes.scale;
-        if (calibration)
-            s.calibrate(1, number);
-        else
-        {
-            m.volumes.dose.teach(scale::Program::Open, 0, false);
-            m.volumes.dose.teach(scale::Program::Armed, 181, false);
-        }
+        m.volumes.dose.teach(scale::Program::Open, 0, false);
+        m.volumes.dose.teach(scale::Program::Armed, 181, false);
         const auto scan = [&](unsigned ms) {
             testMillis += ms;
             m.scanPanel(m.volumes.dose.intent());
@@ -402,7 +396,7 @@ void contactsAcrossSave()
         scan(0);
         scan(20);
         reportScale(s, {scale::Link::Ready, 50, millis()});
-        const auto key = calibration ? Event::CONTINUOUS : panelEvents[0];
+        const auto key = panelEvents[0];
         m.tick(number == 1 ? key : Event::NONE, number == 2 ? key : Event::NONE);
         const auto tare = s.forGroup(number).tareRequest();
         const auto weigh = [&](int value, unsigned ms) {
@@ -414,7 +408,7 @@ void contactsAcrossSave()
         weigh(0, 100);
         m.expectWater(number == 1, number == 2, false);
         m.pulses(number, 9);
-        const int target = calibration ? 2000 : 181;
+        const int target = 181;
         weigh(target, 100);
         weigh(target, 750);
         weigh(target, 710);
@@ -426,15 +420,10 @@ void contactsAcrossSave()
             weigh(target, 10);
             m.expectWater(false, false, false);
             if (t == -10 || t == 0)
-            {
-                const bool saved = t == 0;
-                require(calibration ? s.calibrationState() == (saved ? doses::Calibration::Saved : doses::Calibration::Settling)
-                                    : m.volumes.scale.teachingState() == (saved ? scale::Program::Saved : scale::Program::Saving),
+                require(s.teachingState() == (t == 0 ? scale::Program::Saved : scale::Program::Saving),
                         "the session must transition from settling to saved on the deadline");
-            }
         }
-        require(calibration ? testStorage.at("FM_PPL_" + std::to_string(number)) == 45 : testStoredDose(0) == 9,
-                "nine pulses must persist as 45 pulses per litre at 200 g or as the learned dose");
+        require(testStoredDose(0) == 9, "nine pulses must persist as the learned dose");
         require(!m.state.programming.busy(), "save must complete despite blocked contacts");
         releasePanel();
         scan(10);
@@ -445,71 +434,6 @@ void contactsAcrossSave()
         scan(20);
         scan(160);
         m.expectWater(number == 1, number == 2, false);
-    }
-}
-
-void contactsAcrossCalibrationArm()
-{
-    enum class Contact { Fresh, Debouncing, PendingRelease, Stop };
-    for (int group : activeGroups)
-    for (Contact contact : {Contact::Fresh, Contact::Debouncing, Contact::PendingRelease, Contact::Stop})
-    {
-        if (contact == Contact::PendingRelease && !chordWindow)
-            continue;
-        PanelDecoder decoder;
-        GpioMachine m(decoder);
-        auto &control = m.volumes.scale;
-        bool armed = false;
-        const auto scan = [&](int passes) {
-            while (passes--)
-            {
-                testMillis += 10;
-                reportScale(control, {scale::Link::Ready, 50, millis()});
-                const int target = armed ? group : 0;
-                m.scanPanel(m.volumes.dose.intent(), {target, target});
-            }
-        };
-        scan(3);
-        if (contact == Contact::Stop)
-            m.tick(group == 1 ? Event::CONTINUOUS : Event::NONE, group == 2 ? Event::CONTINUOUS : Event::NONE);
-        panelKeys[group - 1][stopKey] = true;
-        if (contact == Contact::PendingRelease)
-        {
-            scan(3);
-            releasePanel();
-            scan(2); // S27 would replay Continuous on the next scan.
-        }
-        else if (contact != Contact::Fresh)
-            scan(1);
-
-        armed = true; // BLE runs after the panel scan. Simulate the boundary even for a running group.
-        if (contact == Contact::Stop)
-        {
-            m.expectWater(group == 1, group == 2, false);
-            scan(2);
-            m.expectWater(false, false, false);
-            continue;
-        }
-        require(control.calibrate(1, group) == CommandResult::Ok, "arm calibration between scans");
-        if (contact != Contact::Fresh)
-        {
-            scan(20);
-            if (contact == Contact::Debouncing)
-            {
-                releasePanel();
-                scan(2);
-                panelKeys[group - 1][stopKey] = true;
-                scan(20);
-                releasePanel();
-                scan(3);
-            }
-            m.expectWater(false, false, false);
-            require(control.calibrationState() == doses::Calibration::Armed && !control.forGroup(group).tareRequest(),
-                    "pre-arm Continuous must not start calibration, even on replay or bounce");
-            panelKeys[group - 1][stopKey] = true;
-        }
-        scan(3 + chordWindow / 10);
-        require(control.forGroup(group).calibrating() && control.forGroup(group).tareRequest(), "a fresh armed Continuous must start tare");
     }
 }
 
@@ -1393,7 +1317,6 @@ void runInputOutputTests()
     physicalDoseButtons();
     scaleLossCutsOnlyItsWater();
     contactsAcrossSave();
-    contactsAcrossCalibrationArm();
     physicalDoseSettingChanges();
     physicalDoseIntentChanges();
     physicalTeaEditDuringContact();

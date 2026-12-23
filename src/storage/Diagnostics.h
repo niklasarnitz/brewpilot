@@ -23,7 +23,8 @@ enum class Source : uint8_t { Storage, Boot, Boiler, Flow, Scale };
 enum class Severity : uint8_t { Warning, Error };
 enum class Setting : uint8_t
 {
-    Doses, Scale, Tea, Backflush, CalibrationOne, CalibrationTwo, Network, ShotBoot, Usage, ShotIdentity, ShotNamespace,
+    // Older firmware recorded flow meter calibrations as 4 and 5.
+    Doses, Scale, Tea, Backflush, Network = 6, ShotBoot, Usage, ShotIdentity, ShotNamespace,
     LanIdentity,
 };
 // ScaleAborted uses measurement for the cause, not a potentially stale weight.
@@ -95,6 +96,9 @@ public:
     void begin(PreferenceHelper &store, int resetReason, const char *firmware);
     void record(Code code, uint8_t context = 0, int32_t measurement = 0, time_t now = synchronizedTime());
     void condition(Code code, uint8_t context, bool present, int32_t measurement = 0);
+    // For a fault that outlives a reboot: stays active, but isn't recorded again while the window still
+    // holds the same fault from an earlier boot.
+    void lastingCondition(Code code, uint8_t context, bool present, int32_t measurement);
     bool awaitingBaseline() const;
     // Replaces the provisional number of this boot once the shot history has reserved one.
     void setBoot(uint32_t boot);

@@ -28,7 +28,7 @@ struct MachineConfig
 
     BackflushChord backflushChord;
 
-    // Pulse dosing, pulse-based learning and calibration warn after this long without a new pulse.
+    // Pulse dosing and pulse-based learning warn after this long without a new pulse.
     // The warning never stops water and requires a flow meter.
     uint32_t noPulseLimitMs;
 };

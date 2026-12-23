@@ -42,7 +42,7 @@ void doseMarkerFaults();
 void doseSnapshotValidation();
 void unconfirmedModeCommit();
 void doseRecoveryAndRepair();
-void teaAndCalibrationRecovery();
+void teaRecovery();
 void corruptStorageIsIsolated();
 void standaloneDeviceDrivers();
 
@@ -68,7 +68,6 @@ void correctionSettlementDuringEdits();
 void correctionInvalidation();
 
 // group-state.cpp
-void calibration();
 void weightShotRecords();
 void confirmedDoseChanges();
 void weightSessionsAreGroupScoped();

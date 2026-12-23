@@ -23,8 +23,8 @@ void settingsKeyMapping()
         require(pulseTarget(volumes, doses[i]) == values[i], "load each stored preset into its own slot");
     require(volumes.tea.duration() == 5050, "stored tea key must load independently");
 
-    require(testBlobs.at("DOSE_CFG").size() == 192 && testBlobs.at("DOSE_CFG")[0] == 2,
-            "even settings with no learned corrections use the complete v2 snapshot");
+    require(testBlobs.at("DOSE_CFG").size() == 240 && testBlobs.at("DOSE_CFG")[0] == 3,
+            "even settings with no learned corrections use the complete v3 snapshot");
     const auto keys = testStorage;
     for (unsigned i = 0; i < 4; ++i)
     {
@@ -43,7 +43,7 @@ void settingsKeyMapping()
     reboot.setup();
     testFailReadKey.clear();
     require(reboot.dose.setTarget(Preset(0), DoseMode::Volumetric, 888, false) == CommandResult::StorageError, "never overwrite unreadable siblings");
-    testBlobs.at("DOSE_CFG")[0] = 3;
+    testBlobs.at("DOSE_CFG")[0] = 4;
     MachineSettings unknown{preferences};
     unknown.setup();
     require(!unknown.dose.ready() && !pulseTarget(unknown, doses[0]), "an unknown version cannot enable presets");
@@ -203,15 +203,12 @@ void persistencePowerCuts()
         interrupt([&reloaded](PreferenceHelper &) { reloaded.dose.setMode(DoseMode::BrewByWeight, false); });
         interrupt([&newNetwork](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
         interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot); });
-        for (const auto key : {PreferenceKey::TeaWaterMilliseconds, PreferenceKey::PulsesPerLitreGroupOne,
-                               PreferenceKey::PulsesPerLitreGroupTwo})
-        {
-            require(store.setULong(key, 7), "seed scalar record");
-            interrupt([key](PreferenceHelper &p) { p.setULong(key, 3); });
-            uint32_t value = 0;
-            require(store.readULong(key, value) == Read::Loaded && value == (committed ? 3u : 7u),
-                    "scalar read after restart returns the old or new complete value");
-        }
+        constexpr auto key = PreferenceKey::TeaWaterMilliseconds;
+        require(store.setULong(key, 7), "seed scalar record");
+        interrupt([](PreferenceHelper &p) { p.setULong(key, 3); });
+        uint32_t value = 0;
+        require(store.readULong(key, value) == Read::Loaded && value == (committed ? 3u : 7u),
+                "scalar read after restart returns the old or new complete value");
 
         PreferenceHelper reboot;
         DoseSettings doses{};
@@ -306,6 +303,41 @@ void doseSnapshotValidation()
     require(m.volumes.dose.ready() && m.volumes.dose.settings().sameEditable(DoseSettings{}) &&
                 !testBlobs.count("DOSE_CFG") && testStorage == keys,
             "old storage keys are neither imported nor erased on an unprogrammed machine");
+
+    DoseSettings taught{DoseMode::Volumetric, {2497, 71, 0, 0}};
+    taught.weighed[0] = {2500, 420, 16000};
+    taught.weighed[1] = {70, 180, 257143};
+    require(m.preferences.writeDoseSettings(taught) == PreferenceHelper::DoseWrite::Saved, "seed doses taught by weight");
+    m.volumes.setup();
+    require(m.volumes.dose.settings().sameEditable(taught), "taught weights survive a reboot");
+    const auto current = testBlobs.at("DOSE_CFG");
+    auto previous = current.substr(0, 192);
+    previous[0] = 2;
+    testBlobs["DOSE_CFG"] = previous;
+    m.volumes.setup();
+    require(m.volumes.dose.ready() && m.volumes.dose.settings().targets == taught.targets &&
+                m.volumes.dose.settings().weighed == decltype(DoseSettings::weighed){},
+            "doses saved by firmware 0.2 load without weights");
+    for (const auto &[bytes, version] : {std::pair{current, char(2)}, {previous, char(3)}})
+    {
+        testBlobs["DOSE_CFG"] = bytes;
+        testBlobs["DOSE_CFG"][0] = version;
+        m.volumes.setup();
+        require(!m.volumes.dose.ready(), "a version never loads at the other version's width");
+    }
+    testBlobs["DOSE_CFG"] = current;
+    m.volumes.setup();
+    const WeighedDose repeated{2497, 415, 16500};
+    m.volumes.dose.queueLearnedTarget(Preset::LeftSingle, taught.targets[0], repeated);
+    require(m.volumes.dose.persistLearnedTarget() == CommandResult::Ok, "teach the same pulses again");
+    m.volumes.setup();
+    require(m.volumes.dose.settings().targets == taught.targets && m.volumes.dose.settings().weighed[0] == repeated,
+            "a new weight for unchanged pulses reaches flash");
+    require(m.volumes.dose.clearTarget(Preset::LeftSingle, false) == CommandResult::Ok &&
+                m.volumes.dose.settings().weighed[0] == WeighedDose{} &&
+                m.volumes.dose.settings().weighed[1] == taught.weighed[1], "clearing a target drops only its own weight");
+    require(m.volumes.dose.setMode(DoseMode::Timed, false) == CommandResult::Ok &&
+                m.volumes.dose.settings().weighed[1] == WeighedDose{}, "a new unit cannot reuse a flow per pulse");
 
     require(m.preferences.writeDoseSettings({DoseMode::Volumetric, {63, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Saved,
             "seed valid settings to construct an obsolete-width snapshot");
@@ -467,17 +499,13 @@ void doseRecoveryAndRepair()
             "recovery reconciles the new weight snapshot");
 }
 
-void teaAndCalibrationRecovery()
+void teaRecovery()
 {
     for (const bool learnTea : {false, true})
     {
         StateMachineFixture m;
         testStorage["T_M"] = 3100;
-        testStorage["FM_PPL_1"] = 4321;
-        testStorage["FM_PPL_2"] = 1234;
-        const auto calibration = [&](unsigned group) {
-            return m.volumes.scale.activity(m.volumes.scaleEnabled()).pulsesPerLitre[group - 1];
-        };
+        const uint32_t before = learnTea ? 1700 : 0;
         testFailOpen = true;
         m.volumes.setup();
         m.tick(Event::NONE, Event::NONE, false, 5000); // The first retry also fails.
@@ -494,11 +522,10 @@ void teaAndCalibrationRecovery()
             require(m.volumes.cleaning.edit(4, {8000, 123, 17, 12}, false) == CommandResult::StorageError,
                     "cleaning edits wait for the storage read");
         m.tick(Event::NONE, Event::NONE, false, 4999);
-        require(calibration(1) == 0 && calibration(2) == 0, "failed recovery waits another five seconds");
+        require(m.volumes.tea.duration() == before, "failed recovery waits another five seconds");
         m.tick(Event::CONTINUOUS, Event::NONE, false, 1);
-        require(calibration(1) == 0 && calibration(2) == 0, "active water postpones recovery");
+        require(m.volumes.tea.duration() == before, "active water postpones recovery");
         m.tick(Event::CONTINUOUS);
-        require(calibration(1) == 4321 && calibration(2) == 1234, "idle recovery restores both calibration slots");
         require(m.volumes.tea.duration() == (learnTea ? 1700u : 3100u),
                 "idle recovery restores saved tea or retains the new learned duration");
         if (learnTea)
@@ -513,37 +540,6 @@ void teaAndCalibrationRecovery()
         m.tick(Event::NONE, Event::NONE, true);
         require(m.state.outputs().tea, "normal tea works after idle recovery without rebooting");
     }
-
-    for (const char *key : {"T_M", "FM_PPL_1", "FM_PPL_2"})
-    {
-        StateMachineFixture m;
-        testStorage = {{"T_M", 3100}, {"FM_PPL_1", 4321}, {"FM_PPL_2", 1234}, {"CLEANING", 1}}; // Wrong cleaning type.
-        testFailReadKey = key;
-        m.volumes.setup();
-        require(m.volumes.cleaning.repair({8000, 123, 17, 12}, false) == CommandResult::Ok,
-                "repair the corrupt cleaning record while another setting is inaccessible");
-        m.tick(Event::NONE, Event::NONE, false, 5000); // Only the scalar retry fails.
-        testFailReadKey.clear();
-        m.tick(Event::NONE, Event::NONE, false, 5000);
-        const auto calibration = m.volumes.scale.activity(m.volumes.scaleEnabled()).pulsesPerLitre;
-        require(m.volumes.tea.duration() == 3100 && calibration[0] == 4321 && calibration[1] == 1234 &&
-                    m.volumes.cleaning.settings().cycles == 17,
-                "a cleaning repair cannot mask an outstanding Tea or calibration read");
-    }
-
-    for (const bool wrongType : {false, true})
-    {
-        StateMachineFixture m;
-        diagnostics::journal = {};
-        testStorage["FM_PPL_1"] = 65536;
-        if (wrongType)
-            testBlobs["FM_PPL_1"] = "wrong type";
-        m.volumes.setup();
-        const auto &log = diagnostics::journal.entries();
-        require(m.volumes.scale.activity(m.volumes.scaleEnabled()).pulsesPerLitre[0] == 0 &&
-                    log.totals[unsigned(diagnostics::Code::SettingsUnreadable)].count == 1,
-                "invalid calibration never wraps or masquerades as a valid value");
-    }
 }
 
 void corruptStorageIsIsolated()
@@ -555,8 +551,7 @@ void corruptStorageIsIsolated()
     journal.clear();
     StateMachineFixture machine;
     auto &store = machine.preferences;
-    require(machine.volumes.tea.setDuration(3000, false) == CommandResult::Ok && store.writeCleaning({10000, 5000, 6, 100}) &&
-                store.setULong(PreferenceKey::PulsesPerLitreGroupOne, 321),
+    require(machine.volumes.tea.setDuration(3000, false) == CommandResult::Ok && store.writeCleaning({10000, 5000, 6, 100}),
             "seed independent settings");
     machine.volumes.setup();
     require(store.setULong(PreferenceKey::TeaWaterMilliseconds, 9000), "seed temporarily unavailable tea record");
@@ -569,23 +564,14 @@ void corruptStorageIsIsolated()
     machine.volumes.setup();
     require(machine.volumes.tea.duration() == 9000 && machine.volumes.cleaning.settings().cycles == 6,
             "inaccessible cleaning settings retain the active value while tea can recover");
-    testFailReadKey = "FM_PPL_1";
-    machine.volumes.setup();
     testFailReadKey.clear();
-    require(machine.volumes.scale.activity(machine.volumes.scaleEnabled()).pulsesPerLitre[0] == 321,
-            "unavailable calibration retains its active value");
-    testBlobs["FM_PPL_1"] = "wrong type";
-    machine.volumes.setup();
-    require(machine.volumes.scale.activity(machine.volumes.scaleEnabled()).pulsesPerLitre[0] == 321 &&
-                testBlobs.at("FM_PPL_1") == "wrong type",
-            "corrupt calibration retains its active value and does not rewrite storage");
     unsigned settings = 0;
     const auto &log = journal.entries();
     for (unsigned i = 0; i < log.size; ++i)
         if (log.events[i].code == Code::SettingsUnreadable && log.events[i].severity == Severity::Error)
             settings |= 1u << log.events[i].context;
     require(settings == ((1u << unsigned(Setting::Doses)) | (1u << unsigned(Setting::Tea)) |
-                         (1u << unsigned(Setting::Backflush)) | (1u << unsigned(Setting::CalibrationOne))),
+                         (1u << unsigned(Setting::Backflush))),
             "corrupt settings report their own error context without recording unrelated settings");
     machine.tick(Event::LEFT_SINGLE_ESPRESSO);
     require(!machine.state.groupOne.open() && !pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) &&

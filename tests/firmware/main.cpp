@@ -70,8 +70,6 @@ void failedStoragePreservesSettings()
 
     const struct { PreferenceKey key; const char *name; Setting setting; } scalars[] = {
         {PreferenceKey::TeaWaterMilliseconds, "T_M", Setting::Tea},
-        {PreferenceKey::PulsesPerLitreGroupOne, "FM_PPL_1", Setting::CalibrationOne},
-        {PreferenceKey::PulsesPerLitreGroupTwo, "FM_PPL_2", Setting::CalibrationTwo},
     };
     for (const auto &[key, name, setting] : scalars)
     {

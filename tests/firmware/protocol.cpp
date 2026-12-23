@@ -176,8 +176,15 @@ void wireSettings(Client &client)
     testFailWrite = false;
     client.call(Op::SetScale, {1, 2, 3, 44, 55, 66, 0, uint8_t(scale::Driver::Acaia)});
     const auto assigned = client.call(Op::Settings);
-    require(Bytes(assigned.end() - 9, assigned.end()) == Bytes{1, 1, 2, 3, 44, 55, 66, 0, uint8_t(scale::Driver::Acaia)},
-            "settings read back only the committed BLE scale identity");
+    require(Bytes(assigned.end() - 49, assigned.end() - 40) == Bytes{1, 1, 2, 3, 44, 55, 66, 0, uint8_t(scale::Driver::Acaia)} &&
+                Bytes(assigned.end() - 40, assigned.end()) == Bytes(40),
+            "settings read back only the committed BLE scale identity, and no weights for doses never weighed");
+    dose.queueLearnedTarget(Preset::LeftDouble, 2497, {2500, 420, 16000});
+    require(dose.persistLearnedTarget() == CommandResult::Ok, "teach the second dose 42 g");
+    const auto taught = client.call(Op::Settings);
+    require(Bytes(taught.end() - 40, taught.end() - 20) ==
+                Bytes{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xc4, 9, 0, 0, 0xa4, 1, 0x80, 0x3e, 0, 0},
+            "settings carry the amount, weight and flow each dose was taught with");
     client.call(Op::SetScale);
     require(client.call(Op::ScaleAssignments) == Bytes{0, 0}, "an empty assignment removes the scale");
     client.call(Op::SetScale, {1, 2, 3, 44, 55, 66, 0, uint8_t(scale::Driver::Acaia)});
@@ -199,23 +206,14 @@ void wireSettings(Client &client)
     client.call(Op::ScaleActivity, {0}, Result::Invalid);
     for (const Bytes &invalid : {Bytes{1, 0}, Bytes{4, 0, 0}, Bytes{1, 181, 0}})
         client.call(Op::Teach, invalid, Result::Invalid);
-    for (const Bytes &invalid : {Bytes{1}, Bytes{3, 1}, Bytes{1, 0}})
-        client.call(Op::Calibrate, invalid, Result::Invalid);
+    client.call(Op(20), {1, 1}, Result::Invalid); // Flow meter calibration, up to protocol 4.
     client.busy = true;
     client.call(Op::Teach, {1, 0, 0}, Result::Busy);
-    client.call(Op::Calibrate, {1, 1}, Result::Busy);
     client.busy = false;
-    require(client.call(Op::ScaleActivity).size() == 20, "workflow activity has a fixed shape");
+    require(client.call(Op::ScaleActivity).size() == 14, "workflow activity has a fixed shape");
     client.call(Op::Teach, {1, 0, 0});
     client.call(Op::Teach, {3, 0, 0});
     require(client.call(Op::ScaleActivity)[1] == 0, "disarm releases an open teaching session");
-    client.call(Op::Calibrate, {1, 1});
-    require(client.call(Op::ScaleActivity)[2] == 1, "calibration arms independently of teaching");
-    control.disarmCalibration(2);
-    control.calibrate(0, 2);
-    require(client.call(Op::ScaleActivity)[2] == 1, "a different group's commands leave calibration armed");
-    client.call(Op::Calibrate, {2, 1});
-    require(client.call(Op::ScaleActivity)[2] == 0, "disarm releases an unused calibration");
 
     testFailOpen = true;
     dose.load();

@@ -104,15 +104,13 @@ export function useMachine() {
   }, [request]);
   const machineId = request && 'id' in request ? request.id : undefined;
   const { transport, commandsOnline } = commandAvailability(available, !!updating);
-  const shotHistory = useShotHistory(machineId, commandsOnline ? send : undefined, snapshot);
   const [settings, setSettings] = useState<MachineSettings>();
   const [activity, setActivity] = useState<ReturnType<typeof decodeScaleActivity>>();
   const [activityFresh, setActivityFresh] = useState(false);
+  const shotHistory = useShotHistory(machineId, commandsOnline ? send : undefined, snapshot, activity);
   const edits = useMemo(() => ({
     program: (...args: Parameters<ReturnType<typeof machineSettings>['teach']>) => machineSettings(send).teach(...args),
     endProgram: () => machineSettings(send).teach('disarm'),
-    calibrate: (...args: Parameters<ReturnType<typeof machineSettings>['calibrate']>) => machineSettings(send).calibrate(...args),
-    endCalibration: (group: number) => machineSettings(send).calibrate('disarm', group),
   }), [send]);
 
   useEffect(() => installation.cancel, [installation]);
@@ -837,14 +835,6 @@ export function useMachine() {
     program: edits.program,
     end: edits.endProgram,
   };
-  const currentDosing = settings && activity && {
-    perLitre: activity.perLitre,
-    pulses: settings.mode === 0 ? settings.targets : [0, 0, 0, 0],
-    group: activity.group,
-    calibration: activity.calibration,
-    calibrate: edits.calibrate,
-    end: edits.endCalibration,
-  };
 
   return {
     saved,
@@ -869,11 +859,12 @@ export function useMachine() {
     mqtt,
     settings,
     balance: currentBalance,
-    dosing: currentDosing,
     shots: shotHistory.shots,
     historyIssue: shotHistory.issue,
     removeShot: shotHistory.remove,
     live: shotHistory.live,
+    finishedShots: shotHistory.finished,
+    closeFinishedShot: shotHistory.closeFinished,
     notice,
     installNotice,
     reconnecting,

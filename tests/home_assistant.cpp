@@ -37,7 +37,7 @@ static std::string testState()
     telemetry::Snapshot machine{0xf3, 2, {3, 0, 70000, UINT32_MAX}, {6, 10, 12, 34, true}, true};
     machine.boilerFillWarning = true;
     assert(telemetry::encode(machine, 0)[4] == 0xc2);
-    scale::Activity activity{scale::Program::Idle, 0, 0, {0, 0xabcd},
+    scale::Activity activity{scale::Program::Idle,
                              {{{scale::Link::Ready, scale::Phase::Taring, -1},
                                {scale::Link::Ready, scale::Phase::Settling, 360}}}};
     auto mode = DoseMode::BrewByWeight;
@@ -52,7 +52,7 @@ static std::string testState()
                           R"("scale_left_double":36.0)", R"("scale_right_double":100.0)", R"("uptime":4294967280)",
                           R"("updating":"ON")", R"("dose_left_single":null)",
                           R"("group1_scale_phase":"Taring")", R"("group2_scale_phase":"Settling")", R"("group2_taring":"OFF")",
-                          R"("group1_calibration":0)", R"("group2_calibration":43981)", R"("shots":21)",
+                          R"("shots":21)",
                           R"("last_shot_group":2)", R"("last_shot_button":"Right double")",
                           R"("last_shot_duration":28.7)", R"("last_shot_pulses":140)", R"("last_shot_weight":-3.5)"})
         assert((state.find(expected) != std::string::npos) == (GROUP_TWO_ACTIVE || std::string_view(expected).substr(0, 8) != "\"group2_"));
@@ -171,21 +171,25 @@ static void testDiscovery(const std::string &device, const std::string &state)
         return true;
     };
     assert(homeAssistant::discovery(device.c_str(), device.c_str(), publish));
-    assert(keys.size() == (GROUP_TWO_ACTIVE ? 45 : 35) && numbers == 8 && selects == 0);
+    assert(keys.size() == (GROUP_TWO_ACTIVE ? 43 : 34) && numbers == 8 && selects == 0);
     assert(keys.count("group1_scale_phase") == 1 && keys.count("group2_scale_phase") == GROUP_TWO_ACTIVE);
     std::set<std::string, std::less<>> retired;
     for (auto key : {"scale_mode", "scale_left_single", "scale_left_double", "scale_right_single", "scale_right_double"})
         retired.insert("homeassistant/sensor/" + device + "/" + key + "/config");
     retired.insert("homeassistant/select/" + device + "/scale_mode/config");
     retired.insert("homeassistant/number/" + device + "/backflush_cycles/config");
+    for (auto key : {"group1_calibration", "group2_calibration", "calibration_status", "calibration_group"})
+        retired.insert("homeassistant/sensor/" + device + "/" + key + "/config");
+    for (auto key : {"calibrate_group1", "calibrate_group2"})
+        retired.insert("homeassistant/button/" + device + "/" + key + "/config");
     assert(cleared == retired);
-    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 4u}, {"sensor", 3u}})
+    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 10u}, {"sensor", 3u}})
     {
         keys.clear();
         cleared.clear();
         attempts = 0;
         const auto topic = std::string("homeassistant/") + suffix + "/" + device +
-                           (count == 4 ? "/filling/config" : "/scale_mode/config");
+                           (count == 10 ? "/filling/config" : "/scale_mode/config");
         failTopic = topic.c_str();
         assert(!homeAssistant::discovery(device.c_str(), device.c_str(), publish));
         assert(attempts == count);
@@ -194,7 +198,7 @@ static void testDiscovery(const std::string &device, const std::string &state)
     attempts = 0;
     // The generic discovery API refuses an oversized document before publishing it.
     assert(!homeAssistant::discovery(std::string(1400, 'x').c_str(), device.c_str(), publish));
-    assert(attempts == 3); // Only the tombstones precede the first nonempty config.
+    assert(attempts == 9); // Only the tombstones precede the first nonempty config.
 }
 
 static void testDetails(const char *device)
@@ -216,7 +220,6 @@ static void testDetails(const char *device)
     snapshot.scale = scale::Identity{{1, 2, 3, 4, 5, 6}, 1, scale::Driver::Bookoo};
     snapshot.secondaryScale = scale::Identity{{9, 8, 7, 6, 5, 4}, 0, scale::Driver::Felicita};
     snapshot.groupScales = {{{scale::Link::Ready, -9}, {scale::Link::Stale, 713}}};
-    snapshot.calibrationGroup = 1;
     snapshot.doses.mode = DoseMode::Timed;
     snapshot.doses.targets[1] = 23456;
     constexpr char blend[] = "Café \"Nord\"\\\n";
@@ -238,7 +241,6 @@ static void testDetails(const char *device)
         assert(state.find(expected) != std::string::npos);
     assert(state.find(R"("group1_scale_weight":-0.9)") != std::string::npos);
     assert(state.find(R"("group1_scale_link":"Connected")") != std::string::npos);
-    assert(state.find(R"("calibration_group":1)") != std::string::npos);
     if constexpr (groupCount == 2)
     {
         assert(state.find(R"("secondary_scale_assignment":"04:05:06:07:08:09/0/2")") != std::string::npos);
@@ -249,17 +251,40 @@ static void testDetails(const char *device)
         assert(state.find("group2_scale_") == std::string::npos && state.find("secondary_scale_assignment") == std::string::npos);
     puts(state.c_str());
     std::string history;
-    homeAssistant::diagnosticState(snapshot.diagnostics, history);
+    size_t largestPart = 0;
+    const auto writeHistory = [&](const diagnostics::Log &log) {
+        history.clear();
+        homeAssistant::diagnosticState(log, [&](std::string_view part) {
+            largestPart = std::max(largestPart, part.size());
+            history += part;
+        });
+    };
+    writeHistory(snapshot.diagnostics);
     for (auto expected : {R"("code":"ScaleAborted","severity":"error")", R"("measurement":-31)", R"("unix_s":null)",
                           R"("unix_s":1800012345)", R"("totals":{"ScaleAborted":{"count":25,"first":{"boot":3)"})
         assert(history.find(expected) != std::string::npos);
     puts(history.c_str());
     snapshot.diagnostics.events[0].code = Code(255);
     std::string empty;
-    homeAssistant::diagnosticState(snapshot.diagnostics, history);
+    writeHistory(snapshot.diagnostics);
     assert(history.find(R"("code":"Unknown")") != std::string::npos);
-    homeAssistant::diagnosticState({}, history);
-    assert(history.find(R"("diagnostic_history":{"events":[],"totals":{}})") != std::string::npos);
+    writeHistory({});
+    assert(history == R"({"diagnostic_events":0,"diagnostic_history":{"events":[],"totals":{}}})");
+    {
+        diagnostics::Log full{};
+        full.size = full.events.size();
+        const diagnostics::Stamp latest{UINT32_MAX, UINT32_MAX, UINT32_MAX};
+        for (auto &event : full.events)
+        {
+            event = {latest, INT32_MIN, {}, Code::ScaleHandoffTimeout, 255, Source::Scale, Severity::Warning};
+            std::fill_n(event.firmware, sizeof(event.firmware), 'v');
+        }
+        for (unsigned i = 0; i < unsigned(Code::Count); ++i)
+            full.totals[i] = {UINT32_MAX, latest, latest};
+        writeHistory(full);
+        assert(history.size() > 4096 && largestPart <= 256); // Parts stay small however full the journal is.
+        puts(history.c_str());
+    }
     homeAssistant::detailsState({}, empty);
     snapshot.groupScales[0].tenths = shots::unknownWeight;
     homeAssistant::detailsState(snapshot, state);
@@ -370,8 +395,6 @@ int main()
     assert(is(parse("reset_usage_group1_interrupted", "PRESS"), Kind::ResetGroupCounter, 1, unsigned(usage::Group::Interrupted)));
     assert(is(parse("reset_group1_cleaning", "PRESS"), Kind::ResetCleaning, 1, 0));
     assert(is(parse("clear_diagnostics", "PRESS"), Kind::ClearDiagnostics, 0, 0));
-    assert(is(parse("calibrate_group1", "PRESS"), Kind::Calibrate, 1, 0));
-    assert(parse("calibrate_group2", "PRESS").kind == (GROUP_TWO_ACTIVE ? Kind::Calibrate : Kind::None));
     assert(parse("machine_name", "bad\nname").kind == Kind::None);
     const auto assignment = parse("scale_assignment", "F6:05:04:03:02:01/3/2");
     assert(is(assignment, Kind::AssignScale, 0, 1) && uint8_t(assignment.text[5]) == 0xf6 && assignment.text[0] == 1 &&

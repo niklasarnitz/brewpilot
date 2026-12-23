@@ -24,12 +24,9 @@ export default function ScaleAssignment() {
 }
 
 function Assignment({ data, commands, blocked, run }: AssignmentForm) {
-  const { balance, snapshot, dosing } = use(MachineContext)!;
+  const { balance, snapshot } = use(MachineContext)!;
   const { primary, secondary } = data;
   const dual = snapshot?.model === 'La Cimbali M29 Select';
-  const calibrationGroups = dosing && balance && snapshot?.meters
-    ? snapshot.groups.flatMap((group, i) => group.enabled ? [i + 1] : [])
-    : [];
 
   function removePrimary() {
     confirmChange(secondary ? 'Remove both scales?' : 'Remove the scale?',
@@ -56,10 +53,6 @@ function Assignment({ data, commands, blocked, run }: AssignmentForm) {
         <Action label="Program by weight" off={blocked || data.doseState !== 'loaded' || !!balance?.monitorLost}
           run={() => router.push('/settings/program')} />
       )}
-      {calibrationGroups.map((group) => (
-        <Action key={group} label={`Calibrate group ${group}`} off={blocked}
-          run={() => router.push({ pathname: '/settings/calibrate', params: { group } })} />
-      ))}
     </>
   );
 }

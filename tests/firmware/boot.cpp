@@ -76,11 +76,6 @@ static void teach(uint8_t command, uint16_t weight = 0)
     machineRequest = commandFrame(Operation::Teach, {command, uint8_t(weight), uint8_t(weight >> 8)});
 }
 
-static void calibrate(uint8_t command, int group)
-{
-    machineRequest = commandFrame(Operation::Calibrate, {command, uint8_t(group)});
-}
-
 static protocol::Request doseTargets(const DoseControl &dose, DoseValues targets)
 {
     auto request = commandFrame(Operation::SetTargets);
@@ -344,19 +339,11 @@ void homeAssistantDetails(PreferenceHelper &store)
                 "group two reads its distinct scale");
     command("cancel_arm");
     require(details.program == scale::Program::Idle, "HA can cancel an armed weight program");
-    if constexpr (groupCount == 2)
-        command("calibrate_group2");
-    else
-        command("calibrate_group1");
-    require(details.calibration == doses::Calibration::Armed && details.calibrationGroup == activeGroups.back(),
-            "calibration reports its physical group and still waits for a physical press");
+    require(machineSettings.programming.claim(ProgrammingTarget::TEA), "reserve the keypad for tea");
     command("program_weight", "26.4");
-    require(refused("Program by weight refused: machine busy"), "a command that meets a session says so in the log");
-    require(control.calibrationState() == doses::Calibration::Armed, "arming cannot take over calibration");
-    command("cancel_arm");
-    require(details.calibration == doses::Calibration::Idle, "HA can cancel armed calibration");
-    calibrate(0, activeGroups.back());
-    loop();
+    require(refused("Program by weight refused: machine busy") && details.program == scale::Program::Idle,
+            "a command that meets another session says so in the log");
+    machineSettings.programming.release(ProgrammingTarget::TEA);
     if constexpr (groupCount == 2)
     {
         command("secondary_scale_assignment", "");
@@ -418,82 +405,6 @@ void homeAssistantDetails(PreferenceHelper &store)
     require(details.program == scale::Program::Idle, "unavailable settings block arming");
 }
 
-// At scan zero the keypad first sees the disarm. BLE writes run after a scan,
-// scale notifications before it. Exercise both orders through the real loop.
-void calibrationTransitions()
-{
-    enum class End { Silence, Disconnect, Interrupted, Cancel, Expire };
-    using Calibration = doses::Calibration;
-    auto &control = machineSettings.scale;
-    for (int group : activeGroups)
-    for (auto end : {End::Silence, End::Disconnect, End::Interrupted, End::Cancel, End::Expire})
-    for (int prior = end == End::Cancel ? 1 : 0; prior <= 2; ++prior)
-    for (int contact = -2; contact <= 0; ++contact)
-    for (unsigned bounce = 0; bounce < 8; ++bounce)
-    {
-        auto &key = panelKeys[group - 1][stopKey];
-        const auto ready = [] { scaleSample = {scale::Link::Ready, 1250, millis()}; };
-        uint32_t armedAt = 0;
-        for (int scan = -3; scan < 0; ++scan)
-        {
-            if (scan == -prior - 1)
-            {
-                armedAt = testMillis;
-                calibrate(1, group);
-            }
-            const bool cancel = scan == -1 && end == End::Cancel;
-            if (cancel)
-                calibrate(0, group);
-            key = scan >= contact;
-            ready();
-            loop();
-            if (scan >= -prior - 1)
-                require(commandResult() == Result::Ok && published().activity.calibration == uint8_t(cancel ? Calibration::Idle : Calibration::Armed),
-                        "BLE must acknowledge the expected calibration transition");
-        }
-        key = true;
-        switch (end)
-        {
-        case End::Silence: testMillis = scaleSample.at + scale::staleAfterMs; break;
-        case End::Disconnect: scaleSample = {scale::Link::Scanning, 0, millis()}; break;
-        case End::Interrupted: ready(); scaleSample.interrupted = true; break;
-        case End::Cancel: ready(); break;
-        case End::Expire: testMillis = armedAt + scale::sessionTimeoutMs; ready(); break;
-        }
-        loop();
-        require(published().activity.calibration == uint8_t(end == End::Cancel ? Calibration::Idle : Calibration::Failed) &&
-                    !control.forGroup(group).tareRequest() && !state.groupValveOpen(), "disarm must precede an ordinary start");
-
-        // Only three consecutive up samples span the 20 ms release debounce.
-        for (int scan = 0; scan < 24; ++scan)
-        {
-            key = scan >= 3 || (bounce & (1u << scan));
-            ready();
-            loop();
-            if (bounce || scan < 5)
-                require(!state.groupValveOpen() && testPins[5] == outputOff, "a disarmed contact must not replay as Continuous");
-            require(!control.forGroup(group).tareRequest(), "no Continuous press can tare after disarm");
-        }
-        require(!control.forGroup(group).activeGroup() && state.groupValveOpen() == (bounce == 0), "only a fresh press starts manual water");
-        releasePanel();
-        scaleSample = {scale::Link::Scanning, 0, millis()};
-        for (int i = 0; i < 3; ++i)
-            loop();
-        if (!bounce)
-        {
-            require(state.groupValveOpen(), "losing the scale does not interrupt manual water");
-            key = true;
-            for (int i = 0; i < 3; ++i)
-                loop();
-            require(!state.groupValveOpen(), "a fresh Stop ends manual water");
-            releasePanel();
-            for (int i = 0; i < 3; ++i)
-                loop();
-        }
-        require(!control.forGroup(group).activeGroup(), "disconnect must abort the control tare");
-    }
-}
-
 // The eleventh 10 ms zero sample qualifies the tare. Cross every ordering of
 // STOP, BLE cancel and scale loss one scan either side of that boundary.
 void tareTransitions()
@@ -508,20 +419,23 @@ void tareTransitions()
     {
         auto &key = panelKeys[group - 1][stopKey];
         auto &control = machineSettings.scale;
-        calibrate(1, group);
+        teach(1);
+        loop();
+        teach(2, 180);
         scaleSample = {scale::Link::Ready, 1250, millis()};
         loop();
-        key = true;
+        panelKeys[group - 1][0] = true;
         for (int i = 0; i < 20; ++i)
             loop();
+        panelKeys[group - 1][0] = false;
         const auto tare = control.forGroup(group).tareRequest();
-        require(tare && control.forGroup(group).calibrating() && !state.groupValveOpen(), "armed contact must enter calibration tare");
+        require(tare && control.forGroup(group).programming() && !state.groupValveOpen(), "an armed dose key must enter the program tare");
         TareOracle model;
         for (int scan = 0; scan < 32; ++scan)
         {
             key = scan >= stop - 2;
             if (scan == cancel)
-                calibrate(0, group);
+                teach(0);
             scaleSample = {scan == loss ? scale::Link::Scanning : scale::Link::Ready,
                            scan > loss ? 1250 : 0, millis(), tare};
             if (scan == 9 && zero == Zero::OldToken)
@@ -778,76 +692,54 @@ void weightRecovery()
 
 void learningRecovery()
 {
-    using Calibration = doses::Calibration;
     using diagnostics::Code;
     using diagnostics::journal;
     for (int group : activeGroups)
-    for (bool calibration : {false, true})
     for (bool settling : {false, true})
     {
         ScaleRig rig{group};
         const auto original = testBlobs.at("DOSE_CFG");
-        const auto calibrationKey = group == 1 ? "FM_PPL_1" : "FM_PPL_2";
-        const auto meter = testStorage[calibrationKey];
         // Connect/arm through the same command queue the phone uses.
-        if (calibration)
-        {
-            calibrate(1, group);
-            rig.report(1200);
-        }
-        else
-        {
-            teach(1);
-            loop();
-            teach(2, 180);
-            rig.report(1200);
-        }
-        const auto token = rig.pour(calibration ? stopKey : 0);
+        teach(1);
+        loop();
+        teach(2, 180);
+        rig.report(1200);
+        const auto token = rig.pour(0);
         if (settling)
         {
             const auto &meterInput = testInterrupts[group == 1 ? 16 : 35];
             for (int i = 0; i < 20; ++i)
                 meterInput.callback(meterInput.context);
-            rig.report(calibration ? doses::calibrationTenths : 180, token);
+            rig.report(180, token);
             require(!testPins[rig.valve] && rig.control.forGroup(rig.group).phase() == scale::Phase::Settling,
-                    "learning valves close before their measurements settle");
+                    "the learning valve closes before its measurement settles");
         }
         const auto count = journal.entries().totals[unsigned(Code::ScaleAborted)].count;
         rig.lose();
         require(!testPins[rig.valve] && !testPins[5] && !rig.control.forGroup(rig.group).activeGroup() && !state.programming.busy() &&
                     journal.entries().totals[unsigned(Code::ScaleAborted)].count == count + 1 &&
-                    (calibration ? rig.control.calibrationState() == Calibration::Failed :
-                                   published().activity.teaching == scale::Program::Failed),
+                    published().activity.teaching == scale::Program::Failed,
                 "disconnect fails the learning session whether pouring or settling");
-        rig.report(calibration ? doses::calibrationTenths : 180, token);
-        require(!testPins[rig.valve] && testBlobs.at("DOSE_CFG") == original && testStorage[calibrationKey] == meter,
-                "late data cannot reopen water or overwrite a stored dose or calibration");
+        rig.report(180, token);
+        require(!testPins[rig.valve] && testBlobs.at("DOSE_CFG") == original,
+                "late data cannot reopen water or overwrite a stored dose");
     }
 }
 
 void cancelLearningPour()
 {
     using scale::Program;
-    using doses::Calibration;
     for (int group : activeGroups)
-    for (bool calibration : {false, true})
     {
         ScaleRig rig{group};
         ScaleRig other{3 - group};
         const auto original = testBlobs.at("DOSE_CFG");
-        const auto calibrationKey = group == 1 ? "FM_PPL_1" : "FM_PPL_2";
-        const auto meter = testStorage.at(calibrationKey);
-        if (calibration)
-            calibrate(1, group);
-        else
-        {
-            teach(1);
-            rig.report(1250);
-            teach(2, 180);
-        }
+        teach(1);
+        rig.report(1250);
+        teach(2, 180);
         rig.report(1250);
         require(!testPins[rig.valve] && !testPins[5], "arming waits for a physical key without opening water");
-        const auto token = rig.pour(calibration ? stopKey : 0);
+        const auto token = rig.pour(0);
         if constexpr (groupCount == 2)
         {
             other.key(stopKey, true, 20);
@@ -859,34 +751,16 @@ void cancelLearningPour()
         rig.report(80, token);
         rig.report(80, token);
         require(testPins[rig.valve], "HA can disarm but cannot stop an active learning pour");
-
-        // The other workflow (or a stale calibration screen for the other group) cannot stop this pour.
-        if (calibration)
-        {
-            teach(0);
-            rig.report(80, token);
-            calibrate(0, other.group);
-        }
-        else
-            calibrate(0, group);
-        rig.report(80, token);
-        rig.report(80, token);
-        require(testPins[rig.valve], "Cancel must match the learning workflow and calibration group");
-        if (calibration) calibrate(2, group);
-        else teach(3);
+        teach(3);
         rig.report(80, token);
         rig.report(80, token);
         require(commandResult() == Result::Ok && testPins[rig.valve], "screen exit cannot stop an active session");
 
-        // The app's two Cancel packets arrive after the current pass has committed its outputs.
-        if (calibration)
-            calibrate(0, group);
-        else
-            teach(0);
+        // The app's Cancel packet arrives after the current pass has committed its outputs.
+        teach(0);
         rig.report(80, token);
-        require(commandResult() == Result::Ok && (calibration ? published().activity.calibration == uint8_t(Calibration::Failed)
-                                                             : published().activity.teaching == Program::Failed),
-                "the machine acknowledges Cancel and fails only the matching learning session");
+        require(commandResult() == Result::Ok && published().activity.teaching == Program::Failed,
+                "the machine acknowledges Cancel and fails the learning session");
         rig.report(80, token);
         require(!testPins[rig.valve] && !rig.control.forGroup(rig.group).activeGroup() && !state.programming.busy(),
                 "app Cancel closes the learning valve on the next machine pass");
@@ -897,11 +771,11 @@ void cancelLearningPour()
             other.key(stopKey, true);
             other.key(stopKey, false);
         }
-        rig.report(calibration ? doses::calibrationTenths : 180, token);
+        rig.report(180, token);
         testMillis += 1500;
-        rig.report(calibration ? doses::calibrationTenths : 180, token);
-        require(!testPins[rig.valve] && !testPins[5] && testBlobs.at("DOSE_CFG") == original && testStorage.at(calibrationKey) == meter,
-                "later weights cannot reopen water or replace the saved dose or calibration");
+        rig.report(180, token);
+        require(!testPins[rig.valve] && !testPins[5] && testBlobs.at("DOSE_CFG") == original,
+                "later weights cannot reopen water or replace the saved dose");
     }
 }
 
@@ -971,7 +845,6 @@ struct DualScaleRig
     void tareBoth();
     void openBoth();
     void ordinaryShots();
-    void calibrationCutoff();
     void timedLearning();
 };
 
@@ -1091,32 +964,6 @@ void DualScaleRig::ordinaryShots()
     weigh(105, 113, 3);
 }
 
-void DualScaleRig::calibrationCutoff()
-{
-    auto &control = machineSettings.scale;
-    const auto settings = testBlobs.at("DOSE_CFG");
-    require(control.calibrate(1, 2) == CommandResult::Ok, "arm the secondary calibration");
-    leftTare = rightTare = 0;
-    panelKeys[0][0] = panelKeys[panelGroups - 1][stopKey] = true;
-    weigh(1100, 900, 20);
-    releasePanel();
-    weigh(1100, 900, 3);
-    leftTare = requestedTare;
-    rightTare = secondRequestedTare;
-    require(leftTare && rightTare, "secondary calibration and primary dose each use their own tare");
-    require(published().activity.groups[0].phase == scale::Phase::Taring && published().activity.groups[1].phase == scale::Phase::Taring,
-            "the activity reports both independent tares");
-    weigh(0, 0, 12);
-    require(testPins[4] && testPins[2] && testPins[5], "both openings can share the pump");
-    secondScaleSample = {scale::Link::Scanning, 0, millis()};
-    loop();
-    require(testPins[4] && !testPins[2] && testPins[5], "losing the secondary scale preserves primary water");
-    require(control.calibrationState() == doses::Calibration::Failed && testBlobs.at("DOSE_CFG") == settings,
-            "a lost calibration cannot save or change the other dose");
-    ScaleRig{1}.key(stopKey, true);
-    ScaleRig{1}.key(stopKey, false);
-}
-
 void DualScaleRig::timedLearning()
 {
     auto &dose = machineSettings.dose;
@@ -1179,14 +1026,14 @@ void DualScaleRig::timedLearning()
     weigh(1100, 200);
     require(!testPins[2] && dose.settings().targets[0] == 345, "Timed still waits for a valid settled weight");
     testMillis += 1500;
-    weigh(1100, 201);
+    weigh(1100, 200);
     require(testPins[4] && testPins[5] && dose.settings().targets[0] == 345 &&
                 published().activity.teaching == scale::Program::Saving,
             "the secondary result settles but waits for primary manual water to stop before saving");
     panelKeys[0][stopKey] = true;
-    weigh(1100, 201, 20);
+    weigh(1100, 200, 20);
     releasePanel();
-    weigh(1100, 201, 3);
+    weigh(1100, 200, 3);
     const auto closing = manual.at(manual.nextIndex() - 1);
     require(!manual.active() && closing.weight == shots::unknownWeight && closing.elapsedMs > sample.elapsedMs && closing.pulses == 1,
             "manual Continuous records the closing sample without a weight even after STOP clears the button");
@@ -1246,7 +1093,6 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
     assignDualScales(store, left, right);
     DualScaleRig rig;
     rig.ordinaryShots();
-    rig.calibrationCutoff();
 
     rig.weigh(143, 257);
     require(control.forGroup(1).liveWeight(millis()) == 143 && control.forGroup(2).liveWeight(millis()) == 257,
@@ -1971,7 +1817,7 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings
     }
 }
 
-void checkWeightDosingAndCalibration(PreferenceHelper &rebootStore)
+void checkWeightDosing(PreferenceHelper &rebootStore)
 {
     auto &control = machineSettings.scale;
     updating = true;
@@ -2011,8 +1857,6 @@ void checkWeightDosingAndCalibration(PreferenceHelper &rebootStore)
                 weighed.weight == 101,
             "the settled weight completes the shot record");
 
-    calibrationTransitions();
-    tareTransitions();
     weightRecovery();
     dualWeightShots(rebootStore, bootScale, replacementScale);
     sharedScaleLiveWeights();
@@ -2023,74 +1867,9 @@ void checkWeightDosingAndCalibration(PreferenceHelper &rebootStore)
     }
     require(machineSettings.dose.setMode(DoseMode::Volumetric, false) == CommandResult::Ok, "confirm return to volumetric mode");
     require(machineSettings.dose.setTarget(Preset(0), DoseMode::Volumetric, 10, false) == CommandResult::Ok, "reprogram the diagnostic dose after the mode change");
+    tareTransitions();
     learningRecovery();
     cancelLearningPour();
-    testRssi = 0; // The Wi-Fi adapter is offline and contributes no commands.
-    networkFault = true;
-    weigh(1250);
-    for (uint32_t beforeExpiry : {10u, 0u, 50u})
-    {
-        // Only the S27 can still have a pending Continuous event after the press has debounced.
-        if (beforeExpiry == 50 && machineConfig.backflushChord != BackflushChord::FirstDoseAndStop)
-            continue;
-        calibrate(1, 1);
-        const uint32_t armedAt = testMillis;
-        weigh(1250);
-        require(published().activity.calibration == uint8_t(doses::Calibration::Armed), "BLE arms group one calibration");
-        if (beforeExpiry)
-            testMillis = armedAt + scale::sessionTimeoutMs - beforeExpiry;
-        else
-            calibrate(0, 1);
-        panelKeys[0][stopKey] = true;
-        weigh(1250);
-        if (beforeExpiry == 50)
-        {
-            weigh(1250);
-            weigh(1250); // The S27 is now waiting to decide whether this is a backflush chord.
-            releasePanel(); // The debounced release would replay the pending press on the expiry scan.
-        }
-        for (int i = 0; i < 25; ++i)
-        {
-            weigh(1250);
-            require(testPins[4] == outputOff && testPins[5] == outputOff,
-                    "an expired or canceled calibration press must not start an unbounded pour");
-        }
-        releasePanel();
-        for (int i = 0; i < 3; ++i)
-            weigh(1250);
-        panelKeys[0][stopKey] = true;
-        for (int i = 0; i < 20; ++i)
-            weigh(1250);
-        require(testPins[4] == outputOn && testPins[5] == outputOn,
-                "a fresh Continuous press still opens the valve and starts the pump offline");
-        releasePanel();
-        for (int i = 0; i < 3; ++i)
-            weigh(1250);
-        panelKeys[0][stopKey] = true;
-        for (int i = 0; i < 3; ++i)
-            weigh(1250);
-        require(testPins[4] == outputOff && testPins[5] == outputOff, "Continuous still stops the valve and pump offline");
-        releasePanel();
-        for (int i = 0; i < 3; ++i)
-            weigh(1250);
-    }
-    networkFault = false;
-
-    calibrate(1, 1);
-    weigh(0);
-    panelKeys[0][stopKey] = true;
-    for (int i = 0; i < 20; ++i)
-        weigh(0);
-    const auto calibrationTare = machineSettings.scale.forGroup(1).tareRequest();
-    require(calibrationTare && testPins[4] == outputOff, "even a pre-tared calibration needs a fresh tare before pouring");
-    releasePanel();
-    for (int i = 0; i < 12; ++i)
-        weigh(0, calibrationTare);
-    require(testPins[4] == outputOn, "stable zero starts the calibration pour");
-    panelKeys[0][stopKey] = true;
-    for (int i = 0; i < 3; ++i)
-        weigh(1, calibrationTare);
-    require(testPins[4] == outputOff && testPins[5] == outputOff, "Stop still cancels an active calibration");
 }
 
 void checkRunningDiagnostics(PreferenceHelper &bootStore, diagnostics::Journal &previous)
@@ -2231,7 +2010,7 @@ void testFirmwareBoot()
         MachineSettings reboot{rebootStore};
         checkIdleEditsAndOta(reboot, lanReply);
         checkScaleAssignmentRecovery(rebootStore, reboot);
-        checkWeightDosingAndCalibration(rebootStore);
+        checkWeightDosing(rebootStore);
     }
     else
     {
@@ -2425,15 +2204,13 @@ void testIntegratedAcceptance()
     RestoreReadHook restore;
     testDigitalReadHook = readPanelPin;
     testMillis = 1;
-    testStorage = {{"T_M", 617}, {"FM_PPL_1", 1234}};
+    testStorage = {{"T_M", 617}};
     PreferenceHelper store;
     require(store.writeCleaning({10000, 5000, 3, 100}), "seed the current cleaning record");
     const auto originalCleaning = testBlobs.at("CLEANING");
     require(store.writeDoseSettings({DoseMode::Volumetric, {7, 0, 0, 19}}) == PreferenceHelper::DoseWrite::Saved,
             "seed the current volumetric snapshot");
     const auto oldDoses = testBlobs.at("DOSE_CFG");
-    if constexpr (GROUP_TWO_ACTIVE)
-        testStorage["FM_PPL_2"] = 2234;
     constexpr char oldNetwork[] = "\1\x5b\7" "Cafe\0wifi-pass\0broker\0bar\0mqtt";
     testNetworkBytes.assign(oldNetwork, sizeof(oldNetwork));
     shots::Record old{};
@@ -2458,9 +2235,6 @@ void testIntegratedAcceptance()
                 shotHistory.entries().records[7].id == old.id &&
                 stateHandler.usageCounters().values().sinceCleaning == std::array<uint64_t, 2>{},
             "the real boot loads partial pulse doses and preserves the history namespace and shot ID");
-    require(published().activity.pulsesPerLitre[0] == 1234 &&
-                published().activity.pulsesPerLitre[1] == (GROUP_TWO_ACTIVE ? 2234 : 0),
-            "the firmware publishes the preserved calibration for each installed group");
     offlinePanelControls();
     trafficDuringStop();
 

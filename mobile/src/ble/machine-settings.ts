@@ -107,7 +107,9 @@ export function decodeSettings(bytes: Uint8Array) {
   if (!cleaning.pumpMs || cleaning.cycles < 1 || cleaning.cycles > 255) invalid();
   const teaMs = r.u32();
   const scale = readAssignment(r);
-  return r.end({ revision, mode, doseState, targets, names, cleaningState, cleaning, teaMs, scale });
+  // The pulses or ms that poured tenths (0.1 g) and the micrograms each one adds. Zero when not weighed.
+  const weighed = Array.from({ length: 4 }, () => ({ amount: r.u32(), tenths: r.u16(), flow: r.u32() }));
+  return r.end({ revision, mode, doseState, targets, names, cleaningState, cleaning, teaMs, scale, weighed });
 }
 
 export function decodeHealth(bytes: Uint8Array) {
@@ -156,29 +158,23 @@ export function decodeDiagnosticTotal(bytes: Uint8Array) {
 
 export type MachineSettings = ReturnType<typeof decodeSettings>;
 export const programStates = ['idle', 'open', 'armed', 'running', 'saving', 'saved', 'failed'] as const;
-const calibrationStates = ['idle', 'armed', 'running', 'settling', 'saved', 'failed'] as const;
 const phases = ['idle', 'taring', 'running', 'settling'] as const;
 const teachingCommands = { cancel: 0, open: 1, arm: 2, disarm: 3 } as const;
 export type TeachingCommand = keyof typeof teachingCommands;
 
 export function decodeScaleActivity(bytes: Uint8Array) {
   const r = new Reader(bytes);
-  if (r.byte() !== 1) invalid();
+  if (r.byte() !== 2) invalid();
   const programState = programStates[r.byte(6)];
-  const calibration = calibrationStates[r.byte(5)];
-  const group = r.byte(2);
-  if ((calibration === 'idle') !== (group === 0)) invalid();
-  const perLitre = [r.u16(), r.u16()];
   const groups = [1, 2].map(() => {
     const link = r.byte(4), phase = phases[r.byte(3)], tenths = r.i32();
     return { link, phase, grams: link === 3 && tenths !== -0x80000000 ? tenths / 10 : null };
   });
-  return r.end({ programState, calibration, group, perLitre, groups });
+  return r.end({ programState, groups });
 }
 
-export function selectScaleObservation({ calibration, group, groups }: ReturnType<typeof decodeScaleActivity>) {
-  const calibrating = calibration === 'armed' || calibration === 'running' || calibration === 'settling';
-  let index = calibrating ? group - 1 : groups.findIndex(({ phase }) => phase === 'taring' || phase === 'running');
+export function selectScaleObservation({ groups }: ReturnType<typeof decodeScaleActivity>) {
+  let index = groups.findIndex(({ phase }) => phase === 'taring' || phase === 'running');
   if (index < 0) index = groups.findIndex(({ phase }) => phase === 'settling');
   if (index < 0) index = Math.max(0, groups.findIndex(({ link }) => link === 3));
   const observation = groups[index];
@@ -290,8 +286,6 @@ export function machineCommands(request: MachineRequest) {
       const target = command === 'arm' ? ordinal(tenths, 10, 1000) : 0;
       return write(op.teach, [teachingCommands[command], target & 255, target >>> 8]);
     },
-    calibrate: (command: 'cancel' | 'arm' | 'disarm', group: number) =>
-      write(op.calibrate, [{ cancel: 0, arm: 1, disarm: 2 }[command], ordinal(group, 1, 2)]),
     setMode: (revision: number, mode: number) => write(op.setMode, [...word(revision), modeByte(mode), 1]),
     setTargets: (revision: number, targets: readonly number[]) => write(op.setTargets, [...word(revision), ...targetBytes(targets)]),
     setName: (button: number, name: string) => write(op.setName, [ordinal(button, 0, 3), ...nameBytes(name)]),

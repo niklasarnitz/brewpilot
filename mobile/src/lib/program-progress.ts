@@ -1,4 +1,5 @@
 import type { MachineSettings, programStates } from '@/ble/machine-settings';
+import { buttons } from '../ble/protocol.ts';
 import type { Session } from '@/context/machine';
 
 // The steps of one program-by-weight shot as the page lists them.
@@ -26,15 +27,16 @@ export function programStep(state: ProgramState, phase: Phase) {
   }
 }
 
-// One bar for the pour and the drip after it, as fractions of its width: the cup up to the
-// target, the drip past it and where the target sits. Overshoot widens the scale instead of
+// One bar for the pour and the drip after it, as fractions of its width: the cup up to the weight
+// that closes the valve, the drip past it and where the target sits. Overshoot widens the scale instead of
 // running off the end.
 export function weightBar(grams: number | null, target: number) {
   const weight = Math.max(0, grams ?? 0);
+  const closed = closesAt(target);
   const full = Math.max(target * 1.15, weight);
   return {
-    fill: Math.min(weight, target) / full,
-    drip: Math.max(0, weight - target) / full,
+    fill: Math.min(weight, closed) / full,
+    drip: Math.max(0, weight - closed) / full,
     target: target / full,
   };
 }
@@ -75,21 +77,26 @@ export function canArmWeight(
     (balance.programState === 'open' || balance.programState === 'armed');
 }
 
-// The dose key the shot taught: the one whose saved value changed. A learned value equal to
-// the old one changes nothing, so the summary then names no key.
-export function learnedDose(before: readonly number[], after: readonly number[]) {
-  const key = after.findIndex((target, i) => target !== before[i]);
-  return key < 0 ? undefined : { key, before: before[key], after: after[key] };
-}
+// Program by weight closes the valve early, in 0.1 g, because the drip carries the shot on.
+export const closesAt = (target: number) => target - Math.min(Math.floor(target / 20), 20);
 
-export function timedTargets(settings: Pick<MachineSettings, 'mode' | 'doseState' | 'targets'>) {
-  if (settings.mode !== 2 || settings.doseState !== 'loaded') {
-    throw new Error('Timed dose settings are unavailable.');
-  }
-  return settings.targets;
-}
+type DoseSettings = Pick<MachineSettings, 'mode' | 'doseState' | 'targets' | 'names' | 'weighed'>;
+const same = (a: MachineSettings['weighed'][number], b: MachineSettings['weighed'][number]) =>
+  a.amount === b.amount && a.tenths === b.tenths && a.flow === b.flow;
 
-export function learnedDuration(before: readonly number[], settings: Parameters<typeof timedTargets>[0]) {
-  const dose = learnedDose(before, timedTargets(settings));
-  return dose && { key: dose.key, change: `${dose.before} ms → ${dose.after} ms` };
+// The dose key the shot taught: the one whose target or weighed record changed, so a shot that
+// saves the same amount still names its key. Pulses in Volumetric mode, seconds in Timed mode.
+export function learnedDose(before: DoseSettings, after: DoseSettings) {
+  if (after.doseState !== 'loaded' || after.mode !== before.mode) return undefined;
+  const key = after.targets.findIndex((target, i) => target !== before.targets[i] || !same(after.weighed[i], before.weighed[i]));
+  if (key < 0) return undefined;
+  const name = after.names[key].trim() || buttons[key];
+  const grams = after.weighed[key].tenths;
+  const value = (amount: number) => after.mode === 2 ? (amount / 1000).toFixed(2) : String(amount);
+  const amount = `${value(after.targets[key])} ${after.mode === 2 ? 's' : 'pulses'}`;
+  const previous = before.targets[key];
+  return {
+    title: grams ? `${name} saved for ${(grams / 10).toFixed(1)} g` : `${name} saved`,
+    change: previous ? `${amount} (before: ${value(previous)})` : amount,
+  };
 }

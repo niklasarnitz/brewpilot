@@ -161,6 +161,19 @@ void Journal::condition(Code code, uint8_t context, bool present, int32_t measur
     }
 }
 
+void Journal::lastingCondition(Code code, uint8_t context, bool present, int32_t measurement)
+{
+    const auto end = log.events.begin() + log.size;
+    const bool known = present && std::any_of(log.events.begin(), end, [&](const Event &event) {
+        return event.code == code && event.context == context && event.measurement == measurement &&
+               event.at.boot < log.boot;
+    });
+    if (known)
+        active[unsigned(code)] |= uint32_t{1} << context;
+    else
+        condition(code, context, present, measurement);
+}
+
 bool Journal::awaitingBaseline() const { return loadState == LoadState::Retry; }
 
 void Journal::setBoot(uint32_t boot)

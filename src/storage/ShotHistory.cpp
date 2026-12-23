@@ -45,7 +45,7 @@ void ShotHistory::load(PreferenceHelper &preferences)
     if (!syncNamespace && !namespaceRetry.pending())
         loadNamespace(preferences);
     preferences.close();
-    journal.condition(Code::HistoryUnreadable, 0, unreadableSlots != 0, int32_t(unreadableSlots));
+    journal.lastingCondition(Code::HistoryUnreadable, 0, unreadableSlots != 0, int32_t(unreadableSlots));
     if (unreadableSlots)
     {
         // The hidden record may own the newest sequence. Don't allocate sequences

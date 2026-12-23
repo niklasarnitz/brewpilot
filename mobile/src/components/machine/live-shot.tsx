@@ -5,15 +5,23 @@ import { ShotChart } from '@/components/shot-chart';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { pulseCount } from '@/lib/shot-format';
-import type { LiveShot as Shot } from '@/lib/shots';
+import { weightsOf, type LiveShot as Shot } from '@/lib/shots';
 
-export function LiveShot({ shot, meters, doseName }: Readonly<{ shot: Shot; meters: boolean; doseName?: string }>) {
+export function LiveShot({ shot, meters, doseName, targetWeight }: Readonly<{
+  shot: Shot;
+  meters: boolean;
+  doseName?: string;
+  targetWeight?: number; // Grams.
+}>) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 100);
     return () => clearInterval(timer);
   }, []);
   const seconds = Math.max(0, now - shot.start) / 1000;
+  // Only weighed shots have a weight and a chart. The others show their pulses.
+  const weighed = weightsOf(shot.curve).length > 0;
+  const pulses = meters ? pulseCount(shot.pulses, shot.target) : '';
   return (
     <Card className="gap-3">
       <View className="flex-row flex-wrap items-end justify-between gap-3">
@@ -31,21 +39,17 @@ export function LiveShot({ shot, meters, doseName }: Readonly<{ shot: Shot; mete
           </Text>
         </View>
         <View className="items-end gap-1">
-          <Text variant="detail" tone="muted">
-            {meters ? pulseCount(shot.pulses, shot.target) : 'Weight'}
-          </Text>
-          <Text variant="display" className="tabular-nums">
-            {shot.grams === null ? '– g' : `${shot.grams.toFixed(1)} g`}
-          </Text>
+          {weighed ? (
+            <>
+              <Text variant="detail" tone="muted">{pulses || 'Weight'}</Text>
+              <Text variant="display" className="tabular-nums">
+                {shot.grams === null ? '– g' : `${shot.grams.toFixed(1)} g`}
+              </Text>
+            </>
+          ) : !!pulses && <Text variant="headline" className="tabular-nums">{pulses}</Text>}
         </View>
       </View>
-      {shot.curve.length > 0 ? (
-        <ShotChart curve={shot.curve} seconds={seconds} />
-      ) : (
-        <Text variant="detail" tone="muted">
-          Connect a Bluetooth scale to the machine to see the weight curve.
-        </Text>
-      )}
+      {weighed && <ShotChart curve={shot.curve} seconds={seconds} target={targetWeight} />}
     </Card>
   );
 }

@@ -2,6 +2,7 @@ import { use } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import type { MachineSettings } from '@/ble/machine-settings';
 import { buttons, type Snapshot } from '@/ble/protocol';
+import { FinishedShot } from '@/components/machine/finished-shot';
 import { LiveShot } from '@/components/machine/live-shot';
 import { Panel } from '@/components/machine/panel';
 import { ScaleCard } from '@/components/machine/scale-card';
@@ -46,8 +47,9 @@ function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: Ma
 
 export default function Dashboard() {
   const session = use(MachineContext)!;
-  const { snapshot, balance, reconnecting, live, transport, available, settings } = session;
+  const { snapshot, balance, reconnecting, live, finishedShots, closeFinishedShot, shots, transport, available, settings } = session;
   const names = settings?.doseState === 'loaded' ? settings.names.map((name) => name.trim()) : undefined;
+  const targetWeights = settings?.doseState === 'loaded' && settings.mode === 1 ? settings.targets : undefined;
   const { fontScale } = useWindowDimensions();
   const state = snapshot!;
   const { groups, tea, filling, programming, pump, meters, uptime } = state;
@@ -94,7 +96,12 @@ export default function Dashboard() {
         </Card>
       )}
       {live.map((shot) => (
-        <LiveShot key={shot.group} shot={shot} meters={meters} doseName={names?.[shot.button]} />
+        <LiveShot key={shot.group} shot={shot} meters={meters} doseName={names?.[shot.button]}
+          targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} />
+      ))}
+      {finishedShots.map((shot) => (
+        <FinishedShot key={shot.key} shot={shot} record={shots.find(({ key }) => key === shot.key)}
+          doseName={names?.[shot.button]} targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} close={closeFinishedShot} />
       ))}
       <View className={fontScale > 1.3 ? 'gap-3' : 'flex-row gap-3'}>
         {groups.map(

@@ -11,9 +11,7 @@ test('report keeps diagnostic settings and live health without exporting credent
       machine: 'la-cimbali-m29-select', pcb: '0.3', firmware: 'v0.1.4-2-g1234567', protocol: 4,
       name: 'BrewPilot-M29-AABBCCDDEEFF',
     },
-    dosing: {
-      pulses: [0, 220, 400, 0], perLitre: [1950, 0], names: ['private drink name'],
-    },
+    dosing: { pulses: [0, 220, 400, 0], names: ['private drink name'] },
     balance: { mode: 1, targets: [250, 320, 400, 510], link: 4, monitorLost: false, scaleId: 'scale-id' },
     mqtt: {
       link: 0,
@@ -35,9 +33,7 @@ test('report keeps diagnostic settings and live health without exporting credent
   assert.deepEqual(JSON.parse(diagnosticReport(input)), {
     availability: { ...unavailable, logs: 'available' },
     build: { machine: 'la-cimbali-m29-select', pcb: '0.3', firmware: 'v0.1.4-2-g1234567', protocol: 4 },
-    settings: {
-      pulsesPerLitre: [1950, 0],
-    },
+    settings: {},
     health: {
       model: 'La Cimbali M29 Select', uptimeSeconds: 81, boilerFilling: true, boilerFillWarning: false,
       pumpActive: true,

@@ -33,8 +33,6 @@ private:
     // Boot and OTA require a debounced all-keys-up interval before accepting input.
     bool waitForRelease = true;
     Debounce releaseDebounce{};
-    bool continuousReleased[2]{};
-    int previousCalibrationGroup = 0;
     DoseIntent previousDoseIntent{};
     bool groupReleased[2]{};
     bool blockedContact[2]{};
@@ -50,7 +48,5 @@ public:
     // Reads the panel and debounces every key. readInputs() does this itself.
     uint32_t sampleKeys();
 
-    // BLE can arm after the last scan and the scale can disarm before this one.
-    struct CalibrationArm { int beforePoll, afterPoll; };
-    void readInputs(const State &state, CalibrationArm arm, DoseIntent doseIntent);
+    void readInputs(const State &state, DoseIntent doseIntent);
 };

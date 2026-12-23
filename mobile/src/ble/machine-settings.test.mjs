@@ -14,36 +14,36 @@ import { reconcileDoseFields } from '../lib/doses.ts';
 
 const hex = (value) => Buffer.from(value.replaceAll(' ', ''), 'hex');
 const text = (value) => [Buffer.byteLength(value), ...Buffer.from(value)];
-const settings = hex('78563412 0200 67452301 00000000 90010000 ffffffff 02c3a9 00 0178 00 00 10270000 00000000 ff000000 64000000 b0040000 01 563412efcdab 0102');
+const withScale = hex('78563412 0200 67452301 00000000 90010000 ffffffff 02c3a9 00 0178 00 00 10270000 00000000 ff000000 64000000 b0040000 01 563412efcdab 0102');
+// Per dose: amount, tenths, flow. 2500 pulses poured 42.0 g at 16 mg per pulse; the third is maximal.
+const weighed = hex('c4090000 a401 803e0000 00000000 0000 00000000 ffffffff ffff ffffffff 00000000 0000 00000000');
+const settings = Buffer.concat([withScale, weighed]);
 
 test('the firmware activity stream keeps each group’s phase and signed weight', () => {
   const fixture = new URL('../../../tests/scale-activity.hex', import.meta.url);
   const golden = hex(JSON.parse(readFileSync(fixture, 'utf8')));
   const activity = decodeScaleActivity(golden);
   assert.deepEqual(activity, {
-    programState: 'saved', calibration: 'idle', group: 0, perLitre: [0x1234, 0x5678],
+    programState: 'saved',
     groups: [{ link: 3, phase: 'taring', grams: -2.3 }, { link: 3, phase: 'settling', grams: 1690906 },],
   });
   const withheld = Uint8Array.from(golden);
-  new DataView(withheld.buffer).setInt32(10, -0x80000000, true);
+  new DataView(withheld.buffer).setInt32(4, -0x80000000, true);
   assert.equal(decodeScaleActivity(withheld).groups[0].grams, null);
+  assert.equal(golden.length, 14);
   assert.throws(() => decodeScaleActivity(golden.subarray(0, -1)));
+  assert.throws(() => decodeScaleActivity(Uint8Array.of(...golden, 0)));
+  assert.throws(() => decodeScaleActivity(golden.with(0, 1)));
 });
 
-test('scale readout keeps the observation and group together when calibration ends', () => {
+test('scale readout keeps the observation and the group that owns it together', () => {
   const taring = { link: 3, phase: 'taring', grams: -3.2 };
   const settling = { link: 3, phase: 'settling', grams: 202.9 };
   const idle = { link: 3, phase: 'idle', grams: 203.1 };
-  assert.deepEqual(selectScaleObservation({ calibration: 'settling', group: 2, groups: [taring, settling] }),
-    { ...settling, owner: 2 });
-  assert.deepEqual(selectScaleObservation({ calibration: 'armed', group: 2, groups: [taring, idle] }),
-    { ...idle, owner: 0 });
-  for (const calibration of ['saved', 'failed']) {
-    assert.deepEqual(selectScaleObservation({ calibration, group: 2, groups: [taring, idle] }),
-      { ...taring, owner: 1 });
-  }
-  assert.deepEqual(selectScaleObservation({ calibration: 'idle', group: 0, groups: [settling, taring] }),
-    { ...taring, owner: 2 });
+  assert.deepEqual(selectScaleObservation({ groups: [taring, settling] }), { ...taring, owner: 1 });
+  assert.deepEqual(selectScaleObservation({ groups: [settling, taring] }), { ...taring, owner: 2 });
+  assert.deepEqual(selectScaleObservation({ groups: [idle, settling] }), { ...settling, owner: 2 });
+  assert.deepEqual(selectScaleObservation({ groups: [{ ...idle, link: 4 }, idle] }), { ...idle, owner: 0 });
 });
 
 test('workflow commands distinguish cancel from screen exit and encode the entire weight', async () => {
@@ -55,9 +55,8 @@ test('workflow commands distinguish cancel from screen exit and encode the entir
   await api.teach('arm', 711);
   await api.teach('cancel');
   await api.teach('disarm');
-  await api.calibrate('disarm', 2);
-  await api.calibrate('cancel', 2);
-  assert.deepEqual(calls, [[19, 2, 199, 2], [19, 0, 0, 0], [19, 3, 0, 0], [20, 2, 2], [20, 0, 2]]);
+  assert.deepEqual(calls, [[19, 2, 199, 2], [19, 0, 0, 0], [19, 3, 0, 0]]);
+  assert.equal('calibrate' in api, false);
 });
 
 test('settings decode named timed targets and one scale without losing zero or maximum targets', () => {
@@ -66,8 +65,13 @@ test('settings decode named timed targets and one scale without losing zero or m
     targets: [0x01234567, 0, 400, 0xffffffff], names: ['é', '', 'x', ''],
     cleaningState: 'ready', cleaning: { pumpMs: 10000, pauseMs: 0, cycles: 255, reminderEvery: 100 }, teaMs: 1200,
     scale: { address: [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab], addressType: 1, driver: 2 },
+    weighed: [
+      { amount: 2500, tenths: 420, flow: 16000 }, { amount: 0, tenths: 0, flow: 0 },
+      { amount: 0xffffffff, tenths: 0xffff, flow: 0xffffffff }, { amount: 0, tenths: 0, flow: 0 },
+    ],
   });
-  const noScale = settings.subarray(0, -8).with(settings.length - 9, 0);
+  const noScale = Buffer.concat([withScale.subarray(0, -8).with(withScale.length - 9, 0), weighed]);
+  assert.deepEqual(decodeSettings(noScale).weighed, decodeSettings(settings).weighed);
   assert.equal(decodeSettings(noScale).scale, undefined);
   assert.equal(decodeSettings(noScale.with(5, 1)).doseState, 'unreadable');
   assert.equal(decodeSettings(noScale.with(5, 2)).doseState, 'unavailable');
@@ -75,6 +79,8 @@ test('settings decode named timed targets and one scale without losing zero or m
   assert.equal(decodeSettings(noScale.with(29, 2)).cleaningState, 'unavailable');
   assert.throws(() => decodeSettings(settings.with(29, 3)));
   assert.throws(() => decodeSettings(settings.subarray(0, -1)));
+  assert.throws(() => decodeSettings(withScale));
+  assert.throws(() => decodeSettings(noScale.subarray(0, -1)));
   assert.throws(() => decodeSettings(settings.with(5, 3)));
   assert.throws(() => decodeSettings(settings.with(24, 0xff)));
   assert.throws(() => decodeSettings(Uint8Array.of(...settings, 0)));
