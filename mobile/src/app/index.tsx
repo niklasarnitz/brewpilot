@@ -48,6 +48,7 @@ export default function Dashboard() {
   const session = use(MachineContext)!;
   const { snapshot, balance, reconnecting, live, transport, available, settings } = session;
   const names = settings?.doseState === 'loaded' ? settings.names.map((name) => name.trim()) : undefined;
+  const targetWeights = settings?.doseState === 'loaded' && settings.mode === 1 ? settings.targets : undefined;
   const { fontScale } = useWindowDimensions();
   const state = snapshot!;
   const { groups, tea, filling, programming, pump, meters, uptime } = state;
@@ -94,7 +95,8 @@ export default function Dashboard() {
         </Card>
       )}
       {live.map((shot) => (
-        <LiveShot key={shot.group} shot={shot} meters={meters} doseName={names?.[shot.button]} />
+        <LiveShot key={shot.group} shot={shot} meters={meters} doseName={names?.[shot.button]}
+          targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} />
       ))}
       <View className={fontScale > 1.3 ? 'gap-3' : 'flex-row gap-3'}>
         {groups.map(

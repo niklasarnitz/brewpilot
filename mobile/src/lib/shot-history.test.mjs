@@ -228,6 +228,18 @@ test('resume live pages through handover and rediscover only the group whose sho
   assert.deepEqual(visible.map((shot) => shot.id), [d.toString(), b.toString()]);
 });
 
+test('a running shot keeps its start after the machine has overwritten it', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const sync = shotSync('hardware-a', await createShotHistory(adapter(db)));
+  const times = Array.from({ length: 180 }, (_, i) => i * 250); // 45 s; the machine keeps 32 s.
+  for (let first = 0; first < times.length; first += 12) {
+    const page = livePage(7n, true, BigInt(first), BigInt(first + 12), times.slice(first, first + 12));
+    await sync.livePage(async () => page, 1, new AbortController().signal);
+  }
+  assert.deepEqual(sync.windows.get(1).curve.map((sample) => sample.t), times);
+});
+
 test('reject malformed history pages and live cursors', async () => {
   const { signal } = new AbortController();
   await assert.rejects(readShotSummaries(async () => summaries(0), signal), /history page/);

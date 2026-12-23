@@ -42,7 +42,7 @@ export function shotSync(machineId: string, store: Store) {
     const cursor = continuing?.next ?? 0n;
     const repeated = cursor > page.first ? cursor - page.first : 0n;
     const delta = page.samples.slice(Number(repeated));
-    const curve = [...(continuing?.curve ?? []), ...delta].slice(-128);
+    const curve = [...(continuing?.curve ?? []), ...delta];
     const elapsed = curve.at(-1)?.t ?? 0;
     const more = page.next < page.end;
     // A completed or backlogged ring does not say when these samples were taken.
