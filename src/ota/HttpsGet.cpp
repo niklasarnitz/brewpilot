@@ -76,7 +76,8 @@ Result HttpsGet::request()
         esp_http_client_set_timeout_ms(client.get(), remaining);
         const auto result = esp_http_client_open(client.get(), 0);
         if (result == ESP_OK) break;
-        if (result != ESP_ERR_HTTP_CONNECTING) return Result::Disconnected;
+        // The SDK reports an unfinished asynchronous connection as EAGAIN, not CONNECTING.
+        if (result != ESP_ERR_HTTP_EAGAIN) return Result::Disconnected;
         vTaskDelay(1);
     }
     readDeadline = &deadline;

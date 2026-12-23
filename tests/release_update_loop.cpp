@@ -97,7 +97,11 @@ void testHttpsGet()
     fake::httpHeaderResult = ESP_OK;
     fake::httpOpenResult = -1;
     assert(attempt({}) == Result::Disconnected);
-    fake::httpOpenResult = ESP_OK;
+    fake::httpOpenResult = ESP_ERR_HTTP_EAGAIN;
+    fake::onDelay = [] { fake::httpOpenResult = ESP_OK; };
+    const int opens = fake::httpOpens;
+    assert(attempt({{200, 5, "hello"}}) == Result::None && fake::httpOpens == opens + 2);
+    fake::onDelay = nullptr;
     assert(attempt({{200, -1, {}}}) == Result::Disconnected);
     assert(attempt({{200, -ESP_ERR_HTTP_EAGAIN, {}}}) == Result::Timeout);
     for (const int status : {301, 403, 404, 500})
