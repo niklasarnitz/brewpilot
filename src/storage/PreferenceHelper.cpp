@@ -423,6 +423,11 @@ bool PreferenceHelper::writeShot(unsigned slot, const shots::StoredBytes &bytes)
     return writeBlob(shotKey(slot).data(), bytes.data(), bytes.size());
 }
 
+bool PreferenceHelper::removeShot(unsigned slot)
+{
+    return preferences.remove(shotKey(slot).data());
+}
+
 PreferenceHelper::Read PreferenceHelper::reserveBoot(uint32_t &boot, uint32_t atLeast,
                                                      uint32_t highestStored, bool unreadableSlots)
 {

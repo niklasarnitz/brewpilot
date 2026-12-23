@@ -33,6 +33,13 @@ void ShotHistory::load(PreferenceHelper &preferences)
             log.records[slot] = record;
             unreadableSlots &= ~bit;
         }
+        else if (status == Read::Unreadable && preferences.removeShot(slot))
+        {
+            // Invalid content, such as a 30-byte slot from firmware before 0.1.5, never becomes readable.
+            appLog("SHOT", "Removed invalid record in slot %u", slot);
+            log.records[slot] = {};
+            unreadableSlots &= ~bit;
+        }
         else
         {
             if (!(unreadableSlots & bit))
