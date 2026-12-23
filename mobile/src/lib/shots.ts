@@ -35,7 +35,6 @@ export type LiveShot = {
   pulses: number;
   target: number;
   grams: number | null;
-  programming: boolean;
   curve: Sample[];
 };
 

@@ -25,6 +25,7 @@ import { bleRecovery } from '@/lib/ble-recovery';
 import { bleInstall } from '@/lib/ble-install';
 import { machineCommands, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
+import { trackPulls, type PullStarts } from '@/lib/pull-starts';
 import { bleAdvertisedId, gattAuthorizationRejected, hardwareId } from '@/lib/machine-identity';
 import { useShotHistory } from '@/hooks/use-shot-history';
 
@@ -67,6 +68,7 @@ export function useMachine() {
   const [nearby, setNearby] = useState<ReturnType<Discovery['nearby']>>([]);
   const [connected, setConnected] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [pulls, setPulls] = useState<PullStarts>();
   const [hasLogs, setHasLogs] = useState(false);
   const [board, setBoard] = useState<
     Board & { name: string; updateOnly?: true; install?: (release: Release) => Promise<void> }
@@ -222,6 +224,8 @@ export function useMachine() {
       clearTimeout(outageTimer);
       outageTimer = undefined;
       setReconnecting(false);
+      const now = Date.now();
+      setPulls((last) => trackPulls(last, state.groups, now));
       setSnapshot(state);
     }
 
@@ -638,6 +642,7 @@ export function useMachine() {
     shots: shotHistory.shots,
     historyIssue: shotHistory.issue,
     removeShot: shotHistory.remove,
+    pullStarts: pulls?.starts ?? [],
     live: shotHistory.live,
     finishedShots: shotHistory.finished,
     closeFinishedShot: shotHistory.closeFinished,
