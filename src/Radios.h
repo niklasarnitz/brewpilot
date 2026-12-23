@@ -7,7 +7,7 @@ class StateHandler;
 struct State;
 namespace telemetry { struct Snapshot; }
 
-// Machine-task side of BLE, MQTT and LAN. Only copies cross the task boundary.
+// Machine-task side of BLE and MQTT. Only copies cross the task boundary.
 struct Radios
 {
     MachineSettings &settings;

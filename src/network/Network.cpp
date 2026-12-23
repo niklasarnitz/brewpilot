@@ -2,7 +2,6 @@
 #include "Settings.h"
 #include "HomeAssistant.h"
 #include "network/HomeAssistantUpdate.h"
-#include "Lan.h"
 #include "Log.h"
 #include "ble/NimBLE.h"
 #include "domain/CommandResult.h"
@@ -37,7 +36,6 @@ namespace
 constexpr auto networkSettingId = "6E40000A-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto networkConfigId = "6E40000B-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto networkTlsIssueId = "6E400011-B5A3-F393-E0A9-E50E24DCCA9E";
-constexpr auto lanEnrollmentId = "6E400010-B5A3-F393-E0A9-E50E24DCCA9E";
 
 enum class Link : uint8_t { Off, Wifi, Broker, Online };
 enum class TlsIssue : uint8_t { None = 0, Clock = 1, Dates = 2, Certificate = 3, TrustBundle = 4 };
@@ -154,42 +152,7 @@ public:
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
 };
 
-using lan::EnrollmentState;
-std::atomic<EnrollmentState> enrollmentState{EnrollmentState::Idle};
-lan::Enrollment enrollment;
-
-class LanEnrollment : public NimBLECharacteristic
-{
-    void readEvent(NimBLEConnInfo &connection) override
-    {
-        if (!connection.isEncrypted())
-        {
-            const uint8_t denied = 0;
-            setValue(&denied, 1);
-            return;
-        }
-        const auto state = lan::identityCorrupt() ? EnrollmentState::Corrupt : enrollmentState.load();
-        if (state == EnrollmentState::Idle || state == EnrollmentState::Retry)
-            enrollmentState = EnrollmentState::Pending;
-        if (state != EnrollmentState::Ready)
-        {
-            const uint8_t bytes[]{1, uint8_t(state == EnrollmentState::Idle ? EnrollmentState::Pending : state)};
-            setValue(bytes, sizeof(bytes));
-            return;
-        }
-        uint8_t bytes[2 + 32 + 64]{1, 0};
-        auto *bearer = std::copy(enrollment.certificateSha256.begin(), enrollment.certificateSha256.end(), bytes + 2);
-        std::copy_n(enrollment.bearer.begin(), enrollment.bearer.size() - 1, bearer);
-        setValue(bytes, sizeof(bytes));
-    }
-
-public:
-    LanEnrollment() : NimBLECharacteristic(lanEnrollmentId,
-        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC) {}
-};
-
 std::string device;
-std::string deviceId;
 std::string displayName;
 std::mutex nameLock;
 std::atomic<bool> nameChanged{false};
@@ -403,7 +366,6 @@ struct Connection
 
     void restart(bool held)
     {
-        lan::stop();
         if (client)
         {
             publishRetained(availability.c_str(), "offline");
@@ -431,13 +393,9 @@ struct Connection
     {
         // The event also catches a disconnect and reconnect between network task polls.
         if (wifiDisconnected.exchange(false))
-        {
             releaseService::poll(false, seconds, attachBrokerTrust);
-            lan::stop();
-        }
         if (!WiFi.isConnected())
         {
-            lan::stop();
             if (link != Link::Wifi)
                 appLog("WIFI", "Disconnected");
             link = Link::Wifi;
@@ -445,7 +403,6 @@ struct Connection
                 connectWifi();
             return false;
         }
-        lan::poll(device.c_str(), deviceId.c_str(), millis());
         if (link == Link::Wifi)
         {
             appLog("WIFI", "Connected");
@@ -649,11 +606,8 @@ struct Connection
             connection.restart(held);
             appliedGeneration = connection.settings.generation;
         }
-        if (!held && enrollmentState == EnrollmentState::Pending)
-            enrollmentState = lan::enroll(enrollment);
         if (!connection.settings.ssid[0] || held)
         {
-            // BLE enrollment must run even with no Wi-Fi settings.
             releaseService::poll(false, seconds, attachBrokerTrust);
             wait = pdMS_TO_TICKS(250);
             continue;
@@ -678,10 +632,9 @@ struct Connection
 }
 } // namespace
 
-void start(const char *name, const char *factoryId)
+void start(const char *name)
 {
     device = name;
-    deviceId = factoryId;
     const auto nameRead = PreferenceHelper::readMachineName(displayName);
     if (nameRead == Read::Unavailable || nameRead == Read::Unreadable)
         appLog("Network", "Could not load saved display name");
@@ -707,11 +660,11 @@ void start(const char *name, const char *factoryId)
     requests = queue;
 }
 
-std::array<NimBLECharacteristic *, 4> characteristics()
+std::array<NimBLECharacteristic *, 3> characteristics()
 {
     if (!requests.load())
         return {};
-    return {new NetworkSetting(), new NetworkConfig(), new NetworkTlsIssue(), new LanEnrollment()};
+    return {new NetworkSetting(), new NetworkConfig(), new NetworkTlsIssue()};
 }
 
 bool detailsRequested() { return sampleDetails.exchange(false); }

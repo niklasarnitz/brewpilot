@@ -93,7 +93,7 @@ unity="$project_dir/tests/vendor/unity"
 sources=$(find "$project_dir/src" -name '*.cpp' \
     ! -path '*/ble/Ble.cpp' ! -path '*/ota/FirmwareUpdate.cpp' ! -path '*/ota/Signature.cpp' \
     ! -path '*/ble/ScaleClient.cpp' \
-    ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' ! -path '*/network/Lan.cpp' \
+    ! -path '*/ble/scales/*' ! -path '*/network/Network.cpp' \
     ! -path '*/ota/ReleaseService.cpp' ! -path '*/ota/HttpsGet.cpp' ! -path '*/ota/Manifest.cpp' | LC_ALL=C sort)
 firmware_tests=$(find "$project_dir/tests/firmware" -name '*.cpp' ! -name 'AcceptanceNetwork.cpp' | LC_ALL=C sort)
 "${CC:-cc}" -std=c99 -DUNITY_EXCLUDE_SETJMP_H -c "$unity/unity.c" -o "$build_dir/unity.o"
@@ -125,10 +125,6 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     done
     adapter ble_loop -I "$project_dir/tests/ble" "$project_dir/src/ble/Ble.cpp" "$project_dir/src/protocol/Envelope.cpp" \
         "$project_dir/src/protocol/Published.cpp"
-    # shellcheck disable=SC2086
-    adapter lan_loop $mbedtls_cflags -I "$project_dir/tests/lan" -I "$project_dir/tests/firmware" \
-        -include "$project_dir/tests/lan/CryptoFaults.h" "$project_dir/src/network/Lan.cpp" \
-        "$project_dir/src/protocol/Envelope.cpp" "$project_dir/src/utils/Hex.cpp" -lmbedx509 $mbedtls_ldflags
     # shellcheck disable=SC2086 # $text_utils is a list.
     adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -idirafter "$project_dir/tests/ble" \
         "$project_dir/src/network/Network.cpp" "$project_dir/src/network/HomeAssistantDetails.cpp" "$project_dir/src/storage/DoseSettings.cpp" \
@@ -138,7 +134,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         -I "$project_dir/tests/firmware" -isystem "$cjson_include" \
         "$project_dir/src/ota/ReleaseService.cpp" "$project_dir/src/ota/HttpsGet.cpp" "$project_dir/src/ota/Manifest.cpp" \
         "$project_dir/src/ota/UpdateController.cpp" $text_utils "-L$cjson_prefix/lib" -lcjson
-    "$out/release_update_loop" lan-check
+    "$out/release_update_loop" manual-check
     "$out/release_update_loop" broken-manifest
     "$out/release_update_loop" reboot
     "$out/release_update_loop" 2 v1.1.0 failed
@@ -195,7 +191,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     LLVM_PROFILE_FILE="$out/acceptance.profraw" "$binary" --acceptance
     LLVM_PROFILE_FILE="$out/acceptance-weight.profraw" "$binary" --acceptance-weight
 
-    # Run the real OTA adapter through the machine loop and BLE/LAN protocol requests.
+    # Run the real OTA adapter through the machine loop and BLE protocol requests.
     # shellcheck disable=SC2086 # Compiler flags are lists.
     set -- $profile_flags -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
         -DTEST_OTA_MACHINE_LOOP -DBREWPILOT_MACHINE_"$machine" '-DBREWPILOT_PCB_REV="0.3"' '-DBREWPILOT_FIRMWARE_VERSION="test"' \
@@ -221,7 +217,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         set -- "$binary" -instr-profile "$out/coverage.profdata" -object "$build_dir/scale_packets" \
             -object "$build_dir/dose_decisions" -object "$build_dir/ota_signature" -object "$out/firmware_update_loop" -object "$out/network_loop" \
             -object "$out/network_settings" -object "$out/home_assistant" -object "$out/ble_loop" \
-            -object "$out/lan_loop" -object "$out/release_update_loop" "$project_dir/src"
+            -object "$out/release_update_loop" "$project_dir/src"
         "$llvm_cov" report "$@" > "$report_dir/summary.txt"
         cat "$report_dir/summary.txt"
         "$llvm_cov" show "$@" -show-branches=count -format=html -output-dir="$report_dir/html"

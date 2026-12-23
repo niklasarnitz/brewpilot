@@ -126,6 +126,7 @@ void haFirmwareInstall()
     require(contains(controller.stateJson(), R"("installed_version":"v1.9.0")") &&
                 contains(controller.stateJson(), R"("update_percentage":100)") &&
                 contains(controller.attributesJson(true, true), R"("phase":"restarting")") &&
+                contains(controller.attributesJson(true, true), R"("install_result":0)") &&
                 !controller.requestInstall(true, true),
             "selecting the next boot image does not yet change installed_version");
     UpdateController rebooted("v1.10.0");

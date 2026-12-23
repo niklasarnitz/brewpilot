@@ -16,13 +16,10 @@ void setMachineReady(bool safe, bool bootConfirmed, bool probeSettling = false);
 void persist(bool idle, bool waterOff);
 bool directRestartAllowed();
 
-// MQTT and LAN authorize the caller first. A broker reset revokes MQTT tickets and pending MQTT checks.
+// MQTT authorizes the caller first. A broker reset revokes tickets and pending checks.
 void resetMqtt();
 void mqttCheck();
 void mqttInstall(std::string_view ticket);
-void lanCheck(); // Receipt only; consult lanStatus for the outcome.
-bool lanInstall(std::string_view ticket);
-std::string lanStatus();
 
 // Network task only. Poll before publishing online availability, including with no MQTT broker.
 void poll(bool wifi, uint64_t seconds, ota::AttachTrust trust);
