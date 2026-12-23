@@ -2,7 +2,6 @@
 #include "Log.h"
 #include "ble/Ble.h"
 #include "ble/ScaleClient.h"
-#include "network/Lan.h"
 #include "network/Network.h"
 #include "ota/ReleaseService.h"
 #include "storage/Diagnostics.h"
@@ -19,8 +18,6 @@ bool firmwareUpdate::bootConfirmed() { return true; }
 void releaseService::setMachineReady(bool, bool, bool) {}
 void releaseService::persist(bool, bool) {}
 bool releaseService::directRestartAllowed() { return true; }
-bool lan::identityCorrupt() { return false; }
-void lan::persistIdentity() {}
 void network::processSettings(bool) {}
 bool network::settingsUnreadable() { return false; }
 void network::setCommandBusy(bool, bool) {}
@@ -31,7 +28,7 @@ void network::publishDetails(const homeAssistant::Details &) {}
 bool network::setDisplayName(std::string_view) { return true; }
 uint32_t takeProtocolRequest(protocol::Request &) { return 0; }
 void publishProtocolReply(const protocol::Reply &) {}
-void network::start(const char *, const char *) {}
+void network::start(const char *) {}
 
 void setup();
 void loop();

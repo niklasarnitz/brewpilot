@@ -24,7 +24,7 @@ enum class Severity : uint8_t { Warning, Error };
 enum class Setting : uint8_t
 {
     Doses, Scale, Tea, Backflush, CalibrationOne, CalibrationTwo, Network, ShotBoot, Usage, ShotIdentity, ShotNamespace,
-    LanIdentity,
+    LanIdentity, // No longer recorded, but stored journals can still hold it.
 };
 // ScaleAborted uses measurement for the cause, not a potentially stale weight.
 // WaterInterlock means the tared scale moved outside zero tolerance before opening.

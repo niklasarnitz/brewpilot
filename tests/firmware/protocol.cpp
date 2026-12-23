@@ -189,11 +189,12 @@ void wireSettings(Client &client)
     client.busy = true;
     client.call(Op::SearchScales, {}, Result::Busy);
     client.busy = false;
-    auto observer = client.packet(Op::SearchScales);
-    std::fill_n(observer.bytes.begin() + 2, 4, uint8_t(0));
-    require(observe({client.f.volumes, client.f.handler, client.f.history, client.f.preferences, false}, observer)
-                    .bytes[headerSize] == uint8_t(Result::Invalid),
-            "a read without a session cannot start the radio");
+    auto sessionless = client.packet(Op::SearchScales);
+    std::fill_n(sessionless.bytes.begin() + 2, 4, uint8_t(0));
+    protocol::Session none;
+    require(execute({client.f.volumes, client.f.handler, client.f.history, client.f.preferences, false}, none, sessionless)
+                    .bytes[headerSize] == uint8_t(Result::Stale),
+            "a request without a session cannot start the radio");
     client.f.volumes.scale.endSearch();
 
     client.call(Op::ScaleActivity, {0}, Result::Invalid);

@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <type_traits>
 
-// Little-endian integers, as stored in flash and sent over BLE and LAN.
+// Little-endian integers, as stored in flash and sent over BLE.
 namespace bytes
 {
 template <typename T> void put(uint8_t *&out, T value)

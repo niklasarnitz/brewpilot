@@ -99,7 +99,7 @@ std::string UpdateController::stateJson() const
     return json.append("}");
 }
 
-std::string UpdateController::attributesJson(bool online, bool settled, bool reportBootSelection) const
+std::string UpdateController::attributesJson(bool online, bool settled) const
 {
     constexpr const char *phases[] = {"idle", "checking", "installing", "restarting"};
     std::string json;
@@ -110,7 +110,8 @@ std::string UpdateController::attributesJson(bool online, bool settled, bool rep
     json += R"(,"check_failed":)";
     json += checkFailed ? "true" : "false";
     json += R"(,"install_result":)";
-    const auto result = !reportBootSelection && phase == Phase::Restarting ? Result::None : installResult;
+    // Only the next boot proves an install, so Restarting reports no result yet.
+    const auto result = phase == Phase::Restarting ? Result::None : installResult;
     return json.append(std::to_string(unsigned(result))).append("}");
 }
 

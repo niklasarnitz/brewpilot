@@ -3,8 +3,6 @@
 #include "StateMachineFixture.h"
 #include "Log.h"
 #include "ble/Ble.h"
-#include "network/Lan.h"
-#include "network/LanCommands.h"
 #include "network/HomeAssistantDetails.h"
 #include "network/Network.h"
 #include "ota/ReleaseService.h"
@@ -30,10 +28,9 @@ void queueBleLog(LogLine &line) { bleLine.assign(line.bytes, line.length); }
 static bool bleStarted = false;
 static bool networkStarted = false;
 static network::Command networkCommand{};
-void network::start(const char *name, const char *factoryId)
+void network::start(const char *name)
 {
-    require(std::string(factoryId) == "12A004BC00FE" &&
-                std::string(name) == (GROUP_TWO_ACTIVE ? "BrewPilot-M29-12A004BC00FE" : "BrewPilot-S27-12A004BC00FE"),
+    require(std::string(name) == (GROUP_TWO_ACTIVE ? "BrewPilot-M29-12A004BC00FE" : "BrewPilot-S27-12A004BC00FE"),
             "the network identifies this machine by model and factory ID");
     require(!bleStarted, "the network must exist before Bluetooth asks for its characteristics");
     networkStarted = true;
@@ -119,10 +116,6 @@ void releaseService::persist(bool, bool) {}
 bool releaseService::directRestartAllowed() { return true; }
 static bool networkFault;
 bool network::settingsUnreadable() { return networkFault; }
-static bool lanFault;
-static bool lanIdentityPending;
-bool lan::identityCorrupt() { return lanFault; }
-void lan::persistIdentity() { lanIdentityPending = false; }
 static bool commandsBusy;
 static bool dosesBusy;
 static bool busyAtDequeue;
@@ -1568,7 +1561,7 @@ void checkVolumetricShotCompletion()
     }
 }
 
-void checkSharedCommandSessions(protocol::Reply &lanReply)
+void checkCommandSessions()
 {
     panelTea = true;
     loop();
@@ -1593,130 +1586,62 @@ void checkSharedCommandSessions(protocol::Reply &lanReply)
     require(machineSettings.cleaning.settings().cycles == previousCycles && previousCycles != 255,
             "a cleaning command cannot change the count while programming owns the panel");
     machineRequest = {{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
-    require(!lan::submit(17, machineRequest), "LAN cannot claim commands before HTTPS starts");
-    lan::enableCommands(true);
-    require(lan::submit(17, machineRequest) && !lan::submit(17, machineRequest), "LAN admits only one pending envelope");
-    require(!lan::receive(lanReply), "the network task cannot execute the shared command");
     loop();
     require(machineReply.bytes[10] == uint8_t(protocol::Result::Busy),
-            "the shared command channel blocks writes during keypad programming");
-    require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes,
-            "LAN and BLE validate busy writes identically, with separate sessions");
+            "the command channel blocks writes during keypad programming");
 
-    const auto readBoth = [&](const protocol::Request &request) {
+    const auto read = [&](const protocol::Request &request) {
         machineRequest = request;
-        require(lan::submit(17, request), "LAN admits the same read as BLE");
         loop();
-        require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes &&
-                    lanReply.bytes[10] == uint8_t(protocol::Result::Ok),
-                "LAN and BLE return the same successful read during keypad programming");
+        require(machineReply.bytes[10] == uint8_t(protocol::Result::Ok), "reads succeed during keypad programming");
     };
-    readBoth({{protocol::version, uint8_t(protocol::Operation::ScaleAssignments), 17, 0, 0, 0, 2}, 10});
+    read({{protocol::version, uint8_t(protocol::Operation::ScaleAssignments), 17, 0, 0, 0, 2}, 10});
     constexpr uint8_t assignments[] = {1, 0x21, 0x9d, 0xe2, 0x67, 0xd3, 0x74, 0, uint8_t(scale::Driver::Acaia), 0};
-    require(lanReply.size == 11 + sizeof(assignments) &&
-                std::equal(std::begin(assignments), std::end(assignments), lanReply.bytes.begin() + 11),
+    require(machineReply.size == 11 + sizeof(assignments) &&
+                std::equal(std::begin(assignments), std::end(assignments), machineReply.bytes.begin() + 11),
             "op 16 reports the saved primary and absent secondary even while writes are blocked");
 
     const auto checkNamespace = [&](size_t minimumSize) {
-        require(lanReply.size >= minimumSize, "the reply includes the new namespace and the existing fields");
-        const auto *payload = lanReply.bytes.data() + 11;
+        require(machineReply.size >= minimumSize, "the reply includes the new namespace and the existing fields");
+        const auto *payload = machineReply.bytes.data() + 11;
         const auto &saved = testBlobs.at("SHOT_NAMESPACE");
         require(saved.size() == 8 && bytes::get<uint64_t>(payload) &&
-                    std::equal(saved.begin(), saved.end(), lanReply.bytes.begin() + 11,
+                    std::equal(saved.begin(), saved.end(), machineReply.bytes.begin() + 11,
                                [](char stored, uint8_t wire) { return uint8_t(stored) == wire; }),
-                "both links publish the durable history namespace");
+                "the reply publishes the durable history namespace");
     };
-    readBoth({{protocol::version, uint8_t(protocol::Operation::History), 17, 0, 0, 0, 3}, 11});
+    read({{protocol::version, uint8_t(protocol::Operation::History), 17, 0, 0, 0, 3}, 11});
     checkNamespace(21);
-    require(lanReply.bytes[19] == 5, "the first namespaced history page scans five slots");
-    readBoth({{protocol::version, uint8_t(protocol::Operation::Live), 17, 0, 0, 0, 4, 0, 0, 0, 1}, 27});
+    require(machineReply.bytes[19] == 5, "the first namespaced history page scans five slots");
+    read({{protocol::version, uint8_t(protocol::Operation::Live), 17, 0, 0, 0, 4, 0, 0, 0, 1}, 27});
     checkNamespace(44);
 
     machineSettings.programming.release(ProgrammingTarget::TEA);
     networkCommand = acceptanceCleaningCommand();
     const protocol::Request readSettings{{protocol::version, uint8_t(protocol::Operation::Settings), 17, 0, 0, 0, 5}, 10};
     machineRequest = readSettings;
-    require(lan::submit(17, readSettings), "LAN can queue the same read as BLE");
     loop();
     require(machineReply.size > 11 && machineReply.bytes[6] == 5 && !machineReply.bytes[10],
             "the same session can read settings after programming");
-    require(lan::receive(lanReply) && lanReply.size == machineReply.size && lanReply.bytes == machineReply.bytes,
-            "LAN and BLE return the same real settings envelope");
-    const auto editSettings = lanReply;
-    auto observerSettings = readSettings;
-    observerSettings.bytes[2] = 0;
-    observerSettings.bytes[6] = 42;
-    require(lan::submit(17, observerSettings), "a second phone can read settings without a session");
+    machineRequest = readSettings;
     loop();
-    require(lan::receive(lanReply) && lanReply.size == editSettings.size && lanReply.bytes[6] == 42 &&
-                !lanReply.bytes[10] && std::all_of(lanReply.bytes.begin() + 11, lanReply.bytes.begin() + 15,
-                                                  [](uint8_t byte) { return byte == 0; }) &&
-                std::equal(lanReply.bytes.begin() + 15, lanReply.bytes.begin() + lanReply.size, editSettings.bytes.begin() + 15),
-            "passive settings match the edit read without exposing its revision");
-    require(lan::submit(17, readSettings), "duplicate admission reaches the common dispatcher");
-    loop();
-    require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Duplicate),
-            "the observer cannot consume or reset the editing phone's request IDs");
+    require(machineReply.bytes[10] == uint8_t(protocol::Result::Duplicate), "a repeated request ID is not executed again");
 
-    protocol::Request keepMode{{protocol::version, uint8_t(protocol::Operation::SetMode), 17, 0, 0, 0, 6}, 16};
-    std::copy_n(editSettings.bytes.begin() + 11, 5, keepMode.bytes.begin() + 10);
-    keepMode.bytes[15] = 1;
-    require(lan::submit(17, keepMode), "the first phone can submit the revision it read before the second phone polled");
-    loop();
-    require(lan::receive(lanReply) && !lanReply.bytes[10], "passive reads do not invalidate a pending revision-bound edit");
-
-    const protocol::Request writeTea{{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 7, 0, 0, 0, 12, 3}, 14};
+    protocol::Request writeTea{{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 4, 0, 0, 0, 12, 3}, 14};
     const auto oldTea = machineSettings.tea.duration();
-    auto observerWrite = writeTea;
-    observerWrite.bytes[2] = 0;
-    require(lan::submit(17, observerWrite), "the machine loop checks authorization to write from the request token");
+    machineRequest = writeTea;
     loop();
-    require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Invalid) &&
-                machineSettings.tea.duration() == oldTea,
-            "a token-zero write cannot change a setting even with an editing session open");
-    require(lan::submit(17, writeTea), "the authenticated LAN write enters the machine handoff");
-    lan::enableCommands(false);
+    require(machineReply.bytes[10] == uint8_t(protocol::Result::Stale) && machineSettings.tea.duration() == oldTea,
+            "an older request cannot change a setting");
+    writeTea.bytes[2] = 18;
+    writeTea.bytes[6] = 1;
+    machineRequest = writeTea;
     loop();
-    require(!lan::receive(lanReply) && machineSettings.tea.duration() == oldTea,
-            "Wi-Fi teardown discards an unclaimed write");
-    lan::enableCommands(true);
-    loop();
-    require(!lan::receive(lanReply) && machineSettings.tea.duration() == oldTea,
-            "restarting HTTPS leaves the machine idle until a new request arrives");
-    require(lan::submit(18, writeTea), "an old envelope can arrive after reopening the LAN session");
-    loop();
-    require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Stale) &&
-                machineSettings.tea.duration() == oldTea,
-            "the old envelope cannot mutate settings in the new session");
-    auto freshWrite = writeTea;
-    freshWrite.bytes[2] = 18;
-    freshWrite.bytes[6] = 1;
-    require(lan::submit(18, freshWrite), "a new LAN session starts its IDs over");
-    static bool claimed;
-    claimed = false;
-    testBeforeFlashCommit = [](const char *key) {
-        if (std::string_view(key) != "T_M")
-            return;
-        claimed = true;
-        const protocol::Request next;
-        lan::dropPending(); // HTTP times out just before the machine commits the setting.
-        require(!lan::submit(18, next), "a timed-out write still owns the slot while claimed");
-    };
-    loop();
-    testBeforeFlashCommit = nullptr;
-    require(claimed && machineSettings.tea.duration() == 780 && testStorage.at("T_M") == 780,
-            "the real shared dispatcher persists a claimed LAN write even if HTTP timed out");
-    auto nextRead = readSettings;
-    nextRead.bytes[2] = 18;
-    nextRead.bytes[6] = 2;
-    require(lan::submit(18, nextRead) && !lan::receive(lanReply), "the next request cannot pick up the timed-out reply");
-    loop();
-    require(lan::receive(lanReply) && lanReply.size > 11 && lanReply.bytes[6] == 2 && !lanReply.bytes[10],
-            "the next LAN response is the new request's settings envelope");
-    lan::enableCommands(false);
+    require(!machineReply.bytes[10] && machineSettings.tea.duration() == 780 && testStorage.at("T_M") == 780,
+            "a new session starts its IDs over");
 }
 
-void checkIdleEditsAndOta(MachineSettings &reboot, protocol::Reply &lanReply)
+void checkIdleEditsAndOta(MachineSettings &reboot)
 {
     reboot.setup();
     require(machineSettings.cleaning.settings().cycles == 255 && reboot.cleaning.settings().cycles == 255,
@@ -1741,31 +1666,22 @@ void checkIdleEditsAndOta(MachineSettings &reboot, protocol::Reply &lanReply)
     require(commandResult() == Result::Busy && !state.programming.busy(), "OTA rejects a new program");
     require(!scaleWanted && networkPaused, "BLE OTA takes the radio from the scale and the network");
     bleUpdate = false;
-    lan::enableCommands(true);
     machineRequest = {{protocol::version, uint8_t(protocol::Operation::SetTea), 29, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
-    require(lan::submit(29, machineRequest), "LAN can deliver a command during direct OTA");
     loop();
     require(commandsBusy && !scaleWanted && !networkPaused, "direct OTA locks operations and settings without pausing the network");
-    require(lan::receive(lanReply) && lanReply.bytes[10] == uint8_t(protocol::Result::Busy) &&
-                lanReply.bytes == machineReply.bytes,
-            "the same write returns Busy over authorized LAN and BLE sessions during direct OTA");
+    require(machineReply.bytes[10] == uint8_t(protocol::Result::Busy), "a write returns Busy during direct OTA");
     machineRequest = {{protocol::version, uint8_t(protocol::Operation::Health), 29, 0, 0, 0, 2}, 10};
-    require(lan::submit(29, machineRequest), "LAN can submit a health read during direct OTA");
     loop();
-    require(lan::receive(lanReply) && lanReply.size > 11 && lanReply.bytes[10] == uint8_t(protocol::Result::Ok) &&
-                lanReply.bytes == machineReply.bytes,
-            "read-only health remains available over both transports during direct OTA");
-    lan::enableCommands(false);
+    require(machineReply.size > 11 && machineReply.bytes[10] == uint8_t(protocol::Result::Ok),
+            "read-only health remains available during direct OTA");
     updating = false;
     bleUpdate = true;
     teach(1);
-    lan::enableCommands(true);
-    require(lan::submit(41, doseTargets(machineSettings.dose, {51, 52, 53, 54})), "queue a competing LAN edit");
     loop();
-    require(dosesBusy && !commandsBusy && commandResult() == Result::Ok && lan::receive(lanReply) &&
-                lanReply.bytes[protocol::headerSize] == uint8_t(Result::Busy) && storedDoses(10, 20, 30, 77),
-            "an Open in the same pass immediately blocks the four-dose write");
-    lan::enableCommands(false);
+    require(dosesBusy && !commandsBusy && commandResult() == Result::Ok, "an Open blocks dose changes immediately");
+    machineRequest = doseTargets(machineSettings.dose, {51, 52, 53, 54});
+    loop();
+    require(commandResult() == Result::Busy && storedDoses(10, 20, 30, 77), "an open session blocks the four-dose write");
     teach(2, 180);
     loop();
     require(scaleWanted && matches(radioIdentity, bootScale) && !networkPaused && published().activity.teaching == scale::Program::Armed,
@@ -2098,16 +2014,12 @@ void checkRunningDiagnostics(PreferenceHelper &bootStore, diagnostics::Journal &
     const auto &diagnosticsLog = journal.entries();
     journal.clear();
     networkFault = true;
-    lanFault = true;
     loop();
     loop();
-    require(diagnosticsLog.size == 2 && diagnosticsLog.events[0].code == Code::SettingsUnreadable &&
-                diagnosticsLog.events[0].context == uint8_t(diagnostics::Setting::Network) &&
-                diagnosticsLog.events[1].code == Code::SettingsUnreadable &&
-                diagnosticsLog.events[1].context == uint8_t(diagnostics::Setting::LanIdentity),
-            "the machine loop journals sustained network and LAN identity faults once and separately");
+    require(diagnosticsLog.size == 1 && diagnosticsLog.events[0].code == Code::SettingsUnreadable &&
+                diagnosticsLog.events[0].context == uint8_t(diagnostics::Setting::Network),
+            "the machine loop journals a sustained network fault once");
     networkFault = false;
-    lanFault = false;
     testRssi = -61;
     const auto connected = diagnostics::health(stateHandler);
     testRssi = 0;
@@ -2225,11 +2137,10 @@ void testFirmwareBoot()
     if constexpr (machineConfig.hasFlowMeters)
     {
         checkVolumetricShotCompletion();
-        protocol::Reply lanReply;
-        checkSharedCommandSessions(lanReply);
+        checkCommandSessions();
         PreferenceHelper rebootStore;
         MachineSettings reboot{rebootStore};
-        checkIdleEditsAndOta(reboot, lanReply);
+        checkIdleEditsAndOta(reboot);
         checkScaleAssignmentRecovery(rebootStore, reboot);
         checkWeightDosingAndCalibration(rebootStore);
     }
@@ -2328,7 +2239,6 @@ void trafficDuringStop()
     require(testPins[4] && testPins[5] && published().machine.one.noFlow && bool(testPins[2]) == bool(GROUP_TWO_ACTIVE),
             "presets keep pouring despite missing pulses; the M29 can pour from both groups");
 
-    lan::enableCommands(true);
     auto cleaning = [](uint8_t token, uint8_t id, uint8_t cycles) {
         auto request = acceptanceRequest(Operation::SetCleaning, token, id);
         request.bytes[10] = 4;
@@ -2338,19 +2248,16 @@ void trafficDuringStop()
     };
     auto queueWrites = [&](uint8_t id) {
         machineRequest = cleaning(61, id, 217);
-        require(lan::submit(62, cleaning(62, id, 183)), "the LAN write enters its own mailbox");
         // Exercise HA parsing and dispatch after the MQTT ingress boundary.
         networkCommand = acceptanceCleaningCommand();
         require(networkCommand.kind == network::Command::Kind::Cleaning, "HA parses the cycle change");
         sampleDetails = true;
     };
-    protocol::Reply reply;
     auto writesRejected = [&] {
         require(busyAtDequeue && details.teaMs == 617 && details.settings.cycles == 3 &&
                     machineReply.size == 11 &&
-                    machineReply.bytes[10] == uint8_t(Result::Busy) && lan::receive(reply) &&
-                    reply.bytes[10] == uint8_t(Result::Busy),
-                "BLE, LAN and HA cycle writes cannot change settings on the STOP pass");
+                    machineReply.bytes[10] == uint8_t(Result::Busy),
+                "BLE and HA cycle writes cannot change settings on the STOP pass");
     };
     panelKeys[0][stopKey] = true;
     scans(2);
@@ -2364,11 +2271,9 @@ void trafficDuringStop()
 
     releasePanel();
     machineRequest = acceptanceRequest(Operation::Settings, 61, 2);
-    require(lan::submit(62, cleaning(62, 1, 183)), "the client can deliver the just-rejected envelope again");
     scans(3);
     require(machineReply.size > 11 && machineReply.bytes[10] == uint8_t(Result::Ok),
             "the BLE settings read succeeds while the other demand is active");
-    require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Duplicate), "busy consumed the LAN request ID");
     if constexpr (!GROUP_TWO_ACTIVE)
     {
         testProbe = 0;
@@ -2387,35 +2292,29 @@ void trafficDuringStop()
     panelKeys[panelGroups - 1][stopKey] = true;
     scans(2);
     require(testPins[5], "the last group still demands the pump before STOP debounces");
-    lanIdentityPending = true;
     queueWrites(3);
     loop();
-    require(!testPins[4] && !testPins[2] && !testPins[5] && lanIdentityPending,
-            "STOP releases the shared pump before a pending identity write can run");
+    require(!testPins[4] && !testPins[2] && !testPins[5], "STOP releases the shared pump");
     writesRejected();
     releasePanel();
 
-    require(lan::submit(62, cleaning(62, 4, 183)), "a fresh write enters the LAN mailbox on the next idle pass");
+    machineRequest = cleaning(61, 3, 217);
     loop();
-    require(!lanIdentityPending && lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Ok) && machineSettings.cleaning.settings().cycles == 183 &&
+    require(machineReply.bytes[10] == uint8_t(Result::Duplicate), "busy consumed the request ID");
+    machineRequest = cleaning(61, 4, 183);
+    loop();
+    require(machineReply.bytes[10] == uint8_t(Result::Ok) && machineSettings.cleaning.settings().cycles == 183 &&
                 machineSettings.cleaning.settings().pumpMs == 10000 && machineSettings.cleaning.settings().pauseMs == 5000 &&
                 machineSettings.cleaning.settings().reminderEvery == 100,
-            "the same LAN write succeeds with a fresh ID once idle");
-    require(lan::submit(62, cleaning(62, 5, 3)), "restore the original cycle count through the same client");
+            "the same write succeeds with a fresh ID once idle");
+    machineRequest = cleaning(61, 5, 3);
     loop();
-    require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Ok), "restore succeeds once idle");
-    const auto rejected = cleaning(62, 3, 183);
-    require(lan::submit(62, rejected), "the rejected STOP-pass envelope can arrive out of order");
+    require(machineReply.bytes[10] == uint8_t(Result::Ok), "restore succeeds once idle");
+    machineRequest = cleaning(61, 3, 217);
     loop();
-    require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Stale), "the older ID remains rejected once idle");
-    lan::enableCommands(false);
-    lan::enableCommands(true);
-    require(lan::submit(63, rejected), "the old envelope may reach the new session");
-    loop();
-    require(lan::receive(reply) && reply.bytes[10] == uint8_t(Result::Stale) &&
-                machineSettings.tea.duration() == 617 && machineSettings.cleaning.settings().cycles == 3,
-            "replayed and stale commands must not write once the machine becomes idle");
-    lan::enableCommands(false);
+    require(machineReply.bytes[10] == uint8_t(Result::Stale) && machineSettings.tea.duration() == 617 &&
+                machineSettings.cleaning.settings().cycles == 3,
+            "replayed commands must not write once the machine becomes idle");
     testRssi = 0;
 }
 } // namespace
@@ -2566,24 +2465,20 @@ int main()
         testMillis = time;
         loop();
     }
-    lan::enableCommands(true);
     fake::onDelay = loop;
     fake::httpLength = 512;
     fake::httpRead = [](char *, int) {
         machineRequest = {{protocol::version, uint8_t(protocol::Operation::SetTea), 29, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
-        require(lan::submit(29, machineRequest), "LAN can submit a write during the real direct transfer");
         loop();
-        protocol::Reply reply;
         require(fake::updateBegun == 1 && state.updatingFirmware && commandsBusy && !networkPaused &&
-                    lan::receive(reply) && reply.bytes[10] == uint8_t(protocol::Result::Busy) && reply.bytes == machineReply.bytes,
-                "real direct OTA blocks command writes on both transports without pausing Wi-Fi");
+                    machineReply.bytes[10] == uint8_t(protocol::Result::Busy),
+                "real direct OTA blocks command writes without pausing Wi-Fi");
         require(busyAtDequeue && dosesBusy, "direct OTA closes HA command admission before the loop dequeues commands");
 
         machineRequest = {{protocol::version, uint8_t(protocol::Operation::Health), 29, 0, 0, 0, 2}, 10};
-        require(lan::submit(29, machineRequest), "LAN can submit a read during the real direct transfer");
         loop();
-        require(lan::receive(reply) && reply.size > 11 && reply.bytes[10] == uint8_t(protocol::Result::Ok) &&
-                    reply.bytes == machineReply.bytes, "real direct OTA keeps health available on both transports");
+        require(machineReply.size > 11 && machineReply.bytes[10] == uint8_t(protocol::Result::Ok),
+                "real direct OTA keeps health available");
         return -1; // Simulate a dropped connection; no image should be selected.
     };
     require(firmwareUpdate::download("https://releases.example/firmware.bin", 512, {}, nullptr) == ota::Result::Disconnected,

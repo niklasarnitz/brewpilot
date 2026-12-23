@@ -167,7 +167,7 @@ void checkInitialConnection(NimBLEConnInfo &peer)
     const std::array expected{
         "6E400003", "6E400012", "6E400005", "6E40000E",
         "6E400008", "6E400009", "6E40000A", "6E40000B",
-        "6E400011", "6E400010", "6E40000F"};
+        "6E400011", "6E40000F"};
     assert(registered.size() == expected.size());
     assert(NimBLEDevice::server.serviceChangedSize == registered.size());
     for (size_t i = 0; i < expected.size(); ++i)
@@ -376,16 +376,16 @@ std::array<NimBLECharacteristic *, 2> firmwareUpdate::characteristics()
             new NimBLECharacteristic("6E400009-B5A3-F393-E0A9-E50E24DCCA9E", NIMBLE_PROPERTY::WRITE)};
 }
 
-std::array<NimBLECharacteristic *, 4> network::characteristics()
+std::array<NimBLECharacteristic *, 3> network::characteristics()
 {
     assert(NimBLEDevice::server.service.uuid == serviceId && !NimBLEDevice::advertising.started);
     started.emplace_back("network");
     if (omitNetwork)
         return {};
-    std::array<NimBLECharacteristic *, 4> endpoints{};
+    std::array<NimBLECharacteristic *, 3> endpoints{};
     unsigned index = 0;
     for (const auto *uuid : {"6E40000A-B5A3-F393-E0A9-E50E24DCCA9E", "6E40000B-B5A3-F393-E0A9-E50E24DCCA9E",
-                             "6E400011-B5A3-F393-E0A9-E50E24DCCA9E", "6E400010-B5A3-F393-E0A9-E50E24DCCA9E"})
+                             "6E400011-B5A3-F393-E0A9-E50E24DCCA9E"})
         endpoints[index++] = new NimBLECharacteristic(uuid, NIMBLE_PROPERTY::READ);
     return endpoints;
 }
