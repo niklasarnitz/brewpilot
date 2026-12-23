@@ -383,6 +383,13 @@ uint8_t tlsIssueReadback()
     return status.front();
 }
 
+void publishJournal(uint32_t events)
+{
+    homeAssistant::Details details{};
+    details.diagnostics.size = events;
+    network::publishDetails(details);
+}
+
 // Each queue wait gives the test control between iterations of the real FreeRTOS task.
 bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t wait)
 {
@@ -803,8 +810,26 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 47:
         assert(broker.firmwareState == firmware.state && broker.firmwareStatus == "{}");
         broker.failedTopic.clear();
+        fake::heapExhausted = true;
+        publishJournal(2);
+        break;
+    case 48:
+        assert(broker.diagnostics == 4);
+        publishJournal(2); // Still no memory.
+        break;
+    case 49:
+        assert(broker.diagnostics == 4);
+        fake::heapExhausted = false;
+        broker.failedTopic = "brewpilot/test/diagnostics";
+        publishJournal(2);
+        break;
+    case 50:
+        assert(broker.diagnostics == 4);
+        broker.failedTopic.clear();
+        publishJournal(2); // A failed send is not remembered as sent.
         break;
     default:
+        assert(broker.diagnostics == 5);
         assert(broker.firmwareState == firmware.state && broker.firmwareStatus == firmware.attributes);
         throw Finished{};
     }

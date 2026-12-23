@@ -157,6 +157,11 @@ void lastingHistoryFaultIsLoggedOnce()
     reboot();
     require(count() == 2 && journal.entries().events[1].measurement == (1 << 5), "a different unreadable slot is a new fault");
     testFailReadKey.clear();
+    journal.lastingCondition(Code::HistoryUnreadable, 1, true, 1 << 5);
+    require(count() == 3, "the same fault in another context is new");
+    journal.lastingCondition(Code::HistoryUnreadable, 1, false, 0);
+    journal.lastingCondition(Code::HistoryUnreadable, 1, true, 1 << 5);
+    require(count() == 4, "a fault that clears and returns within one boot is recorded again");
 }
 
 void startupHistoryRecovery()
