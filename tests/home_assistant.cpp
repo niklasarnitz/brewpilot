@@ -249,17 +249,40 @@ static void testDetails(const char *device)
         assert(state.find("group2_scale_") == std::string::npos && state.find("secondary_scale_assignment") == std::string::npos);
     puts(state.c_str());
     std::string history;
-    homeAssistant::diagnosticState(snapshot.diagnostics, history);
+    size_t largestPart = 0;
+    const auto writeHistory = [&](const diagnostics::Log &log) {
+        history.clear();
+        homeAssistant::diagnosticState(log, [&](std::string_view part) {
+            largestPart = std::max(largestPart, part.size());
+            history += part;
+        });
+    };
+    writeHistory(snapshot.diagnostics);
     for (auto expected : {R"("code":"ScaleAborted","severity":"error")", R"("measurement":-31)", R"("unix_s":null)",
                           R"("unix_s":1800012345)", R"("totals":{"ScaleAborted":{"count":25,"first":{"boot":3)"})
         assert(history.find(expected) != std::string::npos);
     puts(history.c_str());
     snapshot.diagnostics.events[0].code = Code(255);
     std::string empty;
-    homeAssistant::diagnosticState(snapshot.diagnostics, history);
+    writeHistory(snapshot.diagnostics);
     assert(history.find(R"("code":"Unknown")") != std::string::npos);
-    homeAssistant::diagnosticState({}, history);
-    assert(history.find(R"("diagnostic_history":{"events":[],"totals":{}})") != std::string::npos);
+    writeHistory({});
+    assert(history == R"({"diagnostic_events":0,"diagnostic_history":{"events":[],"totals":{}}})");
+    {
+        diagnostics::Log full{};
+        full.size = full.events.size();
+        const diagnostics::Stamp latest{UINT32_MAX, UINT32_MAX, UINT32_MAX};
+        for (auto &event : full.events)
+        {
+            event = {latest, INT32_MIN, {}, Code::ScaleHandoffTimeout, 255, Source::Scale, Severity::Warning};
+            std::fill_n(event.firmware, sizeof(event.firmware), 'v');
+        }
+        for (unsigned i = 0; i < unsigned(Code::Count); ++i)
+            full.totals[i] = {UINT32_MAX, latest, latest};
+        writeHistory(full);
+        assert(history.size() > 4096 && largestPart <= 256); // Parts stay small however full the journal is.
+        puts(history.c_str());
+    }
     homeAssistant::detailsState({}, empty);
     snapshot.groupScales[0].tenths = shots::unknownWeight;
     homeAssistant::detailsState(snapshot, state);

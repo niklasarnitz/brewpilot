@@ -16,12 +16,15 @@
 #include <cstdio>
 #include <ctime>
 #include <esp_crt_bundle.h>
+#include <esp_heap_caps.h>
 #include <esp_random.h>
 #include <esp_sntp.h>
 #include <esp_timer.h>
+#include <memory>
 #include <mqtt_client.h>
 #include <mutex>
 #include <sys/time.h>
+#include <utility>
 
 // The pinned ESP-IDF bundle exports its chain verifier, but its prebuilt mbedTLS
 // omits validity-date checks. Wrap that verifier rather than replacing trust checks.
@@ -376,7 +379,14 @@ struct Connection
     {
         std::string last;
         uint32_t sentAt = 0;
-    } detailsState, diagnosticState;
+    } detailsState;
+    struct
+    {
+        bool sent = false;
+        bool skipped = false;
+        uint32_t hash = 0;
+        uint32_t sentAt = 0;
+    } diagnosticState; // A hash instead of a copy: a full journal takes several kilobytes.
     std::array<uint8_t, 12> previous{};
     releaseService::Publication publishedFirmware;
 
@@ -517,7 +527,7 @@ struct Connection
             {
                 lastPublish = millis() - 1000;
                 detailsState.last.clear();
-                diagnosticState.last.clear();
+                diagnosticState.sent = false;
             }
         }
         else
@@ -566,16 +576,48 @@ struct Connection
         }
     }
 
+    void publishDiagnostics(const char *topic, const diagnostics::Log &log)
+    {
+        size_t size = 0;
+        uint32_t hash = 2166136261u; // FNV-1a
+        homeAssistant::diagnosticState(log, [&](std::string_view part) {
+            size += part.size();
+            for (const char c : part)
+                hash = (hash ^ uint8_t(c)) * 16777619u;
+        });
+        const auto now = millis();
+        if (diagnosticState.sent && hash == diagnosticState.hash && now - diagnosticState.sentAt < 60000)
+            return;
+        // Exceptions are off, so a failed new or string growth would abort. The next sample retries.
+        const std::unique_ptr<char, decltype(&heap_caps_free)> payload(
+            static_cast<char *>(heap_caps_malloc(size, MALLOC_CAP_8BIT)), heap_caps_free);
+        if (!payload)
+        {
+            if (!std::exchange(diagnosticState.skipped, true))
+                appLog("MQTT", "Diagnostic history skipped; no %u byte block free", unsigned(size));
+            return;
+        }
+        diagnosticState.skipped = false;
+        homeAssistant::diagnosticState(log, [out = payload.get()](std::string_view part) mutable {
+            out = std::copy(part.begin(), part.end(), out);
+        });
+        if (esp_mqtt_client_publish(client, topic, payload.get(), int(size), 0, false) >= 0)
+        {
+            diagnosticState.sent = true;
+            diagnosticState.hash = hash;
+            diagnosticState.sentAt = now;
+        }
+    }
+
     void publishDetails(const char *topic, const char *diagnosticTopic)
     {
         static homeAssistant::Details snapshot; // Keep the journal off the network task stack.
         if (xQueueReceive(details, &snapshot, 0))
         {
-            static std::string payload; // Reuse the JSON buffer when diagnostic history is large.
+            static std::string payload;
             homeAssistant::detailsState(snapshot, payload, name);
             publishSample(topic, payload, detailsState);
-            homeAssistant::diagnosticState(snapshot.diagnostics, payload);
-            publishSample(diagnosticTopic, payload, diagnosticState);
+            publishDiagnostics(diagnosticTopic, snapshot.diagnostics);
         }
     }
 };
