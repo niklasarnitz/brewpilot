@@ -31,7 +31,6 @@ import {
   lanIPv4, updateLanEnrollment, type LanCredential,
 } from '@/lib/machine-identity';
 import { allowLan, discoverLan, lanConnection, loadEnrollment, saveEnrollment } from '@/lib/machine-lan';
-import { removeArchivedShot } from '@/lib/shot-store';
 import { useShotHistory } from '@/hooks/use-shot-history';
 
 type Machine = { id: string; name?: string };
@@ -874,7 +873,6 @@ export function useMachine() {
     shots: shotHistory.shots,
     historyIssue: shotHistory.issue,
     removeShot: shotHistory.remove,
-    removeLegacyShot: removeArchivedShot,
     live: shotHistory.live,
     notice,
     installNotice,

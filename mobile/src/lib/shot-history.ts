@@ -89,8 +89,8 @@ export function applyShotChanges(shots: readonly Shot[], changes: Changes) {
 export async function createShotHistory(database: Pick<
   SQLiteDatabase, 'execAsync' | 'getAllAsync' | 'withExclusiveTransactionAsync'
 >) {
-  // Legacy rows are keyed by display name. Leave them intact and unassigned: a name
-  // can belong to several machines and a renamed machine may have several old names.
+  // Earlier app versions kept shots by display name in a `shots` table. The app no longer
+  // reads it: a name can belong to several machines, so those rows have no factory ID.
   await database.execAsync(`
     CREATE TABLE IF NOT EXISTS shot_history (
       machine_id TEXT NOT NULL,
