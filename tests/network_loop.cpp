@@ -1,5 +1,6 @@
 #include <NimBLEDevice.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <esp_sntp.h>
 #include <mqtt_client.h>
 #include "domain/CommandResult.h"
@@ -382,6 +383,13 @@ uint8_t tlsIssueReadback()
     return status.front();
 }
 
+void publishJournal(uint32_t events)
+{
+    homeAssistant::Details details{};
+    details.diagnostics.size = events;
+    network::publishDetails(details);
+}
+
 // Each queue wait gives the test control between iterations of the real FreeRTOS task.
 bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t wait)
 {
@@ -596,7 +604,9 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(!network::takeCommand(command));
         homeAssistant::Details changed{};
         changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
+        changed.diagnostics.size = 1;
         network::publishDetails(changed);
+        fake::heapExhausted = true; // The changed journal is due, but there is no memory to send it.
         broker.failedTopic = "brewpilot/test/maintenance";
         snapshot.shot = {.seq = 260, .group = 1, .pulses = 731}; // A new shot publishes before the 1 Hz refresh.
         break;
@@ -607,11 +617,13 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(broker.lastState.find(R"("shots":260,"last_shot_group":1)") != std::string::npos);
         assert(broker.lastState.find(R"("last_shot_pulses":731)") != std::string::npos);
         assert(broker.details == 1 && broker.diagnostics == 1);
+        fake::heapExhausted = false;
         broker.failedTopic.clear();
         configsBefore = broker.configs;
         snapshot.doseFreshness = 4321;
         homeAssistant::Details changed{};
         changed.usage.machine[size_t(usage::Machine::PumpMs)] = 43;
+        changed.diagnostics.size = 1;
         network::publishDetails(changed);
         snapshot.machine.flags = 2;
         break;
@@ -619,7 +631,8 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 24:
         assert(wait == 100 && broker.states == 3 && broker.lastState.find(R"("pump":"ON")") != std::string::npos);
         assert(broker.configs - configsBefore == 7);
-        assert(broker.details == 2 && broker.diagnostics == 1);
+        assert(broker.details == 2 && broker.diagnostics == 2); // The skipped journal follows with the next sample.
+        assert(broker.lastDiagnostics.find(R"({"diagnostic_events":1,"diagnostic_history":{"events":[{)") == 0);
         assert(broker.lastDetails.find(R"("usage_pump_ms":43)") != std::string::npos);
         {
             const auto clear = actionPayload("clear_target_left_single");
@@ -765,7 +778,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
                 fake::now += 60000;
             break;
         }
-        assert(broker.details == 4 && broker.diagnostics == 3);
+        assert(broker.details == 4 && broker.diagnostics == 4);
         sendSetting("firmware_install", "");
         assert(releaseCommands == 2);
         broker.connect();
@@ -797,8 +810,26 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     case 47:
         assert(broker.firmwareState == firmware.state && broker.firmwareStatus == "{}");
         broker.failedTopic.clear();
+        fake::heapExhausted = true;
+        publishJournal(2);
+        break;
+    case 48:
+        assert(broker.diagnostics == 4);
+        publishJournal(2); // Still no memory.
+        break;
+    case 49:
+        assert(broker.diagnostics == 4);
+        fake::heapExhausted = false;
+        broker.failedTopic = "brewpilot/test/diagnostics";
+        publishJournal(2);
+        break;
+    case 50:
+        assert(broker.diagnostics == 4);
+        broker.failedTopic.clear();
+        publishJournal(2); // A failed send is not remembered as sent.
         break;
     default:
+        assert(broker.diagnostics == 5);
         assert(broker.firmwareState == firmware.state && broker.firmwareStatus == firmware.attributes);
         throw Finished{};
     }

@@ -45,7 +45,9 @@ enum class Discovery { Full, Ticket, Revision };
 bool discoverDetails(std::string_view id, std::string_view displayName, const PublishConfig &publish,
                          std::string_view ticket, uint32_t revision, Discovery scope = Discovery::Full);
 void detailsState(const Details &snapshot, std::string &json, std::string_view displayName = {});
-void diagnosticState(const diagnostics::Log &log, std::string &json);
+using JsonSink = std::function<void(std::string_view)>;
+// Writes the JSON in order, one event or total at a time, so a full journal needs no growing string.
+void diagnosticState(const diagnostics::Log &log, const JsonSink &write);
 network::Command detailsCommand(std::string_view key, std::string_view value);
 std::optional<uint32_t> number(std::string_view value, uint32_t low, uint32_t high, bool tenths = false);
 } // namespace homeAssistant

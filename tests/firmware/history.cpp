@@ -133,6 +133,37 @@ void delayedJournalRecovery()
             "reboot preserves the corrected historical stamps and advances the boot");
 }
 
+void lastingHistoryFaultIsLoggedOnce()
+{
+    using namespace diagnostics;
+    StateMachineFixture m;
+    const auto count = [] { return journal.entries().totals[unsigned(Code::HistoryUnreadable)].count; };
+    const auto reboot = [&] {
+        testMillis += 61000;
+        journal.persist(m.preferences, true);
+        journal.begin(m.preferences, ESP_RST_POWERON, "test");
+        ShotHistory history;
+        history.load(m.preferences);
+        require(history.storageFault() && journal.activeContexts(Code::HistoryUnreadable) == 1,
+                "an unreadable slot stays an active fault on every boot");
+    };
+    journal.begin(m.preferences, ESP_RST_POWERON, "test");
+    testStorage["SHOT_EPOCH"] = 1; // Its own fault would be logged on each boot.
+    testFailReadKey = "SHOT04";
+    for (int boot = 0; boot < 25; ++boot)
+        reboot();
+    require(count() == 1 && journal.entries().size == 1, "the same unreadable slot does not fill the journal boot by boot");
+    testFailReadKey = "SHOT05";
+    reboot();
+    require(count() == 2 && journal.entries().events[1].measurement == (1 << 5), "a different unreadable slot is a new fault");
+    testFailReadKey.clear();
+    journal.lastingCondition(Code::HistoryUnreadable, 1, true, 1 << 5);
+    require(count() == 3, "the same fault in another context is new");
+    journal.lastingCondition(Code::HistoryUnreadable, 1, false, 0);
+    journal.lastingCondition(Code::HistoryUnreadable, 1, true, 1 << 5);
+    require(count() == 4, "a fault that clears and returns within one boot is recorded again");
+}
+
 void startupHistoryRecovery()
 {
     using namespace diagnostics;
@@ -716,6 +747,7 @@ void shotHistoryRecords()
     sharedScaleStopAndReclaim();
     delayedJournalRecovery();
     startupHistoryRecovery();
+    lastingHistoryFaultIsLoggedOnce();
     shotEpochPowerCuts();
     shotEpochFailureAndRecovery();
     shotEpochDamageWithoutHistory();

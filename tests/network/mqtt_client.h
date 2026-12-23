@@ -35,7 +35,7 @@ struct FakeBroker
     Failure failure = Failure::None;
     unsigned subscriptions = 0, destroys = 0, states = 0;
     unsigned configs = 0, details = 0, diagnostics = 0;
-    std::string failedTopic, reconnectAfterTopic, lastState, lastDetails, availability;
+    std::string failedTopic, reconnectAfterTopic, lastState, lastDetails, lastDiagnostics, availability;
     std::map<std::string, std::string> discovery;
     std::string firmwareState, firmwareStatus;
     std::string host;
@@ -125,6 +125,7 @@ inline int esp_mqtt_client_publish(FakeBroker *client, const char *topic, const 
     {
         assert(!retained && length > 0 && std::string_view(payload, length).find("diagnostic_history") != std::string_view::npos);
         ++client->diagnostics;
+        client->lastDiagnostics.assign(payload, length);
     }
     else
     {

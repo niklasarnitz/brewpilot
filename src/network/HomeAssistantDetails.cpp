@@ -145,11 +145,19 @@ void stamp(std::string &json, const diagnostics::Stamp &at)
     json += '}';
 }
 
-void history(Json &fields, const diagnostics::Log &log)
+void history(const diagnostics::Log &log, const JsonSink &write)
 {
+    std::string json;
+    json.reserve(256);
+    json = '{';
+    Json fields{json};
+    const auto flush = [&] {
+        write(json);
+        json.clear();
+    };
     fields.number("diagnostic_events", log.size);
-    auto &json = fields.key("diagnostic_history");
-    json += "{\"events\":[";
+    fields.key("diagnostic_history") += "{\"events\":[";
+    flush();
     for (unsigned i = 0; i < log.size; ++i)
     {
         if (i)
@@ -166,6 +174,7 @@ void history(Json &fields, const diagnostics::Log &log)
         fields.text("firmware", {entry.firmware, size_t(end - entry.firmware)});
         stamp(fields.key("at"), entry.at);
         json += '}';
+        flush();
     }
     json += "],\"totals\":{";
     for (unsigned i = 0; i < std::size(diagnosticCodes); ++i)
@@ -177,9 +186,12 @@ void history(Json &fields, const diagnostics::Log &log)
         fields.number("count", total.count);
         stamp(fields.key("first"), total.first);
         stamp(fields.key("last"), total.last);
-        json += '}';
+        // Keep the closing brace in the buffer: the next key looks at it to place its comma.
+        write(json);
+        json = '}';
     }
-    json += "}}";
+    json += "}}}";
+    flush();
 }
 } // namespace
 
@@ -532,11 +544,5 @@ void detailsState(const Details &snapshot, std::string &json, std::string_view d
     json += '}';
 }
 
-void diagnosticState(const diagnostics::Log &log, std::string &json)
-{
-    json = '{';
-    Json fields{json};
-    history(fields, log);
-    json += '}';
-}
+void diagnosticState(const diagnostics::Log &log, const JsonSink &write) { history(log, write); }
 } // namespace homeAssistant
