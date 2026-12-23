@@ -70,17 +70,18 @@ function Plot({ points, axis, time, color, height, target, showTime }: Readonly<
 
 // Weight and flow of one weighed shot. Most shots share the same axes, so their curves compare at a glance;
 // only a heavier, faster or longer shot extends them.
-export function ShotChart({ curve, seconds, target }: Readonly<{
+export function ShotChart({ curve, seconds, target, final }: Readonly<{
   curve: Sample[];
   seconds: number;
   target?: number; // Grams.
+  final?: number | null; // Grams, once the shot is over.
 }>) {
   const weights = weightsOf(curve);
   const flow = flowOf(curve);
   const heaviest = weights.reduce((max, point) => Math.max(max, point.v), 0);
   const fastest = flow.reduce((max, point) => Math.max(max, point.v), 0);
   const time = chartAxis(Math.max(seconds, (curve.at(-1)?.t ?? 0) / 1000), 30, [10, 20, 30, 60, 120, 300, 600]);
-  const weightLegend = `Weight · max ${heaviest.toFixed(1)} g`;
+  const weightLegend = final == null ? `Weight · max ${heaviest.toFixed(1)} g` : `Weight · final ${final.toFixed(1)} g`;
   const targetLegend = target ? `Target ${target.toFixed(1)} g` : '';
   const flowLegend = `Flow · max ${fastest.toFixed(1)} g/s`;
   return (

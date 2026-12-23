@@ -1,6 +1,7 @@
 // One sample of a shot the app watched: ms since the valve opened, scale grams, flow meter pulses.
-// Controller samples also carry their lossless position in the firmware ring.
-export type Sample = { t: number; grams: number | null; pulses: number; index?: string };
+// Controller samples also carry their lossless position in the firmware ring. The app adds the settling
+// ones, read from the scale after the valve closed.
+export type Sample = { t: number; grams: number | null; pulses: number; index?: string; settling?: true };
 
 // Weights and durations keep the firmware units: tenths of a gram and of a second.
 export type Shot = {
@@ -35,6 +36,15 @@ export type LiveShot = {
   target: number;
   grams: number | null;
   programming: boolean;
+  curve: Sample[];
+};
+
+// The last weighed shot of a group. Its card stays until the user closes it or the next pull starts.
+export type FinishedShot = {
+  key: string;
+  group: number;
+  button: number;
+  seconds: number;
   curve: Sample[];
 };
 

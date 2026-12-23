@@ -240,6 +240,54 @@ test('a running shot keeps its start after the machine has overwritten it', asyn
   assert.deepEqual(sync.windows.get(1).curve.map((sample) => sample.t), times);
 });
 
+test('a weighed curve continues to the settled weight and stays until the next pull', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = await createShotHistory(adapter(db));
+  const sync = shotSync('hardware-a', store);
+  const { signal } = new AbortController();
+  const poll = (id, active, first, times) =>
+    sync.livePage(async () => livePage(id, active, BigInt(first), BigInt(first + times.length), times), 1, signal, 1);
+  const settle = (t, grams, phase = 'settling') =>
+    sync.settle([{ phase, grams }, { phase: 'idle', grams: null }], sync.windows.get(1).start + t);
+
+  await poll(7n, true, 0, [0, 5500]);
+  settle(5600, 30, 'running');
+  settle(5700, 34.5); // The app can see the scale settle before it reads the closing sample.
+  assert.deepEqual(sync.finished(), []);
+  await poll(7n, false, 2, [5750]);
+  settle(6000, 35.2);
+  settle(6500, 36.4);
+  settle(6600, null);
+  settle(9000, 0, 'idle'); // The cup is gone.
+  const [shot] = sync.finished();
+  assert.deepEqual([shot.group, shot.button, shot.seconds], [1, 1, 5.75]);
+  assert.deepEqual(shot.curve.slice(3), [
+    { t: 6000, grams: 35.2, pulses: 1150, index: '3', settling: true },
+    { t: 6500, grams: 36.4, pulses: 1150, index: '4', settling: true },
+  ]);
+
+  await poll(7n, false, 3, []);
+  settle(7000, 36.5);
+  await poll(7n, false, 3, []);
+  await poll(7n, false, 3, []);
+  const [saved] = await store.load('hardware-a');
+  assert.equal(saved.key, shot.key);
+  assert.deepEqual(saved.curve, sync.finished()[0].curve);
+  assert.deepEqual(saved.curve.map(({ index }) => index), ['0', '1', '2', '3', '4', '5']);
+  assert.equal(saved.duration, 57); // The settling time is not part of the pour.
+
+  const next = [new MachineCommandRejected(4), livePage(8n, true, 0n, 1n, [0])];
+  await sync.livePage(async () => {
+    const page = next.shift();
+    if (page instanceof Error) throw page;
+    return page;
+  }, 1, signal, 1);
+  assert.deepEqual(sync.finished(), []);
+  await poll(8n, false, 1, [1200]);
+  assert.deepEqual(sync.finished(), []); // A flush leaves no chart.
+});
+
 test('reject malformed history pages and live cursors', async () => {
   const { signal } = new AbortController();
   await assert.rejects(readShotSummaries(async () => summaries(0), signal), /history page/);

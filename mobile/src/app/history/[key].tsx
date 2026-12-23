@@ -83,7 +83,8 @@ function Details({ shot, remove }: Readonly<{
       <Stack.Screen options={{ title: shotTime(shot) }} />
       <Card className="gap-3">
         <Text variant="headline">{shotTitle(shot)}</Text>
-        {curve && <ShotChart curve={curve} seconds={shot.duration / 10} target={shot.targetWeight / 10} />}
+        {curve && <ShotChart curve={curve} seconds={shot.duration / 10} target={shot.targetWeight / 10}
+          final={shot.weight === null ? undefined : shot.weight / 10} />}
         {!curve && shot.byWeight ? (
           <Text variant="detail" tone="muted">
             No weight curve. The app has to be connected during the shot to record one.
