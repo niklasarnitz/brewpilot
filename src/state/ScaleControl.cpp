@@ -555,10 +555,10 @@ ScaleControl::Progress ScaleControl::Channel::progressPour(Preset preset, uint64
 {
     if (sample.high < cutoff)
     {
-        // A knock can lift one reading past the middle; start over once the weight falls back.
+        // A pour only gets heavier, so a lower reading shows that a knock lifted the stored one.
         if (sample.tenths * 2 < shotTarget)
             halfway = {};
-        else if (!halfway.weight)
+        else if (!halfway.weight || sample.tenths < halfway.weight)
             halfway = {sample.tenths, amount};
         return Progress::Running;
     }

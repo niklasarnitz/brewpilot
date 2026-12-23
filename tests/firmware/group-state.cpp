@@ -430,6 +430,19 @@ void weightProgramming()
     }
     {
         const auto report = startProgram();
+        report(100, 110, 100);
+        report(300, 90, 100); // A knock just before the middle. The next true weight is past it.
+        report(190, 10, 100);
+        report(330, 140, 100);
+        report(344, 14, 100);
+        report(384, 0, 600);
+        report(384, 0, 1000);
+        // From 19.0 g on every pulse adds 0.1 g. 2.4 g over target: 24 of 364 pulses less.
+        require(session() == Program::Saved && weighed() == WeighedDose{340, 360, 100000},
+                "a knock at the middle does not distort the flow of the second half");
+    }
+    {
+        const auto report = startProgram();
         report(150, 200, 100);
         report(350, 200, 100);
         report(368, 0, 600);
