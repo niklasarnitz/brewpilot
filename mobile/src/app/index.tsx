@@ -48,7 +48,7 @@ function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: Ma
 
 export default function Dashboard() {
   const session = use(MachineContext)!;
-  const { snapshot, balance, reconnecting, pullStarts, live, finishedShots, closeFinishedShot, shots, settings } = session;
+  const { snapshot, balance, reconnecting, pulls, live, finishedShots, closeFinishedShot, shots, settings } = session;
   const names = settings?.doseState === 'loaded' ? settings.names.map((name) => name.trim()) : undefined;
   const targetWeights = settings?.doseState === 'loaded' && settings.mode === 1 ? settings.targets : undefined;
   const { fontScale } = useWindowDimensions();
@@ -91,9 +91,9 @@ export default function Dashboard() {
       )}
       <View className={fontScale > 1.3 ? 'gap-3' : 'flex-row gap-3'}>
         {groups.map((g, i) => {
-          const start = g.extracting && !g.cycle && !reconnecting
-            ? pullStarts[i] ?? live.find(({ group }) => group === i + 1)?.start
-            : undefined;
+          const running = g.extracting && !g.cycle;
+          const pull = pulls[i] ?? (running ? live.find(({ group }) => group === i + 1) : undefined);
+          const showTime = !!pull && !(running && reconnecting);
           return (
             g.enabled && (
               <Card key={i} className="flex-1 gap-1.5">
@@ -101,15 +101,19 @@ export default function Dashboard() {
                   Group {i + 1}
                 </Text>
                 <Panel group={g} dual={dual} />
-                <View className="flex-row flex-wrap items-baseline justify-between gap-x-3">
-                  <Text variant="headline" tone={g.extracting ? 'accent' : 'text'}>
+                {/* One line, so that the label cannot push the time below it. */}
+                <View className="flex-row items-end gap-2">
+                  <Text variant="headline" tone={g.extracting ? 'accent' : 'text'} numberOfLines={1} className="flex-1">
                     {groupStatus(g, settings?.cleaningState === 'ready' ? settings.cleaning.cycles : undefined)}
                   </Text>
-                  {start !== undefined && <PullTime key={start} start={start} />}
+                  {showTime && !running && <Text variant="detail" tone="muted">Last shot</Text>}
                 </View>
-                <Text variant="detail" tone="muted">
-                  {groupDetail(g, names)}
-                </Text>
+                <View className="min-h-6 flex-row items-start gap-2">
+                  <Text variant="detail" tone="muted" className="flex-1 pt-0.5">
+                    {groupDetail(g, names)}
+                  </Text>
+                  {showTime && <PullTime key={pull.start} pull={pull} />}
+                </View>
                 {meters && g.extracting && !g.cycle && (
                   <>
                     <Text variant="detail">{pulseCount(g.pulses, g.target)}</Text>
