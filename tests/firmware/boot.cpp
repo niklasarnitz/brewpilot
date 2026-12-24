@@ -2190,6 +2190,14 @@ void testWeightUpgradeAcceptance()
     require(dose.mode == DoseMode::BrewByWeight && dose.targets == DoseValues{360, 0, 0, 221} &&
                 !machineSettings.scale.scaleIdentity(),
             "loading Brew by Weight keeps targets but does not infer a scale assignment");
+    diagnostics::journal.persist(store, true); // The next batched write is a minute away.
+    const auto journalWrites = testBlobWrites;
+    installFailure = 5;
+    loop();
+    const auto &log = diagnostics::journal.entries();
+    require(log.events[log.size - 1].code == diagnostics::Code::FirmwareInstall && log.events[log.size - 1].measurement == 5 &&
+                testBlobWrites == journalWrites + 1,
+            "the machine loop logs a failed install and saves it at once, because a restart follows");
     ScaleRig rig{1};
     rig.key(0, true, 20);
     rig.key(0, false);

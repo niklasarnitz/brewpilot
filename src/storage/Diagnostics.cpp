@@ -212,6 +212,8 @@ void Journal::clear()
     dirty = true;
 }
 
+void Journal::writeSoon() { nextWrite.clear(); }
+
 void Journal::persist(PreferenceHelper &store, bool idle)
 {
     if (!idle || !dirty || loadState == LoadState::Blocked || (nextWrite.pending() && !nextWrite.due()))

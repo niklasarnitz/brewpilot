@@ -114,6 +114,13 @@ void diagnosticJournal()
     require(testBlobWrites == beforeClear + 1 && !reboot.entries().size && !reboot.entries().totals[unsigned(Code::ProbeRead)].count,
             "the first safe pass durably clears diagnostics before the minute deadline");
 
+    log.record(Code::FirmwareInstall, 0, 4);
+    log.persist(store, true);
+    require(testBlobWrites == beforeClear + 1, "a new event waits for the next batch");
+    log.writeSoon();
+    log.persist(store, true);
+    require(testBlobWrites == beforeClear + 2, "writeSoon skips the batching once");
+
     testFailWriteKey = "DIAG";
     log.record(Code::ProbeRead);
     testMillis += 60000;

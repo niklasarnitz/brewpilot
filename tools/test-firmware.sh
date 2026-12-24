@@ -135,7 +135,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         "$project_dir/src/ota/ReleaseService.cpp" "$project_dir/src/ota/HttpsGet.cpp" "$project_dir/src/ota/Manifest.cpp" \
         "$project_dir/src/ota/UpdateController.cpp" $text_utils "-L$cjson_prefix/lib" -lcjson
     # Each scenario is one start of the ESP.
-    for start in no-wifi slow-start failed-check broken-manifest big-manifest lost-manifest cut-manifest wifi-lost failed-begin \
+    for start in no-wifi slow-start failed-check broken-manifest big-manifest lost-manifest cut-manifest refused-manifest wifi-lost failed-begin bluetooth-kept \
         install-ok install-timeout install-busy install-wifi-lost install-busy-write install-flash-error install-contended \
         install-no-offer install-other install-no-wifi install-never-ready; do
         "$out/release_update_loop" "+$start"

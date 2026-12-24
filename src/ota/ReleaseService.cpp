@@ -103,7 +103,8 @@ struct Admission
     {
         if (wifiEpoch != wifi)
             return ota::Result::Disconnected;
-        if ((machine & busy) || (readiness.load() & ~sampling) != (machine & ~sampling))
+        // Every change of busy also changes the epoch. A machine that was busy at admission never matches.
+        if ((readiness.load() & ~sampling) != (machine & ~(sampling | busy)))
             return ota::Result::Busy;
         return ota::Result::None;
     }
@@ -486,8 +487,9 @@ void poll(bool wifi, bool clockSet, uint64_t seconds, ota::AttachTrust trust)
         if (settledForReleaseWork())
             updates.launch();
     }
-    else if (updates.startCheck == StartCheck::Waiting && clockSet && updates.controller.beginCheck())
+    else if (updates.startCheck == StartCheck::Waiting && clockSet)
     {
+        updates.controller.beginCheck(); // The only check of this start, so nothing else runs.
         updates.startCheck = StartCheck::Running;
         updates.work.checkResult = CheckResult::Transport; // Stands if the worker cannot start.
         updates.launch();

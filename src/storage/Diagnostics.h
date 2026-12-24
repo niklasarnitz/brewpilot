@@ -105,7 +105,7 @@ public:
     void setBoot(uint32_t boot);
     void clear();
     void persist(PreferenceHelper &store, bool idle);
-    void writeSoon() { nextWrite.clear(); } // Skips the batching once.
+    void writeSoon(); // Skips the batching once.
     const Log &entries() const;
     uint32_t activeContexts(Code code) const;
 };

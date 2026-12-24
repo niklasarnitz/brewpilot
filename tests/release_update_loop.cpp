@@ -387,6 +387,8 @@ int main(int argc, char **argv)
         assert(releaseService::checking() && !mayStartBluetooth(0));
         releaseService::skipCheck();
         assert(!releaseService::checking() && mayStartBluetooth(0));
+        releaseService::skipCheck(); // The network task repeats it on every pass.
+        assert(!releaseService::checking());
         poll();
         assert(!task); // Bluetooth has the memory now.
         return 0;
@@ -421,7 +423,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (scenario == "+broken-manifest" || scenario == "+big-manifest" || scenario == "+lost-manifest" || scenario == "+cut-manifest" ||
-        scenario == "+wifi-lost")
+        scenario == "+refused-manifest" || scenario == "+wifi-lost")
     {
         releaseService::begin();
         poll();
@@ -437,6 +439,8 @@ int main(int argc, char **argv)
         if (scenario == "+wifi-lost")
             poll(false);
         serve(body);
+        if (scenario == "+refused-manifest")
+            replies = {{404, 0, {}}};
         runWorker();
         const bool format = scenario == "+broken-manifest" || scenario == "+big-manifest";
         assert(haContains(format ? R"("check_status":"format")" : R"("check_status":"transport")"));
@@ -452,6 +456,18 @@ int main(int argc, char **argv)
         releaseService::begin();
         testFailWriteKey.clear();
         assert(!releaseService::installing() && !fake::bluetoothReleased && takeInstallFailure() == 7);
+        return 0;
+    }
+    if (scenario == "+bluetooth-kept")
+    {
+        // Bluetooth still has its memory, so it can start after a failure without another restart.
+        seedRequest("v1.1.0");
+        fake::bluetoothReleaseFails = true;
+        releaseService::begin();
+        assert(releaseService::installing() && !mayStartBluetooth(179) && mayStartBluetooth(180));
+        assert(takeInstallFailure() == 4);
+        releaseService::persist(true, true);
+        assert(!fake::restarted && testBlobs.at("OTA_ATTEMPT")[0] == 3);
         return 0;
     }
     if (scenario.substr(0, 9) == "+install-")
@@ -614,8 +630,10 @@ int main(int argc, char **argv)
     assert(!install(old) && haContains(R"("command_status":"stale")"));
 
     // The restart is dropped when the machine is used first, and when flash fails.
-    for (const int reason : {1, 7})
+    enum class Drop { InUse, WaterOn, Busy, NoStore, NoWrite };
+    for (const auto drop : {Drop::InUse, Drop::WaterOn, Drop::Busy, Drop::NoStore, Drop::NoWrite})
     {
+        const int reason = drop == Drop::NoStore || drop == Drop::NoWrite ? 7 : 1;
         const auto offered = ticket();
         assert(install(offered) && !install(offered) && releaseService::mqttStatus().ticket.empty());
         assert(statusContains(R"("update_percentage":0)"));
@@ -625,10 +643,14 @@ int main(int argc, char **argv)
         releaseService::persist(true, true);
         assert(!testBlobs.count("OTA_ATTEMPT"));
         poll(true, 12);
-        if (reason == 7)
+        if (drop == Drop::NoWrite)
             testFailWriteKey = "OTA_ATTEMPT";
-        releaseService::persist(reason != 1, true);
+        testFailOpen = drop == Drop::NoStore;
+        releaseService::setMachineReady(drop != Drop::Busy, true);
+        releaseService::persist(drop != Drop::InUse, drop != Drop::WaterOn);
         testFailWriteKey.clear();
+        testFailOpen = false;
+        releaseService::setMachineReady(true, true);
         assert(!fake::restarted && !testBlobs.count("OTA_ATTEMPT") && takeInstallFailure() == reason);
         assert(statusContains(std::string(R"("install_result":)") + std::to_string(reason)) && statusContains(R"("update_percentage":null)"));
         poll(true, 20);
