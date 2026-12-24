@@ -5,6 +5,9 @@ const settings = [
   'Network', 'History boot', 'Usage counters', 'Shot identity', 'Shot history namespace', 'LAN identity',
 ];
 
+// The machine keeps no total for these, so they stay out of diagnosticCodes.
+const codesWithoutTotal: Record<number, string> = { 18: 'Wi-Fi update failed' };
+
 export function settingsFaults(active: number, events?: readonly DiagnosticEvent[]) {
   const current = settings.filter((_, i) => (active & (1 << i)) !== 0);
   const recorded = [2, 4, 5].filter((i) => !(active & (1 << i)) &&
@@ -13,7 +16,7 @@ export function settingsFaults(active: number, events?: readonly DiagnosticEvent
 }
 
 export function eventTitle(event: DiagnosticEvent) {
-  const title = diagnosticCodes[event.code] ?? `Machine event ${event.code}`;
+  const title = diagnosticCodes[event.code] ?? codesWithoutTotal[event.code] ?? `Machine event ${event.code}`;
   if (event.code === 0 || event.code === 1) {
     const setting = settings[event.context];
     return setting ? `${title}: ${setting}` : title;

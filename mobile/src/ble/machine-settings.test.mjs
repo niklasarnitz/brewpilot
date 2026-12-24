@@ -326,7 +326,8 @@ test('new settings faults and scale events retain their firmware IDs in diagnost
   assert.equal(eventTitle({ code: 1, context: 11, source: 0 }), 'Settings save failed: LAN identity');
   assert.equal(eventTitle({ code: 16, context: 2, source: 4 }), 'Group 2: Scale readings lost');
   assert.equal(eventTitle({ code: 17, context: 1, source: 4 }), 'Group 1: Cup removed from scale');
-  assert.equal(eventTitle({ code: 18, context: 0, source: 0 }), 'Machine event 18');
+  assert.equal(eventTitle({ code: 18, context: 0, source: 1 }), 'Wi-Fi update failed');
+  assert.equal(eventTitle({ code: 19, context: 0, source: 0 }), 'Machine event 19');
 });
 
 test('dose read-back updates only changed fields and preserves unrelated drafts', () => {
