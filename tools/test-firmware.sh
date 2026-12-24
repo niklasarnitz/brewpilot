@@ -134,8 +134,12 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
         -I "$project_dir/tests/firmware" -isystem "$cjson_include" \
         "$project_dir/src/ota/ReleaseService.cpp" "$project_dir/src/ota/HttpsGet.cpp" "$project_dir/src/ota/Manifest.cpp" \
         "$project_dir/src/ota/UpdateController.cpp" $text_utils "-L$cjson_prefix/lib" -lcjson
-    "$out/release_update_loop" manual-check
-    "$out/release_update_loop" broken-manifest
+    # Each scenario is one start of the ESP.
+    for start in no-wifi slow-start failed-check broken-manifest big-manifest lost-manifest cut-manifest wifi-lost failed-begin \
+        install-ok install-timeout install-busy install-wifi-lost install-busy-write install-flash-error install-contended \
+        install-no-offer install-other install-no-wifi install-never-ready; do
+        "$out/release_update_loop" "+$start"
+    done
     "$out/release_update_loop" reboot
     "$out/release_update_loop" 2 v1.1.0 failed
     "$out/release_update_loop" 2 v1.0.0 confirmed
@@ -143,7 +147,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     "$out/release_update_loop" 1 v1.1.0 failed
     "$out/release_update_loop" 3 v1.1.0 failed
     "$out/release_update_loop" 0 v1.0.0 none
-    "$out/release_update_loop" 6 v1.0.0 none
+    "$out/release_update_loop" 7 v1.0.0 none
     "$out/release_update_loop" 2 invalid none
     "$out/release_update_loop" 2 v1.0.0! none
     "$out/release_update_loop" 8 v1.0.0 none

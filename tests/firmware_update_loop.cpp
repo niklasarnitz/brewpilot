@@ -534,7 +534,8 @@ struct TransferTests
             fake::imageState = ESP_OTA_IMG_PENDING_VERIFY;
         if (boot == "mark-error")
             fake::markImageValid = ESP_FAIL;
-        firmwareUpdate::advertising();
+        if (failedProbation)
+            firmwareUpdate::advertising(); // A confirmed image installs updates with Bluetooth off.
         check(firmwareUpdate::slotCapacity() == (boot == "no-slot" ? 0u : 0x1e0000u), "offers use the real slot capacity");
         fake::now = 29999;
         check(!firmwareUpdate::loop(true, false) && fake::stateReads == 1 && fake::confirmations == 0,

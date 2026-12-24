@@ -28,11 +28,14 @@ void appLog(const char *, const char *format, ...)
         tlsLog = format;
 }
 static unsigned releaseCommands;
-static unsigned releaseChecks;
+static bool checkRunning;
+static bool updateInstalling;
 static releaseService::Publication firmware{"{}", "{}", "ticket"};
-void releaseService::poll(bool, uint64_t, ota::AttachTrust) {}
+void releaseService::poll(bool, bool, uint64_t, ota::AttachTrust) {}
+void releaseService::skipCheck() {}
+bool releaseService::checking() { return checkRunning; }
+bool releaseService::installing() { return updateInstalling; }
 void releaseService::resetMqtt() {}
-void releaseService::mqttCheck() { ++releaseChecks; }
 void releaseService::mqttInstall(std::string_view ticket)
 {
     assert(ticket == "ticket" || ticket.empty());
@@ -368,6 +371,18 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     static unsigned plainClients = 0;
     static unsigned configsBefore = 0;
     network::Command command;
+    if (checkRunning)
+    {
+        assert(wait == 100 && WiFi.isConnected() && broker.host.empty()); // Wi-Fi first, the broker after the check.
+        checkRunning = false;
+        return false;
+    }
+    if (updateInstalling)
+    {
+        assert(wait == 1000 && saved.tls && !broker.tlsClients && tlsLog.empty()); // No second TLS connection.
+        updateInstalling = false;
+        return false;
+    }
     switch (step++)
     {
     case 0:
@@ -436,6 +451,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         WiFi.available = true;
         broker.failure = FakeBroker::Failure::Init;
         testSntpCalls.clear();
+        checkRunning = true;
         break;
     case 13:
         assert((testSntpCalls == std::vector<std::string>{"stop", "poll", "0:pool.ntp.org", "1:time.google.com", "2:null", "init"}));
@@ -479,11 +495,9 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         sendCommandTopic("brewpilot/test/firmware_install/set", "ticket", true);
         sendCommandTopic("brewpilot/test/firmware_install/set", "ticket", false, true);
         sendCommandTopic("brewpilot/other/firmware_install/set", "ticket");
-        assert(!releaseCommands && !releaseChecks);
+        assert(!releaseCommands);
         sendSetting("firmware_install", "ticket");
-        sendSetting("firmware_check", "check");
-        sendSetting("firmware_check", "install");
-        assert(releaseCommands == 1 && releaseChecks == 1);
+        assert(releaseCommands == 1);
         sendSetting("machine_name", "New Café");
         assert(network::takeCommand(command) && command.kind == network::Command::Kind::MachineName);
         failNameWrite = true;
@@ -649,6 +663,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         const auto before = writes;
         submit(true, true, 3); // An explicit plain write still cannot retain TLS credentials.
         assert(writes == before && saved.tls);
+        updateInstalling = true;
         *settings = saved;
         return true;
     }

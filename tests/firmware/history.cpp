@@ -133,6 +133,20 @@ void delayedJournalRecovery()
             "reboot preserves the corrected historical stamps and advances the boot");
 }
 
+void failedInstallIsLoggedWithoutTotal()
+{
+    StateMachineFixture fixture;
+    diagnostics::Journal reports;
+    reports.begin(fixture.preferences, ESP_RST_POWERON, "current");
+    const auto before = reports.entries();
+    reports.record(diagnostics::Code::FirmwareInstall, 0, 4);
+    const auto &log = reports.entries();
+    require(log.size == before.size + 1 && log.events[log.size - 1].code == diagnostics::Code::FirmwareInstall &&
+                log.events[log.size - 1].measurement == 4 &&
+                !std::memcmp(&log.totals, &before.totals, sizeof(log.totals)),
+            "a failed install is an event with its result and leaves the full totals alone");
+}
+
 void lastingHistoryFaultIsLoggedOnce()
 {
     using namespace diagnostics;
@@ -754,6 +768,7 @@ void shotHistoryRecords()
     sharedScaleStopAndReclaim();
     delayedJournalRecovery();
     startupHistoryRecovery();
+    failedInstallIsLoggedWithoutTotal();
     lastingHistoryFaultIsLoggedOnce();
     shotEpochPowerCuts();
     shotEpochFailureAndRecovery();

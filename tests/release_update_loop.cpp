@@ -36,7 +36,6 @@ bool failTask;
 bool progressLocked;
 bool samplingBeforePreparationWrite;
 bool busyBeforePreparationWrite;
-bool reconnectWhenCheckCloses;
 ota::Result result = ota::Result::Timeout;
 ota::Progress progress{};
 constexpr auto root = "https://github.com/niklasarnitz/brewpilot/releases/download/fw-v1.1.0/";
@@ -177,7 +176,7 @@ void testManifest()
         assert(!parse(malformed) && !newer);
 }
 
-void poll(bool online = true, uint64_t now = 1) { releaseService::poll(online, now, esp_crt_bundle_attach); }
+void poll(bool online = true, uint64_t now = 1, bool clock = true) { releaseService::poll(online, clock, now, esp_crt_bundle_attach); }
 
 void runWorker(bool online = true, uint64_t now = 1)
 {
@@ -196,7 +195,7 @@ void runWorker(bool online = true, uint64_t now = 1)
             assert(testBlobWrites == writes); // Prepared also waits for a settled sample.
             releaseService::setMachineReady(true, true);
         }
-        if (result == ota::Result::Installed && testBlobs.at("OTA_ATTEMPT")[0] == 1)
+        if (downloads && result == ota::Result::Installed)
         {
             assert(!releaseService::directRestartAllowed());
             releaseService::persist(false, true); // OTA still owns controls; the water outputs are off.
@@ -236,7 +235,7 @@ bool install(const std::string &offered)
 
 int xTaskCreatePinnedToCore(FakeTask launch, const char *, int stack, void *data, int priority, void *, int core)
 {
-    assert(!task && stack == 12288 && priority == 1 && core == 0);
+    assert(!task && stack == 8192 && priority == 1 && core == 0);
     if (failTask)
         return 0;
     task = launch;
@@ -283,7 +282,7 @@ int main(int argc, char **argv)
 {
     releaseService::persist(true, true); // Machine loop can precede any network or NVS access here.
     const std::string_view scenario = argc > 1 ? argv[1] : "";
-    if (argc > 1 && scenario != "manual-check" && scenario != "broken-manifest")
+    if (argc > 1 && argv[1][0] != '+')
     {
         bool recorded = false;
         if (argc == 4)
@@ -306,8 +305,9 @@ int main(int argc, char **argv)
             recorded = std::string_view(argv[3]) != "none";
         }
         testFailOpen = std::string_view(argv[1]) == "closed";
-        poll(false);
+        releaseService::begin();
         testFailOpen = false;
+        assert(!releaseService::installing() && !releaseService::takeInstallFailure());
         assert(statusContains(R"("installed_version":")" BREWPILOT_FIRMWARE_VERSION "\""));
         assert(statusContains(R"("update_percentage":null)"));
         if (recorded && argv[1][0] <= '2')
@@ -329,6 +329,8 @@ int main(int argc, char **argv)
                 assert(testBlobWrites == writes && haContains(R"("boot_outcome":"pending")"));
                 releaseService::persist(true, true);
                 assert(testBlobWrites == writes + 1);
+                const auto failure = releaseService::takeInstallFailure();
+                assert(failure == (std::string_view(argv[3]) == "failed" ? std::optional(0) : std::nullopt));
             }
             assert(haContains(std::string(R"("boot_outcome":")") + argv[3] + '"'));
             assert(haContains(std::string(R"("boot_target":")") + argv[2] + '"'));
@@ -364,291 +366,277 @@ int main(int argc, char **argv)
     // IDF reports network receipt independently of what's been drained by read().
     fake::httpComplete = [] { return true; };
     fake::httpCleanup = [] {
-        if (reconnectWhenCheckCloses)
-        {
-            poll(false, 301);
-            poll(true, 301);
-        }
         if (!replies.empty())
             replies.pop_front();
     };
-    if (scenario == "manual-check")
+    using releaseService::mayStartBluetooth;
+    using releaseService::takeInstallFailure;
+    const auto readHeap = [](size_t free, size_t block) { fake::freeHeap = free * 1024; fake::largestBlock = block * 1024; };
+    const auto seedRequest = [](std::string_view version) {
+        std::string record(35, '\0');
+        record[0] = 6;
+        record.replace(1, version.size(), version);
+        Preferences store;
+        assert(store.begin("brewpilot", false) && store.putBytes("OTA_ATTEMPT", record.data(), record.size()) == record.size());
+    };
+
+    if (scenario == "+no-wifi")
     {
-        releaseService::setMachineReady(true, true);
+        releaseService::begin();
+        assert(releaseService::checking() && !mayStartBluetooth(0));
+        releaseService::skipCheck();
+        assert(!releaseService::checking() && mayStartBluetooth(0));
         poll();
-        serve(compatible);
-        runWorker();
-
-        poll(true, 90);
-        releaseService::mqttCheck(); // Rejected while still on cooldown; never queued.
-        assert(haContains(R"("command_status":"rate_limited")"));
-        poll(true, 91);
-        assert(!task);
-
-        releaseService::mqttCheck();
-        releaseService::resetMqtt();
-        poll(true, 92);
-        assert(!task); // A broker reset cancels the request.
-
-        releaseService::mqttCheck();
-        poll(true, 93);
-        assert(task && statusContains(R"("phase":"checking")") && haContains(R"("command_status":"accepted")"));
-        serve(upToDate);
-        runWorker(true, 93);
-        assert(statusContains(R"("latest_version":"v1.0.0")"));
-        poll(true, 183);
-        assert(!task);
+        assert(!task); // Bluetooth has the memory now.
         return 0;
     }
-
-    if (scenario == "broken-manifest")
+    if (scenario == "+slow-start")
     {
-        releaseService::setMachineReady(true, true);
-        uint64_t now = 0;
-        const auto check = [&now](std::string body) {
-            for (unsigned waited = 0; !task; ++waited)
-            {
-                assert(waited < 100000);
-                poll(true, ++now);
-            }
-            serve(std::move(body));
-            runWorker(true, now);
-            return releaseService::mqttStatus().attributes;
-        };
-        const auto padded = [](size_t size) { return compatible + std::string(size - compatible.size(), ' '); };
-        const auto read = fake::httpRead;
-        fake::httpRead = [](char *, int) { return -1; };
-        assert(check(compatible).find(R"("check_status":"transport")") != std::string::npos);
-        fake::httpRead = read;
-        fake::httpComplete = [] { return false; }; // The connection closed early.
-        assert(check(compatible).find(R"("check_status":"transport")") != std::string::npos);
-        fake::httpComplete = [] { return true; };
-        assert(check(padded(8193)).find(R"("check_status":"format")") != std::string::npos);
-        assert(statusContains(R"("latest_version":"v1.0.0")") && statusContains(R"("check_failed":true)")); // Still the installed one.
-        check(padded(8192));
-        assert(statusContains(R"("latest_version":"v1.1.0")") && statusContains(R"("check_failed":false)"));
+        releaseService::begin();
+        poll(false, 14);
+        poll(true, 14, false); // No clock, so no certificate check.
+        readHeap(73, 50);
+        poll(true, 14);
+        readHeap(100, 19);
+        poll(true, 14);
+        readHeap(100, 50);
+        assert(!task && !mayStartBluetooth(14));
+        assert(mayStartBluetooth(15) && !releaseService::checking());
+        poll(true, 16);
+        assert(!task && !statusContains("latest_version"));
         return 0;
     }
+    if (scenario == "+failed-check")
+    {
+        releaseService::begin();
+        failTask = true;
+        poll();
+        failTask = false;
+        assert(!mayStartBluetooth(500)); // Never while a check holds the memory.
+        poll();
+        assert(mayStartBluetooth(2) && !task && haContains(R"("check_status":"transport")") && !statusContains("latest_version"));
+        poll(true, 100000);
+        assert(!task && !takeInstallFailure()); // One check per start.
+        return 0;
+    }
+    if (scenario == "+broken-manifest" || scenario == "+big-manifest" || scenario == "+lost-manifest" || scenario == "+cut-manifest" ||
+        scenario == "+wifi-lost")
+    {
+        releaseService::begin();
+        poll();
+        auto body = compatible;
+        if (scenario == "+broken-manifest")
+            body = "not JSON";
+        if (scenario == "+big-manifest")
+            body += std::string(8193 - compatible.size(), ' ');
+        if (scenario == "+lost-manifest")
+            fake::httpRead = [](char *, int) { return -1; };
+        if (scenario == "+cut-manifest")
+            fake::httpComplete = [] { return false; };
+        if (scenario == "+wifi-lost")
+            poll(false);
+        serve(body);
+        runWorker();
+        const bool format = scenario == "+broken-manifest" || scenario == "+big-manifest";
+        assert(haContains(format ? R"("check_status":"format")" : R"("check_status":"transport")"));
+        assert(statusContains(R"("check_failed":true)") && !statusContains("latest_version") && mayStartBluetooth(1));
+        assert(releaseService::mqttStatus().ticket.empty());
+        return 0;
+    }
+    if (scenario == "+failed-begin")
+    {
+        // A request that cannot be used up must not install, or a crash would repeat it at every start.
+        seedRequest("v1.1.0");
+        testFailWriteKey = "OTA_ATTEMPT";
+        releaseService::begin();
+        testFailWriteKey.clear();
+        assert(!releaseService::installing() && takeInstallFailure() == 7);
+        return 0;
+    }
+    if (scenario.substr(0, 9) == "+install-")
+    {
+        const auto kind = scenario.substr(9);
+        seedRequest(kind == "other" ? "v1.0.9" : "v1.1.0");
+        releaseService::begin();
+        assert(testBlobs.at("OTA_ATTEMPT").substr(0, 7) == (kind == "other" ? "\x01v1.0.9" : "\x01v1.1.0"));
+        assert(releaseService::installing() && releaseService::checking() && !mayStartBluetooth(179));
+        assert(haContains(R"("boot_outcome":"pending")"));
+        releaseService::skipCheck();
+        assert(releaseService::checking());
+        const auto failed = [&](int reason) {
+            assert(!releaseService::installing() && mayStartBluetooth(1) && takeInstallFailure() == reason && !takeInstallFailure());
+            assert(haContains(R"("boot_outcome":"failed")") && releaseService::directRestartAllowed());
+            // Saved, so the next start doesn't report it again.
+            releaseService::persist(false, true);
+            releaseService::persist(true, true);
+            assert(testBlobs.at("OTA_ATTEMPT")[0] == 3);
+            poll();
+            assert(!task);
+        };
+        if (kind == "no-wifi")
+        {
+            assert(mayStartBluetooth(180) && !releaseService::checking());
+            failed(4);
+            return 0;
+        }
+        releaseService::persist(true, true);
+        assert(testBlobs.at("OTA_ATTEMPT")[0] == 1); // Not an old attempt to reconcile.
+        poll();
+        serve(kind == "no-offer" ? upToDate : compatible);
+        runWorker();
+        assert(!releaseService::checking());
+        if (kind == "no-offer" || kind == "other")
+        {
+            failed(kind == "other" ? 2 : 5);
+            return 0;
+        }
+        // The broker can connect now. The progress starts at zero, and nothing offers a second install.
+        assert(statusContains(R"("phase":"installing")") && statusContains(R"("update_percentage":0)"));
+        assert(releaseService::mqttStatus().ticket.empty() && !task);
+        releaseService::resetMqtt();
+        releaseService::setMachineReady(false, true); // The boiler fills first.
+        poll();
+        releaseService::setMachineReady(true, false);
+        poll();
+        releaseService::setMachineReady(true, true, true);
+        poll();
+        assert(!task);
+        if (kind == "never-ready")
+        {
+            assert(!mayStartBluetooth(179) && mayStartBluetooth(180));
+            failed(4);
+            return 0;
+        }
+        releaseService::setMachineReady(true, true);
+        readHeap(73, 26);
+        poll();
+        assert(!task);
+        readHeap(82, 26); // As measured with MQTT connected.
+        poll();
+        assert(task && !mayStartBluetooth(1000));
+        if (kind == "busy")
+        {
+            releaseService::setMachineReady(false, true);
+            runWorker();
+            assert(!downloads);
+            failed(1);
+        }
+        else if (kind == "wifi-lost")
+        {
+            poll(false);
+            runWorker();
+            assert(!downloads);
+            failed(5);
+        }
+        else if (kind == "busy-write")
+        {
+            busyBeforePreparationWrite = true;
+            runWorker();
+            assert(!downloads);
+            failed(1);
+        }
+        else if (kind == "flash-error")
+        {
+            testFailWriteKey = "OTA_ATTEMPT";
+            runWorker();
+            testFailWriteKey.clear();
+            assert(!downloads);
+            failed(7);
+        }
+        else if (kind == "contended")
+        {
+            testBeforeFlashCommit = [](const char *key) {
+                if (std::string_view(key) == "OTA_ATTEMPT")
+                {
+                    std::thread contended([] { releaseService::persist(true, true); });
+                    contended.join(); // A held service lock must never make the control loop wait.
+                    releaseService::setMachineReady(false, true);
+                }
+            };
+            runWorker();
+            testBeforeFlashCommit = nullptr;
+            assert(!downloads);
+            failed(1);
+        }
+        else if (kind == "timeout")
+        {
+            releaseService::setMachineReady(true, true, true);
+            samplingBeforePreparationWrite = true;
+            runWorker();
+            assert(downloads == 1 && statusContains(R"("update_percentage":null)") && statusContains(R"("install_result":4)"));
+            failed(4);
+            ticket(); // Only a new request can try again.
+        }
+        else
+        {
+            assert(kind == "ok");
+            result = ota::Result::Installed;
+            runWorker();
+            assert(downloads == 1 && statusContains(R"("phase":"restarting")") && statusContains(R"("update_percentage":100)"));
+            assert(releaseService::directRestartAllowed() && releaseService::installing() && !mayStartBluetooth(1000));
+            assert(haContains(R"("boot_outcome":"pending")") && haContains(R"("boot_target":"v1.1.0")") && !takeInstallFailure());
+            assert(testBlobs.at("OTA_ATTEMPT").substr(0, 7) == "\x02v1.1.0");
+        }
+        return 0;
+    }
+    assert(scenario.empty());
 
     testHttpsGet();
     testManifest();
 
+    releaseService::begin();
+    assert(!releaseService::installing() && !mayStartBluetooth(1));
     poll(false);
-    assert(!task && releaseService::mqttStatus().ticket.empty());
-    releaseService::setMachineReady(true, false);
+    assert(!task && releaseService::mqttStatus().ticket.empty() && !statusContains("latest_version"));
+    releaseService::setMachineReady(false, false); // The check waits for no boiler and no boot confirmation.
     poll();
-    assert(!task && releaseService::mqttStatus().ticket.empty());
-    releaseService::setMachineReady(false, true);
-    poll();
-    assert(!task);
-    releaseService::setMachineReady(true, true);
-    fake::freeHeap = 48 * 1024;
-    poll();
-    assert(!task && releaseService::mqttStatus().ticket.empty());
-    fake::freeHeap = 100 * 1024;
-    fake::largestBlock = 32 * 1024;
-    poll();
-    assert(!task);
-    fake::largestBlock = 50 * 1024;
-    poll();
-    releaseService::mqttCheck();
-    assert(haContains(R"("command_status":"busy")"));
-    // The latest release dropped this PCB. The real check and install must use the older asset and signature.
+    assert(task && releaseService::checking() && !mayStartBluetooth(500) && statusContains(R"("phase":"checking")"));
+    // The latest release dropped this PCB. The real check must offer the older asset and signature.
     serve(withHistory(manifestFor("fw-v3.0.0", imageName(build::machine, "0.4", "fw-v3.0.0")), compatible));
     runWorker();
-    assert(statusContains(R"("latest_version":"v1.1.0")") && statusContains(R"("ready":true)"));
-    releaseService::setMachineReady(true, true); // Stable samples from the machine loop do not change the epoch.
-    const auto busy = ticket();
-    releaseService::setMachineReady(false, true);
-    assert(!install(busy));
+    assert(!releaseService::checking() && mayStartBluetooth(1));
+    assert(statusContains(R"("latest_version":"v1.1.0")") && statusContains(R"("ready":false)"));
+    readHeap(48, 32); // Bluetooth runs. A request needs no memory.
+
+    const auto notConfirmed = ticket();
+    assert(notConfirmed == ticket() && !install(notConfirmed) && haContains(R"("command_status":"busy")"));
+    assert(!install(notConfirmed) && haContains(R"("command_status":"stale")"));
     releaseService::setMachineReady(true, true);
-    const auto beforeSample = ticket();
-    releaseService::setMachineReady(true, true, true);
-    assert(!install(beforeSample)); // The ticket was issued before the probe began settling.
-    releaseService::setMachineReady(true, true);
-    const auto oldMqtt = ticket();
-    assert(oldMqtt != beforeSample && oldMqtt == ticket());
-    releaseService::setMachineReady(false, true);
-    assert(releaseService::mqttStatus().ticket == oldMqtt && haContains(R"("ready":false)"));
-    releaseService::setMachineReady(true, true);
-    fake::largestBlock = 32 * 1024;
-    assert(releaseService::mqttStatus().ticket == oldMqtt && haContains(R"("ready":false)"));
-    fake::largestBlock = 50 * 1024;
+    assert(haContains(R"("ready":true)"));
+    const auto old = ticket();
     releaseService::resetMqtt();
-    assert(!install(oldMqtt) && haContains(R"("command_status":"stale")"));
-    poll();
-    assert(!task);
+    assert(!install(old) && haContains(R"("command_status":"stale")"));
 
-    const auto claimed = ticket();
-    assert(install(claimed) && !install(claimed) && releaseService::mqttStatus().ticket.empty());
-    releaseService::setMachineReady(false, true);
-    releaseService::setMachineReady(true, true);
-    poll();
-    assert(!task && !downloads && statusContains(R"("install_result":1)"));
-
-    const auto lostResponse = ticket();
-    assert(install(lostResponse) && !install(lostResponse));
-    releaseService::mqttCheck();
-    assert(haContains(R"("command_status":"busy")"));
-    poll();
-    poll(false);
-    runWorker();
-    assert(!downloads && statusContains(R"("install_result":5)"));
-    poll(true, 91);
-    serve(compatible); // The reconnect refreshes the offer.
-    runWorker(true, 91);
-    const auto rejected = ticket();
-    releaseService::setMachineReady(false, true);
-    assert(!install(rejected) && statusContains(R"("install_result":5)"));
-    const auto busyMqtt = releaseService::mqttStatus().ticket;
-    releaseService::mqttInstall(busyMqtt);
-    assert(haContains(R"("command_status":"busy")") && haContains(R"("install_result":5)"));
-    releaseService::setMachineReady(true, true);
-    releaseService::mqttInstall(busyMqtt);
-    assert(haContains(R"("command_status":"stale")") && !task);
-    const auto lowHeap = ticket();
-    fake::freeHeap = 48 * 1024;
-    assert(!install(lowHeap) && statusContains(R"("install_result":5)"));
-    fake::freeHeap = 100 * 1024;
-
-    releaseService::mqttInstall(releaseService::mqttStatus().ticket);
-    poll();
-    releaseService::resetMqtt();
-    runWorker();
-    assert(!downloads && statusContains(R"("install_result":5)"));
-
-    assert(install(ticket()));
-    poll();
-    fake::freeHeap = 48 * 1024;
-    runWorker();
-    fake::freeHeap = 100 * 1024;
-    assert(!downloads && statusContains(R"("install_result":1)"));
-
-    assert(install(ticket()));
-    poll();
-    releaseService::setMachineReady(false, true);
-    runWorker();
-    assert(!downloads && statusContains(R"("install_result":1)"));
-    releaseService::setMachineReady(true, true);
-
-    assert(install(ticket()));
-    poll();
-    busyBeforePreparationWrite = true;
-    runWorker();
-    busyBeforePreparationWrite = false;
-    assert(!downloads && !testBlobs.count("OTA_ATTEMPT") && statusContains(R"("install_result":1)"));
-    releaseService::setMachineReady(true, true);
-
-    for (const bool namespaceUnavailable : {false, true})
+    // The restart is dropped when the machine is used first, and when flash fails.
+    for (const int reason : {1, 7})
     {
-        assert(install(ticket()));
-        poll();
-            testFailOpen = namespaceUnavailable;
-        testFailWriteKey = namespaceUnavailable ? "" : "OTA_ATTEMPT";
-        runWorker();
-        testFailOpen = false;
+        const auto offered = ticket();
+        assert(install(offered) && !install(offered) && releaseService::mqttStatus().ticket.empty());
+        assert(statusContains(R"("update_percentage":0)"));
+        poll(true, 10);
+        releaseService::persist(true, true);
+        poll(true, 11);
+        releaseService::persist(true, true);
+        assert(!testBlobs.count("OTA_ATTEMPT"));
+        poll(true, 12);
+        if (reason == 7)
+            testFailWriteKey = "OTA_ATTEMPT";
+        releaseService::persist(reason != 1, true);
         testFailWriteKey.clear();
-        assert(!downloads && statusContains(R"("install_result":7)"));
+        assert(!fake::restarted && !testBlobs.count("OTA_ATTEMPT") && takeInstallFailure() == reason);
+        assert(statusContains(std::string(R"("install_result":)") + std::to_string(reason)) && statusContains(R"("update_percentage":null)"));
+        poll(true, 20);
+        releaseService::persist(true, true);
+        assert(!fake::restarted);
     }
 
+    releaseService::setMachineReady(true, true, true); // The probe settles, the request waits for it.
     assert(install(ticket()));
-    poll();
-    testBeforeFlashCommit = [](const char *key) {
-        if (std::string_view(key) == "OTA_ATTEMPT")
-        {
-            std::thread contended([] { releaseService::persist(true, true); });
-            contended.join(); // A held service lock must never make the control loop wait.
-            releaseService::setMachineReady(false, true);
-        }
-    };
-    runWorker();
-    testBeforeFlashCommit = nullptr;
-    assert(!downloads && statusContains(R"("install_result":1)"));
-    assert(haContains(R"("boot_outcome":"failed")"));
+    poll(true, 30);
+    poll(true, 32);
+    releaseService::persist(true, true);
+    assert(!fake::restarted);
     releaseService::setMachineReady(true, true);
-
-    assert(install(ticket()));
-    poll();
-    releaseService::setMachineReady(true, true, true);
-    samplingBeforePreparationWrite = true;
-    runWorker();
-    samplingBeforePreparationWrite = false;
-    assert(downloads == 1 && statusContains(R"("install_result":4)") && statusContains(R"("update_percentage":null)"));
-    assert(install(ticket()));
-    failTask = true;
-    poll();
-    poll();
-    assert(!task && downloads == 1 && statusContains(R"("install_result":6)"));
-    assert(haContains(R"("boot_outcome":"failed")")); // A failed launch cannot erase durable evidence.
-    failTask = false;
-
-    const auto preDisconnect = ticket();
-    assert(install(preDisconnect));
-    poll();
-    poll(false);
-    assert(!install(preDisconnect) && releaseService::mqttStatus().ticket.empty());
-    runWorker(false);
-    assert(downloads == 1 && statusContains(R"("install_result":5)"));
-    poll(true, 180);
-    assert(!task);
-    poll(true, 181);
-    replies = {{404, 0, {}}}; // Assets attach a few minutes after a release appears.
-    runWorker(true, 181);
-    assert(statusContains(R"("check_failed":true)") && haContains(R"("check_status":"transport")"));
-    poll(true, 300);
-    assert(!task);
-    poll(true, 301);
-    serve(compatible);
-    reconnectWhenCheckCloses = true;
-    runWorker(true, 301);
-    reconnectWhenCheckCloses = false;
-    assert(statusContains(R"("check_failed":true)") && releaseService::mqttStatus().ticket.empty());
-    releaseService::mqttCheck();
-    assert(haContains(R"("command_status":"rate_limited")"));
-    poll(true, 540);
-    assert(!task);
-    poll(true, 541);
-    serve("not JSON");
-    runWorker(true, 541);
-    assert(haContains(R"("check_status":"format")") && statusContains(R"("latest_version":"v1.1.0")"));
-    poll(true, 4140);
-    assert(!task);
-    poll(true, 4141);
-    serve(compatible);
-    runWorker(true, 4141);
-    assert(!task);
-    poll(true, 4231);
-    releaseService::setMachineReady(false, true);
-    releaseService::mqttCheck();
-    assert(haContains(R"("command_status":"busy")"));
-    releaseService::setMachineReady(true, true);
-    poll(true, 4232);
-    assert(!task);
-    releaseService::mqttCheck();
-    releaseService::setMachineReady(false, true);
-    poll(true, 4233);
-    releaseService::setMachineReady(true, true);
-    poll(true, 4234);
-    assert(!task);
-    releaseService::mqttCheck();
-    poll(true, 4235);
-    assert(haContains(R"("command_status":"accepted")"));
-    serve(compatible);
-    runWorker(true, 4235);
-    assert(statusContains(R"("check_failed":false)"));
-    releaseService::mqttInstall(preDisconnect);
-    assert(statusContains(R"("phase":"idle")") && !install(preDisconnect));
-    poll(true, 4325);
-    assert(!task); // Reaching the request budget alone does not trigger an early periodic check.
-
-    releaseService::mqttInstall(releaseService::mqttStatus().ticket);
-    poll();
-    result = ota::Result::Installed;
-    runWorker();
-    assert(releaseService::directRestartAllowed());
-    assert(downloads == 2 && statusContains(R"("phase":"restarting")") && statusContains(R"("update_percentage":100)"));
-    assert(statusContains(R"("installed_version":"v1.0.0")") && releaseService::mqttStatus().ticket.empty());
-    assert(haContains(R"("install_result":0)"));
-    assert(haContains(R"("boot_outcome":"pending")") && haContains(R"("boot_target":"v1.1.0")"));
-    assert(testBlobs.at("OTA_ATTEMPT").substr(0, 7) == "\x02v1.1.0");
+    releaseService::persist(true, true);
+    assert(fake::restarted && testBlobs.at("OTA_ATTEMPT").substr(0, 7) == "\x06v1.1.0" && !downloads && !task);
 }

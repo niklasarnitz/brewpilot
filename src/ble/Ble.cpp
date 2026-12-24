@@ -2,6 +2,7 @@
 #include "Log.h"
 #include "config/SelectedMachine.h"
 #include "network/Network.h"
+#include "ota/ReleaseService.h"
 #include "protocol/Published.h"
 #include "protocol/Telemetry.h"
 
@@ -201,6 +202,8 @@ void publishTelemetry(const NimBLEServer &server, const Subscription &streams)
 void runBle(void *)
 {
     static Subscription callbacks;
+    while (!releaseService::mayStartBluetooth(uint64_t(esp_timer_get_time() / 1000000)))
+        vTaskDelay(pdMS_TO_TICKS(100));
     const auto name = telemetry::deviceName(mac);
     if (!NimBLEDevice::init(name.data()))
     {

@@ -17,6 +17,7 @@ enum class Code : uint8_t
     JournalUnreadable, JournalWrite, AbnormalReset, WatchdogUnavailable, FlowSetup,
     ProbeRead, BoilerFill, NoFlow, ScaleUnavailable, ScaleAborted, ScaleSessionFailed, ScaleHandoffTimeout,
     ScaleReadingLost, ScaleCupRemoved,
+    FirmwareInstall, // Measurement: ota::Result. No total, the stored format has 18.
     Count
 };
 enum class Source : uint8_t { Storage, Boot, Boiler, Flow, Scale };
@@ -73,7 +74,7 @@ struct Log
     std::array<Event, 20> events; // Oldest first; the window and totals are committed together.
     std::array<Aggregate, 18> totals; // Fixed format capacity; appending a code does not change the blob.
 };
-static_assert(unsigned(Code::Count) <= std::tuple_size_v<decltype(Log::totals)>);
+static_assert(unsigned(Code::FirmwareInstall) == std::tuple_size_v<decltype(Log::totals)>);
 static_assert(sizeof(Stamp) == 12 && sizeof(Event) == 60 && sizeof(Aggregate) == 28);
 static_assert(offsetof(Log, events) == 52 && offsetof(Log, totals) == 1252 && sizeof(Log) == 1756);
 static_assert(sizeof(Log) <= 20 * 64 + 512);

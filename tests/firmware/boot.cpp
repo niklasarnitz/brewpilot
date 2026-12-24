@@ -108,6 +108,9 @@ bool firmwareUpdate::bootConfirmed() { return true; }
 void network::processSettings(bool) {}
 void releaseService::setMachineReady(bool, bool, bool) {}
 void releaseService::persist(bool, bool) {}
+void releaseService::begin() {}
+static std::optional<int> installFailure;
+std::optional<int> releaseService::takeInstallFailure() { return std::exchange(installFailure, std::nullopt); }
 bool releaseService::directRestartAllowed() { return true; }
 static bool networkFault;
 bool network::settingsUnreadable() { return networkFault; }
@@ -2259,5 +2262,10 @@ int main()
             "the real direct adapter reports interruption");
     loop();
     require(!state.updatingFirmware && !commandsBusy && !fake::updateEnded, "interruption unlocks settings without selecting an image");
+    installFailure = 5;
+    loop();
+    const auto &log = diagnostics::journal.entries();
+    require(log.events[log.size - 1].code == diagnostics::Code::FirmwareInstall && log.events[log.size - 1].measurement == 5,
+            "the machine loop logs a failed install");
 }
 #endif

@@ -374,8 +374,9 @@ bool loop(bool settled, bool boilerFilling, bool probeSettling, bool directResta
 {
     if (bootImage == BootImage::Unchecked)
         bootImage = readRunningImage();
+    // A new image must prove that Bluetooth works. An older one may install an update without it.
     static ota::Probation probation;
-    bootIsConfirmed = probation.poll(settled && !boilerFilling, reachable, millis(), confirmRunningImage);
+    bootIsConfirmed = probation.poll(settled && !boilerFilling, reachable || bootImage == BootImage::Confirmed, millis(), confirmRunningImage);
 
     // Never wait on flash writes or TLS I/O. Only the BLE task sends notifications.
     auto &update = shared();

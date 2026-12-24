@@ -17,6 +17,8 @@ bool firmwareUpdate::needsBleRadio() { return false; }
 bool firmwareUpdate::bootConfirmed() { return true; }
 void releaseService::setMachineReady(bool, bool, bool) {}
 void releaseService::persist(bool, bool) {}
+void releaseService::begin() {}
+std::optional<int> releaseService::takeInstallFailure() { return {}; }
 bool releaseService::directRestartAllowed() { return true; }
 void network::processSettings(bool) {}
 bool network::settingsUnreadable() { return false; }
