@@ -1,3 +1,5 @@
+export const minimumShotMs = 5000; // Shorter extractions are flushes, not shots.
+
 // One sample of a shot the app watched: ms since the valve opened, scale grams, flow meter pulses.
 // Controller samples also carry their lossless position in the firmware ring. The app adds the settling
 // ones, read from the scale after the valve closed.
@@ -35,7 +37,6 @@ export type LiveShot = {
   pulses: number;
   target: number;
   grams: number | null;
-  programming: boolean;
   curve: Sample[];
 };
 

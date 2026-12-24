@@ -5,6 +5,7 @@ import { buttons, type Snapshot } from '@/ble/protocol';
 import { FinishedShot } from '@/components/machine/finished-shot';
 import { LiveShot } from '@/components/machine/live-shot';
 import { Panel } from '@/components/machine/panel';
+import { PullTime } from '@/components/machine/pull-time';
 import { ScaleCard } from '@/components/machine/scale-card';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
@@ -47,7 +48,7 @@ function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: Ma
 
 export default function Dashboard() {
   const session = use(MachineContext)!;
-  const { snapshot, balance, reconnecting, live, finishedShots, closeFinishedShot, shots, settings } = session;
+  const { snapshot, balance, reconnecting, pulls, live, finishedShots, closeFinishedShot, shots, settings } = session;
   const names = settings?.doseState === 'loaded' ? settings.names.map((name) => name.trim()) : undefined;
   const targetWeights = settings?.doseState === 'loaded' && settings.mode === 1 ? settings.targets : undefined;
   const { fontScale } = useWindowDimensions();
@@ -88,29 +89,31 @@ export default function Dashboard() {
           ))}
         </Card>
       )}
-      {live.map((shot) => (
-        <LiveShot key={shot.group} shot={shot} meters={meters} doseName={names?.[shot.button]}
-          targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} />
-      ))}
-      {finishedShots.map((shot) => (
-        <FinishedShot key={shot.key} shot={shot} record={shots.find(({ key }) => key === shot.key)}
-          doseName={names?.[shot.button]} targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} close={closeFinishedShot} />
-      ))}
       <View className={fontScale > 1.3 ? 'gap-3' : 'flex-row gap-3'}>
-        {groups.map(
-          (g, i) =>
+        {groups.map((g, i) => {
+          const running = g.extracting && !g.cycle;
+          const pull = pulls[i] ?? (running ? live.find(({ group }) => group === i + 1) : undefined);
+          const showTime = !!pull && !(running && reconnecting);
+          return (
             g.enabled && (
               <Card key={i} className="flex-1 gap-1.5">
                 <Text variant="detail" tone="muted">
                   Group {i + 1}
                 </Text>
                 <Panel group={g} dual={dual} />
-                <Text variant="headline" tone={g.extracting ? 'accent' : 'text'}>
-                  {groupStatus(g, settings?.cleaningState === 'ready' ? settings.cleaning.cycles : undefined)}
-                </Text>
-                <Text variant="detail" tone="muted">
-                  {groupDetail(g, names)}
-                </Text>
+                {/* One line, so that the label cannot push the time below it. */}
+                <View className="flex-row items-end gap-2">
+                  <Text variant="headline" tone={g.extracting ? 'accent' : 'text'} numberOfLines={1} className="flex-1">
+                    {groupStatus(g, settings?.cleaningState === 'ready' ? settings.cleaning.cycles : undefined)}
+                  </Text>
+                  {showTime && !running && <Text variant="detail" tone="muted">Last shot</Text>}
+                </View>
+                <View className="min-h-6 flex-row items-start gap-2">
+                  <Text variant="detail" tone="muted" className="flex-1 pt-0.5">
+                    {groupDetail(g, names)}
+                  </Text>
+                  {showTime && <PullTime key={pull.start} pull={pull} />}
+                </View>
                 {meters && g.extracting && !g.cycle && (
                   <>
                     <Text variant="detail">{pulseCount(g.pulses, g.target)}</Text>
@@ -126,9 +129,18 @@ export default function Dashboard() {
                   </>
                 )}
               </Card>
-            ),
-        )}
+            )
+          );
+        })}
       </View>
+      {live.map((shot) => (
+        <LiveShot key={shot.group} shot={shot} doseName={names?.[shot.button]}
+          targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} />
+      ))}
+      {finishedShots.map((shot) => (
+        <FinishedShot key={shot.key} shot={shot} record={shots.find(({ key }) => key === shot.key)}
+          doseName={names?.[shot.button]} targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} close={closeFinishedShot} />
+      ))}
       {balance && <ScaleCard balance={balance} />}
       <Card className="py-0.5">
         {rows.map(([label, value, on], i) => (

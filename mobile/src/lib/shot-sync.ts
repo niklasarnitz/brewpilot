@@ -1,7 +1,7 @@
 import { MachineCommandRejected, type MachineRequest } from './machine-commands.ts';
 import { readLiveSamples, readShotSummaries } from './shot-protocol.ts';
 import { storedId, type createShotHistory } from './shot-history.ts';
-import { weightsOf, type FinishedShot, type Sample } from './shots.ts';
+import { minimumShotMs, weightsOf, type FinishedShot, type Sample } from './shots.ts';
 
 type Store = Pick<Awaited<ReturnType<typeof createShotHistory>>, 'merge' | 'discardCapture'>;
 type Window = {
@@ -10,8 +10,6 @@ type Window = {
   settling: { t: number; grams: number }[]; saved: number;
 };
 type Observation = { phase: string; grams: number | null };
-
-const minimumMs = 5000; // Shorter extractions are flushes, not shots.
 
 // The machine stops sampling when the valve closes. Number the readings after it from there.
 function settlingSamples({ next, curve, settling }: Window): Sample[] {
@@ -65,7 +63,7 @@ export function shotSync(machineId: string, store: Store) {
     const start = continuing?.start ??
       (page.active && !more && delta.length ? Date.now() - elapsed : undefined);
     const closed = page.id !== 0n && !page.active && (!continuing || continuing.active);
-    if (page.id && !page.active && !more && elapsed < minimumMs && (closed || delta.length)) {
+    if (page.id && !page.active && !more && elapsed < minimumShotMs && (closed || delta.length)) {
       await store.discardCapture(machineId, page.namespace, page.id.toString());
     } else if (delta.length) {
       const id = page.id.toString();
@@ -83,7 +81,7 @@ export function shotSync(machineId: string, store: Store) {
       saved: continuing?.saved ?? 0,
     };
     windows.set(group, window);
-    if (continuing && !continuing.active && !more && elapsed >= minimumMs) {
+    if (continuing && !continuing.active && !more && elapsed >= minimumShotMs) {
       const settling = settlingSamples(window);
       if (settling.length > window.saved) {
         await store.merge(machineId, page.namespace, [{ id: page.id.toString(), curve: settling.slice(window.saved) }]);
@@ -108,7 +106,7 @@ export function shotSync(machineId: string, store: Store) {
     finished(): FinishedShot[] {
       return Array.from(windows).flatMap(([group, window]) => {
         const last = window.curve.at(-1);
-        if (window.active || window.start === undefined || !last || last.t < minimumMs || !weightsOf(window.curve).length) return [];
+        if (window.active || window.start === undefined || !last || last.t < minimumShotMs || !weightsOf(window.curve).length) return [];
         return [{
           key: window.key, group, button: window.button ?? -1, seconds: last.t / 1000,
           curve: [...window.curve, ...settlingSamples(window)],

@@ -150,7 +150,6 @@ function liveShots(windows: ReturnType<typeof shotSync>['windows'], snapshot?: S
     const last = window.curve.at(-1);
     return [{
       group, start: window.start, button: buttons.indexOf(state.button),
-      programming: snapshot?.programming !== 'Off',
       pulses: last?.pulses ?? state.pulses, target: state.target,
       grams: last?.grams ?? null, curve: window.curve,
     }];
