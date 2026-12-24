@@ -17,10 +17,10 @@ void begin();
 void setMachineReady(bool safe, bool bootConfirmed, bool probeSettling = false);
 // Machine loop only, after applying outputs. A selected direct update can record
 // its outcome before reboot even though it still holds the machine in update mode.
-// Restarts an idle machine for an accepted install request.
+// Restarts an idle machine for an accepted install request, and after a failed install to get Bluetooth back.
 void persist(bool idle, bool waterOff);
 bool directRestartAllowed();
-// The ota::Result of a failed install, once. None means interrupted or rolled back.
+// The ota::Result of a failed install, once. None means interrupted or rolled back. Save it before persist().
 std::optional<int> takeInstallFailure();
 
 // Bluetooth task only. False while a check or an install needs the memory. Once true, no check starts.

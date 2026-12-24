@@ -5,6 +5,7 @@
 #include "config/BuildIdentity.h"
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_bt.h>
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
 #include <freertos/task.h>
@@ -450,7 +451,7 @@ int main(int argc, char **argv)
         testFailWriteKey = "OTA_ATTEMPT";
         releaseService::begin();
         testFailWriteKey.clear();
-        assert(!releaseService::installing() && takeInstallFailure() == 7);
+        assert(!releaseService::installing() && !fake::bluetoothReleased && takeInstallFailure() == 7);
         return 0;
     }
     if (scenario.substr(0, 9) == "+install-")
@@ -459,23 +460,28 @@ int main(int argc, char **argv)
         seedRequest(kind == "other" ? "v1.0.9" : "v1.1.0");
         releaseService::begin();
         assert(testBlobs.at("OTA_ATTEMPT").substr(0, 7) == (kind == "other" ? "\x01v1.0.9" : "\x01v1.1.0"));
-        assert(releaseService::installing() && releaseService::checking() && !mayStartBluetooth(179));
+        assert(fake::bluetoothReleased && releaseService::installing() && releaseService::checking() && !mayStartBluetooth(179));
         assert(haContains(R"("boot_outcome":"pending")"));
         releaseService::skipCheck();
         assert(releaseService::checking());
         const auto failed = [&](int reason) {
-            assert(!releaseService::installing() && mayStartBluetooth(1) && takeInstallFailure() == reason && !takeInstallFailure());
+            // Bluetooth's memory is gone until the restart, which waits for the log entry and an idle machine.
+            assert(!releaseService::installing() && !mayStartBluetooth(1));
+            releaseService::persist(true, true);
+            assert(!fake::restarted && takeInstallFailure() == reason && !takeInstallFailure());
             assert(haContains(R"("boot_outcome":"failed")") && releaseService::directRestartAllowed());
             // Saved, so the next start doesn't report it again.
             releaseService::persist(false, true);
+            releaseService::persist(true, false);
+            assert(!fake::restarted);
             releaseService::persist(true, true);
-            assert(testBlobs.at("OTA_ATTEMPT")[0] == 3);
+            assert(fake::restarted && testBlobs.at("OTA_ATTEMPT")[0] == 3);
             poll();
             assert(!task);
         };
         if (kind == "no-wifi")
         {
-            assert(mayStartBluetooth(180) && !releaseService::checking());
+            assert(!mayStartBluetooth(180) && !releaseService::checking());
             failed(4);
             return 0;
         }
@@ -503,15 +509,15 @@ int main(int argc, char **argv)
         assert(!task);
         if (kind == "never-ready")
         {
-            assert(!mayStartBluetooth(179) && mayStartBluetooth(180));
+            assert(!mayStartBluetooth(179) && releaseService::installing() && !mayStartBluetooth(180));
             failed(4);
             return 0;
         }
         releaseService::setMachineReady(true, true);
-        readHeap(73, 26);
+        readHeap(95, 26);
         poll();
         assert(!task);
-        readHeap(82, 26); // As measured with MQTT connected.
+        readHeap(96, 26);
         poll();
         assert(task && !mayStartBluetooth(1000));
         if (kind == "busy")

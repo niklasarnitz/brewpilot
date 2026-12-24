@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <Preferences.h>
+#include <esp_bt.h>
 #include <esp_heap_caps.h>
 #include <esp_random.h>
 #include <esp_timer.h>
@@ -80,11 +81,11 @@ struct Attempt
     }
 };
 
-bool releaseHeapAvailable()
+bool releaseHeapAvailable(bool forInstall)
 {
-    // Measured on an S27: a TLS handshake takes up to 73 KB, 4 KB of it a larger worker stack than now.
-    // The biggest single block is the 16.7 KB receive buffer. About 82 KB are free with MQTT connected.
-    return heap_caps_get_free_size(MALLOC_CAP_8BIT) >= 74 * 1024 &&
+    // Measured on an S27: a check takes up to 73 KB, 4 KB of it a larger worker stack than now. A download
+    // with MQTT connected used up 81 KB and crashed. The biggest single block is the 16.7 KB receive buffer.
+    return heap_caps_get_free_size(MALLOC_CAP_8BIT) >= (forInstall ? 96 : 74) * 1024 &&
            heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) >= 20 * 1024;
 }
 
@@ -222,8 +223,9 @@ struct Service
     Attempt request;
     uint64_t requestedAt = 0;
     bool restartDue = false;
-    // After the restart: this boot installs the requested version. Bluetooth stays off until it fails.
+    // After the restart: this boot installs the requested version.
     bool installing = false;
+    bool bluetoothReleased = false; // Its memory went to the download. Only a restart brings it back.
     bool installed = false;
     bool failurePending = false; // Save it, or the next start reports the same failure again.
 
@@ -335,6 +337,8 @@ void begin()
     }
     updates.lastAttempt = std::exchange(updates.recovered, {});
     updates.installing = true;
+    // About 38 KB stay reserved for Bluetooth even while it is off.
+    updates.bluetoothReleased = esp_bt_controller_mem_release(ESP_BT_MODE_BTDM) == ESP_OK;
 }
 
 bool mayStartBluetooth(uint64_t seconds)
@@ -350,7 +354,7 @@ bool mayStartBluetooth(uint64_t seconds)
     }
     else if (updates.startCheck == StartCheck::Waiting && seconds >= checkStartSeconds)
         updates.startCheck = StartCheck::Done;
-    return updates.startCheck == StartCheck::Done; // poll() starts no check after this.
+    return updates.startCheck == StartCheck::Done && !updates.bluetoothReleased; // poll() starts no check after this.
 }
 
 void skipCheck()
@@ -401,8 +405,17 @@ void persist(bool idle, bool waterOff)
         return;
     if (idle && confirmedBoot)
         updates.recovered.reconcile();
-    if (idle && std::exchange(updates.failurePending, false))
+    // The caller logs the failure first.
+    if (idle && waterOff && updates.failurePending && installFailure < 0)
+    {
+        updates.failurePending = false;
         updates.lastAttempt.save();
+        if (updates.bluetoothReleased)
+        {
+            ESP.restart();
+            return;
+        }
+    }
     if (updates.restartDue && !(readiness.load() & sampling))
     {
         updates.restartDue = false;
@@ -464,7 +477,7 @@ void poll(bool wifi, bool clockSet, uint64_t seconds, ota::AttachTrust trust)
     }
     if (updates.working)
         updates.collect();
-    if (updates.working || !wifi || !releaseHeapAvailable())
+    if (updates.working || !wifi || !releaseHeapAvailable(updates.work.install.has_value()))
         return;
 
     updates.work.trust = trust;
