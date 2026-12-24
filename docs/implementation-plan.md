@@ -177,7 +177,7 @@ On M29 hardware, keep the phone connected and leave one assigned scale asleep. T
 
 ## Slice 19 shares one OTA session across BLE and HTTPS
 
-BLE and HTTPS compete for the same session. The machine loop checks readiness and boot probation before either transport writes an image. Both compare the full machine/PCB target field and verify the detached signature before selecting the boot slot. A transfer with no written progress for 30 seconds expires without queuing a retry. OTA changes no settings formats. Boot confirmation still waits for 30 seconds of uptime, BLE advertising, idle operation and confirmed boiler fullness, even with no Wi-Fi.
+BLE and HTTPS compete for the same session. The machine loop checks readiness and boot probation before either transport writes an image. Both compare the full machine/PCB target field and verify the detached signature before selecting the boot slot. A transfer with no written progress for 30 seconds expires without queuing a retry. OTA changes no settings formats. Boot confirmation of a new image still waits for 30 seconds of uptime, BLE advertising, idle operation and confirmed boiler fullness, even with no Wi-Fi. An image confirmed on an earlier start only waits for the last two.
 
 Protocol 3 keeps the existing encrypted BLE OTA characteristics. Direct OTA leaves Wi-Fi and MQTT running. Protocol 3 reads still work, and the dispatcher rejects writes as busy.
 

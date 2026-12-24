@@ -162,15 +162,18 @@ void firmwareUpdateEntry()
     unsigned confirmations = 0;
     bool success = true;
     auto confirm = [&] { ++confirmations; return success; };
-    require(!probation.poll(true, true, 29999, confirm) && !probation.poll(true, false, 30000, confirm) &&
-                !probation.poll(false, true, 31000, confirm) && confirmations == 0,
+    require(!probation.poll(true, false, true, 29999, confirm) && !probation.poll(true, false, false, 30000, confirm) &&
+                !probation.poll(false, false, true, 31000, confirm) && confirmations == 0,
             "probation waits for 30 s, advertising and an idle machine before touching OTA metadata");
-    require(probation.poll(true, true, 32000, confirm) && probation.poll(true, true, 33000, confirm) && confirmations == 1,
+    require(probation.poll(true, false, true, 32000, confirm) && probation.poll(true, false, true, 33000, confirm) && confirmations == 1,
             "the first settled loop confirms the image exactly once");
+    ota::Probation proven;
+    require(!proven.poll(false, true, false, 1000, confirm) && proven.poll(true, true, false, 1000, confirm) && confirmations == 2,
+            "an image confirmed earlier only waits for an idle machine");
     ota::Probation failed;
     success = false;
-    require(!failed.poll(true, true, 30000, confirm) && !failed.poll(true, true, 31000, confirm) &&
-                confirmations == 2,
+    require(!failed.poll(true, false, true, 30000, confirm) && !failed.poll(true, false, true, 31000, confirm) &&
+                confirmations == 3,
             "failed confirmation blocks replacement and leaves rollback armed until reset");
 
     Update update;
