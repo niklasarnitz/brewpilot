@@ -30,11 +30,6 @@ bool discovery(std::string_view id, std::string_view name, std::string_view avai
         quote(json, std::string(base).append("/").append(installKey).append("/set"));
     }
     json += common;
-    if (!publish(topic.c_str(), json.c_str()))
-        return false;
-
-    // Older firmware had a check button here. An empty config removes it from Home Assistant.
-    const auto checkTopic = std::string("homeassistant/button/").append(id).append("/firmware_check/config");
-    return publish(checkTopic.c_str(), "");
+    return publish(topic.c_str(), json.c_str());
 }
 } // namespace homeAssistant::firmware

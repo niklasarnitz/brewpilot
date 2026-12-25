@@ -38,8 +38,8 @@ void haFirmwareDiscovery()
         messages.emplace_back(topic, json);
         return true;
     };
-    require(discovery("AABBCCDDEEFF", "Cafe \"A\"", availability, ticket, publish) && messages.size() == 2,
-            "the update config and the removal of the old check button must be published");
+    require(discovery("AABBCCDDEEFF", "Cafe \"A\"", availability, ticket, publish) && messages.size() == 1,
+            "the update config must be published");
     const auto &[topic, update] = messages.front();
     require(topic == "homeassistant/update/AABBCCDDEEFF/firmware/config" &&
                 contains(update, R"("unique_id":"AABBCCDDEEFF_firmware")") &&
@@ -51,8 +51,6 @@ void haFirmwareDiscovery()
                 contains(update, R"("payload_install":"0123456789abcdef0123456789abcdef")") && contains(update, R"("retain":false)") &&
                 contains(update, R"("identifiers":["AABBCCDDEEFF"],"name":"Cafe \"A\"")"),
             "native update discovery uses the device's stable identity and nonretained install command");
-    require(messages.back().first == "homeassistant/button/AABBCCDDEEFF/firmware_check/config" && messages.back().second.empty(),
-            "the check button of older firmware is removed");
     const auto failedPublish = [](const char *, const char *) { return false; };
     require(!discovery("AABBCCDDEEFF", "Renamed", availability, {}, failedPublish), "the transport can retry failed discovery");
     messages.clear();
