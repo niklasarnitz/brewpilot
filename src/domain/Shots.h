@@ -6,7 +6,7 @@
 
 #include "utils/Bytes.h"
 
-// The last shots, kept in flash and read over BLE (docs/firmware.md).
+// The last shots, kept in flash and read over BLE (docs/machine-protocol.md).
 namespace shots
 {
 constexpr unsigned capacity = 20;
