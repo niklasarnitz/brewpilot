@@ -1,7 +1,7 @@
 import { fromByteArray, toByteArray } from 'base64-js';
 import type { BleManager, Device } from 'react-native-ble-plx';
-import { service } from '@/ble/protocol';
-import { commandSession, pendingBleReply } from '@/lib/machine-commands';
+import { service } from './protocol.ts';
+import { commandSession, pendingBleReply } from '../lib/machine-commands.ts';
 
 export const commandCharacteristic = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
 const interval = 125;
