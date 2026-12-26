@@ -6,26 +6,20 @@ namespace
 {
 using Read = PreferenceHelper::Read;
 
-bool valid(const cleaning::Settings &settings)
-{
-    return settings.pumpMs != 0 && settings.cycles != 0 && settings.cycles <= UINT8_MAX;
-}
-
 auto values(const cleaning::Settings &settings)
 {
     return std::tie(settings.pumpMs, settings.pauseMs, settings.cycles, settings.reminderEvery);
 }
 } // namespace
 
+bool cleaning::Settings::valid() const { return pumpMs != 0 && cycles != 0 && cycles <= UINT8_MAX; }
+
 CleaningControl::CleaningControl(PreferenceHelper &preferences) : preferences(preferences) {}
 
 void CleaningControl::load()
 {
     cleaning::Settings stored;
-    auto read = preferences.readCleaning(stored);
-    if (read == Read::Loaded && !valid(stored))
-        read = Read::Unreadable;
-    record.loaded(read);
+    record.loaded(preferences.readCleaning(stored));
     if (ready())
         current = stored;
 }
@@ -55,20 +49,11 @@ CommandResult CleaningControl::edit(uint8_t mask, const cleaning::Settings &valu
     return save(next);
 }
 
-CommandResult CleaningControl::repair(const cleaning::Settings &next, bool busy)
-{
-    if (busy)
-        return CommandResult::Busy;
-    if (storage() != RecordState::Unreadable)
-        return ready() ? CommandResult::Invalid : CommandResult::StorageError;
-    return save(next);
-}
-
 CommandResult CleaningControl::save(const cleaning::Settings &next)
 {
-    if (!valid(next))
+    if (!next.valid())
         return CommandResult::Invalid;
-    if (ready() && values(next) == values(current))
+    if (values(next) == values(current))
         return CommandResult::Ok;
     const bool saved = preferences.writeCleaning(next);
     diagnostics::journal.condition(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Backflush), !saved);

@@ -100,7 +100,7 @@ CommandResult ScaleControl::setScaleAssignments(const scale::Identity &primary, 
 
 CommandResult ScaleControl::clearScaleAssignments(bool busy, PreferenceHelper &preferences)
 {
-    // An unreadable record has no selection, but it is still there to remove.
+    // An unavailable record has no selection yet, but may still be there.
     if (!selection && selectionRecord.ready())
         return CommandResult::Ok;
     if (editBlocked(busy))

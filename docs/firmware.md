@@ -1,754 +1,128 @@
-# Firmware bedienen und konfigurieren
+# Operating guide
 
 > [!WARNING]
-> **Experimentelle Hard- und Software: Nutzung auf eigene Gefahr.**
-> In Espressomaschinen drohen lebensgefährliche Stromschläge durch Netzspannung und Verbrühungen durch Dampf unter Druck. Heiße Oberflächen können Verbrennungen verursachen. Nur qualifizierte Fachkräfte dürfen BrewPilot einbauen oder die Maschine verändern. Alle unabhängigen Schutzeinrichtungen müssen funktionsfähig bleiben.
->
-> BrewPilot ist ein unabhängiges Open-Source-Projekt. Die Mitwirkenden übernehmen keine freiwillige Garantie und schließen Gewährleistung und Haftung nur im gesetzlich zulässigen Umfang aus. Zwingende gesetzliche Rechte bleiben unberührt.
+> **Experimental hardware and software: use at your own risk.** Espresso machines expose you to potentially lethal mains voltage, hot surfaces and pressurized steam. Read the [safety and liability notice](../README.md) first.
 
-## Beziehen und stoppen
+For installation see [wiring](wiring.md), for building the firmware see [development](development.md).
 
-Die Maschine nur unter Aufsicht betreiben. Wasser direkt an der Maschine starten
-und stoppen, auch ohne Handy, WLAN oder MQTT. Nach einem Neustart setzt die
-Maschine keinen Bezug fort. Gehaltene Tasten erst loslassen und dann neu drücken.
+## Pour and stop
 
-**Continuous** startet an der freien Gruppe einen Dauerbezug ohne Zeitlimit.
-Zum Stoppen **Continuous (STOP) an derselben Gruppe neu drücken**, auch wenn
-eine Dosistaste den Bezug gestartet hat. Die anderen Dosistasten stoppen einen
-laufenden Bezug nicht. Manueller Dauerbezug braucht keine Waage und erfasst
-auch bei verbundener Waage kein Bezugsgewicht.
-Im Gewichtsmodus bleibt auch beim Halten von Continuous der Dauerbezug aktiv.
-Bei [Waagenausfall](#bezug-mit-bluetooth-waage) kann auch eine Gewichtsdosis
-ohne Zeitlimit weiterlaufen. Dann sofort an derselben Gruppe stoppen.
+Operate the machine only while someone is watching it. Water starts and stops at the machine, with or without a phone, Wi-Fi or MQTT. After a restart the machine doesn't resume a pour. Release held keys first, then press again.
 
-Beide Gruppen teilen sich vier Dosiseinstellungen. Eine unbelegte Dosistaste
-öffnet im normalen Betrieb kein Ventil. Tee läuft für die gespeicherte Zeit und
-lässt sich mit einem weiteren Druck auf **Tee** vorher stoppen. Ohne gespeicherte
-Zeit gibt die Teetaste im normalen Betrieb kein Wasser aus.
+- **Dose keys** pour the saved dose. Both groups share the same four doses. A key without a dose doesn't open a valve.
+- **Continuous** pours without a time limit and without a scale.
+- **To stop, press Continuous (STOP) again on the same group**, whatever started the pour. The other dose keys don't stop it.
+- **Tea** runs for its saved time. Press it again to stop early.
 
-## Einstellungen nach einem Update
+**If the scale fails during a weight dose, the water keeps running without a limit.** Press Continuous (STOP) on that group. See [brewing by weight](#brew-by-weight).
 
-Beim ersten Start mit dem gemeinsamen Dosisformat übernimmt die Firmware den
-aktiven Modus und seine vier Ziele: Gewichte in **Brew by weight**, sonst Impulse.
-Der frühere Waagenmodus 2 wird zu **Volumetric**. Unbelegte Tasten bleiben frei. Ein Update
-ohne Löschen des Einstellungsbereichs erhält Teedauer, Kopplungen,
-Netzwerkeinstellungen und Bezugsverlauf. Eine gültige alte Rückspülzykluszahl
-wird übernommen. Neue Nutzungs- und Reinigungszähler beginnen bei null.
+On the S27, the light of the selected key stays on during a pour. While programming, Continuous blinks once a second. During a backflush the light runs back and forth, also in the pauses.
 
-Die alte Waagenkonfiguration enthält keine feste Zuordnung. Ohne gespeicherte
-Zuordnung sind Gewichtsbezug und Gewichtsprogrammierung nicht
-verfügbar; Continuous bleibt nutzbar. Die Waage unter **Settings → Scale assignment**
-zuweisen. Sind die Dosiseinstellungen nicht lesbar, bleiben die Dosistasten
-gesperrt und Continuous bleibt nutzbar. Ist der Speicher nur vorübergehend nicht
-verfügbar, die Maschine im Leerlauf erneut lesen lassen. Einen beschädigten
-Datensatz unter **Doses & hot water → Replace dose settings** ausdrücklich ersetzen.
+## Dose modes
 
-Ein Update ist kein Moduswechsel. In der App unter **Doses & hot water** den
-neuen Modus auswählen und **Change mode** bestätigen. Ein Wechsel löscht alle
-vier Ziele und ihre Nachlaufkorrekturen gemeinsam. Namen und Zähler bleiben
-erhalten. Nach einem Rollback auf Firmware mit dem alten Dosisformat können
-die alten Ziele wieder gelten. Änderungen an den beiden Formaten werden nicht
-zusammengeführt. WLAN ohne Broker und MQTT mit TLS brauchen eine Firmware, die
-das jeweilige Netzwerkformat lesen kann.
+**Doses & hot water** in the app sets the mode for the whole machine. **Changing the mode clears all four targets and their corrections.** Names and counters stay.
 
-## Bauen und testen
-
-```sh
-./tools/build-firmware.sh  # beide Maschinen, kein Upload
-./tools/test-firmware.sh   # Hosttests, C++20-Compiler mit ASan/UBSan und mbedTLS-Entwicklungsdateien erforderlich
-```
-
-Maschine über `rancilio-s27` beziehungsweise `la-cimbali-m29-select` wählen.
-Jeder Build schreibt neben `firmware.bin` die Signatur `firmware.bin.sig`
-(siehe [Signierte Images](#signierte-images)). Die Hosttests brauchen mbedTLS
-3.x oder 2.28 (`brew install mbedtls@3`, `apt install libmbedtls-dev`, sonst
-`MBEDTLS_PREFIX` auf das Installationsverzeichnis setzen), cJSON (`brew install
-cjson`, `apt install libcjson-dev`, sonst `CJSON_PREFIX` setzen) und `openssl`.
-
-Für ein Firmware-Release auf GitHub einen Release mit dem Tag `fw-vX.Y.Z`
-veröffentlichen. GitHub Actions baut alle PlatformIO-Umgebungen und hängt pro
-Maschine und Platinenrevision eine OTA-Datei und ihre Signatur an, zum Beispiel
-`BrewPilot-rancilio-s27-pcb-0.3-fw-v1.2.0.bin` und
-`BrewPilot-rancilio-s27-pcb-0.3-fw-v1.2.0.bin.sig`. Ohne das Secret
-`FIRMWARE_SIGNING_KEY` bricht das Release ab. Für eine neue Platinenrevision
-in `platformio.ini` je Maschine eine eigene Umgebung ergänzen. Die bisherigen
-Umgebungen behalten ihre Revision. PCB-Releases wie `v0.3` lösen keinen Build aus.
-
-## Live-Log und Status über Bluetooth LE
-
-USB und BLE zeigen zuerst das Subsystem und dann den Namen des FreeRTOS-Tasks,
-zum Beispiel `[HW] [loopTask] Group 1: left single` oder `[WIFI] [network] Connected`.
-
-Jede Firmware sendet Log und Status über Bluetooth LE. Im Scan erscheinen die
-Maschinen als
-`BrewPilot-S27-XXXXXXXXXXXX` bzw. `BrewPilot-M29-XXXXXXXXXXXX` (Werks-MAC
-des ESP32, zwölf große Hexziffern ohne Trennzeichen).
-Nach dem Flashen auf dem Mac `./tools/ble-monitor.py` starten (benötigt `uv`)
-und Terminal den Bluetooth-Zugriff erlauben. Das Skript verbindet sich mit der
-ersten gefundenen Maschine und sucht nach einem Neustart erneut. Mit Ctrl+C
-trennen, bevor ein Handy die Verbindung übernimmt.
-Auf dem Handy in nRF Connect für das Log die Benachrichtigungen für
-Nordic UART TX (`6E400003-B5A3-F393-E0A9-E50E24DCCA9E`) einschalten.
-
-Ab Protokoll 3 bleibt ohne Kopplung nur die Geräteinformation lesbar. Status,
-Logs und Einstellungen erfordern eine verschlüsselte Verbindung. Zum Lesen
-des Logs bei Bedarf zuerst den geschützten Status lesen und koppeln.
-Fragt das Handy nach einem Update bei jeder Änderung erneut nach der Kopplung,
-das Gerät in den Bluetooth-Einstellungen des Handys entfernen und neu koppeln
-([Kopplung](#kopplung)).
-Es gibt keinen Fernstart und keinen Logverlauf. Nach den Startmeldungen gibt
-ein eigener Task die USB-Zeilen aus. Ist der jeweilige Puffer voll, verwirft die
-Firmware neue BLE- oder USB-Zeilen, damit ein Stopp nicht auf die Ausgabe wartet.
-
-### Kopplung
-
-Die Maschine koppelt per LE Secure Connections (ECDH) mit Bonding und ohne PIN:
-Das Handy muss weder eine Taste an der Maschine drücken noch einen Code eingeben
-(„Just Works“, `NoInputNoOutput`, ohne MITM-Schutz). Die Maschine speichert die Schlüssel
-im Flash, ein bereits gekoppeltes Handy verbindet sich danach
-sofort verschlüsselt. Sie hält bis zu drei Kopplungen und ersetzt
-beim vierten Handy die älteste. Kann ein Handy kein Secure Connections, koppelt
-sie mit Legacy Pairing, denn „nur Secure Connections“ ist nicht eingestellt. Das Verfahren verschlüsselt die Verbindung, prüft
-aber nicht, welches Gerät koppelt: Jedes Handy in Reichweite kann koppeln und
-dann Einstellungen ändern. Firmware-Updates schützt zusätzlich die
-[Signatur](#signierte-images).
-
-### Statusprotokoll v2
-
-Im selben Nordic UART Service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`)
-liefert `6E400012-B5A3-F393-E0A9-E50E24DCCA9E` den Status unabhängig vom Log
-per READ und NOTIFY (etwa alle 250 ms). Ein Paket enthält genau 20 Bytes,
-alle Zahlen ohne Vorzeichen, mehrbyteige Werte in Little-Endian.
-
-| Offset | Typ | Inhalt |
-| --- | --- | --- |
-| 0 | u8 | Version 2 |
-| 1 | u8 | Bits 0–7: Kessel füllt, Pumpe angefordert, Tee läuft, Bezug Gruppe 1, Bezug Gruppe 2, Gruppe 1 vorhanden, Gruppe 2 vorhanden, Flowmeter vorhanden |
-| 2, 3 | je u8 | Aktive Taste Gruppe 1 bzw. 2: 0 links einfach, 1 links doppelt, 2 rechts einfach, 3 rechts doppelt, 4 Dauerbezug, 5 Dauerbezug gehalten, 6 Rückspülen (auch in Pausen), 7 keine |
-| 4 | u8 | Bits 0–4: Programmierziel (0 keines, 1 Gruppe 1, 2 Gruppe 2, 3 Tee); Bits 5–7: kein Durchfluss Gruppe 1, kein Durchfluss Gruppe 2, Kesselfüllung dauert zu lange |
-| 5, 6 | je u8 | Rückspülzyklus Gruppe 1 bzw. 2: 1–255 einschließlich anschließender Pause, sonst 0 |
-| 7 | u8 | Modell: 1 S27, 2 M29 |
-| 8, 10 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 1 |
-| 12, 14 | je u16 | Impulse seit Bezugsbeginn und Ziel für Gruppe 2 |
-| 16 | u32 | Sekunden seit dem Start |
-
-Impulswerte sind auf 65535 begrenzt. Im Leerlauf und beim Rückspülen sind
-beide Werte 0. Bei Dauerbezug und beim Einlernen ist das Ziel 0.
-
-`6E400005-B5A3-F393-E0A9-E50E24DCCA9E` liefert per READ als JSON, wofür die
-Firmware gebaut wurde, etwa
-`{"protocol":4,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0","id":"0001ABCDEF23"}`.
-`protocol` ist die Version der BLE-Schnittstelle, `pcb` die Platinenrevision
-aus `platformio.ini` und `firmware` die Version aus dem letzten Firmware-Tag
-`fw-vX.Y.Z` (ohne `fw-`), sonst der Commit. Tags wie `v0.3` bezeichnen
-Platinenrevisionen und zählen nicht.
-
-`id` ist die unveränderliche Werks-ID: die sechs Bytes der eFuse-MAC in
-Werksreihenfolge, als zwölf große Hexzeichen ohne Trennzeichen und mit führenden
-Nullen. Sie bleibt bei einer Namensänderung gleich.
-
-[Protokoll 4](machine-protocol.md) nutzt den aktuellen Status und Aktivitätsfeed
-sowie die Maschinenbefehle. Bei älterer Firmware ab Protokoll 2 (0.1.2) bietet die
-App nur das Firmware-Update an, alles andere bleibt gesperrt. Firmware, die neuer
-als die App ist, lehnt sie ab.
-Status und Befehle erfordern eine verschlüsselte Verbindung.
-
-
-### Reinigungseinstellungen ändern
-
-Die App liest den Speicherzustand und ändert nur ausgewählte Felder über die
-[Maschinenbefehle](machine-protocol.md). Eine bestätigte Reparatur ersetzt alle
-vier Felder. Während Wasserbetrieb, Rückspülen (auch in Pausen) oder
-Programmieren weist die Firmware Änderungen ab.
-
-### Bezug mit Bluetooth-Waage
-
-Die Waage einschalten, unter **Scale assignment** auf **Search for scales** tippen
-und die gefundene Waage mit **Pair** koppeln. Die Suche erkennt Acaia, Bookoo und
-Felicita; währenddessen ist eine bereits gekoppelte Waage kurz getrennt.
-**Remove scale** entfernt eine gespeicherte Waage.
-Der ESP32 verbindet sich auch nach Neustart nur mit zugewiesenen Waagen. Die
-Waage auf Gramm stellen und andere Verbindungen zu ihr trennen. Acaia muss die
-Einheit Gramm per BLE bestätigen.
-
-* **Volumetric (0):** Werkseinstellung. Die Dosistaste stoppt nach der gespeicherten
-  Zahl von Flowmeter-Impulsen. Die Waage bleibt außer beim Programmieren nach
-  Gewicht getrennt.
-* **Timed:** Die Dosistaste stoppt nach der gespeicherten Ventilöffnungszeit.
-  Dafür sind keine Flowmeter-Impulse nötig. Die Ziele werden in Millisekunden eingestellt.
-* **Brew by weight (1):** Tasse aufstellen, auf aktuelle Messwerte warten und
-  die Dosistaste drücken. Ohne bereite Waage startet keine Gewichtsdosis.
-* **Program by weight:** In **Volumetric** oder, mit unterstützter Firmware, **Timed**
-  die App per Bluetooth verbinden. Unter **Scale assignment → Program by weight** das Zielgewicht
-  eingeben und **Arm** drücken. Alternativ in Home Assistant das Zielgewicht unter
-  **Arm Program by Weight** einstellen. Die Tasse auf die Waage der gewünschten
-  Gruppe stellen und dort die Dosistaste drücken. Sind zwei Waagen zugewiesen,
-  kann nur eine Gruppe mit eigener bereiter Waage den Lernbezug starten.
-  Zeigt die App **Ready**, ist mindestens eine Waage bereit. Ist nur die
-  primäre Waage bereit, Gruppe 1 verwenden; ist nur die zweite bereit, Gruppe 2.
-  Solange keine Freigabe aktiv ist, gilt die normale Tastenfunktion. Nach zwei
-  Minuten ohne Start verfällt die Freigabe. Continuous übernimmt das Ziel nicht.
-  Vor Beginn lässt sich die Freigabe in der App oder in Home Assistant aufheben.
-  Während des Lernbezugs stoppt **Cancel** in der Bluetooth-App oder
-  **Continuous (STOP)** an der laufenden Gruppe den Wasserlauf, ohne die Dosis
-  zu ändern. Andere Bezüge laufen weiter. Home Assistant kann den laufenden
-  Lernbezug nicht stoppen. Sobald das Ziel erreicht ist, lässt sich der Vorgang
-  nicht mehr abbrechen. Die Tasse bis zur Speicherbestätigung stehen lassen
-  und die Waage nicht berühren. Die Gruppe ignoriert weitere Tastendrücke,
-  bis der Vorgang abgeschlossen ist. Gespeichert wird erst, wenn alle
-  Wasserausgänge geschlossen sind.
-  * Das Ventil schließt 5 % vor dem Ziel, höchstens 2 g davor. Das Nachtröpfeln
-    bringt die Tasse näher an das Ziel.
-  * Weicht das Endgewicht ab, korrigiert der ESP32 die gespeicherte Menge auf das
-    Zielgewicht. Maßstab ist der Durchfluss ab dem halben Zielgewicht bis zum Stopp.
-  * **Volumetric** speichert Impulse. Ohne Impulse in der zweiten Hälfte oder bei
-    weniger als zwei Impulsen bleibt die alte Dosis.
-  * **Timed** speichert die Ventilöffnungszeit in Millisekunden.
-    Tara und Wartezeit nach dem Schließen zählen nicht.
-
-Nachtröpfeln oder ein leichter Stoß gegen die Waage kann die Auswertung
-verzögern. Bei Verbindungsverlust oder unplausiblen Werten bleibt die alte
-Dosis erhalten, etwa wenn die Tasse abgenommen wird oder der Messwert mehr
-als 10 g über dem Ziel liegt. Bei einem Ziel von 36 g sind also bis zu 46 g
-zulässig, auch wenn das Ventil schon bei 34,2 g schließt. Das Endgewicht gilt
-als stabil, sobald es eine Sekunde lang innerhalb von ±0,2 g bleibt und seit
-dem Schließen mindestens 1,5 Sekunden vergangen sind. Sind die Werte nach fünf Sekunden noch in
-Bewegung, aber weiterhin plausibel und frisch, verwendet die Firmware den
-letzten Messwert.
-
-Der ESP32 sendet den Tara-Befehl auch bei bereits genullter Waage oder negativem
-Gewicht. Vor dem Bezug gilt ein negatives Gewicht nicht als Verbindungsverlust. Das Ventil
-öffnet erst, wenn neue Messwerte nach dem Befehl für mindestens 100 ms
-zwischen −0,3 und +0,3 g liegen. Erst danach stoppt ein Messwert unter −2 g
-(Tasse abgenommen) das Wasser sofort. Eine leere Waage lässt sich dabei nicht
-von einer bereits tarierten Tasse unterscheiden.
-Ohne stabile Null bricht der Versuch nach spätestens drei Sekunden ab.
-STOP funktioniert schon während der Tara.
-
-Für die Nachlaufkorrektur die Tasse nach dem automatischen Stopp noch etwa
-zwei Sekunden stehen lassen. Der ESP32 wartet mindestens 1,5 Sekunden auf ein
-für 0,5 Sekunden auf ±0,2 g konstantes Endgewicht, höchstens fünf Sekunden lang.
-Mehr als 5 g Nachlauf verwirft die Messung.
-Nur **Brew by weight** lernt eine Korrektur je Gruppe und Taste aus bis zu fünf
-gültigen Messungen. Die Korrektur beträgt höchstens 5 g und höchstens ein Viertel
-des Ziels. Gespeicherte Korrekturen überstehen einen Neustart. Eine Zieländerung
-setzt die Korrektur der Taste für beide Gruppen zurück.
-
-An der M29 teilen sich beide Gruppen die primäre Waage, solange keine zweite
-zugewiesen ist. Damit kann immer nur eine Gruppe nach Gewicht beziehen. Mit
-zweiter Waage nutzt Gruppe 2 diese und beide Gruppen können gleichzeitig nach
-Gewicht beziehen. Wasser fließt erst nach einem stabilen Nullwert. Fällt die
-Waage davor aus, bleibt das Ventil zu. Bei einem laufenden normalen Gewichtsbezug fließt
-das Wasser bei Verbindungsverlust oder veralteten Messwerten ohne Zeitlimit weiter.
-**Bezug beaufsichtigen. Fällt die Waage aus oder stimmt das Gewicht nicht,
-Continuous (STOP) an der laufenden Gruppe neu drücken. Nicht auf die
-Wiederverbindung warten.**
-
-Nach fünf Sekunden ohne Messwert sucht der ESP32 erneut nach der zugewiesenen
-Waage. Er tariert den laufenden Bezug nicht erneut. Der erste aktuelle Messwert
-zählt auch nach einem Neustart der Waage. Erreicht er das korrigierte Ziel,
-stoppt der Bezug sofort. Ein veränderter Nullpunkt kann den Bezug zu früh oder
-zu spät stoppen. Ein Messwert unter −2 g stoppt den Bezug
-mit Warnung. Nach einem Stopp öffnet das Ventil bei späteren Messwerten nicht
-wieder. Der ESP32 lernt nach einem Messausfall keine Nachlaufkorrektur.
-Die Gewichtsprogrammierung bricht dagegen bei Messausfall oder
-nach 90 Sekunden Wasserlauf ab und behält die bisherigen Einstellungen.
-
-Die verschlüsselte Charakteristik `6E40000E-B5A3-F393-E0A9-E50E24DCCA9E`
-liefert die Aktivität beider Gruppen per READ und NOTIFY (4 Hz).
-Die App liest Modus und Ziele über Settings, ändert Ziele über Set Targets
-und steuert das Einlernen mit Teach. Das [Maschinenprotokoll](machine-protocol.md)
-beschreibt das Paket und die getrennten Befehle für Abbruch und Ende der Freigabe.
-
-### Dosen
-
-Die vier Dosen gelten für beide Gruppen. Die App liest und ändert die Ziele
-über Settings und Set Targets. Eine mit **Program by weight** eingelernte Dosis
-merkt sich dazu ihr Gewicht und den gemessenen Durchfluss. Unter
-**Doses & hot water** zeigt die App das Gewicht an und ändert das Ziel in
-Schritten von 0,5 g. Der Durchfluss gilt für den Kaffee und Mahlgrad des
-Lernbezugs. **Program by weight** bietet die gemerkten Gewichte wieder an.
-Gelöscht werden sie mit dem Ziel, bei einem Moduswechsel und beim Einlernen am Tastenfeld.
-
-### Bezugsverlauf
-
-Die Firmware speichert die letzten 20 Bezüge beider Gruppen im Flash. Die App
-synchronisiert Zusammenfassungen und Messpunkte über die
-[Maschinenbefehle](machine-protocol.md) und behält ihre bisherigen lokalen Bezüge
-und Kurven. Der Verlauf enthält Gruppenbezüge ab fünf Sekunden. Rückspülen
-und Tee fehlen. Lernbezüge sind mit Bit 1 der Flags markiert.
-
-| Datensatz | Typ | Inhalt |
-| --- | --- | --- |
-| 0 | u32 | Nummer des Bezugs, ab 1 und fortlaufend |
-| 4 | u32 | Unix-Zeit des Bezugsendes, 0 ohne Uhrzeit (die Uhr stellt SNTP nach dem WLAN-Aufbau) |
-| 8 | u16 | Startzähler beim Bezug |
-| 10 | u32 | Sekunden seit dem Start beim Bezugsende |
-| 14, 15 | je u8 | Gruppe 1 oder 2, Taste (Codes wie im Status) |
-| 16 | u8 | Ausgang: 0 Ziel erreicht, 1 gestoppt, 2 abgebrochen |
-| 17 | u8 | Bit 0: Bezug nach Gewicht, Bit 1: Lernbezug |
-| 18, 20, 22, 24 | je u16 | Dauer in 0,1 s ab dem ersten Wasser, Impulse, Zielimpulse (0 beim Lernen), Zielgewicht in 0,1 g (nur nach Gewicht) |
-| 26 | i16 | Endgewicht in 0,1 g, −32768 unbekannt (nur bei Bezug nach Gewicht) |
-| 28 | i16 | Nachlaufkorrektur in 0,1 g (nur nach Gewicht) |
-
-Ein Bezug erscheint erst, wenn die Waage mit ihm fertig ist. Sobald alle
-Wasserventile geschlossen sind, schreibt die Firmware pro Schleifendurchlauf
-höchstens einen Bezug ins Flash. Bei vorübergehend nicht verfügbarem Speicher
-puffert sie die letzten 20 Bezüge und versucht es im Leerlauf erneut.
-
-## WLAN und Home Assistant
-
-WLAN ist ab Werk aus. In der App bei stehender Maschine unter **Wi-Fi & MQTT**
-das 2,4-GHz-WLAN und bei Bedarf den MQTT-Broker eintragen (Hostname oder IPv4-Adresse,
-Standardport 1883 ohne TLS bzw. 8883 mit TLS). Benutzername und Passwort für MQTT sind optional. Die App
-überträgt die Daten über eine verschlüsselte BLE-Verbindung. Die Maschine speichert
-sie im Flash und verbindet sich nach dem Einschalten selbst. **Forget network**
-löscht die gespeicherte Konfiguration und schaltet WLAN aus. Die App liest SSID,
-Broker, Port und Benutzername zurück, Passwörter nie. Ein gespeichertes Passwort
-bleibt nur für dieselbe SSID bzw. denselben Broker-Host, Port und Benutzernamen erhalten.
-
-Die App verbindet sich nur über Bluetooth. WLAN dient MQTT und der Suche nach Firmware-Updates.
-
-Auf neuer Firmware schaltet **Use MQTT** den Broker ein oder aus. **Require TLS**
-prüft die Broker-Adresse gegen das Zertifikat, die Zertifikatskette gegen das
-integrierte CA-Bundle und die Gültigkeitsdaten gegen die per SNTP gesetzte Uhr.
-Private CAs werden nicht unterstützt. Schlägt die Prüfung fehl, zeigt die App
-den Grund an und MQTT bleibt offline. MQTT ohne TLS nur in einem
-vertrauenswürdigen lokalen Netz verwenden. Beim Wechsel von TLS zu unverschlüsseltem
-MQTT muss ein benötigtes MQTT-Passwort neu eingegeben werden. Die Bedientasten
-funktionieren auch ohne WLAN und Broker.
-In Home Assistant die MQTT-Integration mit demselben Broker verbinden und Discovery
-mit dem Standardpräfix `homeassistant` aktivieren. **Machine display name** ändert
-den HA-Anzeigenamen dauerhaft; ein leeres Feld stellt den Werksnamen wieder her.
-MQTT-ID, Themen und Entitäts-IDs leiten sich weiter von der Hardware ab. Home Assistant
-zeigt Maschinenzustand, den letzten Bezug, Dosennamen, Nutzung und Reinigungswarnungen.
-Uptime und Betriebszeit werden in ganzen Minuten angezeigt. **Last boot** bleibt
-nach der ersten Zeitsynchronisierung fest und ist davor unbekannt.
-Nutzungszähler und Reinigung lassen sich getrennt zurücksetzen. Die Reset-Tasten
-und die optionalen Diagnose-Entitäten sind ab Werk deaktiviert. Die Entität
-**Diagnostic history** enthält die letzten Ereignisse und die Summen je Fehlercode
-in ihren Attributen. Unbekannte Zeitstempel und nicht verfügbare Messwerte sind `null`.
-
-**Active dose mode** zeigt den gespeicherten Modus. Die drei deaktivierten
-**Confirm**-Tasten ersetzen den alten Wahlschalter. Einen Moduswechsel an der
-passenden Taste ausdrücklich bestätigen: Er löscht die vier Ziele und laufende
-Korrekturen, aber keine Namen oder Zähler. Hat sich die Dosis-Konfiguration
-seit der angezeigten Bestätigung geändert, wird der Tastendruck verworfen.
-**Clear active … target** löscht nur das gewählte Ziel im aktuellen Modus und
-prüft dieselbe Dosis-Revision.
-
-Home Assistant zeigt Verbindung und Gewicht je vorhandener Gruppe an. Ohne zweite
-Zuweisung teilen sich beide Gruppen die primäre Waage. Bei zwei Waagen verwendet
-Gruppe 2 die sekundäre Waage; Änderungen an einer Zuweisung lassen die andere stehen.
-Home Assistant kann Program by Weight für Impuls- und Zeitdosen vorbereiten. Erst ein Tastendruck an der Maschine startet den Vorgang.
-**Program by Weight status** zeigt, ob die Maschine bereit ist.
-**Cancel armed program** beendet nur die Vorbereitung.
-**Hot water duration** ändert die Zeit für spätere manuelle Betätigung. Weder
-Bezug, Heißwasser noch Rückspülen lassen sich aus der Ferne starten oder stoppen.
-Beschäftigte Maschinen verwerfen Befehle; die gespeicherten Werte bleiben sichtbar.
-Das Live-Log nennt bei jedem abgelehnten Befehl den Grund.
-
-Unter `brewpilot/<Hardware-ID>/` veröffentlicht die Maschine `state`, `maintenance`
-und den getrennten Diagnoseverlauf `diagnostics` als JSON sowie `availability` als
-`online` oder `offline` (Retain und Last Will). Unveränderte Wartungsdaten werden
-einmal pro Minute für neu verbundene Abonnenten wiederholt. Der Diagnoseverlauf
-wird mit Retain nur bei Änderungen und nach einer neuen Broker-Verbindung gesendet.
-Befehle gehen an `brewpilot/<Hardware-ID>/<Schlüssel>/set`, **ohne Retain**.
-Die Maschine ignoriert als retained zugestellte Nachrichten. Sie verwendet eine
-Clean Session mit Befehls-QoS 0 und verwirft ausstehende Befehle der alten Verbindung.
-Reset, Diagnose-Löschen, Ziellöschen und Moduswechsel brauchen ein Einmal-Ticket aus der aktuellen
-Discovery-Konfiguration. Nach einem Versuch oder einer neuen Verbindung gilt das
-alte Ticket nicht mehr. Für aufeinanderfolgende Aktionen auf die neue Discovery warten.
-MQTT 3.1.1 entfernt das Retain-Kennzeichen bei Live-Zustellung an bestehende Abonnenten.
-Ein solcher erstmaliger Befehl mit gültigem Ticket kann einmal ausgeführt werden;
-spätere retained Zustellungen und Wiederholungen desselben Tickets bleiben wirkungslos.
-Auch eigene Automationen dürfen daher Befehle nie mit Retain senden. Wenn bereits
-der erste Retain-gesendete Befehl verhindert werden muss, muss der Broker Retain
-gezielt auf `brewpilot/+/+/set` ablehnen. Retain bleibt für Discovery und
-Verfügbarkeit erforderlich. Die mitgelieferte MQTT-Bibliothek unterstützt MQTT 5
-Retain As Published nicht.
-
-| Schlüssel | Inhalt |
+| Mode | A dose key stops after |
 | --- | --- |
-| `dose_left_single`, `dose_left_double`, `dose_right_single`, `dose_right_double` | Dosis in Impulsen, positive ganze Zahl (u32) |
-| `scale_left_single`, `scale_left_double`, `scale_right_single`, `scale_right_double` | Zielgewicht in g, 1–100, ganze Zahl oder eine Nachkommastelle wie `36.5` |
-| `machine_name` | Anzeigename, bis zu 32 UTF-8-Bytes ohne ASCII-Steuerzeichen; leer für den Werksnamen |
-| `confirm_mode_volumetric`, `confirm_mode_weight`, `confirm_mode_timed` | Das veröffentlichte `payload_press` mit Einmal-Ticket und Dosis-Revision |
-| `name_<Taste>` | Bis zu 32 UTF-8-Bytes ohne ASCII-Steuerzeichen, leer für die Tastenbeschriftung |
-| `timed_<Taste>` | Positive ganze Millisekunden, nur im bereits aktiven Timed-Modus |
-| `clear_target_<Taste>` | Das veröffentlichte `payload_press` mit Einmal-Ticket und Dosis-Revision; löscht nur dieses aktive Ziel |
-| `tea_ms` | Dauer in positiven ganzen Millisekunden; startet keinen Bezug |
-| `scale_assignment` | BLE-Adresse im Format `06:05:04:03:02:01/1/1` (Adresse/Adresstyp/Treiber). Treiber: 0 Acaia, 1 Bookoo, 2 Felicita |
-| `secondary_scale_assignment` | Auf Zweigruppenmaschinen dasselbe Format für die zweite Waage; leer für gemeinsame Nutzung der primären Waage |
-| `program_weight` | Zielgewicht in g zur Vorbereitung |
-| `cancel_arm` | `PRESS` beendet nur eine noch nicht laufende Vorbereitung |
-| `cleaning_pump_ms`, `cleaning_pause_ms`, `cleaning_cycles`, `cleaning_reminder_every` | Reinigungsparameter; Intervall `0` schaltet die Erinnerung ab |
-| `reset_*`, `clear_diagnostics` | Das veröffentlichte `payload_press` mit Einmal-Ticket |
+| Volumetric (default) | The saved number of flow meter pulses |
+| Timed | The saved time |
+| Brew by weight | The target weight on the scale |
 
-Alles andere ignoriert die Maschine. Der nächste Status zeigt den
-tatsächlich gespeicherten Wert. Bei Verbindungsaufbau sendet die Maschine die
-Discovery-Konfigurationen erneut mit Retain.
+## Program a dose
 
-BLE `6E40000A-B5A3-F393-E0A9-E50E24DCCA9E`: READ liefert `[1, ID, Ergebnis, Verbindung]`.
-Ergebnis: 0 gespeichert, 1 beschäftigt, 2 Speicherfehler, 3 ungültig. Verbindung:
-0 aus oder pausiert, 1 WLAN-Aufbau, 2 MQTT-Aufbau, 3 online für den gewählten Modus. WRITE mit Antwort sendet pro Paket
-`[1, neue ID (1–255), Paketnummer ab 0, bis zu 17 Nutzbytes]`. Dieselbe ID für alle
-Pakete verwenden und im letzten Paket Bit 7 der Paketnummer setzen. Nutzdaten:
-`[0]` zum Löschen oder `[Typ, Port low, Port high]` gefolgt von fünf nullterminierten
-UTF-8-Feldern: SSID, WLAN-Passwort, Broker, Benutzername und MQTT-Passwort
-(maximal 32/63/128/64/128 Bytes ohne Abschlussnull). Typ 1 steht für die bisherige
-Konfiguration, Typ 2 wählt ausdrücklich MQTT ohne TLS und Typ `0x82` wählt TLS.
-Port null mit SSID und leeren Brokerfeldern schaltet nur WLAN ein. Auf die ID im READ warten.
+### At the keypad
 
-Ein Passwortfeld, das nur aus dem Byte 0xFF besteht, behält das gespeicherte
-Passwort nur für dieselben Verbindungsdaten. Beim Wechsel von TLS zu Klartext
-ist das für das MQTT-Passwort nicht zulässig. Kann die Firmware die bisherige Konfiguration
-dafür nicht lesen, meldet sie einen Speicherfehler
-und schreibt nichts. Eine vollständige Eingabe ohne 0xFF bleibt möglich.
-BLE `6E40000B-B5A3-F393-E0A9-E50E24DCCA9E` (READ, verschlüsselt) liefert
-`[Typ, Flags, Port low, Port high]` gefolgt von SSID, Broker und Benutzername,
-jeweils nullterminiert. Flags: Bit 0 WLAN-Passwort gesetzt, Bit 1 MQTT-Passwort gesetzt.
-Die Rückgabe verwendet Typ 1 oder `0x82`. Details zu Pakettypen und Rückkehr auf eine
-ältere Firmware stehen im [BLE-Protokoll](machine-protocol.md#network-provisioning-stays-on-encrypted-ble).
+This works in Volumetric and Timed.
 
-Vor Freigabe auf beiden Maschinenmodellen prüfen: Kaltstart mit blockiertem SNTP,
-anschließende Zeitsynchronisation, falscher Brokername, nicht vertrauenswürdige und
-abgelaufene Zertifikate sowie ein erfolgreiches TLS-Login. Bei verbundenem WLAN
-und bis zu drei BLE-Verbindungen wiederholt erfolgreiche und fehlerhafte TLS-Versuche
-auslösen. Dabei maximale Laufzeit der Steuerungsschleife, Dauer des TLS-Handshakes,
-freien und minimal freien Heap sowie den größten zusammenhängenden freien Block messen.
-Der MQTT-Task hat wie die Steuerungsschleife Priorität 1 und keine feste Kernzuordnung.
-Gleiche Priorität garantiert keine Reaktionszeit. Der Netzwerk-Timeout beträgt 3 Sekunden.
-TLS benötigt bereits für die Ein- und Ausgabepuffer rund 33 KB.
-Bedientasten und STOP dabei auch ohne erreichbaren Broker prüfen.
+1. Hold **Continuous** on an idle group for about two seconds. The short pour stops, and the group waits for a dose key. The other group works normally.
+2. Release Continuous and press the dose key on the **same group**. Water runs and the old dose is ignored.
+3. Press **Continuous** on the same group to stop and save. The dose applies to both groups.
 
-## Firmware aktualisieren
+Pressing Continuous before choosing a dose cancels.
 
-In der App unter **Settings → Firmware** mit **Check for updates over Bluetooth** (nach einem Fehler **Retry over Bluetooth**)
-sucht das Handy selbst online. Erst **Install … over Bluetooth** überträgt das
-Image an die Maschine. Dafür braucht die Maschine kein Internet. Während der
-Übertragung in Reichweite bleiben und die App geöffnet lassen.
+### By weight
 
-In Home Assistant beim BrewPilot-Gerät **Firmware** öffnen und **Installieren**
-wählen. Die Maschine sucht einmal nach jedem Start; für eine neue Suche neu
-starten. Sie lädt selbst übers Internet; ein Handy ist nicht nötig. Zum
-Installieren startet sie ohne Bluetooth neu, lädt bei vollem Kessel und startet
-noch einmal. Die App ist so lange getrennt. Home Assistant zeigt den Fortschritt,
-außer bei einem Broker mit TLS. Dieser Weg bietet nur neuere passende stabile
-Releases an und installiert nicht automatisch. Ist die Maschine beschäftigt oder
-bricht der Download ab, den aktuellen Stand prüfen und einen neuen Versuch
-ausdrücklich starten. Fehlschläge stehen im Diagnoseverlauf. Die Annahme der Anfrage bestätigt die Installation noch nicht.
+This teaches a volumetric or timed dose with a scale. In the app, open **Program by weight**, enter the target and press **Arm**. In Home Assistant, set **Arm Program by Weight**.
 
-### Firmware über Bluetooth aktualisieren
+1. Put the cup on the scale of the group you want to use and press the dose key. An armed target expires after two minutes.
+2. The valve closes 5 % before the target, at most 2 g early. The drip brings the cup closer to the target.
+3. Leave the cup alone until the app confirms the dose. If the final weight is off, the machine corrects the saved amount.
 
-Einmal per USB geflasht, nimmt die Firmware signierte Updates über Bluetooth an.
-Vom Mac aus (vorher `ble-monitor.py` beenden; `ota-upload.py` startet über `uv`
-und installiert `bleak` selbst):
+**Cancel** in the app or **Continuous (STOP)** ends the pour without changing the dose. Home Assistant can only cancel before the pour starts. The old dose also stays if the scale disconnects, the cup is removed, the pour takes 90 seconds, or the cup ends more than 10 g above the target.
 
-```sh
-pio run -e rancilio-s27                    # schreibt firmware.bin und firmware.bin.sig
-./tools/ota-upload.py                      # listet BrewPilots in Reichweite
-./tools/ota-upload.py .pio/build/rancilio-s27/firmware.bin <Adresse>
-```
+The app then shows the dose in grams and lets you change it in steps of 0.5 g. The conversion holds for the coffee and grind you taught it with.
 
-Ohne Argumente scannt `ota-upload.py` zehn Sekunden und listet Adresse und Name
-jeder Maschine (`BrewPilot-S27-…` oder `BrewPilot-M29-…`). Mit Image und Adresse
-liest es das Image und die Datei `<Image>.sig` daneben (genau 64 Bytes). Beide
-müssen im Arbeitsverzeichnis oder einem Unterverzeichnis liegen. Das Skript sucht die
-Maschine mit dieser Adresse (bis 30 Sekunden) und prüft ihren Namen. Es sendet die
-signierte Anfrage `[3, Größe, Signatur]`, wartet, bis die Maschine den Update-Modus
-meldet, und überträgt das Image wie die App in den unten beschriebenen Fenstern.
-Bleibt der bestätigte Stand sechsmal hintereinander gleich, bricht es ab. Jeden
-Bluetooth-Zugriff bricht es nach 10 Sekunden ab. Es spielt nur auf die
-angegebene Maschine auf und meldet „Installed“ erst, wenn die Maschine den Neustart
-bestätigt. Fehlt die Signaturdatei oder sind es nicht 64 Bytes, verbindet es gar
-nicht erst. Meldet die Maschine ein Ergebnis wie „bad signature“ oder „image is for
-another machine or PCB revision“, zeigt es den Klartext und endet mit Fehler.
-Firmware mit Protokoll 1 (0.1.0 und 0.1.1) kennt die signierte Anfrage nicht: das passende
-Image per USB einspielen. Ändert sich die Anfrage oder die Übertragung, `oldestUpdatableProtocol`
-in `mobile/src/ble/protocol.ts` anheben. Ältere Firmware braucht dann ebenfalls USB.
+### Hot water
 
-### Während des Updates und beim Neustart
+1. Hold **Tea** for about two seconds, then release it.
+2. Press Tea to start and again to stop and save the time.
 
-Beide Übertragungswege starten nur auf Anfrage und bei ruhender
-Maschine: Kessel zuletzt als voll gemessen, keine Füllung, Pumpe aus, kein
-Bezug, kein Tee, kein Rückspülen, kein Programmieren. Neue Firmware muss
-außerdem erst als gut gelten (siehe unten). Sonst antwortet die Firmware mit „nicht
-bereit“. **Während des Updates den Dampfhahn nicht öffnen.**
+Only one programming session can be open at a time, across both groups, Tea and the scale. An invalid result never replaces a saved dose.
 
-Schon eine in der App geöffnete Programmierung blockiert das Update. Im Update-Modus bleiben die Gruppen- und
-Teeventile geschlossen und die Tasten ohne Wirkung. Die Waagensuche pausiert.
-Bei Bluetooth-Übertragung pausieren auch WLAN und MQTT; nach einem Abbruch
-verbinden sie sich wieder. Nur wenn
-die Sonde „trocken“ meldet, füllt der Kessel wie gewohnt nach, damit das
-Heizelement nicht trocken läuft. Nach dem Start und nach dem Update zählen
-Tasten erst, wenn alle einmal losgelassen wurden; eine beim Einschalten
-gehaltene Taste startet also nichts.
+## Scales
 
-Jede Taste ist entprellt: Drücken und Loslassen zählen erst, wenn die Taste
-20 ms lang durchgehend denselben Zustand hatte. Kontaktprellen und kurze
-Störimpulse auf dem Tastaturkabel lösen so nichts aus.
+Acaia, Bookoo and Felicita scales are supported. Set the scale to grams and disconnect other devices from it. In the app, open **Scale assignment**, tap **Search for scales** and then **Pair**. The machine only ever connects to paired scales.
 
-Ändern sich Dosis, Zielgewicht oder Dosiermodus oder endet die Gewichtsprogrammierung, gilt eine
-bereits gedrückte Taste nicht als neuer Bezug. Alle Tasten der betroffenen
-Gruppe 20 ms loslassen und erneut drücken. STOP für laufende Bezüge bleibt
-wirksam. Drücken beide Gruppen im selben Durchlauf eine Dosistaste für ein
-gemeinsames Gewichtsziel, tariert Gruppe 1. Gruppe 2 startet keinen Ersatzbezug.
+The M29 can use one scale for both groups or one per group. With one scale, only one group at a time can brew by weight.
 
-Beim Anfordern löscht die Firmware den Update-Bereich noch nicht. Sie löscht
-ihn erst beim Schreiben, meist in 64-KiB-Blöcken (am Rand in 4-KiB-Sektoren).
+### Brew by weight
 
-Das Update endet mit einem Neustart, wenn das Image vollständig ist, seine
-Signatur gültig ist und sein 64-Byte-Zielfeld bei Offset `0x120`
-exakt dem der laufenden Firmware entspricht (`BrewPilot image: machine=<Maschine>
-pcb=<Revision>`, mit Nullen aufgefüllt). Ein falsches Zielfeld bricht ab, sobald es
-vollständig empfangen ist. Die Signatur prüft die Firmware nach dem letzten Byte. Erst nach allen Prüfungen wählt die Firmware das Image für den
-nächsten Start aus. Der Neustart wartet auf einen bestätigt vollen Kessel. Eine
-laufende Messung, eine trockene Sonde oder ein Lesefehler blockiert ihn auch
-bei geschlossenem Füllventil. Beim Neustart sind die Ausgänge etwa 1–2 Sekunden aus.
-Nur bei Bluetooth kann die App die Übertragung abbrechen. Bei einem Verbindungsabbruch
-oder Übertragungs-Timeout läuft die alte Firmware weiter. Die neue Firmware gilt als gut, sobald sie
-mindestens 30 Sekunden läuft, per Bluetooth sichtbar ist und die Maschine mit
-bestätigt vollem Kessel im Leerlauf ist. Jeder Neustart davor startet
-wieder die alte: Absturz, Loop-Watchdog, aber auch Ausschalten der Maschine.
-**Nach einem Update mindestens 30 Sekunden warten und die Maschine bis zum Ende
-der Kesselfüllung eingeschaltet lassen.** Eine Firmware, die nie per Bluetooth sichtbar wird, bleibt auf Probe
-und wird beim nächsten Neustart verworfen. Bezüge während der Probe stehen
-bis zur Bestätigung nur im RAM. Jeder Neustart davor verliert diese Einträge,
-auch wenn die Maschine aus- und wieder eingeschaltet wird.
+1. Put the cup on the scale and press the dose key. Without a ready scale, no water flows.
+2. The machine tares the scale, then opens the valve. If the scale doesn't reach a stable zero within three seconds, the attempt ends.
+3. Leave the cup on the scale for about two seconds after the stop. The machine learns how much drips after the valve closes and stops earlier next time. Changing the target resets that.
 
-### Signierte Images
+Removing the cup stops the water. **If the scale disconnects, the water keeps running** while the machine tries to reconnect. The first new reading counts, without a new tare. If the scale restarted in the meantime, its zero may be off and the pour may stop too early or too late. Don't wait for it: watch the cup and press Continuous (STOP).
 
-Die Firmware installiert nur Images, die mit dem BrewPilot-Firmwareschlüssel
-signiert sind. Die Signatur ist ECDSA P-256 über den SHA-256 des ganzen Images, 64
-rohe Bytes (r, dann s, je 32 Bytes Big-Endian). Sie liegt in einer eigenen Datei neben dem
-Image, deren Name der des Images plus `.sig` ist (`firmware.bin.sig`).
+## Backflush
 
-Den SHA-256 bildet die Firmware, während das Image eintrifft, und prüft die
-Signatur mit mbedTLS, bevor sie das Image für den nächsten Start auswählt. Bei
-falscher Signatur bricht sie das Update mit Ergebnis 11 „falsche Signatur“ ab. Die
-alte Firmware läuft weiter, und nichts wird zum Booten ausgewählt. Das gilt für
-ein verändertes Image, für eine Signatur eines anderen Images und für eine
-Signatur eines anderen Schlüssels. Der öffentliche Schlüssel steht in
-`src/ota/SigningKey.h` und ist einkompiliert.
+| Machine | Start, on an idle group |
+| --- | --- |
+| S27 | Hold **dose 1 or Continuous** and press the other within 150 ms |
+| M29 | Press **dose 1 and dose 4** of the same group |
 
-Jeder Build wird signiert: `pio run`, `./tools/build-firmware.sh` und das
-Release-Paket erzeugen `<Image>.sig`. Der private Schlüssel (PEM) kommt aus der
-Umgebungsvariable `FIRMWARE_SIGNING_KEY` (der PEM-Text, wie im GitHub-Secret desselben
-Namens) oder, wenn sie fehlt, aus `~/.brewpilot-keys/firmware-signing-key.pem`.
-Im Release-Workflow bekommt nur der Paketschritt den Schlüssel und signiert die
-Images selbst; der Build davor läuft ohne Schlüssel.
-Er schreibt außerdem `firmware.json` mit Version, Größen und Signaturen. Maschinen
-lesen diese Datei aus dem Release, das GitHub als „Latest“ führt. Der Workflow
-setzt deshalb nach jedem Release ohne `fw-v`-Tag das neueste stabile
-Firmware-Release wieder auf „Latest“.
-Vor dem Paketieren liest der Workflow die Metadaten stabiler Firmware-Releases
-über `gh api --paginate --slurp`: Tag, Release-Text, Namen und Größen der `.bin`-
-Assets sowie passende `.bin.sig`-Assets. Alte Releases benötigen kein Manifest;
-unsignierte Images werden übersprungen. `tools/package-firmware.py --collect-history
-TAG RELEASES_JSON HISTORIE_JSON` behält ältere signierte Images für entfallene
-Maschinen oder PCB-Revisionen sowie kleinere Images für kleinere OTA-Slots.
-Pro Ziel bleiben nur Images erhalten, die für mindestens eine Slotgröße die
-neueste passende Version sind, unter Berücksichtigung des aktuellen Builds.
-Erst danach lädt das Werkzeug ausschließlich die erhaltenen 64-Byte-Signaturen
-mit `gh api` über ihre Asset-API-URLs, niemals alte Binärdateien. Der Netzwerkschritt
-hat keinen Build-Signierschlüssel. Der getrennte Signierschritt arbeitet ohne
-Netzwerk; sein optionaler dritter Parameter
-`tools/package-firmware.py TAG AUSGABE HISTORIE_JSON` liest die gesammelten Daten.
-Es werden keine alten Kataloge zusammengeführt: gelöschte Releases oder Assets
-tauchen im nächsten Katalog nicht mehr auf. Tags, Hinweise, Größen und Signaturen
-der erhaltenen Images gehören weiterhin zum ursprünglichen Release.
-Diese alten Assets dürfen deshalb nicht gelöscht werden. Bei mehr als 8 KiB
-bricht das Paketieren ab, statt unterstützte Ziele still zu entfernen.
-Die Maschine liest weiterhin nur eine Datei und wählt daraus die neueste
-passende stabile Version oberhalb ihrer installierten Version. Das bisherige
-Format bleibt auf oberster Ebene erhalten; optionale `releases` ergänzen ältere
-Einträge. Alte Firmware ohne diese Erweiterung sieht weiterhin nur den obersten
-Eintrag. Das [Discovery-Format](machine-protocol.md#firmware-discovery-and-home-assistant-status)
-zeigt ein Beispiel für v1 → v2, wenn v3 die PCB-Revision nicht mehr unterstützt.
-Ohne Schlüssel (zum Beispiel ein Pull Request aus einem Fork) baut die Firmware
-trotzdem, schreibt `UNSIGNED` ins Log und löscht eine alte `.sig`; ein solches
-Image lässt sich nur per USB flashen. Von Hand signiert
-`./tools/sign-firmware.py Image.bin…` (benötigt `openssl`; `--require-key` macht
-einen fehlenden Schlüssel zum Fehler). Das Werkzeug verweigert einen Schlüssel,
-dessen öffentlicher Teil nicht der einkompilierte ist, und gibt den Schlüssel
-nie aus. Der private Schlüssel gehört nie ins Repository, in Logs oder in Chats.
-Mit einem neuen Schlüssel nehmen Maschinen nur noch Images dieses Schlüssels an;
-das erste Image mit dem neuen öffentlichen Schlüssel muss noch mit dem alten
-signiert sein.
+Press **Continuous** to cancel, also during a pause. The default is five cycles of 10 seconds pumping and 5 seconds pause. Change this under **Cleaning settings** or in Home Assistant.
 
-Kopplung schützt Updates nicht: Jedes Handy in Reichweite kann [koppeln](#kopplung),
-aber ohne Signatur keine Firmware installieren.
+After 100 pours of at least five seconds, a group shows a cleaning reminder. Only a complete backflush or an explicit reset clears it. Interval 0 turns the reminder off.
 
-### Update-Protokoll
+## Warnings
 
-Beide Characteristics liegen im BrewPilot-Service und verlangen eine
-verschlüsselte Verbindung (gekoppelt wird wie unter [Kopplung](#kopplung)
-beschrieben). Zahlen sind Little-Endian.
+| Warning | Meaning |
+| --- | --- |
+| No flow | A pulse-based pour got no flow meter pulse for 15 seconds |
+| Boiler filling too long | The boiler has been filling for 120 seconds |
+| Backflush and brewing at the same time | One group cleans while the other pours |
 
-| Characteristic | Richtung | Inhalt |
-| --- | --- | --- |
-| `6E400008-B5A3-F393-E0A9-E50E24DCCA9E` | WRITE | `03`, u32 Größe, 64 Byte Signatur: Update anfordern (69 Bytes); `02`: abbrechen. Die alte Anfrage `01`, u32 Größe, MD5 (Protokoll 1) lehnt die Firmware mit „ungültige Anfrage“ ab |
-| `6E400008-…` | READ, NOTIFY | Status, 12 Bytes: Version 1, Phase, Ergebnis, 0, u32 empfangen, u32 Größe |
-| `6E400009-B5A3-F393-E0A9-E50E24DCCA9E` | WRITE ohne Antwort | u32 Offset, bis 508 Bytes Image |
+They never stop the water. They end by themselves.
 
-Phasen: 0 bereit, 1 wartet auf die Maschine, 2 empfängt (Update-Modus),
-3 startet neu. Ergebnisse: 0 keines, 1 Maschine nicht ruhend, 2 ungültige
-Anfrage, 3 Image zu groß, 4 Zeitüberschreitung, 5 Verbindung getrennt,
-6 abgebrochen, 7 Flash-Fehler, 8 Image für andere Maschine oder Platine,
-9 (nur Protokoll 1: MD5 falsch), 10 installiert, 11 falsche Signatur.
+## Connect the app
 
-App und Skript senden pro Fenster bis zu 8 KiB und höchstens 48 Pakete
-nacheinander. Jedes Paket nutzt die maximal mögliche Nutzlast der ausgehandelten
-MTU (höchstens 508 Bytes); nur am Image-Ende kann es kürzer sein. Beide lesen
-nach jedem Fenster, auch nach dem letzten, den bestätigten Stand der Maschine
-und senden ab diesem Offset weiter, falls Pakete verloren gingen.
+Scan for machines in the app and pick `BrewPilot-S27-…` or `BrewPilot-M29-…`. The app connects over Bluetooth only.
 
-Die Firmware meldet den Status bei jedem Phasenwechsel, alle 4096 Bytes und bei
-jedem verworfenen Paket (falscher Offset oder über die Größe hinaus), unabhängig
-von den Lesezugriffen. Nur die Verbindung, die das Update angefordert hat, kann
-Daten senden oder abbrechen.
+**Any phone in range can pair and change settings.** There is no code and no confirmation at the machine. Pairing encrypts the connection. The machine remembers three phones, and a fourth replaces the oldest. If a phone asks to pair again and again, remove the machine from its Bluetooth settings and pair once more.
 
-## S27: Tasten und LEDs verdrahten
+## Wi-Fi and Home Assistant
 
-**Nur S27:** Vor dem ersten Betrieb mit der neuen Firmware beide bisherigen
-Common-Leitungen von J5.1 (Gruppe) und J5.3 (Tee) abziehen und an Logik-GND
-anschließen. J5.1 und J5.3 treiben jetzt LEDs. Diese Ausgänge niemals direkt
-mit GND verbinden. Die M29 behält ihre bisherige Matrixverdrahtung.
+Wi-Fi is off until you set it up. Enter a 2.4 GHz network under **Wi-Fi & MQTT**, and an MQTT broker if you want Home Assistant. The default ports are 1883, or 8883 with TLS. Wi-Fi alone is enough for the machine to find firmware updates.
 
-Die Pinzählung folgt dem [Foto im S27-Tagebuch](https://niklasarnitz.com/rancilio-s27-owners-diary/#pinout-of-the-keypad):
-Pin 1 ist die linke dunkelgrüne Ader. Die Farben wiederholen sich nach sechs
-Pins. Die Dosistasten sind von vorne links nach rechts nummeriert.
+- **Require TLS** checks the broker's certificate against public certificate authorities, its name and the current time. Private authorities are not supported. If the check fails, the app shows the reason and MQTT stays offline.
+- Use MQTT without TLS only on a trusted local network.
+- Passwords are never sent back to the app. After switching from TLS to plain MQTT, enter the MQTT password again.
+- **Forget network** deletes the settings and turns Wi-Fi off.
 
-| S27-Pin | Ader | Funktion | BrewPilot | Flex IO | GPIO |
-|---:|---|---|---|---:|---:|
-| 1 | Dunkelgrün | LED Continuous − | J5.5 | 11 | 14 |
-| 2 | Gelb | LED Dosis 4 − | J5.4 | 10 | 13 |
-| 3 | Weiß | LED Dosis 3 − | J5.3 | 09 | 19 |
-| 4 | Grün | LED Dosis 2 − | J5.2 | 08 | 32 |
-| 5 | Schwarz | LED Dosis 1 − | J5.1 | 07 | 33 |
-| 6* | Rot | Tasten-Common | J13.1 (GND) | – | – |
-| 7* | Dunkelgrün | Taste Dosis 3 | J4.6 | 06 | 25 |
-| 8 | Gelb | Taste Dosis 2 | J4.5 | 05 | 26 |
-| 9 | Weiß | Taste Dosis 1 | J4.4 | 04 | 27 |
-| 10 | Grün | Taste Dosis 4 | J4.1 | 01 | 36 |
-| 11 | Schwarz | Taste Continuous | J4.2 | 02 | 12 |
-| 12 | Rot | Gemeinsame LED-Anode + | J13.2 (3,3 V) | – | – |
-| Tee separat | – | Potentialfreier Taster | J5.6 ↔ GND (J13.1) | 12 | 23 |
+In Home Assistant, connect the MQTT integration to the same broker with discovery on the default prefix `homeassistant`.
 
-**\* Pins 6 und 7 vor dem Anschließen prüfen.** Netzstecker ziehen und das
-Keypad von der Steuerung trennen. Dosis 1 halten und Pin 9 gegen 6 und 7
-messen. Der Pin, der nur beim Drücken Durchgang zu 9 hat, ist Common und
-kommt an GND. Der andere kommt an J4.6. Bei Dosis 3 müssen 6 und 7 schließen.
-Passt das nicht, die Belegung vor dem Anschließen neu bestimmen.
+- It shows the machine state, the last shot, usage and warnings, and can change settings, doses, names, scales and cleaning.
+- It cannot start water, stop a pour or start a backflush.
+- Reset buttons, the buttons that change the mode, and extra diagnostics are disabled by default. Enable them on the device page.
+- **Your own automations must never send commands with retain.** See the [MQTT rules](machine-protocol.md#mqtt).
 
-Beide Taster-Commons teilen sich Logik-GND. J4.3 bleibt frei. Die LEDs nutzen
-das Widerstandsnetzwerk der S27-Tastatur. Vor direktem GPIO-Anschluss die
-Strombegrenzung bei 3,3 V prüfen (laut BrewPilot-Schaltplan höchstens 12 mA
-je Flex IO). **Keine 5 V an die gemeinsame Anode legen.** LOW schaltet die
-jeweilige LED ein, HIGH aus.
+## Update the firmware
 
-Im Leerlauf sind alle LEDs aus. Während eines Bezugs leuchtet die gewählte
-Taste bis zum Stopp. Beim Programmieren der Gruppe blinkt Continuous einmal
-pro Sekunde, beim Lernbezug leuchtet zusätzlich die gewählte Dosis. Beim
-Rückspülen läuft das Licht von Dosis 1 bis Continuous und zurück, auch in den
-Pausen. Bei jedem Richtungswechsel bleibt die äußere LED 150 ms länger an.
-Ein Durchlauf dauert 1,5 Sekunden. Tee hat keine Gruppen-LED.
+**Don't open the steam tap during an update.** The machine must be idle with a full boiler and no programming open, in the app either. Doses, pours and tea are off until the update ends, but the boiler still refills if it runs dry.
 
-## Flowmeter konfigurieren
+- **App:** open **Settings → Firmware**, then **Check for updates over Bluetooth** and **Install … over Bluetooth**. The phone downloads the update, so the machine needs no internet. Stay in range and keep the app open.
+- **Home Assistant:** open **Firmware** on the BrewPilot device and install. The machine downloads the update itself. It restarts, stays without Bluetooth while it downloads, and restarts again. With a TLS broker, Home Assistant shows no progress in the meantime. The machine looks for updates once per start, so restart it to check again.
 
-Jede Maschinenkonfiguration in `src/config/machines/` legt selbst fest, ob
-Flowmeter verbaut sind und welche Gruppen es gibt. Für eine Maschine ohne
-Flowmeter dort `hasFlowMeters` auf `false` setzen. Per `-D` lässt sich das
-nicht übersteuern. Für eine abweichende Ausstattung desselben Modells eine eigene
-Konfiguration mit eigenem Maschinen-Makro und PlatformIO-Environment anlegen.
+**Leave the machine on for at least 30 seconds after an update and until the boiler is full.** Turning it off earlier brings back the old firmware. Shots pulled in that time are lost if it restarts.
 
-```cpp
-// src/config/machines/RancilioS27.h
-    .hasFlowMeters = false,
-```
-
-`false` deaktiviert die Flowmeter-Interrupts und die Impulsüberwachung. Es
-schaltet nicht auf Timed um. Ohne Impulse kann ein Impulsbezug sein Ziel nicht
-erreichen. Mit Continuous stoppen und keine Impulsdosen einlernen.
-
-**15 s ohne Impuls:** Bei einem impulsabhängigen Bezug oder Lernbezug
-warnen App und Home Assistant. Die Warnung stoppt das Wasser nicht.
-Sie verschwindet beim nächsten Impuls oder am Ende des Bezugs. Zeitdosen und
-normale Gewichtsbezüge lösen diese Warnung nicht aus. Die Grenze steht als
-`noPulseLimitMs` in der Maschinenkonfiguration, bei S27 und M29 gleich.
-
-Nach 120 Sekunden ununterbrochener Boilerfüllung warnen die App und Home
-Assistant. Die Warnung endet mit der Füllung. Sie schaltet weder Pumpe noch Ventil
-ab und muss nicht quittiert werden. Die Füllung endet wie bisher nach einem
-„voll“-Sample und der Nachfüllverzögerung.
-
-## Gruppendosis programmieren
-
-Am Tastenfeld lassen sich **Volumetric** und **Timed** einlernen. Im Modus
-**Brew by weight** werden die Zielgewichte in den Einstellungen geändert.
-
-1. An einer inaktiven Gruppe Continuous drücken und etwa zwei Sekunden halten.
-   Der kurz gestartete Bezug stoppt; **nur diese Gruppe** ist zum Programmieren
-   reserviert und wartet auf die Auswahl einer ihrer vier Dosistasten.
-2. Continuous loslassen und die gewünschte Dosistaste **derselben Gruppe** drücken.
-   Der Lernbezug ignoriert die alte Dosis. Volumetric lernt die Impulszahl,
-   Timed die Ventilöffnungszeit. Der kurze Bezug aus Schritt 1 zählt nicht mit.
-3. Mit Continuous **derselben Gruppe** stoppen und speichern. Die Programmierung
-   endet damit. Vor der Dosisauswahl bricht diese Taste den Modus ohne Wasser ab.
-
-Die andere Gruppe arbeitet normal weiter. Nur die reservierte Gruppe kann
-den Lernbezug starten oder speichern. Die gespeicherte Dosis gilt für beide
-Gruppen und ändert keinen bereits laufenden Bezug.
-
-## Tee programmieren
-
-1. **Tee** drücken und etwa zwei Sekunden halten. Ein eventuell laufender
-   Teebezug stoppt; Tee ist jetzt zum Programmieren reserviert.
-2. Tee loslassen und erneut kurz drücken. Dieser neue Bezug lernt die Dauer
-   und ignoriert die bisher gespeicherte Teezeit.
-3. Tee erneut drücken, um zu stoppen, die Dauer zu speichern und den Modus zu verlassen.
-
-Das funktioniert auch ohne gespeicherte Teezeit oder wenn diese kürzer als die
-Haltezeit ist. Ein Continuous-Hold an einer Gruppe aktiviert keine Teeprogrammierung.
-
-Es kann nur eine Programmiersitzung gleichzeitig geben, von der Auswahl bis
-zum Speicherversuch. Das gilt auch für die Waage.
-Bei gleichzeitiger Auswahl prüft die Firmware zuerst Gruppe 1, dann Gruppe 2,
-dann Tee. Andere normale Bezüge können weiterhin gestartet und unabhängig
-gestoppt werden.
-
-Ungültige Ergebnisse ersetzen die bisherige Einstellung nicht. Bei einem
-Speicherfehler endet der Lernbezug trotzdem. War unklar, ob die Gruppendosis
-gespeichert wurde, bleiben die Dosistasten bis zum erneuten Einlesen im
-Leerlauf gesperrt. Danach gilt der tatsächlich gespeicherte Wert.
-
-## Rückspülen
-
-Zum Rückspülen an der S27 im Leerlauf **Dosis 1 und Continuous** drücken.
-Die erste Taste gedrückt halten und die zweite innerhalb von 150 ms drücken.
-Beide Reihenfolgen funktionieren. Einzeln starten diese Tasten beim Loslassen
-oder nach 150 ms. Beim Programmieren und Stoppen gibt es keine Wartezeit.
-
-An der M29 bleibt es bei **Dosis 1 und Dosis 4** derselben Gruppe.
-Zum Abbrechen auf beiden Maschinen die Tasten loslassen und **Continuous** erneut
-drücken. Das funktioniert auch in den Rückspülpausen.
-
-Standard sind fünf Zyklen mit je 10 Sekunden Pumpzeit und 5 Sekunden Pause
-zwischen den Zyklen. Die App unter **Cleaning settings** und Home Assistant
-stellen Dauer, Pause und Zykluszahl für beide Gruppen ein. An der M29 können beide
-Gruppen gleichzeitig rückspülen. Bezieht die andere Gruppe währenddessen Wasser,
-zeigen **Maintenance** in der App und Home Assistant eine Warnung auch in den
-Rückspülpausen.
-
-Bei vorübergehendem Speicherfehler sind Änderungen gesperrt. Nur die App kann
-einen nachweislich unlesbaren Datensatz nach Bestätigung vollständig ersetzen.
-Home Assistant akzeptiert nur einzelne Änderungen an zuverlässig gelesenen
-Einstellungen. Das frühere MQTT-Thema `backflush/set` wird nicht mehr angenommen.
-
-Die Firmware zählt Bezüge ab fünf Sekunden je Gruppe. Ab 100 solchen Bezügen
-ist standardmäßig eine Reinigung fällig. Ein vollständiger Rückspülgang setzt
-den Zähler dieser Gruppe zurück, ein Abbruch lässt ihn unverändert. Das Intervall
-0 schaltet nur die Erinnerung aus. Die App zeigt den Stand unter
-**Cleaning settings**. Dort und in Home Assistant lässt sich der Reinigungszähler
-getrennt von den Nutzungszählern zurücksetzen.
+Nothing installs by itself, and a failed update is not retried. The old firmware keeps running, and the reason is in the diagnostic history or in the app.

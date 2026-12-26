@@ -13,7 +13,6 @@ namespace diagnostics
 {
 namespace
 {
-constexpr uint32_t format = 2;
 constexpr int64_t writeIntervalUs = 60'000'000;
 constexpr int64_t maxRetryUs = 300'000'000;
 std::atomic clockSynchronized{false};
@@ -41,6 +40,8 @@ constexpr struct { Source source; Severity severity; } kinds[] = {
 static_assert(std::size(kinds) == unsigned(Code::Count));
 }
 
+bool Log::valid() const { return format == currentFormat && size <= events.size(); }
+
 Journal journal;
 
 void watchClock()
@@ -54,7 +55,7 @@ time_t synchronizedTime() { return clockSynchronized ? time(nullptr) : 0; }
 void Journal::begin(PreferenceHelper &store, int resetReason, const char *firmware)
 {
     *this = {};
-    log.format = format;
+    log.format = Log::currentFormat;
     // Record the reset once. Loading the baseline supplies the observing boot and the previous image.
     if (resetReason == ESP_RST_PANIC || resetReason == ESP_RST_INT_WDT || resetReason == ESP_RST_TASK_WDT ||
         resetReason == ESP_RST_WDT || resetReason == ESP_RST_BROWNOUT || resetReason == ESP_RST_PWR_GLITCH ||
@@ -69,14 +70,11 @@ void Journal::load(PreferenceHelper &store)
 {
     using Read = PreferenceHelper::Read;
     Log stored{};
-    const auto read = store.readDiagnostics(stored);
-    if (read != Read::Missing &&
-        (read != Read::Loaded || stored.format != format || stored.size > stored.events.size()))
+    if (store.readDiagnostics(stored) == Read::Unavailable)
     {
-        loadState = read == Read::Unavailable ? LoadState::Retry : LoadState::Blocked;
+        loadState = LoadState::Retry;
         condition(Code::JournalUnreadable, 0, true);
-        if (loadState == LoadState::Retry)
-            delayRetry();
+        delayRetry();
         return;
     }
 
@@ -205,7 +203,7 @@ void Journal::clear()
     log.events = {};
     log.totals = {};
     // Explicit clear bypasses normal batching. A failed save still backs off.
-    // Allow replacement of an unreadable journal, without clearing live condition latches.
+    // Allow replacement of an unavailable journal, without clearing live condition latches.
     nextWrite.clear();
     retryDelayUs = 0;
     loadState = LoadState::Ready;
@@ -216,7 +214,7 @@ void Journal::writeSoon() { nextWrite.clear(); }
 
 void Journal::persist(PreferenceHelper &store, bool idle)
 {
-    if (!idle || !dirty || loadState == LoadState::Blocked || (nextWrite.pending() && !nextWrite.due()))
+    if (!idle || !dirty || (nextWrite.pending() && !nextWrite.due()))
         return;
     if (loadState == LoadState::Retry)
     {

@@ -1689,7 +1689,6 @@ void confirmedDoseChanges()
         };
         auto tare = start();
         require(select(DoseMode::Volumetric) == CommandResult::Busy && rename(2, "Busy") == CommandResult::Busy, "a scale owner blocks a confirmed change");
-        require(f.volumes.dose.repair({}, false) == CommandResult::Busy, "a scale owner also blocks confirmed repair");
         require(f.volumes.dose.setTarget(Preset(2), DoseMode::BrewByWeight, 250, false) == CommandResult::Busy, "an active shot keeps its weight target");
         weigh(240, tare, 50);
         weigh(252, tare, 600);

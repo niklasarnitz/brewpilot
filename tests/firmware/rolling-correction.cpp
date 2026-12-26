@@ -152,15 +152,15 @@ void correctionPersistence()
     {
         // Group one's first window holds two samples at offsets 155 and 156.
         testBlobs.at("DOSE_CFG")[156] = invalid;
-        const auto corrupt = testBlobs.at("DOSE_CFG");
         reboot.setup();
-        require(!reboot.dose.ready() && testBlobs.at("DOSE_CFG") == corrupt,
-                "do not silently replace an invalid correction encoding");
-        testBlobs.at("DOSE_CFG") = stored;
+        require(reboot.dose.ready() && !testStorage.count("DOSE_CFG") && reboot.dose.settings().sameEditable(DoseSettings{}),
+                "an invalid correction encoding drops the record");
+        testStorage["DOSE_CFG"] = stored.size();
+        testBlobs["DOSE_CFG"] = stored;
     }
     testBlobs.at("DOSE_CFG")[0] = 1;
     reboot.setup();
-    require(!reboot.dose.ready(), "a v1 tag cannot reinterpret a longer record as valid settings");
+    require(!testStorage.count("DOSE_CFG"), "a v1 tag cannot reinterpret a longer record as valid settings");
 }
 
 void correctionWriteFaults()
@@ -168,57 +168,35 @@ void correctionWriteFaults()
     using diagnostics::Code;
     using diagnostics::journal;
     const auto errors = [] { return journal.entries().totals[unsigned(Code::SettingsWrite)].count; };
-    for (bool markerFault : {false, true})
+    StateMachineFixture m;
+    auto &dose = m.volumes.dose;
+    m.enableWeight(weightSettings);
+    journal.clear();
+    learn(m.volumes, 1, first, 240, 250);
+    const auto before = testBlobWrites;
+        testFailWriteKey = "DOSE_CFG";
+    for (int minute = 0; minute < 60; ++minute)
     {
-        StateMachineFixture m;
-        auto &dose = m.volumes.dose;
-        m.enableWeight(weightSettings);
-        journal.clear();
-        learn(m.volumes, 1, first, 240, 250);
-        const auto before = testBlobWrites;
-        if (markerFault)
-            testFailReadKey = "DOSE_CFG_SEEN";
-        else
-            testFailWriteKey = "DOSE_CFG";
-        for (int minute = 0; minute < 60; ++minute)
-        {
-            testMillis += interval;
-            dose.persistCorrection();
-        }
-        require(errors() == 1 && dose.ready(), "an hour of a sustained learning fault logs once and leaves presets usable");
-        require(testBlobWrites - before == (markerFault ? 1u : 60u),
-                "retry failed blobs once per minute and never rewrite a confirmed blob for an unreadable marker");
-        if (markerFault)
-        {
-            MachineSettings reboot(m.preferences);
-            reboot.setup();
-            reachCutoff(reboot, 1, first, 230);
-            require(dose.setTarget(Preset(1), DoseMode::BrewByWeight, 310, false) == CommandResult::StorageError && !dose.ready() && dose.settings().targets[1] == 240,
-                    "an explicit edit still needs the marker before applying or acknowledging its settings");
-            testFailReadKey.clear();
-            reboot.setup();
-            reachCutoff(reboot, 1, first, 230);
-            reachCutoff(reboot, 1, second, 310);
-        }
-        else
-        {
-            testFailWriteKey.clear();
-            testFailOpen = true;
-            testMillis += interval;
-            dose.persistCorrection();
-            testFailOpen = false;
-            require(errors() == 1 && testBlobWrites == before + 60, "a failed handle open is part of the same outage");
-            testMillis += interval;
-            dose.persistCorrection();
-            require(!journal.activeContexts(Code::SettingsWrite), "a successful retry clears the active fault");
-            learn(m.volumes, 1, first, 230, 252);
-            testFailWriteKey = "DOSE_CFG";
-            testMillis += interval;
-            dose.persistCorrection();
-            testFailWriteKey.clear();
-            require(errors() == 2, "a new outage after a successful retry logs another event");
-        }
+        testMillis += interval;
+        dose.persistCorrection();
     }
+    require(errors() == 1 && dose.ready(), "an hour of a sustained learning fault logs once and leaves presets usable");
+    require(testBlobWrites - before == 60u, "retry failed blobs once per minute");
+    testFailWriteKey.clear();
+    testFailOpen = true;
+    testMillis += interval;
+    dose.persistCorrection();
+    testFailOpen = false;
+    require(errors() == 1 && testBlobWrites == before + 60, "a failed handle open is part of the same outage");
+    testMillis += interval;
+    dose.persistCorrection();
+    require(!journal.activeContexts(Code::SettingsWrite), "a successful retry clears the active fault");
+    learn(m.volumes, 1, first, 230, 252);
+    testFailWriteKey = "DOSE_CFG";
+    testMillis += interval;
+    dose.persistCorrection();
+    testFailWriteKey.clear();
+    require(errors() == 2, "a new outage after a successful retry logs another event");
 }
 
 void correctionPowerCuts()

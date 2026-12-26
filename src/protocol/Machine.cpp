@@ -305,34 +305,6 @@ Result setTea(const Machine &machine, const uint8_t *in, size_t size)
     return Result(machine.settings.tea.setDuration(bytes::get<uint32_t>(in), machine.busy));
 }
 
-Result repairDoses(const Machine &machine, const uint8_t *in, size_t size, uint32_t revision)
-{
-    if (size < 26 || in[5] != 1)
-        return Result::Invalid;
-    const auto *end = in + size;
-    if (bytes::get<uint32_t>(in) != revision)
-        return Result::Stale;
-    DoseSettings next;
-    next.mode = DoseMode(*in++);
-    ++in;
-    for (auto &value : next.targets)
-        value = bytes::get<uint32_t>(in);
-    for (auto &name : next.names)
-    {
-        if (in == end)
-            return Result::Invalid;
-        const auto length = *in++;
-        if (end - in < length)
-            return Result::Invalid;
-        const std::string_view text(reinterpret_cast<const char *>(in), length);
-        if (text.size() > name.size() || text.find('\0') != std::string_view::npos)
-            return Result::Invalid;
-        std::copy(text.begin(), text.end(), name.begin());
-        in += length;
-    }
-    return in == end ? Result(machine.settings.dose.repair(next, machine.busy)) : Result::Invalid;
-}
-
 Result write(const Machine &machine, Operation operation, const uint8_t *data, size_t size, uint32_t revision)
 {
     auto &dose = machine.settings.dose;
@@ -355,16 +327,13 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         return Result(dose.setName(Preset(data[0]), name, machine.busy));
     }
     case Operation::SetCleaning:
-    case Operation::RepairCleaning:
     {
-        const bool repair = operation == Operation::RepairCleaning;
-        if (size != 17 || (repair && data[0] != 1))
+        if (size != 17)
             return Result::Invalid;
         ++in;
         const cleaning::Settings next{bytes::get<uint32_t>(in), bytes::get<uint32_t>(in),
                                       bytes::get<uint32_t>(in), bytes::get<uint32_t>(in)};
-        return Result(repair ? machine.settings.cleaning.repair(next, machine.busy) :
-                               machine.settings.cleaning.edit(data[0], next, machine.busy));
+        return Result(machine.settings.cleaning.edit(data[0], next, machine.busy));
     }
     case Operation::SetTea:
         return setTea(machine, data, size);
@@ -383,8 +352,6 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
             return Result::Busy;
         diagnostics::journal.clear();
         return Result::Ok;
-    case Operation::RepairDoses:
-        return repairDoses(machine, data, size, revision);
     case Operation::Teach:
     {
         using scale::Program;

@@ -40,7 +40,7 @@ void DoseControl::load()
     if (ready())
         applySettings(next);
     else
-        appLog("BREW", "Dose settings unreadable; automatic dosing disabled");
+        appLog("BREW", "Dose settings unavailable; automatic dosing disabled");
 }
 
 void DoseControl::recover()
@@ -88,14 +88,13 @@ void DoseControl::persistCorrection()
 
 CommandResult DoseControl::commit(DoseSettings next)
 {
-    const bool repair = storage() == RecordState::Unreadable;
     for (unsigned i = 0; i < next.targets.size(); ++i)
         if (!next.targets[i])
             next.weighed[i] = {};
-    if (!repair && next.sameEditable(doses))
+    if (next.sameEditable(doses))
         return CommandResult::Ok;
-    next.keepCorrections(doses, repair);
-    const auto write = preferences.writeDoseSettings(next, repair ? nullptr : &doses, repair);
+    next.keepCorrections(doses);
+    const auto write = preferences.writeDoseSettings(next, &doses);
     if (write == DoseWrite::Uncertain)
     {
         // Keep the last readback but block presets and partial edits pending an idle reload.
@@ -125,24 +124,6 @@ CommandResult DoseControl::setMode(DoseMode value, bool busy)
     auto next = doses;
     next.mode = value;
     next.targets = {};
-    return commit(next);
-}
-
-CommandResult DoseControl::repair(const DoseSettings &next, bool busy)
-{
-    if (!DoseSettings::validTargets(next.mode, next.targets))
-        return CommandResult::Invalid;
-    for (const auto &name : next.names)
-    {
-        const auto end = std::find(name.begin(), name.end(), '\0');
-        if (!DoseSettings::validName({name.data(), size_t(end - name.begin())}) ||
-            std::any_of(end, name.end(), [](char c) { return c != '\0'; }))
-            return CommandResult::Invalid;
-    }
-    if (editBlocked(busy))
-        return CommandResult::Busy;
-    if (storage() != RecordState::Unreadable)
-        return CommandResult::StorageError;
     return commit(next);
 }
 

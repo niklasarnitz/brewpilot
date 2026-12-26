@@ -150,7 +150,7 @@ void diagnosticJournalRecovery()
     testFailOpen = false;
     log.clear();
     log.persist(store, true);
-    require(log.activeContexts(Code::JournalUnreadable) == 0, "confirmed explicit clear repairs the journal");
+    require(log.activeContexts(Code::JournalUnreadable) == 0, "an explicit clear replaces a journal that could not be read");
     const auto good = testBlobs.at("DIAG");
     auto futureFormat = good;
     auto invalidSize = good;
@@ -160,31 +160,34 @@ void diagnosticJournalRecovery()
     legacy[0] = 1;
     for (const auto &bad : {good.substr(1), good + 'x', futureFormat, invalidSize, legacy})
     {
+        testStorage["DIAG"] = bad.size();
         testBlobs["DIAG"] = bad;
         log.begin(store, ESP_RST_POWERON, "image");
+        const auto &fresh = log.entries();
+        require(!testBlobs.count("DIAG") && !fresh.size && fresh.boot == 1 && !log.activeContexts(Code::JournalUnreadable),
+                "wrong length, unsupported format and invalid ring cursor start an empty journal");
         log.persist(store, true);
-        require(log.entries().size == 1 && log.entries().events[0].code == Code::JournalUnreadable &&
-                    testBlobs.at("DIAG") == bad,
-                "wrong length, unsupported format and invalid ring cursor block automatic replacement");
+        require(testBlobs.at("DIAG").size() == good.size() && testBlobs.at("DIAG")[0] == good[0], "which saves again");
     }
 
     testBlobs.erase("DIAG");
-    testStorage["DIAG"] = 17;
     for (const auto error : {ESP_ERR_NVS_NOT_FOUND, ESP_ERR_NVS_TYPE_MISMATCH})
     {
+        testStorage["DIAG"] = 17;
+        testBlobs.erase("DIAG");
         if (error == ESP_ERR_NVS_TYPE_MISMATCH)
         {
             testFailReadKey = "DIAG";
             testBlobReadError = error;
         }
         log.begin(store, ESP_RST_POWERON, "image");
-        log.persist(store, true);
-        require(log.activeContexts(Code::JournalUnreadable) == 1 && !testBlobs.count("DIAG") && testStorage.at("DIAG") == 17,
-                "a key holding a different NVS type is not missing");
+        require(!log.activeContexts(Code::JournalUnreadable) && !testStorage.count("DIAG"),
+                "a key holding a different NVS type is deleted");
     }
     testFailReadKey.clear();
     testBlobReadError = -1;
 
+    testStorage["DIAG"] = good.size();
     testBlobs["DIAG"] = good;
     log.begin(store, ESP_RST_POWERON, "image");
     log.record(Code::SettingsUnreadable, uint8_t(Setting::Doses));
@@ -291,13 +294,6 @@ void diagnosticJournalRecovery()
     testBlobs["DIAG"] = futureFormat;
     testMillis += 5000;
     log.persist(store, true);
-    testMillis += 300000;
-    log.persist(store, true);
-    require(testBlobs.at("DIAG") == futureFormat && log.entries().size == 1 &&
-                log.activeContexts(Code::JournalUnreadable),
-            "discovering an unsupported snapshot during retry preserves it and leaves the fault active");
-    log.clear();
-    log.persist(store, true);
-    require(!log.activeContexts(Code::JournalUnreadable) && log.entries().size == 0 && testBlobs.at("DIAG")[0] == 2,
-            "an explicit idle clear may replace an unsupported snapshot discovered during retry");
+    require(testBlobs.at("DIAG")[0] == 2 && !log.activeContexts(Code::JournalUnreadable) && log.entries().size == 1,
+            "an unsupported snapshot discovered during retry is replaced with this boot's events");
 }

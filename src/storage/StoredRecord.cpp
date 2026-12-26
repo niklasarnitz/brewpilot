@@ -13,7 +13,7 @@ void StoredRecord::loaded(Read result)
     if (result == Read::Unavailable)
         uncertain();
     else
-        current = result == Read::Unreadable ? RecordState::Unreadable : RecordState::Ready;
+        current = RecordState::Ready;
     diagnostics::journal.condition(diagnostics::Code::SettingsUnreadable, uint8_t(setting), !ready());
 }
 

@@ -10,6 +10,7 @@ namespace usage
 // On-flash USAGE snapshot. Both variants share the same physical group order.
 struct Record
 {
+    static constexpr uint64_t format = 1;
     uint64_t version;
     Totals totals;
 };
@@ -31,8 +32,7 @@ class Counters
     bool storageReliable = true;
     std::array<bool, 2> cleaned{};
     StoredRecord record{diagnostics::Setting::Usage};
-    bool replaceStored = false; // A full reset may overwrite an unreadable snapshot.
-    bool writable() const;
+    bool replaceStored = false; // A full reset came before the snapshot could be read.
 
     void read(PreferenceHelper &store);
     void mergeStoredUsage(const Totals &stored);

@@ -43,15 +43,17 @@ void settingsKeyMapping()
     reboot.setup();
     testFailReadKey.clear();
     require(reboot.dose.setTarget(Preset(0), DoseMode::Volumetric, 888, false) == CommandResult::StorageError, "never overwrite unreadable siblings");
-    testBlobs.at("DOSE_CFG")[0] = 4;
-    MachineSettings unknown{preferences};
-    unknown.setup();
-    require(!unknown.dose.ready() && !pulseTarget(unknown, doses[0]), "an unknown version cannot enable presets");
-    testBlobs.at("DOSE_CFG").resize(8);
-    reboot.setup();
-    require(pulseTarget(reboot, doses[0]) == 111, "a truncated record preserves active doses");
-    require(reboot.dose.setTargets(DoseMode::Volumetric, {111, 212, 313, 414}) == CommandResult::StorageError && testBlobs.at("DOSE_CFG").size() == 8,
-            "a complete target edit cannot replace unknown names and mode");
+    const auto readable = testBlobs.at("DOSE_CFG");
+    for (const bool truncated : {false, true})
+    {
+        testStorage["DOSE_CFG"] = readable.size();
+        testBlobs["DOSE_CFG"] = truncated ? readable.substr(0, 8) : char(4) + readable.substr(1);
+        MachineSettings unknown{preferences};
+        unknown.setup();
+        require(unknown.dose.ready() && !pulseTarget(unknown, doses[0]) && !testBlobs.count("DOSE_CFG") &&
+                    unknown.dose.setTarget(Preset(doses[0]), DoseMode::Volumetric, 45, false) == CommandResult::Ok,
+                "a record in another format is dropped and the doses can be programmed again");
+    }
     auto expectedTea = testStorage;
     require(volumes.tea.setDuration(6060, false) == CommandResult::Ok, "tea duration must be writable");
     expectedTea["T_M"] = 6060;
@@ -101,8 +103,12 @@ void settingsInvalidAndLoadFailure()
     require(preferences.readDoseSettings(snapshot) == Read::Unavailable, "an NVS lookup error does not establish absence");
     testFailReadKey.clear();
     testStorage["DOSE_CFG"] = 0;
-    require(preferences.readDoseSettings(snapshot) == Read::Unreadable, "a wrong-type key is present and needs repair");
-    testStorage.erase("DOSE_CFG");
+    testFailWriteKey = "DOSE_CFG";
+    require(preferences.readDoseSettings(snapshot) == Read::Unavailable && testStorage.count("DOSE_CFG"),
+            "a wrong-type key that cannot be deleted is retried");
+    testFailWriteKey.clear();
+    require(preferences.readDoseSettings(snapshot) == Read::Loaded && !testStorage.count("DOSE_CFG"),
+            "a wrong-type key is deleted");
     MachineSettings volumes{preferences};
     volumes.setup();
     ShotHistory history;
@@ -169,14 +175,12 @@ void persistencePowerCuts()
             require(false, "the save never reached its NVS write");
         };
         interrupt([&](PreferenceHelper &store) { store.writeDoseSettings(first); });
-        require(bool(testBlobs.count("DOSE_CFG")) == committed && !testStorage.count("DOSE_CFG_SEEN"),
-                "the marker is never written before the first record is acknowledged");
+        require(bool(testBlobs.count("DOSE_CFG")) == committed, "the first record is written completely or not at all");
         PreferenceHelper store;
         MachineSettings reloaded{store};
         reloaded.setup();
-        require(reloaded.dose.settings().sameEditable(committed ? first : DoseSettings{}) && reloaded.tea.duration() == 2300 &&
-                    bool(testStorage.count("DOSE_CFG_SEEN")) == committed,
-                "a reboot loads the committed snapshot and backfills its marker, or stays unprogrammed");
+        require(reloaded.dose.settings().sameEditable(committed ? first : DoseSettings{}) && reloaded.tea.duration() == 2300,
+                "a reboot loads the committed snapshot or stays unprogrammed");
         if (!committed)
             require(reloaded.dose.setTargets(first.mode, first.targets) == CommandResult::Ok, "program the presets again after a cut before commit");
 
@@ -224,73 +228,7 @@ void persistencePowerCuts()
         const auto &expected = committed ? newNetwork : oldNetwork;
         require(network.length == expected.length && !memcmp(network.bytes, expected.bytes, expected.length),
                 "network reloads as an entire packet including zero bytes");
-        testStorage.erase("DOSE_CFG_SEEN"); // Simulate a cut after the snapshot was published.
-        testPowerCutKey = "DOSE_CFG_SEEN";
-        interrupt([](PreferenceHelper &p) { MachineSettings{p}.setup(); });
-        testPowerCutKey.clear();
-        require(bool(testStorage.count("DOSE_CFG_SEEN")) == committed, "power cuts can interrupt backfill itself");
-        MachineSettings afterMarkerCut{reboot};
-        afterMarkerCut.setup();
-        require(afterMarkerCut.dose.ready() && testStorage.count("DOSE_CFG_SEEN") &&
-                    afterMarkerCut.dose.settings().targets == doses.targets,
-                "marker recovery keeps the committed preset snapshot");
     }
-}
-
-void doseMarkerFaults()
-{
-    StateMachineFixture machine;
-    auto &store = machine.preferences;
-    testFailWriteKey = "DOSE_CFG_SEEN";
-    require(store.writeDoseSettings({DoseMode::Volumetric, {41, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Uncertain,
-            "the snapshot can commit before its marker");
-    machine.volumes.setup();
-    require(machine.volumes.dose.ready() && testStoredDose(0) == 41 && !testStorage.count("DOSE_CFG_SEEN"),
-            "a committed snapshot stays readable while its publication marker cannot be backfilled");
-    require(machine.volumes.dose.setTargets(DoseMode::Volumetric, {62, 88, 11, 43}) == CommandResult::StorageError && pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 41 &&
-                testStoredDose(0) == 62 && !testStorage.count("DOSE_CFG_SEEN") && !machine.volumes.dose.ready(),
-            "do not acknowledge a save without a marker");
-    machine.tick(Event::NONE, Event::NONE, false, 5000);
-    require(machine.volumes.dose.ready() && pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 62 &&
-                !testStorage.count("DOSE_CFG_SEEN"),
-            "readable snapshot wins even when idle backfill fails");
-    testFailWriteKey.clear();
-    testFailReadKey = "DOSE_CFG_SEEN";
-    machine.volumes.setup();
-    require(machine.volumes.dose.ready() && !testStorage.count("DOSE_CFG_SEEN"),
-            "do not overwrite an unreadable marker or discard readable targets");
-    testFailReadKey.clear();
-    testFailAckKey = "DOSE_CFG_SEEN";
-    machine.volumes.setup();
-    testFailAckKey.clear();
-    require(machine.volumes.dose.ready() && testStorage.count("DOSE_CFG_SEEN"),
-            "a durable marker with failed acknowledgement cannot hide a readable snapshot");
-    machine.volumes.setup();
-    require(machine.volumes.dose.ready() && pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 62,
-            "the next load sees the durable marker and new record");
-    testStorage["DOSE_CFG_SEEN"] = 7;
-    machine.volumes.setup();
-    require(machine.volumes.dose.ready() && pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) == 62 &&
-                testStorage.at("DOSE_CFG_SEEN") == 7,
-            "loading a readable snapshot cannot silently repair a corrupt publication marker");
-    testStorage["DOSE_CFG_SEEN"] = 1;
-
-    // The NVS API may report a CRC-dropped blob as missing, not unreadable.
-    testBlobs.erase("DOSE_CFG");
-    testStorage.erase("DOSE_CFG");
-    MachineSettings cold{store};
-    cold.setup();
-    require(cold.dose.storage() == RecordState::Unreadable && !testBlobs.count("DOSE_CFG"),
-            "a snapshot lost after publication cannot start from defaults");
-    testFailReadKey = "DOSE_CFG_SEEN";
-    cold.setup();
-    testFailReadKey.clear();
-    require(cold.dose.storage() == RecordState::Unavailable && !testBlobs.count("DOSE_CFG"),
-            "a temporarily inaccessible marker is not permission to publish defaults or repair");
-    testStorage["DOSE_CFG_SEEN"] = 7;
-    cold.setup();
-    require(cold.dose.storage() == RecordState::Unreadable && !testBlobs.count("DOSE_CFG") &&
-                testStorage.at("DOSE_CFG_SEEN") == 7, "an unsupported publication marker stays untouched");
 }
 
 void doseSnapshotValidation()
@@ -323,7 +261,9 @@ void doseSnapshotValidation()
         testBlobs["DOSE_CFG"] = bytes;
         testBlobs["DOSE_CFG"][0] = version;
         m.volumes.setup();
-        require(!m.volumes.dose.ready(), "a version never loads at the other version's width");
+        require(m.volumes.dose.settings().sameEditable(DoseSettings{}) && !testBlobs.count("DOSE_CFG"),
+                "a version never loads at the other version's width");
+        testStorage["DOSE_CFG"] = current.size();
     }
     testBlobs["DOSE_CFG"] = current;
     m.volumes.setup();
@@ -345,15 +285,16 @@ void doseSnapshotValidation()
     obsolete[0] = 1;
     testBlobs["DOSE_CFG"] = obsolete;
     m.volumes.setup();
-    require(!m.volumes.dose.ready() && m.volumes.dose.setName(Preset::LeftSingle, "Unsafe", false) == CommandResult::StorageError && testBlobs.at("DOSE_CFG") == obsolete,
-            "a v1 snapshot stays on flash until explicit full repair");
+    require(m.volumes.dose.ready() && m.volumes.dose.settings().targets == DoseValues{} && !testBlobs.count("DOSE_CFG"),
+            "a v1 snapshot is dropped without asking");
 
     for (const auto &corrupt : {DoseSettings{DoseMode(3), {}}, DoseSettings{DoseMode::BrewByWeight, {1001, 0, 0, 0}}})
     {
         require(m.preferences.writeDoseSettings(corrupt) == PreferenceHelper::DoseWrite::Saved,
                 "inject a structurally complete but invalid snapshot");
         m.volumes.setup();
-        require(!m.volumes.dose.ready(), "a new-format snapshot also validates mode and active weights");
+        require(m.volumes.dose.ready() && m.volumes.dose.settings().sameEditable(DoseSettings{}) && !testBlobs.count("DOSE_CFG"),
+                "a new-format snapshot also validates mode and active weights");
     }
 }
 
@@ -401,7 +342,7 @@ void unconfirmedModeCommit()
     }
 }
 
-void doseRecoveryAndRepair()
+void doseRecovery()
 {
     StateMachineFixture m;
     auto &store = m.preferences;
@@ -422,48 +363,19 @@ void doseRecoveryAndRepair()
     m.save();
     testFailAckKey.clear();
     testFailReadKey.clear();
-    require(!m.volumes.dose.ready() && m.volumes.dose.settings().targets == DoseValues{0, 57, 0, 0} &&
-                m.volumes.dose.repair({}, false) == CommandResult::StorageError,
-            "a learned write with no readback blocks edits and cannot be repaired before retrying");
+    require(!m.volumes.dose.ready() && m.volumes.dose.settings().targets == DoseValues{0, 57, 0, 0},
+            "a learned write with no readback blocks edits");
     m.tick(Event::NONE, Event::NONE, false, 5000);
     require(m.volumes.dose.ready() && m.volumes.dose.settings().targets == DoseValues{219, 57, 0, 0},
             "an idle read recovers the learned dose if it reached storage");
 
     testBlobs["DOSE_CFG"] = "truncated";
-    testBlobs["DOSE_CFG_SEEN"] = "wrong type";
     m.volumes.setup();
-    DoseSettings replacement{DoseMode::BrewByWeight, {0, 183, 0, 349}, {{{'S', 'h', 'o', 'r', 't'}}}};
-    require(m.volumes.dose.repair(replacement, true) == CommandResult::Busy &&
-                testBlobs.at("DOSE_CFG") == "truncated", "repair requires idle water outputs");
-    require(m.volumes.programming.claim(ProgrammingTarget::GROUP_ONE), "reserve the keypad");
-    require(m.volumes.dose.repair(replacement, false) == CommandResult::Busy, "repair respects programming reservations");
-    m.volumes.programming.release(ProgrammingTarget::GROUP_ONE);
-    auto invalid = replacement;
-    invalid.mode = DoseMode(3);
-    require(m.volumes.dose.repair(invalid, false) == CommandResult::Invalid, "repair rejects unknown modes");
-    invalid = replacement;
-    invalid.targets[1] = 1001;
-    require(m.volumes.dose.repair(invalid, false) == CommandResult::Invalid, "repair rejects out-of-range weights");
-    invalid = replacement;
-    invalid.names[3][7] = 'x';
-    require(m.volumes.dose.repair(invalid, false) == CommandResult::Invalid, "repair rejects hidden bytes after a name terminator");
-    invalid.names[3] = {'\n'};
-    require(m.volumes.dose.repair(invalid, false) == CommandResult::Invalid && testBlobs.at("DOSE_CFG") == "truncated",
-            "repair rejects a nonprintable name without replacing the corrupt snapshot");
-    testFailOpen = true;
-    require(m.volumes.dose.repair(replacement, false) == CommandResult::StorageError && !m.volumes.dose.ready() &&
-                m.volumes.dose.settings().targets == DoseValues{219, 57, 0, 0}, "failed repair preserves last readable settings");
-    testFailOpen = false;
-    require(m.volumes.dose.repair(replacement, false) == CommandResult::Ok && m.volumes.dose.ready() &&
-                m.volumes.dose.settings().sameEditable(replacement) && !testBlobs.count("DOSE_CFG_SEEN"), "repair replaces the entire snapshot and marker");
-    require(m.volumes.dose.repair({}, false) == CommandResult::StorageError, "repair cannot replace a healthy snapshot");
-    MachineSettings reboot{store};
-    testStorage["DOSE_CFG_SEEN"] = 7;
-    reboot.setup();
-    require(reboot.dose.settings().sameEditable(replacement) && testStorage.at("DOSE_CFG_SEEN") == 7,
-            "an ordinary load cannot replace an unsupported marker when the snapshot is readable");
-    testStorage["DOSE_CFG_SEEN"] = 1;
-
+    require(m.volumes.dose.ready() && m.volumes.dose.settings().sameEditable(DoseSettings{}) && !testStorage.count("DOSE_CFG"),
+            "a damaged record gives way to unset doses");
+    const DoseSettings replacement{DoseMode::BrewByWeight, {0, 183, 0, 349}, {{{'S', 'h', 'o', 'r', 't'}}}};
+    require(store.writeDoseSettings(replacement) == PreferenceHelper::DoseWrite::Saved, "seed named weight targets");
+    m.volumes.setup();
     const auto writes = testBlobWrites;
     require(m.volumes.dose.setTarget(Preset(4), DoseMode::BrewByWeight, 183, false) == CommandResult::Invalid, "a nonexistent dose slot cannot be set");
     require(m.volumes.dose.setTarget(Preset::LeftDouble, DoseMode::BrewByWeight, 0, false) == CommandResult::Invalid &&
@@ -556,6 +468,7 @@ void corruptStorageIsIsolated()
     machine.volumes.setup();
     require(store.setULong(PreferenceKey::TeaWaterMilliseconds, 9000), "seed temporarily unavailable tea record");
     testStorage["DOSE_CFG"] = 17; // Wrong NVS type.
+    testFailWriteKey = "DOSE_CFG";
     testFailReadKey = "T_M";
     machine.volumes.setup();
     require(machine.volumes.tea.duration() == 3000 && machine.volumes.cleaning.settings().cycles == 6,
@@ -572,11 +485,11 @@ void corruptStorageIsIsolated()
             settings |= 1u << log.events[i].context;
     require(settings == ((1u << unsigned(Setting::Doses)) | (1u << unsigned(Setting::Tea)) |
                          (1u << unsigned(Setting::Backflush))),
-            "corrupt settings report their own error context without recording unrelated settings");
+            "unavailable settings report their own error context without recording unrelated settings");
     machine.tick(Event::LEFT_SINGLE_ESPRESSO);
     require(!machine.state.groupOne.open() && !pulseTarget(machine.volumes, Event::LEFT_SINGLE_ESPRESSO) &&
                 !testBlobs.count("DOSE_CFG") && testStorage.at("DOSE_CFG") == 17,
-            "a corrupt record stays on flash and does not enable automatic dosing");
+            "a corrupt record that cannot be deleted does not enable automatic dosing");
     for (int group : activeGroups)
     {
         auto press = [&] { machine.tick(group == 1 ? Event::CONTINUOUS : Event::NONE,
@@ -588,12 +501,17 @@ void corruptStorageIsIsolated()
         press();
         require(!state.open() && !machine.state.outputs().pump(), "Continuous still stops the manual pour");
     }
+    testFailWriteKey.clear();
+    machine.tick(Event::NONE, Event::NONE, false, 5000);
+    require(machine.volumes.dose.ready() && !testStorage.count("DOSE_CFG"), "the next idle retry deletes it and unlocks the doses");
     shots::Record good{};
     good.seq = 9;
     good.boot = 67;
     good.id = 0x100000009;
     testStorage["SHOT_EPOCH"] = 1;
     require(store.writeShot(9, shots::encodeStored(good)), "seed a history record");
+    testStorage["SHOT_NAMESPACE"] = 8;
+    testBlobs["SHOT_NAMESPACE"] = "namespac";
     testStorage["BOOTS"] = 67;
     testFailReadKey = "BOOTS";
     ShotHistory history;
@@ -616,8 +534,20 @@ void corruptStorageIsIsolated()
     }
     testNetworkBytes.assign(424, 'x');
     require(!PreferenceHelper::readNetwork(&networkRead).length && networkRead == PreferenceHelper::Read::Unreadable &&
-                testNetworkBytes.size() == 424, "oversized network stays isolated and is not reported missing");
-    testNetworkBytes.clear();
+                testNetworkBytes.size() == 424, "reading an oversized network record does not delete it");
+    testFailOpen = true;
+    require(PreferenceHelper::dropNetwork() == PreferenceHelper::Read::Unavailable, "deleting needs an open store");
+    testFailOpen = false;
+    testFailWriteKey = "config";
+    require(PreferenceHelper::dropNetwork() == PreferenceHelper::Read::Unavailable && testNetworkBytes.size() == 424,
+            "a failed deletion is reported");
+    testFailWriteKey.clear();
+    require(PreferenceHelper::dropNetwork() == PreferenceHelper::Read::Missing && testNetworkBytes.empty(),
+            "an unreadable network record can be deleted");
+    testStorage["T_M"] = 3;
+    testBlobs["T_M"] = "tea";
+    machine.volumes.tea.load();
+    require(!testStorage.count("T_M") && !machine.volumes.tea.duration(), "a tea time of another type is dropped");
 }
 
 void standaloneDeviceDrivers()

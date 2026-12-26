@@ -19,8 +19,15 @@ shots::Record stored(uint32_t seq)
     require(shots::decodeStored(bytes, seq % 20, record), "the flash slot holds its own shot");
     return record;
 }
-} // namespace
 
+// A machine that already recorded shots under this boot number.
+void seedNumbering(uint32_t boot)
+{
+    testStorage["SHOT_EPOCH"] = boot;
+    testStorage["SHOT_NAMESPACE"] = 8;
+    testBlobs["SHOT_NAMESPACE"] = "namespac";
+}
+} // namespace
 
 void closureOrder()
 {
@@ -81,7 +88,7 @@ void delayedJournalRecovery()
     journal.begin(m.preferences, ESP_RST_POWERON, "previous");
     journal.setBoot(12);
     journal.persist(m.preferences, true);
-    testStorage["SHOT_EPOCH"] = 3;
+    seedNumbering(3);
     testFailReadKey = "DIAG";
     journal.begin(m.preferences, ESP_RST_POWERON, "current");
     testFailReadKey.clear();
@@ -100,7 +107,7 @@ void delayedJournalRecovery()
     journal.setBoot(3);
     journal.record(Code::FlowSetup);
     journal.persist(reverse.preferences, true);
-    testStorage["SHOT_EPOCH"] = 12;
+    seedNumbering(12);
     testFailReadKey = "DIAG";
     journal.begin(reverse.preferences, ESP_RST_POWERON, "current");
     testFailReadKey.clear();
@@ -162,7 +169,7 @@ void lastingHistoryFaultIsLoggedOnce()
                 "an unreadable slot stays an active fault on every boot");
     };
     journal.begin(m.preferences, ESP_RST_POWERON, "test");
-    testStorage["SHOT_EPOCH"] = 1; // Its own fault would be logged on each boot.
+    seedNumbering(1); // Its own fault would be logged on each boot.
     testFailReadKey = "SHOT04";
     for (int boot = 0; boot < 25; ++boot)
         reboot();
@@ -190,7 +197,7 @@ void startupHistoryRecovery()
     shot.seq = 21;
     constexpr shots::Id previousId = 0x100000015;
     shot.id = previousId;
-    testStorage["SHOT_EPOCH"] = 1;
+    seedNumbering(1);
     require(m.preferences.writeShot(1, shots::encodeStored(shot)), "seed a previous boot's newest slot");
     shot.id = 0;
     testStorage["BOOTS"] = 3;
@@ -319,14 +326,6 @@ void startupHistoryRecovery()
     require(testBlobs == beforeUnreadable && testStorage.at("SHOT_EPOCH") == boot,
             "a scan that still cannot read the newest slot does not write flash");
     testFailReadKey.clear();
-    testStorage.erase("SHOT04");
-    testBlobs.erase("SHOT04");
-    testMillis += 5000;
-    missingNewest.save(m.preferences);
-    require(missingNewest.storageFault() && !testBlobs.count("SHOT04"),
-            "a previously unreadable slot becoming absent does not authorize reuse");
-    testStorage["SHOT04"] = beforeUnreadable.at("SHOT04").size();
-    testBlobs["SHOT04"] = beforeUnreadable.at("SHOT04");
     testMillis += 5000;
     missingNewest.save(m.preferences);
     require(!missingNewest.storageFault() && stored(44).weight == 221 &&
@@ -347,20 +346,15 @@ void startupHistoryRecovery()
 
 void shotEpochPowerCuts()
 {
-    for (const char *key : {"SHOT_EPOCH", "SHOT_EPOCH_SEEN"})
     for (auto cut : {PowerCut::BeforeCommit, PowerCut::AfterCommit})
     {
         StateMachineFixture m;
-        const bool cuttingMarker = std::string_view(key) == "SHOT_EPOCH_SEEN";
-        if (!cuttingMarker)
-        {
-            m.history.load(m.preferences);
-            const auto startupBlobs = testBlobs;
-            m.tick(Event::CONTINUOUS);
-            require(m.handler.liveShot(1).id() == 0x100000001 && !shots::newest(m.history.entries()) && testBlobs == startupBlobs,
-                    "the first live ID is reserved even when no history record exists");
-        }
-        testPowerCutKey = key;
+        m.history.load(m.preferences);
+        const auto startupBlobs = testBlobs;
+        m.tick(Event::CONTINUOUS);
+        require(m.handler.liveShot(1).id() == 0x100000001 && !shots::newest(m.history.entries()) && testBlobs == startupBlobs,
+                "the first live ID is reserved even when no history record exists");
+        testPowerCutKey = "SHOT_EPOCH";
         testPowerCut = cut;
         try
         {
@@ -377,7 +371,7 @@ void shotEpochPowerCuts()
         PreferenceHelper flash;
         ShotHistory reboot;
         reboot.load(flash);
-        const shots::Id expectedEpoch = cuttingMarker || cut == PowerCut::BeforeCommit ? 2 : 3;
+        const shots::Id expectedEpoch = cut == PowerCut::BeforeCommit ? 2 : 3;
         require(reboot.startShot() == (expectedEpoch << 32 | 1) && !shots::newest(reboot.entries()),
                 "boot after the cut skips every committed range even with no summaries");
     }
@@ -389,11 +383,11 @@ void shotEpochFailureAndRecovery()
     using diagnostics::journal;
     constexpr auto identity = uint32_t{1} << unsigned(diagnostics::Setting::ShotIdentity);
     StateMachineFixture m;
-    testFailAckKey = "SHOT_EPOCH_SEEN";
+    testFailAckKey = "SHOT_EPOCH";
     m.history.load(m.preferences);
     m.tick(Event::CONTINUOUS);
     require(m.state.groupOne.open() && m.handler.liveShot(1).id() == 0 && m.history.storageFault(),
-            "an unconfirmed marker cannot release live IDs or block water");
+            "an unconfirmed boot number cannot release live IDs or block water");
     require((journal.activeContexts(Code::SettingsWrite) & identity) &&
                 !(journal.activeContexts(Code::SettingsUnreadable) & identity),
             "an uncertain reservation reports a write fault");
@@ -408,57 +402,14 @@ void shotEpochFailureAndRecovery()
     require(!m.history.storageFault() && stored(1).id == 0x200000001,
             "the queued summary receives an ID from a new confirmed epoch");
 
-    testStorage.erase("SHOT_EPOCH");
-    ShotHistory missing;
-    missing.load(m.preferences);
-    require(missing.storageFault() && !missing.startShot() && !testStorage.count("SHOT_EPOCH") &&
-                missing.entries().records[1].id == 0x200000001,
-            "a surviving marker prevents reuse of a lost epoch, without hiding readable history");
-    require((journal.activeContexts(Code::SettingsUnreadable) & identity) &&
-                !(journal.activeContexts(Code::SettingsWrite) & identity),
-            "a lost epoch reports unreadable identity rather than a failed write");
-
-    testStorage["SHOT_EPOCH"] = 2;
-    for (const char *key : {"SHOT_EPOCH", "SHOT_EPOCH_SEEN"})
-    {
-        testBlobs[key] = "wrong type";
-        ShotHistory wrongType;
-        wrongType.load(m.preferences);
-        require(!wrongType.startShot() && testBlobs.at(key) == "wrong type", "a wrong-type epoch or marker blocks reservation");
-        testBlobs.erase(key);
-        testFailReadKey = key;
-        ShotHistory unavailable;
-        unavailable.load(m.preferences);
-        require(unavailable.storageFault() && !unavailable.startShot() && testStorage.at("SHOT_EPOCH") == 2 &&
-                    (journal.activeContexts(Code::SettingsWrite) & identity) &&
-                    !(journal.activeContexts(Code::SettingsUnreadable) & identity),
-                "failed access to either epoch key is retryable and preserves the counter");
-        testFailReadKey.clear();
-        testBlobs[key] = "wrong type";
-        ShotHistory corrupt;
-        corrupt.load(m.preferences);
-        require(corrupt.storageFault() && !corrupt.startShot() && testBlobs.at(key) == "wrong type" &&
-                    (journal.activeContexts(Code::SettingsUnreadable) & identity) &&
-                    !(journal.activeContexts(Code::SettingsWrite) & identity),
-                "an epoch counter or marker with the wrong type is corrupt and never overwritten");
-        testBlobs.erase(key);
-    }
-    for (uint32_t invalid : {1u, UINT32_MAX})
-    {
-        testStorage["SHOT_EPOCH"] = invalid;
-        ShotHistory exhausted;
-        exhausted.load(m.preferences);
-        require(exhausted.storageFault() && !exhausted.startShot() && testStorage.at("SHOT_EPOCH") == invalid,
-                "an invalid or exhausted counter never starts again at epoch one");
-    }
-
-    testStorage["SHOT_EPOCH"] = 2;
-    testStorage["SHOT_EPOCH_SEEN"] = 9;
-    ShotHistory corruptMarker;
-    corruptMarker.load(m.preferences);
-    require(!corruptMarker.startShot() && (journal.activeContexts(Code::SettingsUnreadable) & identity),
-            "a malformed first-use marker blocks new IDs");
-    testStorage["SHOT_EPOCH_SEEN"] = 1;
+    testFailReadKey = "SHOT_EPOCH";
+    ShotHistory unavailable;
+    unavailable.load(m.preferences);
+    testFailReadKey.clear();
+    require(unavailable.storageFault() && !unavailable.startShot() && testStorage.at("SHOT_EPOCH") == 2 &&
+                testBlobs.count("SHOT01") && (journal.activeContexts(Code::SettingsWrite) & identity) &&
+                !(journal.activeContexts(Code::SettingsUnreadable) & identity),
+            "failed access to the epoch is retryable and preserves the counter and the shots");
 
     testFailWriteKey = "SHOT_EPOCH";
     ShotHistory renewal;
@@ -477,16 +428,9 @@ void shotEpochDamageWithoutHistory()
     StateMachineFixture m;
     testStorage["SHOT_EPOCH"] = 0;
     m.history.load(m.preferences);
-    require(!m.history.startShot() && testStorage.at("SHOT_EPOCH") == 0,
-            "an explicitly stored zero epoch is damage even without summaries or an epoch marker");
-    testStorage.erase("SHOT_EPOCH");
-    testStorage["SHOT_EPOCH_SEEN"] = 1;
-    ShotHistory reboot;
-    reboot.load(m.preferences);
-    require(!reboot.startShot() && !testStorage.count("SHOT_EPOCH"),
-            "the marker by itself fences off IDs even when no shot was stored");
+    require(m.history.startShot() == 0x100000001 && testStorage.at("SHOT_EPOCH") == 1,
+            "a stored zero epoch starts over");
 
-    testStorage.erase("SHOT_EPOCH_SEEN");
     shots::Record old{};
     old.seq = 1;
     old.group = 1;
@@ -521,7 +465,7 @@ void shotHistoryOtaProbation()
     shot.pulses = 73;
     shot.id = 0x100000001;
     const auto durable = shots::encodeStored(shot);
-    testStorage["SHOT_EPOCH"] = 1;
+    seedNumbering(1);
     require(m.preferences.writeShot(1, durable), "seed the slot the queued history will wrap onto");
     shot.id = 0;
     m.history.load(m.preferences);

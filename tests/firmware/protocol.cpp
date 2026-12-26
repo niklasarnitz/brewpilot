@@ -1,6 +1,7 @@
 #include "StateMachineFixture.h"
 #include "protocol/Machine.h"
 #include "storage/Diagnostics.h"
+#include <functional>
 #include <esp_random.h>
 #include <vector>
 
@@ -93,29 +94,19 @@ void wireCleaning()
             "a second partial edit preserves the first edit and ignores unselected values");
 
     const auto saved = testBlobs.at("CLEANING");
-    auto repair = words({7654, 28, 21, 9});
-    repair.insert(repair.begin(), 1);
     testFailReadKey = "CLEANING";
     volumes.setup();
     require(state() == 2, "inaccessible cleaning settings have a separate wire state");
     client.call(Op::SetCleaning, edit, Result::Storage);
-    client.call(Op::RepairCleaning, repair, Result::Storage);
     require(testBlobs.at("CLEANING") == saved, "commands cannot clobber unread siblings");
 
     testFailReadKey.clear();
     testBlobs.at("CLEANING")[0] = 91;
     volumes.setup();
-    require(state() == 1, "a known-invalid cleaning record is visible to the app");
-    client.call(Op::SetCleaning, edit, Result::Storage);
-    repair[0] = 0;
-    client.call(Op::RepairCleaning, repair, Result::Invalid);
-    repair[0] = 1;
-    client.busy = true;
-    client.call(Op::RepairCleaning, repair, Result::Busy);
-    client.busy = false;
-    client.call(Op::RepairCleaning, repair);
-    require(state() == 0 && volumes.cleaning.settings().pumpMs == 7654 && volumes.cleaning.settings().reminderEvery == 9,
-            "confirmed replacement repairs the setting and restores reliable readback");
+    require(state() == 0 && !testBlobs.count("CLEANING") && volumes.cleaning.settings().cycles == 5,
+            "a cleaning record in another format gives way to the defaults without a command from the app");
+    client.call(Op::SetCleaning, edit);
+    require(volumes.cleaning.settings().pauseMs == 321, "the settings can be edited right away");
 }
 
 void wireSettings(Client &client)
@@ -225,53 +216,12 @@ void wireSettings(Client &client)
     mode.insert(mode.end(), {0, 1});
     client.call(Op::SetMode, mode, Result::Storage);
     client.call(Op::Teach, {2, 181, 0}, Result::Storage);
-    auto repair = words({client.revision()});
-    repair.insert(repair.end(), {0, 1});
-    const auto values = words({9, 0, 99, 0});
-    repair.insert(repair.end(), values.begin(), values.end());
-    repair.insert(repair.end(), {0, 2, 'O', 'K', 0, 0});
-    client.call(Op::RepairDoses, repair, Result::Storage);
+    client.call(Op::SetTargets, words({client.revision(), 2, 3, 4, 5}), Result::Storage);
     testBlobs["DOSE_CFG"] = {7};
     dose.load();
-    require(client.call(Op::Settings)[5] == 1, "an unreadable snapshot offers confirmed repair");
-    client.call(Op::RepairDoses, repair, Result::Stale);
-    const auto corruptRevision = words({client.revision()});
-    std::copy(corruptRevision.begin(), corruptRevision.end(), repair.begin());
-    client.call(Op::SetTargets, words({client.revision(), 2, 3, 4, 5}), Result::Storage);
-    auto partial = repair;
-    partial[5] = 0;
-    client.call(Op::RepairDoses, partial, Result::Invalid);
-    partial[5] = 1;
-    partial[0] ^= 1;
-    client.call(Op::RepairDoses, partial, Result::Stale);
-    partial = repair;
-    partial.resize(22);
-    partial.insert(partial.end(), {3, 'X', 'Y', 'Z'});
-    client.call(Op::RepairDoses, partial, Result::Invalid);
-    partial = repair;
-    partial.resize(26);
-    partial.back() = 1;
-    client.call(Op::RepairDoses, partial, Result::Invalid);
-    partial.back() = 0;
-    partial[23] = 0;
-    partial[24] = 0;
-    partial[25] = 4;
-    client.call(Op::RepairDoses, partial, Result::Invalid);
-    partial = repair;
-    partial[24] = 0;
-    client.call(Op::RepairDoses, partial, Result::Invalid);
-    partial = repair;
-    partial.resize(22);
-    partial.push_back(33);
-    partial.insert(partial.end(), 33, 'X');
-    partial.insert(partial.end(), 3, 0);
-    client.call(Op::RepairDoses, partial, Result::Invalid);
-    partial = repair;
-    partial.push_back(0);
-    client.call(Op::RepairDoses, partial, Result::Invalid);
-    client.call(Op::RepairDoses, repair);
-    require(dose.settings().targets == DoseValues{9, 0, 99, 0} && client.call(Op::Settings)[5] == 0,
-            "complete confirmed repair replaces the unreadable snapshot");
+    require(client.call(Op::Settings)[5] == 0 && !testBlobs.count("DOSE_CFG") && dose.settings().targets == DoseValues{},
+            "a dose record in another format gives way to unset doses without a command from the app");
+    client.call(Op::SetTargets, words({client.revision(), 9, 0, 99, 0}));
     const auto oldIntent = client.revision();
     client.call(Op::SetTargets, words({oldIntent, 57, 0, 32, 0}));
     client.call(Op::SetTargets, words({oldIntent, 70, 0, 103, 0}), Result::Stale);
@@ -438,10 +388,11 @@ void wireQueries(Client &client)
     client.call(Op::ClearDiagnostics, {1}, Result::Busy);
     client.busy = false;
     client.f.save();
-    testBlobs.at("USAGE").resize(7);
+    testFailReadKey = "USAGE";
     client.f.handler.usageCounters().load(client.f.preferences);
     for (const auto &reset : {Bytes{0, 1, 5, 1}, Bytes{1, 0, 0, 1}, Bytes{2, 1, 0, 1}, Bytes{3, 1, 0, 1}})
         client.call(Op::ResetCounters, reset, Result::Storage);
+    testFailReadKey.clear();
     client.call(Op::ResetCounters, {4, 0, 0, 1});
     client.call(Op::ClearDiagnostics, {0}, Result::Invalid);
     client.call(Op::ClearDiagnostics, {1});
@@ -457,7 +408,6 @@ void wireQueries(Client &client)
 void namespaceRecovery()
 {
     constexpr auto key = "SHOT_NAMESPACE";
-    constexpr auto marker = "SHOT_NS_SEEN";
     using diagnostics::Code;
     auto &journal = diagnostics::journal;
     constexpr uint32_t context = 1u << unsigned(diagnostics::Setting::ShotNamespace);
@@ -491,11 +441,6 @@ void namespaceRecovery()
                 client.call(Op::History, {0}, Result::Storage).empty(),
             "a write that lost its acknowledgment remains unpublished");
     const auto savedNamespace = testBlobs.at(key);
-    testFailAckKey = marker;
-    f.tick(Event::NONE, Event::NONE, false, 5100);
-    require(testStorage.count(marker) && testBlobs.at(key) == savedNamespace &&
-                client.call(Op::History, {0}, Result::Storage).empty(),
-            "the first-use marker must also be confirmed before publishing the existing namespace");
     testFailAckKey.clear();
     f.tick(Event::NONE, Event::NONE, false, 5100);
     const auto beforeErase = namespaceOf(client.call(Op::History, {0}));
@@ -505,37 +450,6 @@ void namespaceRecovery()
     ShotHistory reboot;
     reboot.load(f.preferences);
     require(reboot.historyNamespace() == beforeErase, "normal reboot retains the namespace");
-    testStorage[marker] = 2;
-    ShotHistory invalidMarker;
-    invalidMarker.load(f.preferences);
-    require(!invalidMarker.historyNamespace() && testStorage.at(marker) == 2 && testBlobs.at(key) == savedNamespace,
-            "an invalid marker must remain untouched and block publication");
-    testStorage[marker] = 1;
-    testBlobs[marker] = "wrong type";
-    ShotHistory corruptMarker;
-    corruptMarker.load(f.preferences);
-    require(!corruptMarker.historyNamespace() && (journal.activeContexts(Code::SettingsUnreadable) & context) &&
-                testBlobs.at(marker) == "wrong type" && testBlobs.at(key) == savedNamespace,
-            "a marker stored with the wrong type is corrupt and must not be replaced");
-    testBlobs.erase(marker);
-    testFailReadKey = marker;
-    ShotHistory unreadableMarker;
-    unreadableMarker.load(f.preferences);
-    require(!unreadableMarker.historyNamespace() && (journal.activeContexts(Code::SettingsWrite) & context) &&
-                testStorage.at(marker) == 1 && testBlobs.at(key) == savedNamespace,
-            "a failed marker read blocks publication without replacing the marker or namespace");
-    testFailReadKey.clear();
-    testBlobs[key] = std::string(8, '\0');
-    ShotHistory invalidValue;
-    invalidValue.load(f.preferences);
-    require(!invalidValue.historyNamespace() && testBlobs.at(key) == std::string(8, '\0'),
-            "a stored zero is damage and must not trigger a replacement");
-    testBlobs[key] = "short";
-    ShotHistory shortValue;
-    shortValue.load(f.preferences);
-    require(!shortValue.historyNamespace() && (journal.activeContexts(Code::SettingsUnreadable) & context) &&
-                testBlobs.at(key) == "short", "a truncated namespace is corrupt and must not be replaced");
-    testBlobs[key] = savedNamespace;
     testFailReadKey = key;
     ShotHistory unreadable;
     unreadable.load(f.preferences);
@@ -544,8 +458,8 @@ void namespaceRecovery()
             "namespace access failure is retryable, not evidence of corruption");
     testMillis += 5100;
     unreadable.save(f.preferences);
-    require(!unreadable.historyNamespace() && testStorage.at(marker) == 1 && testBlobs.at(key) == savedNamespace,
-            "a failed retry preserves the existing namespace and marker");
+    require(!unreadable.historyNamespace() && testBlobs.at(key) == savedNamespace,
+            "a failed retry preserves the existing namespace");
     testFailReadKey.clear();
     testMillis += 5100;
     unreadable.save(f.preferences);
@@ -562,85 +476,151 @@ void namespaceRecovery()
     require(!(journal.activeContexts(Code::SettingsUnreadable) & context), "confirmed storage clears the namespace fault");
 }
 
-void partialShotMetadataLoss()
+void damagedShotNumbering()
 {
     constexpr auto key = "SHOT_NAMESPACE";
-    constexpr auto marker = "SHOT_NS_SEEN";
+    constexpr auto epoch = "SHOT_EPOCH";
+    using diagnostics::Code;
+    auto &journal = diagnostics::journal;
+    constexpr uint32_t faults = 1u << unsigned(diagnostics::Setting::ShotNamespace) |
+                                1u << unsigned(diagnostics::Setting::ShotIdentity);
     Client initial;
     auto &f = initial.f;
+    testStorage[epoch] = 5;
     f.history.load(f.preferences);
     const auto historyNamespace = namespaceOf(initial.call(Op::History, {0}));
     f.tick(Event::CONTINUOUS);
-    const auto shot = f.handler.liveShot(1).id();
     f.tick(Event::CONTINUOUS, Event::NONE, false, 5200);
     const auto storage = testStorage;
     const auto blobs = testBlobs;
-    for (const auto *unavailable : {marker, key})
-    {
-        testStorage.clear();
-        testBlobs.clear();
-        testFailReadKey = unavailable;
-        ShotHistory reboot;
-        reboot.load(f.preferences);
-        require(!reboot.startShot() && reboot.storageFault() && !testStorage.count("SHOT_EPOCH") &&
-                    !testBlobs.count(key),
-                "an unavailable namespace read cannot establish that an empty-looking epoch is safe to reserve");
-        testFailReadKey.clear();
-    }
-    // The live ID may already have been synced, whether or not a summary survived.
-    for (unsigned evidence : {0u, 1u, 2u})
-    {
+    require(blobs.count("SHOT01"), "seed a stored shot");
+    const auto restore = [&] {
         testStorage = storage;
         testBlobs = blobs;
-        testStorage.erase("SHOT_EPOCH");
-        testStorage.erase("SHOT_EPOCH_SEEN");
-        if (evidence != 0) testStorage.erase(marker);
-        if (evidence != 1) { testStorage.erase(key); testBlobs.erase(key); }
-        if (evidence != 2) { testStorage.erase("SHOT01"); testBlobs.erase("SHOT01"); }
-        ShotHistory reboot;
-        reboot.load(f.preferences);
-        require(!reboot.startShot() && reboot.storageFault() && !testStorage.count("SHOT_EPOCH"),
-                "a surviving namespace marker, value, or durable summary prevents epoch reuse");
-        if (evidence == 1)
-        {
-            testMillis += 5000;
-            testFailOpen = true;
-            reboot.save(f.preferences);
-            testFailOpen = false;
-            require(reboot.historyNamespace() == historyNamespace && !reboot.startShot(),
-                    "a failed epoch retry leaves previously confirmed sync readable");
-        }
-    }
-    for (const auto *keyWithZero : {"SHOT_EPOCH", "SHOT_EPOCH_SEEN"})
+        journal.setBoot(0);
+    };
+    const auto lose = [](const char *lost) {
+        testStorage.erase(lost);
+        testBlobs.erase(lost);
+    };
+    const auto store = [](const char *name, const std::string &bytes) {
+        testStorage[name] = bytes.size();
+        testBlobs[name] = bytes;
+    };
+    const std::function<void()> damages[]{
+        [&] { lose(key); }, [&] { store(key, "short"); }, [&] { store(key, std::string(8, '\0')); },
+        [&] { testBlobs.erase(key); }, [&] { lose(epoch); }, [&] { testStorage[epoch] = 0; }, [&] { testStorage[epoch] = 3; },
+        [&] { testStorage[epoch] = UINT32_MAX; }, [&] { store(epoch, "wrong type"); },
+        [&] { lose(epoch); lose(key); }, [&] { lose(epoch); lose("SHOT01"); },
+    };
+    for (const auto &damage : damages)
     {
-        testStorage = {{keyWithZero, 0}};
-        testBlobs.clear();
+        restore();
+        damage();
+        // Nothing is deleted while a read only fails for now.
+        for (const auto *unavailable : {key, epoch, "SHOT01"})
+        {
+            if (!testStorage.count(unavailable)) continue;
+            const auto before = std::pair{testStorage.count("SHOT01"), testStorage.count(key)};
+            testFailReadKey = unavailable;
+            ShotHistory waiting;
+            waiting.load(f.preferences);
+            testFailReadKey.clear();
+            if (std::string_view(unavailable) == "SHOT01")
+                require(waiting.storageFault() && std::pair{testStorage.count("SHOT01"), testStorage.count(key)} == before,
+                        "a slot that cannot be read yet postpones the decision");
+            restore();
+            damage();
+        }
+        for (const auto *undeletable : {"SHOT01", epoch, key})
+        {
+            testFailWriteKey = undeletable;
+            ShotHistory blocked;
+            blocked.load(f.preferences);
+            testFailWriteKey.clear();
+            require(blocked.storageFault() || std::string_view(undeletable) != key, "a failed deletion or write is retried");
+            restore();
+            damage();
+        }
+        testFailWriteKey = testStorage.count("SHOT01") ? "SHOT01" : key;
+        ShotHistory stuck;
+        stuck.load(f.preferences);
+        testFailWriteKey.clear();
+        require(stuck.storageFault(), "a failed deletion leaves the history waiting");
+        testMillis += 5000;
+        stuck.save(f.preferences);
+        require(!stuck.storageFault() && stuck.historyNamespace() && stuck.historyNamespace() != historyNamespace &&
+                    stuck.startShot() && !shots::newest(stuck.entries()) && !testBlobs.count("SHOT01") &&
+                    !(journal.activeContexts(Code::SettingsUnreadable) & faults),
+                "damaged numbering drops the stored shots and starts a new history by itself");
         ShotHistory reboot;
         reboot.load(f.preferences);
-        require(!reboot.startShot() && reboot.storageFault() && !testBlobs.count(key),
-                "an explicit zero epoch or surviving first-use marker is not blank storage");
+        require(reboot.historyNamespace() == stuck.historyNamespace() && !reboot.storageFault(),
+                "the new numbering survives a reboot");
+        restore();
+        damage();
+        // Power can fail at any of the deletions and writes. The next start finishes the job.
+        for (const auto *cut : {"SHOT01", epoch, key})
+            for (const auto when : {PowerCut::BeforeCommit, PowerCut::AfterCommit})
+            {
+                testPowerCutKey = cut;
+                testPowerCut = when;
+                try
+                {
+                    PreferenceHelper flash;
+                    ShotHistory interrupted;
+                    interrupted.load(flash);
+                }
+                catch (PowerCut) {}
+                testPowerCut = PowerCut::None;
+                testPowerCutKey.clear();
+                PreferenceHelper flash;
+                ShotHistory recovered;
+                recovered.load(flash);
+                require(!recovered.storageFault() && recovered.historyNamespace() &&
+                            recovered.historyNamespace() != historyNamespace && !shots::newest(recovered.entries()) &&
+                            testStorage.count(epoch) && testBlobs.count(key),
+                        "a power cut while dropping shots never leaves old shots under new numbering");
+                restore();
+                damage();
+            }
     }
-    Client reboot;
-    testStorage = storage;
-    testBlobs = blobs;
-    testStorage.erase(key);
-    testBlobs.erase(key);
-    reboot.f.history.load(reboot.f.preferences);
-    require(reboot.f.history.entries().records[1].id == shot && reboot.f.history.storageFault() && !testBlobs.count(key),
-            "namespace loss must not relabel readable legacy summaries");
-    reboot.call(Op::History, {0}, Result::Storage);
-    Bytes live(17);
-    live[0] = 1;
-    reboot.call(Op::Live, live, Result::Storage);
-    reboot.f.tick(Event::CONTINUOUS);
-    require(reboot.f.state.groupOne.open() && reboot.f.handler.liveShot(1).id() > shot,
-            "lost namespace never blocks dispensing or healthy epoch reservations");
-    reboot.f.tick(Event::CONTINUOUS, Event::NONE, false, 5200);
-    testStorage[key] = storage.at(key);
-    testBlobs[key] = blobs.at(key);
-    reboot.f.tick(Event::NONE, Event::NONE, false, 5100);
-    require(namespaceOf(reboot.call(Op::History, {0})) == historyNamespace,
-            "only restoring the original namespace re-enables sync after loss");
+    restore();
+}
+
+void lostNamespaceKeepsRunning()
+{
+    constexpr auto key = "SHOT_NAMESPACE";
+    Client client;
+    auto &f = client.f;
+    testFailWriteKey = key;
+    f.history.load(f.preferences);
+    f.tick(Event::CONTINUOUS);
+    f.tick(Event::CONTINUOUS, Event::NONE, false, 5200);
+    const auto shot = f.history.entries().records[1].id;
+    require(shot && !f.history.historyNamespace(), "a shot of this boot is recorded before the namespace");
+    testFailWriteKey.clear();
+    f.tick(Event::NONE, Event::NONE, false, 5100);
+    require(f.history.historyNamespace() && f.history.entries().records[1].id == shot && testBlobs.count("SHOT01"),
+            "a late first namespace keeps the shots of this boot");
+
+    // The boot number turns out to be damaged while the machine runs.
+    testFailReadKey = "SHOT_EPOCH";
+    ShotHistory late;
+    late.load(f.preferences);
+    const auto before = late.historyNamespace();
+    require(before && late.storageFault(), "history stays readable while the boot number is unavailable");
+    testFailReadKey.clear();
+    testStorage["SHOT_EPOCH"] = 0;
+    testMillis += 5000;
+    testFailOpen = true;
+    late.save(f.preferences);
+    testFailOpen = false;
+    require(late.historyNamespace() == before && testBlobs.count("SHOT01"), "a failed open keeps everything");
+    testMillis += 5000;
+    late.save(f.preferences);
+    require(!late.storageFault() && late.historyNamespace() && late.historyNamespace() != before && late.startShot(),
+            "a late retry replaces the whole numbering in one pass");
 }
 } // namespace
 
@@ -669,8 +649,8 @@ void machineProtocol()
     request.bytes[6] = 0;
     require(status(client.send(request)) == Result::Invalid, "zero request ID is reserved");
     for (auto op : {Op::Settings, Op::Health, Op::Counters, Op::Diagnostics, Op::History, Op::Live, Op::SetMode,
-                    Op::SetTargets, Op::SetCleaning, Op::SetScale, Op::SetTea, Op::ResetCounters, Op::RepairDoses,
-                    Op::ClearDiagnostics, Op::ScaleAssignments, Op::RepairCleaning, Op(255)})
+                    Op::SetTargets, Op::SetCleaning, Op::SetScale, Op::SetTea, Op::ResetCounters,
+                    Op::ClearDiagnostics, Op::ScaleAssignments, Op(14), Op(17), Op(255)})
         client.call(op, {1, 2, 3}, Result::Invalid);
     client.call(Op::SetSecondaryScale, {0}, Result::Invalid); // No primary yet.
     wireSettings(client);
@@ -679,5 +659,6 @@ void machineProtocol()
     wireCleaning();
     doseConfirmationsAfterReboot();
     namespaceRecovery();
-    partialShotMetadataLoss();
+    damagedShotNumbering();
+    lostNamespaceKeepsRunning();
 }

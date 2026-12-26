@@ -11,6 +11,8 @@ struct Settings
     uint32_t pauseMs = 5000;
     uint32_t cycles = 5; // The active cycle fits in one telemetry byte.
     uint32_t reminderEvery = 100; // Zero disables the warning, not counting.
+
+    bool valid() const;
 };
 
 inline constexpr std::array fields{&Settings::pumpMs, &Settings::pauseMs, &Settings::cycles, &Settings::reminderEvery};

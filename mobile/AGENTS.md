@@ -1,41 +1,28 @@
-This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
+# BrewPilot app
 
-## Expo has changed — do not trust your training data
+Expo and React Native app that connects to the machine over Bluetooth only. The [root rules](../AGENTS.md) apply here too.
 
-Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
+## Where things are
 
-1. Read the major version of the `expo` package in `package.json`.
-2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
-3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions. Follow its links to the specific page you need; never answer from memory.
+| Path in `src/` | Contents |
+| --- | --- |
+| `app/` | Screens (Expo Router). Every file here is a route, so keep other code outside. |
+| `components/ui/` | Shared building blocks. Use these before adding new ones. |
+| `components/` | Larger parts of screens |
+| `ble/` | Bluetooth formats and transfers, see the [machine protocol](../docs/machine-protocol.md) |
+| `hooks/`, `context/` | Connection and machine state |
+| `lib/` | Logic without UI |
+| `theme/` | Colors |
 
-## Commands
-
-Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
-
-```bash
-npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
-npx expo-doctor             # diagnose dependency and config issues
-npx expo install --fix      # fix incompatible package versions
-```
-
-Run lint and typecheck before declaring any task done.
-
-## Navigation & Routing
-
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
-
-## Building with EAS
-
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
+Tests sit next to the code as `*.test.mjs`.
 
 ## Rules
 
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
-- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+- Run `npm run check` before you finish. It runs lint, typecheck and tests, like CI.
+- Style with Tailwind classes in `className`, not with `style` or `StyleSheet`. Only Skia, `@expo/ui` and Reanimated components keep a `style` prop.
+- Use the theme tokens in `tailwind.config.js`. Add a token instead of an arbitrary value.
+- Wrap handlers in `useCallback` instead of passing inline functions.
+- For text input use `components/ui/field`. A bare `@expo/ui` input only reacts to taps on the text itself.
+- `ios/` and `android/` are generated. Never edit them. Configure native behavior in `app.json` and `plugins/`.
+- Add packages with `npx expo install <package>`, so the version fits the SDK. Prefer Expo modules over third-party libraries.
+- Expo changes with every SDK. Before using an Expo or React Native API, check the docs for the `expo` version in `package.json`, at `https://docs.expo.dev/versions/v<major>.0.0/`.

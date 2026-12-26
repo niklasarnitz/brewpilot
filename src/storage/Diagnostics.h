@@ -67,12 +67,15 @@ struct Aggregate
 
 struct Log
 {
+    static constexpr uint32_t currentFormat = 2;
     uint32_t format;
     uint32_t size;
     uint32_t boot;
     char firmware[40]; // Build that last wrote this record, for reset attribution on the next boot.
     std::array<Event, 20> events; // Oldest first; the window and totals are committed together.
     std::array<Aggregate, 18> totals; // Fixed format capacity; appending a code does not change the blob.
+
+    bool valid() const;
 };
 static_assert(unsigned(Code::FirmwareInstall) == std::tuple_size_v<decltype(Log::totals)>);
 static_assert(sizeof(Stamp) == 12 && sizeof(Event) == 60 && sizeof(Aggregate) == 28);
@@ -81,7 +84,7 @@ static_assert(sizeof(Log) <= 20 * 64 + 512);
 
 class Journal
 {
-    enum class LoadState { Ready, Retry, Blocked };
+    enum class LoadState { Ready, Retry };
     Log log{};
     std::array<uint32_t, unsigned(Code::Count)> active{};
     RetryDelay nextWrite;
