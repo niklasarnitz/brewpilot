@@ -483,6 +483,11 @@ int main(int argc, char **argv)
         const auto failed = [&](int reason) {
             // Bluetooth's memory is gone until the restart, which waits for the log entry and an idle machine.
             assert(!releaseService::installing() && !mayStartBluetooth(1));
+            if (const auto offered = releaseService::mqttStatus().ticket; !offered.empty())
+            {
+                releaseService::setMachineReady(true, true);
+                assert(!install(offered) && haContains(R"("command_status":"busy")")); // The restart would drop it.
+            }
             releaseService::persist(true, true);
             assert(!fake::restarted && takeInstallFailure() == reason && !takeInstallFailure());
             assert(haContains(R"("boot_outcome":"failed")") && releaseService::directRestartAllowed());
@@ -504,6 +509,7 @@ int main(int argc, char **argv)
         releaseService::persist(true, true);
         assert(testBlobs.at("OTA_ATTEMPT")[0] == 1); // Not an old attempt to reconcile.
         poll();
+        assert(releaseService::checking() && !mayStartBluetooth(1000)); // The check runs past any time limit.
         serve(kind == "no-offer" ? upToDate : compatible);
         runWorker();
         assert(!releaseService::checking());
