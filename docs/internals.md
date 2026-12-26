@@ -6,9 +6,8 @@ How the firmware does what the [specification](specification.md) asks for, where
 
 All settings and history live in 20 KiB of NVS, shared with Wi-Fi and the Bluetooth bonds. NVS has five 4 KiB pages with 126 entries of 32 bytes each. It needs one page for garbage collection, so at most 504 entries are usable. A scalar takes one entry. A blob takes two plus one per 32 bytes. While a blob is being replaced, both copies need space. Budget new records against that.
 
-- **A save replaces exactly one key.** After a power cut, NVS returns either the complete old or the complete new value. Never erase first, and never spread one change over two keys.
-- **"Missing", "unreadable" and "temporarily unavailable" are different.** Missing means defaults. Unreadable means the content doesn't fit, see [stored data](machine-protocol.md#stored-data). Unavailable means the open or read failed, so the firmware retries every five seconds while idle and keeps the last good values.
-- A `_SEEN` marker next to a record shows that the record was written before. If the record vanishes but the marker is still there, the record counts as damaged, not as a new machine.
+- **A save replaces exactly one key.** After a power cut, NVS returns either the complete old or the complete new value. Never erase a valid record first, and never spread one change over two keys.
+- **"Missing", "unreadable" and "temporarily unavailable" are different.** Missing means defaults. Unreadable means the read worked but the content doesn't fit, for example after a format change. That record is deleted, see [stored data](machine-protocol.md#stored-data). Unavailable means the open or read failed, so the firmware retries every five seconds while idle and keeps the last good values.
 - If a write fails and the result is unknown, the firmware blocks preset doses and edits until it has read the record back while idle.
 - Continuous works in every storage state.
 
@@ -22,7 +21,7 @@ All settings and history live in 20 KiB of NVS, shared with Wi-Fi and the Blueto
 | Shot slots | Last 20 shot summaries | One slot per loop pass once all valves are closed |
 | Network settings, machine name | Written by the network task | On every edit |
 | `OTA_ATTEMPT` | Requested version and outcome of an installation | During an installation |
-| `SHOT_EPOCH`, `SHOT_NAMESPACE` | Boot number and identity of the shot history | Once per boot, once per erased flash |
+| `SHOT_EPOCH`, `SHOT_NAMESPACE` | Boot number and identity of the shot history | Once per boot, once per history |
 
 A power cut can lose whatever is still waiting for an idle moment.
 
@@ -30,7 +29,7 @@ A power cut can lose whatever is still waiting for an idle moment.
 
 A shot ID is 64 bits: the boot number in the upper half, a running number in the lower half. The boot number is saved before the first ID of a boot is issued, so an ID never repeats. Diagnostic events carry the same boot number.
 
-If the boot number can't be read, shots wait in RAM without an ID and dispensing continues. The random history namespace changes only when the flash is erased, so the app never mixes up old and new shots.
+If the boot number can't be read right now, shots wait in RAM without an ID and dispensing continues. If it is damaged, the firmware deletes the stored shots and starts a new history with a new random namespace, so the app never mixes up old and new shots.
 
 Live samples stay in RAM: the last 128 per group, one every 250 ms plus one each at valve opening and closing. A restart discards them.
 

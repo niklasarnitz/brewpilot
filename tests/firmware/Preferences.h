@@ -166,7 +166,11 @@ public:
     }
     bool remove(const char *key) const
     {
-        if (!_started || _readOnly || testFailWrite || testFailWriteKey == key || !testStorage.count(key))
+        if (!_started || _readOnly || testFailWrite || testFailWriteKey == key)
+            return false;
+        if (network && std::string(key) == "config")
+            return commitToFlash(key, [] { testNetworkBytes.clear(); });
+        if (!testStorage.count(key))
             return false;
         return commitToFlash(key, [key] {
             testStorage.erase(key);

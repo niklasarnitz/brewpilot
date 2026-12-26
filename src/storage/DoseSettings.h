@@ -43,8 +43,8 @@ struct DoseSettings
     static bool validName(std::string_view name);
 
     static bool validTargets(DoseMode mode, const DoseValues &targets);
-    // Takes over the learned corrections of every unchanged target. A new mode or a repair starts without any.
-    void keepCorrections(const DoseSettings &before, bool repair);
+    // Takes over the learned corrections of every unchanged target. A new mode starts without any.
+    void keepCorrections(const DoseSettings &before);
 
     // Compares what a user can edit or teach. Learned corrections may still differ.
     bool sameEditable(const DoseSettings &other) const;

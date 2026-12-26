@@ -268,13 +268,14 @@ void homeAssistantDetails(PreferenceHelper &store)
             "missing machine name leaves the factory label alone");
     testStorage["MACHINE_NAME"] = 0;
     testBlobs["MACHINE_NAME"].clear();
-    require(PreferenceHelper::readMachineName(storedName) == Read::Unreadable && storedName.empty(),
-            "an empty blob is corrupt, unlike a missing name or a stored factory-name reset");
+    require(PreferenceHelper::readMachineName(storedName) == Read::Missing && storedName.empty() && !testStorage.count("MACHINE_NAME"),
+            "an empty blob is corrupt and gives way to the factory label");
     testStorage["MACHINE_NAME"] = 33;
     testBlobs["MACHINE_NAME"] = std::string(33, 'a');
     PreferenceHelper::readMachineName(storedName);
-    require(storedName.empty(), "unterminated machine name is rejected");
-    testBlobs["MACHINE_NAME"].back() = '\0';
+    require(storedName.empty() && !testStorage.count("MACHINE_NAME"), "an unterminated machine name is dropped");
+    testStorage["MACHINE_NAME"] = 33;
+    testBlobs["MACHINE_NAME"] = std::string(32, 'a') + '\0';
     testBlobs["MACHINE_NAME"].front() = '\n';
     PreferenceHelper::readMachineName(storedName);
     require(storedName.empty() && !PreferenceHelper::writeMachineName("bad\nname"), "invalid machine names are rejected on read and write");
@@ -798,13 +799,14 @@ void assignDualScales(PreferenceHelper &store, const scale::Identity &left, cons
             "both physical assignments survive storage reload");
     for (unsigned invalid : {0u, 1u, 2u, 3u})
     {
-        auto &record = testBlobs.at("SCALE_ID");
+        auto &record = testBlobs["SCALE_ID"];
         if (invalid == 0) record[0] = 3;
         if (invalid == 1) record.pop_back();
         if (invalid == 2) record.back() = char(255);
         if (invalid == 3) std::copy_n(record.begin() + 1, 8, record.begin() + 9);
-        require(store.readScaleIdentity(loaded, second) == Read::Unreadable, "reject a corrupt pair as a unit");
-        record = saved;
+        require(store.readScaleIdentity(loaded, second) == Read::Missing && !testStorage.count("SCALE_ID"), "drop a corrupt pair as a unit");
+        testStorage["SCALE_ID"] = saved.size();
+        testBlobs["SCALE_ID"] = saved;
     }
     loop();
     loop();
@@ -1081,8 +1083,8 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
         require(control.setScaleAssignments(left, right, false, store) == CommandResult::Invalid, "S27 cannot assign two scales");
         scale::Identity ignored{};
         std::optional<scale::Identity> second;
-        require(store.writeScaleIdentity(left, right) && store.readScaleIdentity(ignored, second) == PreferenceHelper::Read::Unreadable,
-                "S27 refuses a dual record carried over from an M29");
+        require(store.writeScaleIdentity(left, right) && store.readScaleIdentity(ignored, second) == PreferenceHelper::Read::Missing,
+                "S27 drops a dual record carried over from an M29");
         require(store.writeScaleIdentity(right), "restore the original shared record");
         return;
     }
@@ -1670,18 +1672,11 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings
                 "a missing, truncated or unsupported assignment does not change the dose mode or select a scale");
         unassigned.scale.poll(unassigned.scaleEnabled());
         require(!scaleWanted, "there is no radio fallback in Brew mode without a saved identity");
-        const auto &log = journal.entries();
-        require(fault == -2 ? log.size == 0 : log.size == 1 && log.events[0].code == Code::SettingsUnreadable &&
-                    log.events[0].context == uint8_t(diagnostics::Setting::Scale),
-                "a missing identity is normal, but a corrupt record journals a scale settings fault");
-        if (fault == 7)
-            require(unassigned.scale.clearScaleAssignments(false, rebootStore) == CommandResult::Ok && !testBlobs.count("SCALE_ID") &&
-                        !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
-                    "removing the scale also discards a corrupt identity and clears the fault");
+        require(!journal.entries().size && !testStorage.count("SCALE_ID"),
+                "a corrupt identity is dropped and then as normal as a missing one");
         if (fault == 8)
-            require(unassigned.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::Ok &&
-                        !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
-                    "an explicit assignment replaces the corrupt identity and clears the fault");
+            require(unassigned.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::Ok,
+                    "a scale can be assigned right away");
         testStorage["SCALE_ID"] = savedIdentity.size();
     }
     testBlobs["SCALE_ID"] = savedIdentity;

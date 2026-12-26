@@ -42,7 +42,7 @@ Encode all integers little endian. The request header is `u8 version=2, u8 opera
 
 | Op | Request payload | OK payload |
 | --: | --- | --- |
-| 1 Settings | Empty | Opaque dose revision `u32`, mode `u8` (0 volumetric, 1 weight, 2 timed), dose fault `u8` (0 loaded, 1 unreadable and repairable with op 14, 2 temporarily unavailable), four targets `u32`, four length-prefixed names, cleaning storage state `u8`, four cleaning values as in op 10, tea ms `u32`, primary scale present `u8` then its eight identity bytes if present, then per dose what its last Program by Weight shot measured: `u32` amount in pulses or ms, `u16` tenths of a gram, `u32` flow in micrograms per pulse or ms (all zero if not taught by weight) |
+| 1 Settings | Empty | Opaque dose revision `u32`, mode `u8` (0 volumetric, 1 weight, 2 timed), dose fault `u8` (0 loaded, 2 temporarily unavailable), four targets `u32`, four length-prefixed names, cleaning storage state `u8`, four cleaning values as in op 10, tea ms `u32`, primary scale present `u8` then its eight identity bytes if present, then per dose what its last Program by Weight shot measured: `u32` amount in pulses or ms, `u16` tenths of a gram, `u32` flow in micrograms per pulse or ms (all zero if not taught by weight) |
 | 2 Health | Empty | Length-prefixed firmware, board, model; uptime seconds, boot, free heap, minimum heap, reset reason, loop and max loop µs (`u32` each); RSSI `i16`; storage stats available `u8`, used, free and total NVS entries (`u32` each); probe sampled `u8`, status and raw (`i32` each); two flow tuples `(u64 sample ms, u32 pulses, u32 last edge ms)` |
 | 3 Counters | Empty | Reliable `u8`, group 1 then group 2 counters in `usage::Group` order, machine counters in `usage::Machine` order, then two cleaning counts (all counters `u64`). The final `u8` reports cleaning reminders for groups 1 and 2 (bits 0 and 1) and concurrent cleaning/brewing (bit 2). |
 | 4 Diagnostics | `u8 kind, u8 index` | Kind 0: event count `u8`, then the selected event if present: stamp, measurement `i32`, code, context, source, severity (`u8` each), length-prefixed firmware. Kind 1: count and active-context mask (`u32` each), first and last stamps. Stamp is three `u32`: boot, uptime seconds, Unix seconds (zero if unavailable). |
@@ -55,20 +55,20 @@ Encode all integers little endian. The request header is `u8 version=2, u8 opera
 | 11 Set scale | Primary identity only (preserve secondary), primary identity + `u8 0` (clear secondary), primary identity + `u8 1` + secondary identity (replace both), or empty (remove both) | Empty |
 | 12 Reset counters | `u8 scope, u8 group, u8 counter, u8 confirmation=1` | Empty |
 | 13 Clear diagnostics | `u8 confirmation=1` | Empty |
-| 14 Repair doses | `u32 dose revision, u8 mode, u8 confirmation=1`, four `u32` targets, four length-prefixed names | Empty |
 | 15 Set tea | `u32 milliseconds` | Empty |
 | 16 Scale assignments | Empty | `u8 primary present`, primary identity if present, `u8 secondary present`, secondary identity if present. This read remains available when the machine blocks settings changes. |
-| 17 Repair cleaning | `u8 confirmation=1`, four `u32` cleaning values in op 10 order | Empty |
 | 18 Scale activity | Empty | The 14-byte activity frame below |
 | 19 Teach | `u8 command, u16 target tenths`: 0 cancel, 1 open, 2 arm, 3 disarm | Empty |
 | 21 Set secondary scale | M29 only: `u8 0` to clear, or `u8 1` + secondary identity to replace | Empty |
 | 22 Search scales | Empty | `u8 count` (0–6), then for each scale its eight identity bytes and length-prefixed advertised name (printable ASCII, at most 20 bytes) |
 
+Numbers 14, 17 and 20 are retired and return invalid.
+
 Strings carry a `u8` byte length unless stated otherwise. Names are at most 32 UTF-8 bytes and empty clears the name. Targets use pulses, tenths of a gram or milliseconds depending on mode; zero is unset. A confirmed mode change clears targets and corrections while retaining names. Counter scopes 0–4 are one group counter, one machine counter, all counters in a group, one group's cleaning count, and all usage counters excluding cleaning. Unused group and counter fields must be zero. Counter resets and diagnostic clears update RAM and schedule persistence through their existing idle-write policies.
 
-Dose fault 2 means wait and re-read Settings after idle recovery; do not offer Repair. Fault 1 allows a deliberate full replacement with op 14. The opaque dose revision belongs to the session that read it. After reconnecting, fetch Settings again and ask for a new confirmation before submitting a stale edit. Name, cleaning, tea and scale assignment writes have no revision and use last-writer-wins semantics. Editing a name does not change the mode/target revision.
+Dose fault 2 means wait and re-read Settings after idle recovery. The opaque dose revision belongs to the session that read it. After reconnecting, fetch Settings again and ask for a new confirmation before submitting a stale edit. Name, cleaning, tea and scale assignment writes have no revision and use last-writer-wins semantics. Editing a name does not change the mode/target revision.
 
-Cleaning state `0` is reliable, including defaults for a confirmed absent `CLEANING` record. Op 10 requires this state. Its nonzero mask selects fields with bits 0–3 in payload order; unselected words are ignored. State `1` means a known unreadable record; only an explicit full replacement with op 17 can save it. State `2` means storage is temporarily unavailable, including after an uncertain write. Neither command can save then; wait for idle recovery and read Settings again. In states 1 and 2 the read values are runtime fallbacks, not confirmed stored values. Cycles are 1–255, pump time must be positive, and reminder interval 0 disables reminders.
+Cleaning state `0` is reliable, including defaults for an absent or dropped `CLEANING` record. Op 10 requires this state. Its nonzero mask selects fields with bits 0–3 in payload order; unselected words are ignored. State `2` means storage is temporarily unavailable, including after an uncertain write. Op 10 cannot save then; wait for idle recovery and read Settings again. The read values are then runtime fallbacks, not confirmed stored values. Cycles are 1–255, pump time must be positive, and reminder interval 0 disables reminders.
 
 Diagnostics events (op 4 kind 0) are a mutable index scan. Insertion at capacity or a clear can shift the events between reads without changing the count. Treat each scan as best effort: rescan from index zero, merge by stamp and event contents, and do not infer completeness from an unchanged count. History (op 5) also scans a changing ring; rescan from slot zero and deduplicate by durable identity rather than slot.
 
@@ -82,9 +82,9 @@ Each scale identity is six address bytes in NimBLE order, `u8 address type, u8 d
 
 Open before arming Teach. Only Arm carries a target (10–1000 tenths); other teaching operations require zero. Open and Arm respect busy state. A fresh panel press starts water. Cancel can stop its own running workflow, never an ordinary pour. Disarm only ends an unused reservation; neither command discards a reached result that is settling or saving.
 
-A taught weight describes the amount in its own record, not the current target. After a target edit the dose pours `tenths / 10 + (target − amount) × flow / 1,000,000` grams. The record is cleared with its target, on a mode change or repair, and when the keypad teaches the dose.
+A taught weight describes the amount in its own record, not the current target. After a target edit the dose pours `tenths / 10 + (target − amount) × flow / 1,000,000` grams. The record is cleared with its target, on a mode change, and when the keypad teaches the dose.
 
-Treat the history namespace, shot IDs and sample indices as unsigned 64-bit values, never JavaScript `number`. Firmware stores a random nonzero namespace and a separate first-use marker before serving sync. The namespace survives normal reboots and changes after a full NVS erase. A missing namespace with its marker intact does not relabel old shots. Until the stored value and marker are confirmed, ops 5 and 6 return Storage with no body; dispensing is unaffected. Deduplicate by factory machine ID, history namespace and shot ID. Discard the in-progress cursor and rediscover the window if the namespace changes between pages; keep previous namespaces' local history separate. The live index starts at zero and is independent of the history cursor. Use expected ID zero to discover a group's current window. Subsequent requests must echo that ID; a different active/most recent shot returns stale. Advance by the number of samples returned, not by the reported end. A first returned index greater than requested means the ring lost that prefix. The ring holds 128 samples, roughly 32 seconds at 250 ms cadence. An empty window has ID zero. Weight `-32768` means no usable fresh reading for that group. Unreadable shot identity metadata blocks new IDs without hiding readable history; the diagnostic distinguishes damaged metadata from a failed reservation write.
+Treat the history namespace, shot IDs and sample indices as unsigned 64-bit values, never JavaScript `number`. Firmware stores a random nonzero namespace before serving sync. The namespace survives normal reboots. It changes after a full NVS erase and when the firmware drops [damaged shot numbering](#stored-data). Until the stored value is confirmed, ops 5 and 6 return Storage with no body; dispensing is unaffected. Deduplicate by factory machine ID, history namespace and shot ID. Discard the in-progress cursor and rediscover the window if the namespace changes between pages; keep previous namespaces' local history separate. The live index starts at zero and is independent of the history cursor. Use expected ID zero to discover a group's current window. Subsequent requests must echo that ID; a different active/most recent shot returns stale. Advance by the number of samples returned, not by the reported end. A first returned index greater than requested means the ring lost that prefix. The ring holds 128 samples, roughly 32 seconds at 250 ms cadence. An empty window has ID zero. Weight `-32768` means no usable fresh reading for that group. If the boot number is temporarily unavailable, new shots get no ID, but stored history stays readable.
 
 ### Shot record
 
@@ -107,17 +107,22 @@ A shot appears once its weight has settled. Backflush and tea are not included.
 
 ## Stored data
 
-What the firmware does with a stored record that doesn't fit:
+The firmware loads only the formats below. It deletes a record in any other format or with invalid content, logs `Removed unreadable record: <key>` and continues with the defaults. The app isn't involved.
 
-| Data | Behavior |
-| --- | --- |
-| Dose settings | Loads `DOSE_CFG` v3, or v2 without taught weights. Anything else disables the dose keys until a confirmed replacement (op 14). Continuous keeps working. |
-| Cleaning | Loads `CLEANING` v1. Anything else needs a confirmed repair (op 17). |
-| Shot slots | Deletes a slot with invalid content at startup. A slot that can't be read or deleted blocks new slot writes until it can. |
-| Diagnostics | Loads `DIAG` v2. Anything else stays until an explicit clear (op 13). |
-| Scale assignments | Loads `SCALE_ID` v1 (one scale) or v2 (a pair, M29 only). Anything else needs a new assignment (op 11). |
-| Counters | Loads `USAGE` v1. Anything else needs a reset of all usage counters (op 12). |
-| Boot number, history namespace | If damaged, new shots get no ID and wait in RAM. No command repairs this. Dispensing continues. |
+| Data | Loads | Without a record |
+| --- | --- | --- |
+| Dose settings | `DOSE_CFG` v3, or v2 without taught weights | All doses unset, volumetric |
+| Cleaning | `CLEANING` v1 | Default program and reminder |
+| Tea, machine name | `T_M`, `MACHINE_NAME` | Unset, factory name |
+| Network | The types below | Wi-Fi and MQTT off |
+| Scale assignments | `SCALE_ID` v1 (one scale) or v2 (a pair, M29 only) | No scale assigned |
+| Counters | `USAGE` v1 | Counting starts at zero |
+| Diagnostics | `DIAG` v2 | Empty |
+| Shot slots | 38-byte records | Empty slot |
+| Boot number, history namespace | `SHOT_EPOCH`, `SHOT_NAMESPACE` | If either is damaged or lost while the other or any shot remains, the firmware also deletes the stored shots and starts a new history. Otherwise the app would list them twice. |
+
+- **A record that can't be read right now is never deleted.** The firmware retries, see [internals](internals.md#flash-storage).
+- The whole settings partition is erased only if NVS reports a newer format or no spare page, twice in a row at startup. Any other error leaves it alone.
 
 A rollback after a failed update selects the previous image and doesn't restore stored data.
 

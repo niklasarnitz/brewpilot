@@ -21,10 +21,10 @@ bool DoseSettings::validTargets(DoseMode mode, const DoseValues &targets)
         std::all_of(targets.begin(), targets.end(), [](uint32_t value) { return !value || validDoseWeight(value); }));
 }
 
-void DoseSettings::keepCorrections(const DoseSettings &before, bool repair)
+void DoseSettings::keepCorrections(const DoseSettings &before)
 {
     corrections = {};
-    if (repair || before.mode != mode)
+    if (before.mode != mode)
         return;
     for (unsigned i = 0; i < targets.size(); ++i)
         if (targets[i] == before.targets[i])

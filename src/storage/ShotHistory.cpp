@@ -21,39 +21,23 @@ void ShotHistory::load(PreferenceHelper &preferences)
         return;
     }
     using Read = PreferenceHelper::Read;
+    hiddenSlots = 0;
     for (unsigned slot = 0; slot < shots::capacity; ++slot)
     {
         shots::Record record;
         const auto status = preferences.readShot(slot, record);
-        if (status == Read::Missing)
-            continue;
-        const uint32_t bit = uint32_t(1) << slot;
         if (status == Read::Loaded)
-        {
             log.records[slot] = record;
-            unreadableSlots &= ~bit;
-        }
-        else if (status == Read::Unreadable && preferences.removeShot(slot))
-        {
-            // Invalid content, such as a 30-byte slot from firmware before 0.1.5, never becomes readable.
-            appLog("SHOT", "Removed invalid record in slot %u", slot);
-            log.records[slot] = {};
-            unreadableSlots &= ~bit;
-        }
-        else
-        {
-            if (!(unreadableSlots & bit))
-                appLog("SHOT", "Invalid or unreadable record in slot %u", slot);
-            unreadableSlots |= bit;
-        }
+        else if (status == Read::Unavailable)
+            hiddenSlots |= uint32_t(1) << slot;
     }
     if (!boot && !bootRetry.pending())
         reserveBoot(preferences);
     if (!syncNamespace && !namespaceRetry.pending())
         loadNamespace(preferences);
     preferences.close();
-    journal.lastingCondition(Code::HistoryUnreadable, 0, unreadableSlots != 0, int32_t(unreadableSlots));
-    if (unreadableSlots)
+    journal.lastingCondition(Code::HistoryUnreadable, 0, hiddenSlots != 0, int32_t(hiddenSlots));
+    if (hiddenSlots)
     {
         // The hidden record may own the newest sequence. Don't allocate sequences
         // or overwrite slots until all records can be accounted for.
@@ -61,6 +45,18 @@ void ShotHistory::load(PreferenceHelper &preferences)
         return;
     }
     loadRetry.clear();
+}
+
+bool ShotHistory::dropShots(PreferenceHelper &preferences, bool withBoot)
+{
+    // Without their numbering, stored shots would collide with new ones. The app keeps its own copies.
+    if (!preferences.dropShots(withBoot))
+        return false;
+    appLog("SHOT", "Removed stored shots with unreadable numbering");
+    log = {};
+    unsaved = {};
+    syncNamespace = 0;
+    return true;
 }
 
 void ShotHistory::reserveBoot(PreferenceHelper &preferences)
@@ -75,7 +71,16 @@ void ShotHistory::reserveBoot(PreferenceHelper &preferences)
     for (const auto &record : log.records)
         highestStored = std::max(highestStored, uint32_t(record.id >> 32));
     using Read = PreferenceHelper::Read;
-    const auto status = preferences.reserveBoot(boot, journal.entries().boot, highestStored, unreadableSlots != 0);
+    const auto reserve = [&] {
+        return preferences.reserveBoot(boot, journal.entries().boot, highestStored, hiddenSlots != 0);
+    };
+    auto status = reserve();
+    const bool dropped = status == Read::Unreadable && dropShots(preferences, true);
+    if (dropped)
+    {
+        highestStored = 0;
+        status = reserve();
+    }
     const bool saved = status == Read::Loaded;
     constexpr auto context = uint8_t(diagnostics::Setting::ShotIdentity);
     journal.condition(Code::SettingsUnreadable, context, status == Read::Unreadable);
@@ -87,12 +92,24 @@ void ShotHistory::reserveBoot(PreferenceHelper &preferences)
     }
     else
         bootRetry.start();
+    if (dropped)
+        loadNamespace(preferences); // The old one went with the shots.
 }
 
 void ShotHistory::loadNamespace(PreferenceHelper &preferences)
 {
     using Read = PreferenceHelper::Read;
-    const auto status = preferences.loadHistoryNamespace(syncNamespace, boot != 0);
+    const auto earlierShots = [this] {
+        return std::any_of(log.records.begin(), log.records.end(), [this](const shots::Record &record) {
+            return record.id && uint32_t(record.id >> 32) != boot;
+        });
+    };
+    const auto read = [&] {
+        return preferences.loadHistoryNamespace(syncNamespace, boot != 0, earlierShots(), hiddenSlots != 0);
+    };
+    auto status = read();
+    if (status == Read::Unreadable && dropShots(preferences, false))
+        status = read();
     constexpr auto context = uint8_t(diagnostics::Setting::ShotNamespace);
     journal.condition(Code::SettingsUnreadable, context, status == Read::Unreadable);
     journal.condition(Code::SettingsWrite, context, status == Read::Unavailable);

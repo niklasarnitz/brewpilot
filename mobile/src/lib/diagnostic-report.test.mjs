@@ -132,8 +132,9 @@ test('report retains active contexts with cleared history and does not fill in m
 test('additional audited log formats do not admit interpolated identifiers or trailing payloads', () => {
   const time = '01:32:47';
   const examples = [
-    ['NVS', 'Unreadable record: DOSE_CFG'], ['NVS', 'Unreadable setting: FM_PPL_2'],
-    ['NVS', 'Write not confirmed: BOOTS'], ['BOOT', 'Loop watchdog unavailable (-2); machine disabled'],
+    ['NVS', 'Removed unreadable record: DOSE_CFG'], ['NVS', 'Could not read record: SHOT_EPOCH'],
+    ['NVS', 'Could not remove unreadable record: SHOT07'], ['SHOT', 'Removed stored shots with unreadable numbering'],
+    ['NVS', 'Write not confirmed: T_M'], ['BOOT', 'Loop watchdog unavailable (-2); machine disabled'],
     ['OTA', 'Confirming new image FAILED (0x103)'], ['SHOT', 'Group 2: shot 214750 recorded, 31.1 s, 255 pulses'],
     ['TEA', 'Tea duration NOT saved; left programming'], ['HW', 'Group 1: continuous held'],
     ['HW', 'Solenoid: Open Group Two'],
@@ -142,7 +143,7 @@ test('additional audited log formats do not admit interpolated identifiers or tr
   ].map(([source, text]) => ({ time, source, text }));
   const lines = [...examples,
     ...examples.map((line) => ({ ...line, text: `${line.text}\nsecret-ssid` })),
-    { time, source: 'NVS', text: 'Unreadable setting: secret-key' },
+    { time, source: 'NVS', text: 'Removed unreadable record: secret-key' },
     { time, source: 'HW', text: 'LED: On secret-name' },
   ];
   assert.deepEqual(JSON.parse(diagnosticReport({ lines })).logs, { entries: examples, omitted: examples.length + 2 });

@@ -19,10 +19,14 @@
 extern "C" esp_err_t __real_nvs_flash_init();
 extern "C" esp_err_t __wrap_nvs_flash_init()
 {
-    // Both pinned startup libraries erase the default partition on these two errors.
-    // Leave it intact and report init failure so callers don't use unavailable storage.
+    // Both pinned startup libraries erase the default partition on these two errors, which NVS reports only
+    // after reading every page: a newer format, or a layout without a spare page. Neither goes away by itself.
+    // It costs every stored setting, so make sure with a second look. Any other error leaves the flash alone.
     const auto error = __real_nvs_flash_init();
-    return error == ESP_ERR_NVS_NO_FREE_PAGES || error == ESP_ERR_NVS_NEW_VERSION_FOUND ? ESP_FAIL : error;
+    if (error != ESP_ERR_NVS_NO_FREE_PAGES && error != ESP_ERR_NVS_NEW_VERSION_FOUND)
+        return error;
+    vTaskDelay(pdMS_TO_TICKS(100));
+    return __real_nvs_flash_init();
 }
 #endif
 
@@ -66,9 +70,24 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readFailure(const c
         if (found != ESP_OK)
             return Read::Unavailable;
     }
-    appLog("NVS", "Unreadable record: %s", key);
-    return error == ESP_ERR_NVS_INVALID_LENGTH || error == ESP_ERR_NVS_TYPE_MISMATCH ||
-                   error == ESP_ERR_NVS_NOT_FOUND ? Read::Unreadable : Read::Unavailable;
+    if (error == ESP_ERR_NVS_INVALID_LENGTH || error == ESP_ERR_NVS_TYPE_MISMATCH || error == ESP_ERR_NVS_NOT_FOUND)
+        return Read::Unreadable;
+    appLog("NVS", "Could not read record: %s", key);
+    return Read::Unavailable;
+}
+
+PreferenceHelper::Read PreferenceHelper::CheckedPreferences::dropUnreadable(const char *key, Read status)
+{
+    if (status != Read::Unreadable)
+        return status;
+    const bool removed = remove(key);
+    appLog("NVS", "%s unreadable record: %s", removed ? "Removed" : "Could not remove", key);
+    return removed ? Read::Missing : Read::Unavailable;
+}
+
+bool PreferenceHelper::CheckedPreferences::erase(const char *key)
+{
+    return nvs_find_key(_handle, key, nullptr) == ESP_ERR_NVS_NOT_FOUND || remove(key);
 }
 
 PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readULong(const char *key, uint32_t &value)
@@ -88,6 +107,12 @@ network::Packet PreferenceHelper::readNetwork(Read *result)
     if (result)
         *result = status;
     return packet;
+}
+
+PreferenceHelper::Read PreferenceHelper::dropNetwork()
+{
+    CheckedPreferences store;
+    return store.begin("network", false) ? store.dropUnreadable("config", Read::Unreadable) : Read::Unavailable;
 }
 
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
@@ -111,14 +136,14 @@ PreferenceHelper::Read PreferenceHelper::readMachineName(std::string &name)
     name.clear();
     CheckedPreferences store;
     std::array<char, 33> stored{};
-    if (const auto status = store.openRead("brewpilot"); status != Read::Loaded)
-        return status;
-    if (const auto status = store.readSnapshot("MACHINE_NAME", stored.data(), stored.size()); status != Read::Loaded)
-        return status;
-    if (stored.back() != '\0' || !DoseSettings::validName(stored.data()))
-        return Read::Unreadable;
-    name = stored.data();
-    return Read::Loaded;
+    if (!store.begin("brewpilot", false))
+        return Read::Unavailable;
+    auto status = store.readSnapshot("MACHINE_NAME", stored.data(), stored.size());
+    if (status == Read::Loaded && (stored.back() != '\0' || !DoseSettings::validName(stored.data())))
+        status = Read::Unreadable;
+    if (status == Read::Loaded)
+        name = stored.data();
+    return store.dropUnreadable("MACHINE_NAME", status);
 }
 
 bool PreferenceHelper::writeMachineName(std::string_view name)
@@ -151,7 +176,12 @@ PreferenceHelper::Read PreferenceHelper::readDiagnostics(diagnostics::Log &log)
 {
     if (!open())
         return Read::Unavailable;
-    const auto result = preferences.readSnapshot("DIAG", &log, sizeof(log));
+    auto result = preferences.readSnapshot("DIAG", &log, sizeof(log));
+    if (result == Read::Loaded && !log.valid())
+        result = Read::Unreadable;
+    if (result == Read::Unreadable)
+        log = {};
+    result = preferences.dropUnreadable("DIAG", result);
     close();
     return result;
 }
@@ -165,7 +195,10 @@ PreferenceHelper::Read PreferenceHelper::readUsage(usage::Record &record)
 {
     if (!open())
         return Read::Unavailable;
-    const auto result = preferences.readSnapshot("USAGE", &record, sizeof(record));
+    auto result = preferences.readSnapshot("USAGE", &record, sizeof(record));
+    if (result == Read::Loaded && record.version != usage::Record::format)
+        result = Read::Unreadable;
+    result = preferences.dropUnreadable("USAGE", result);
     close();
     return result;
 }
@@ -190,7 +223,7 @@ PreferenceHelper::Read PreferenceHelper::readCleaning(cleaning::Settings &settin
 {
     if (!open())
         return Read::Unavailable;
-    const auto result = preferences.readCleaningRecord(settings);
+    const auto result = preferences.dropUnreadable(cleaningKey, preferences.readCleaningRecord(settings));
     close();
     return result;
 }
@@ -200,7 +233,7 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readCleaningRecord(
     CleaningRecord record{};
     if (const auto status = readSnapshot(cleaningKey, &record, sizeof(record)); status != Read::Loaded)
         return status;
-    if (record.version != 1)
+    if (record.version != 1 || !record.settings.valid())
         return Read::Unreadable;
     settings = record.settings;
     return Read::Loaded;
@@ -215,7 +248,6 @@ bool PreferenceHelper::writeCleaning(const cleaning::Settings &settings)
 namespace
 {
 constexpr char doseKey[] = "DOSE_CFG";
-constexpr char doseMarker[] = "DOSE_CFG_SEEN";
 struct DoseRecord
 {
     uint32_t version;
@@ -230,53 +262,16 @@ static_assert(unweighedDoseSize == 192 && sizeof(DoseRecord) == 240 &&
               std::has_unique_object_representations_v<DoseRecord>);
 } // namespace
 
-bool PreferenceHelper::CheckedPreferences::markDoseSettings(bool replaceUnreadable)
-{
-    const auto status = readDoseMarker();
-    if (status == Read::Loaded)
-        return true;
-    if ((status == Read::Missing || (status == Read::Unreadable && replaceUnreadable)) &&
-        putULong(doseMarker, 1) == sizeof(uint32_t))
-        return true;
-    appLog("NVS", "Dose publication marker not confirmed");
-    return false;
-}
-
-PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseMarker()
-{
-    uint32_t marker = 0;
-    if (const auto status = readULong(doseMarker, marker); status != Read::Loaded)
-        return status;
-    return marker == 1 ? Read::Loaded : Read::Unreadable;
-}
-
 PreferenceHelper::Read PreferenceHelper::readDoseSettings(DoseSettings &settings)
 {
     if (!open())
         return Read::Unavailable;
-    const auto result = preferences.readDoseSettings(settings);
+    const auto result = preferences.dropUnreadable(doseKey, preferences.readDoseRecord(settings));
     close();
-    return result;
-}
-
-PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseSettings(DoseSettings &settings)
-{
-    const auto status = readDoseRecord(settings);
-    if (status == Read::Missing)
-    {
-        const auto seen = readDoseMarker();
-        if (seen == Read::Unavailable)
-            return seen;
-        if (seen != Read::Missing)
-            return Read::Unreadable;
-        settings = {};
-        return Read::Loaded; // Unprogrammed machine. Save only when explicitly configured.
-    }
-    if (status != Read::Loaded)
-        return status;
-    if (!markDoseSettings())
-        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
-    return Read::Loaded;
+    if (result != Read::Missing)
+        return result;
+    settings = {};
+    return Read::Loaded; // Unprogrammed machine. Save only when explicitly configured.
 }
 
 PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readDoseRecord(DoseSettings &settings)
@@ -310,26 +305,20 @@ bool PreferenceHelper::writeDoseCorrection(const DoseSettings &settings)
 {
     CheckedPreferences store;
     const bool saved = store.begin("brewpilot", false) && store.putDoseRecord(settings);
-    // Backfill the marker if possible, but do not rewrite a confirmed snapshot on its account.
-    diagnostics::journal.condition(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses),
-                                   !saved || !store.markDoseSettings());
+    diagnostics::journal.condition(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses), !saved);
     return saved;
 }
 
 PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettings &settings,
-                                                                const DoseSettings *previous, bool repair)
+                                                                const DoseSettings *previous)
 {
     CheckedPreferences store;
     auto outcome = DoseWrite::Failed;
     if (store.begin("brewpilot", false))
     {
-        // Publish the marker only after a complete snapshot exists.
         outcome = DoseWrite::Uncertain;
         if (store.putDoseRecord(settings))
-        {
-            if (store.markDoseSettings(repair))
-                outcome = DoseWrite::Saved;
-        }
+            outcome = DoseWrite::Saved;
         else if (previous)
         {
             // A config edit always changes editable settings. A buffered correction
@@ -358,6 +347,17 @@ struct ScaleIdentityRecord
 };
 constexpr size_t sharedScaleSize = 9;
 static_assert(sizeof(ScaleIdentityRecord) == 17 && std::has_unique_object_representations_v<ScaleIdentityRecord>);
+
+bool validScales(const ScaleIdentityRecord &record, size_t size)
+{
+    if (!scale::validIdentity(record.identity))
+        return false;
+    if constexpr (groupCount == 2)
+        if (record.version == 2)
+            return size == sizeof(record) && scale::validIdentity(record.secondary) &&
+                   !scale::samePeer(record.identity, record.secondary);
+    return record.version == 1 && size == sharedScaleSize;
+}
 } // namespace
 
 PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &identity, std::optional<scale::Identity> &secondary)
@@ -366,29 +366,19 @@ PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &iden
         return Read::Unavailable;
     ScaleIdentityRecord record{};
     size_t size = 0;
-    const auto result = preferences.readSnapshot(scaleIdentityKey, &record, sizeof(record), &size);
+    auto result = preferences.readSnapshot(scaleIdentityKey, &record, sizeof(record), &size);
+    if (result == Read::Loaded && !validScales(record, size))
+        result = Read::Unreadable;
+    result = preferences.dropUnreadable(scaleIdentityKey, result);
     close();
     if (result != Read::Loaded)
         return result;
-    if (!scale::validIdentity(record.identity))
-        return Read::Unreadable;
-    if (record.version == 1 && size == sharedScaleSize)
-    {
-        identity = record.identity;
-        secondary.reset();
-        return Read::Loaded;
-    }
+    identity = record.identity;
+    secondary.reset();
     if constexpr (groupCount == 2)
-    {
-        if (record.version != 2 || size != sizeof(record) || !scale::validIdentity(record.secondary) ||
-            scale::samePeer(record.identity, record.secondary))
-            return Read::Unreadable;
-        identity = record.identity;
-        secondary = record.secondary;
-        return Read::Loaded;
-    }
-    else
-        return Read::Unreadable;
+        if (record.version == 2)
+            secondary = record.secondary;
+    return Read::Loaded;
 }
 
 bool PreferenceHelper::writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary)
@@ -414,16 +404,17 @@ std::array<char, 8> shotKey(unsigned slot)
     return {'S', 'H', 'O', 'T', char('0' + slot / 10 % 10), char('0' + slot % 10), 0};
 }
 constexpr char shotNamespaceKey[] = "SHOT_NAMESPACE";
-constexpr char shotNamespaceMarker[] = "SHOT_NS_SEEN";
+constexpr char shotEpochKey[] = "SHOT_EPOCH";
 } // namespace
 
 PreferenceHelper::Read PreferenceHelper::readShot(unsigned slot, shots::Record &record)
 {
     shots::StoredBytes bytes{};
-    if (const auto status = preferences.readSnapshot(shotKey(slot).data(), bytes.data(), bytes.size());
-        status != Read::Loaded)
-        return status;
-    return shots::decodeStored(bytes, slot, record) ? Read::Loaded : Read::Unreadable;
+    const auto key = shotKey(slot);
+    auto status = preferences.readSnapshot(key.data(), bytes.data(), bytes.size());
+    if (status == Read::Loaded && !shots::decodeStored(bytes, slot, record))
+        status = Read::Unreadable;
+    return preferences.dropUnreadable(key.data(), status);
 }
 
 bool PreferenceHelper::writeShot(unsigned slot, const shots::StoredBytes &bytes)
@@ -431,87 +422,76 @@ bool PreferenceHelper::writeShot(unsigned slot, const shots::StoredBytes &bytes)
     return writeBlob(shotKey(slot).data(), bytes.data(), bytes.size());
 }
 
-bool PreferenceHelper::removeShot(unsigned slot)
+bool PreferenceHelper::dropShots(bool withBoot)
 {
-    return preferences.remove(shotKey(slot).data());
+    // The namespace goes first. If power fails later, the remaining shots or the missing namespace
+    // still show the damage, and a reused boot number cannot repeat an ID the app knows.
+    if (!preferences.erase(shotNamespaceKey))
+        return false;
+    for (unsigned slot = 0; slot < shots::capacity; ++slot)
+        if (!preferences.erase(shotKey(slot).data()))
+            return false;
+    return !withBoot || preferences.erase(shotEpochKey);
 }
 
 PreferenceHelper::Read PreferenceHelper::reserveBoot(uint32_t &boot, uint32_t atLeast,
-                                                     uint32_t highestStored, bool unreadableSlots)
+                                                     uint32_t highestStored, bool hiddenSlots)
 {
-    constexpr char key[] = "SHOT_EPOCH";
-    constexpr char markerKey[] = "SHOT_EPOCH_SEEN";
     uint32_t saved = 0;
-    uint32_t marker = 0;
-    const auto status = preferences.readULong(key, saved);
-    const auto seen = preferences.readULong(markerKey, marker);
-    if (status == Read::Unavailable || seen == Read::Unavailable)
-        return Read::Unavailable;
-    // If the counter disappears after use, do not start again at boot one.
-    if (status == Read::Unreadable || seen == Read::Unreadable || (seen == Read::Loaded && marker != 1) ||
-        saved < highestStored || saved == UINT32_MAX)
-        return Read::Unreadable;
-    if (!saved)
+    auto status = preferences.readULong(shotEpochKey, saved);
+    if (status == Read::Loaded && (!saved || saved < highestStored || saved == UINT32_MAX))
+        status = Read::Unreadable;
+    if (status == Read::Missing)
     {
-        if (status == Read::Loaded || seen == Read::Loaded || unreadableSlots)
-            return Read::Unreadable;
-        uint32_t namespaceSeen = 0;
-        const auto namespaceMarker = preferences.readULong(shotNamespaceMarker, namespaceSeen);
-        if (namespaceMarker != Read::Missing)
-            return namespaceMarker == Read::Unavailable ? Read::Unavailable : Read::Unreadable;
+        // A new machine has neither shots nor a namespace. Otherwise the counter was lost,
+        // and starting at one would reuse shot IDs the app already knows.
         std::array<uint8_t, sizeof(uint64_t)> bytes{};
-        const auto namespaceRecord = preferences.readSnapshot(shotNamespaceKey, bytes.data(), bytes.size());
-        if (namespaceRecord != Read::Missing)
-            return namespaceRecord == Read::Unavailable ? Read::Unavailable : Read::Unreadable;
+        const auto identity = preferences.readSnapshot(shotNamespaceKey, bytes.data(), bytes.size());
+        if (identity == Read::Unavailable)
+            return identity;
+        if (highestStored || identity != Read::Missing)
+            status = Read::Unreadable;
     }
+    if (status != Read::Loaded && hiddenSlots)
+        return Read::Unavailable; // Decide once every slot has been read.
+    if (status == Read::Unreadable || status == Read::Unavailable)
+        return status;
     // Older firmware numbered shot power-ons separately in 16 bits. Never fall behind it.
     uint32_t legacy = 0;
     if (preferences.readULong("BOOTS", legacy) == Read::Unavailable)
         return Read::Unavailable;
     const auto next = std::max({saved + 1, std::min<uint32_t>(legacy, UINT16_MAX) + 1, atLeast});
-    if (preferences.putULong(key, next) != sizeof(next))
-        return Read::Unavailable;
-    if (seen == Read::Missing && preferences.putULong(markerKey, 1) != sizeof(marker))
+    if (preferences.putULong(shotEpochKey, next) != sizeof(next))
         return Read::Unavailable;
     boot = next;
     return Read::Loaded;
 }
 
-PreferenceHelper::Read PreferenceHelper::loadHistoryNamespace(uint64_t &value, bool bootReserved)
+PreferenceHelper::Read PreferenceHelper::loadHistoryNamespace(uint64_t &value, bool bootReserved,
+                                                              bool earlierShots, bool hiddenSlots)
 {
     std::array<uint8_t, sizeof(uint64_t)> bytes{};
     const auto status = preferences.readSnapshot(shotNamespaceKey, bytes.data(), bytes.size());
-    uint32_t marker = 0;
-    const auto seen = preferences.readULong(shotNamespaceMarker, marker);
-    if (status == Read::Unavailable || seen == Read::Unavailable)
-        return Read::Unavailable;
-    if (status == Read::Unreadable || seen == Read::Unreadable ||
-        (seen == Read::Loaded && marker != 1))
-        return Read::Unreadable;
-    uint64_t candidate;
-    if (status == Read::Missing)
-    {
-        // A missing value after publication is damage, not permission to relabel old records.
-        if (seen == Read::Loaded)
-            return Read::Unreadable;
-        // Do not create evidence of a used ID space before its first reservation succeeds.
-        if (!bootReserved)
-            return Read::Unavailable;
-        const uint64_t high = esp_random();
-        candidate = (high << 32) | esp_random();
-        auto *out = bytes.data();
-        bytes::put(out, candidate);
-        if (!candidate || preferences.putBytes(shotNamespaceKey, bytes.data(), bytes.size()) != bytes.size())
-            return Read::Unavailable;
-    }
-    else
+    if (status == Read::Loaded)
     {
         const auto *in = bytes.data();
-        candidate = bytes::get<uint64_t>(in);
-        if (!candidate)
-            return Read::Unreadable;
+        value = bytes::get<uint64_t>(in);
+        if (value)
+            return Read::Loaded;
     }
-    if (seen == Read::Missing && preferences.putULong(shotNamespaceMarker, 1) != sizeof(marker))
+    if (status == Read::Unavailable || hiddenSlots)
+        return Read::Unavailable;
+    // Shots from earlier boots belong to the lost value. Under a new one the app would list them twice.
+    if (status != Read::Missing || earlierShots)
+        return Read::Unreadable;
+    // Do not create evidence of a used ID space before its first reservation succeeds.
+    if (!bootReserved)
+        return Read::Unavailable;
+    const uint64_t high = esp_random();
+    const uint64_t candidate = (high << 32) | esp_random();
+    auto *out = bytes.data();
+    bytes::put(out, candidate);
+    if (!candidate || preferences.putBytes(shotNamespaceKey, bytes.data(), bytes.size()) != bytes.size())
         return Read::Unavailable;
     value = candidate;
     return Read::Loaded;
@@ -575,7 +555,7 @@ PreferenceHelper::Read PreferenceHelper::readULong(PreferenceKey key, uint32_t &
 
     if (!open())
         return Read::Unavailable;
-    const auto result = preferences.readULong(name, value);
+    const auto result = preferences.dropUnreadable(name, preferences.readULong(name, value));
     close();
     return result;
 }

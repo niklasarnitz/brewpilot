@@ -7,8 +7,8 @@ const replyLimit = 244;
 export const op = {
   settings: 1, health: 2, counters: 3, diagnostics: 4, shotHistory: 5, liveSamples: 6,
   setMode: 7, setTargets: 8, setName: 9, setCleaning: 10, setScale: 11, reset: 12,
-  clearDiagnostics: 13, repairDoses: 14, setTea: 15, scaleAssignments: 16,
-  repairCleaning: 17, scaleActivity: 18, teach: 19, setSecondaryScale: 21, searchScales: 22,
+  clearDiagnostics: 13, setTea: 15, scaleAssignments: 16,
+  scaleActivity: 18, teach: 19, setSecondaryScale: 21, searchScales: 22,
 } as const;
 
 export type MachineRequest = (operation: number, payload: Uint8Array) => Promise<Uint8Array>;

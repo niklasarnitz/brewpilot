@@ -33,8 +33,6 @@ function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: Ma
   const warnings: string[] = [];
   if (boilerFillWarning)
     warnings.push('The boiler has been filling for 2 minutes. Check the water supply.');
-  if (doseState === 'unreadable')
-    warnings.push('Dose settings are unreadable. Continuous still works. Open Settings to replace the dose settings.');
   if (doseState === 'unavailable')
     warnings.push('Dose settings are temporarily unavailable. Continuous still works. Wait for the machine to recover.');
   if (groups.some((g) => g.cycle) && groups.some((g) => g.extracting && !g.cycle))

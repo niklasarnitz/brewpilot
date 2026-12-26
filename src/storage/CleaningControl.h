@@ -23,5 +23,4 @@ public:
     bool ready() const;
     // The mask selects cleaning::fields.
     CommandResult edit(uint8_t mask, const cleaning::Settings &values, bool busy);
-    CommandResult repair(const cleaning::Settings &next, bool busy);
 };

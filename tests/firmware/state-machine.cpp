@@ -325,10 +325,9 @@ int main(int argc, char **argv)
     SCENARIO(settingsKeyMapping);
     SCENARIO(settingsInvalidAndLoadFailure);
     SCENARIO(persistencePowerCuts);
-    SCENARIO(doseMarkerFaults);
     SCENARIO(doseSnapshotValidation);
     SCENARIO(unconfirmedModeCommit);
-    SCENARIO(doseRecoveryAndRepair);
+    SCENARIO(doseRecovery);
     SCENARIO(teaRecovery);
     SCENARIO(corruptStorageIsIsolated);
     SCENARIO(cleaningSettings);

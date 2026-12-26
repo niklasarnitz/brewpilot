@@ -30,14 +30,12 @@ const safeLogs = new Map<string, readonly RegExp[]>([
   ['BOOT', [/^Loop watchdog unavailable \(-?\d{1,10}\); machine disabled$/, /^Flow interrupts unavailable; machine disabled$/]],
   ['OTA', [/^Reading the image state FAILED \(0x[\da-f]{1,8}\)$/, /^Confirming new image (?:succeeded|FAILED) \(0x[\da-f]{1,8}\)$/]],
   ['NVS', [
-    /^(?:Could not open NVS|Dose migration marker not confirmed|Unsupported dose record version)$/,
-    /^Dose record missing after migration or marker unreadable$/,
-    /^Unreadable record: (?:config|DIAG|USAGE|DOSE_CFG|DOSES|SCALE(?:_ID)?|CLEANING|SHOT[01]\d)$/,
-    /^Unreadable setting: (?:DOSE_CFG_SEEN|DOSES_SEEN|SHOT_EPOCH(?:_SEEN)?|FM_P_[LR]_[SD])$/,
-    /^(?:Unreadable setting|Write not confirmed): (?:T_M|FM_PPL_[12]|BOOTS)$/,
+    /^Could not open NVS$/,
+    /^(?:Could not read|Could not remove unreadable|Removed unreadable) record: (?:config|MACHINE_NAME|DIAG|USAGE|DOSE_CFG|SCALE_ID|CLEANING|T_M|BOOTS|SHOT[01]\d|SHOT_(?:EPOCH|NAMESPACE))$/,
+    /^Write not confirmed: T_M$/,
   ]],
   ['SHOT', [
-    /^Invalid or unreadable record in slot \d{1,2}$/,
+    /^Removed stored shots with unreadable numbering$/,
     /^Group [12]: shot \d{1,10} recorded, \d{1,5}\.\d s, \d{1,5} pulses$/,
     /^Shot \d{1,10} (?:saved|NOT saved)$/,
   ]],
@@ -48,7 +46,7 @@ const safeLogs = new Map<string, readonly RegExp[]>([
     /^Solenoid: (?:Open|Close) (?:Boiler Fill|Group One|Group Two|Tea Water Cold Water)$/,
   ]],
   ['BREW', [
-    /^(?:Dose saved|Dose save not confirmed|Dose settings unreadable; automatic dosing disabled)$/,
+    /^(?:Dose saved|Dose save not confirmed|Dose settings unavailable; automatic dosing disabled)$/,
     /^Group [12]: finished at \d{1,10} pulses; target: \d{1,10}; difference: \d{1,10}$/,
     /^Group [12]: finished at \d{1,20} ms; target: \d{1,10}; difference: \d{1,20}$/,
     /^Group [12]: canceled extraction at \d{1,20} of \d{1,10} (?:ms|pulses)$/,
