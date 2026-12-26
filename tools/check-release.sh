@@ -9,7 +9,7 @@ git merge-base --is-ancestor HEAD origin/master || {
   exit 1
 }
 app="$(python3 -c 'import json; print(json.load(open("mobile/app.json"))["expo"]["version"])')"
-test "fw-v$app" = "$tag" || {
+[[ "fw-v$app" == "$tag" ]] || {
   echo "::error::$tag does not match app version $app in mobile/app.json."
   exit 1
 }

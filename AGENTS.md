@@ -60,5 +60,5 @@ Each pass of [the main loop](src/main.cpp) reads the keypad ([InputHandler](src/
 - Split larger work into stacked PRs. Each targets the one before it, builds on its own and keeps preparatory refactors separate from behavior changes.
 - Before you build on a finished branch, get a fresh independent review of it against its base by **Claude Fable 5.2, medium effort**, Standard 1× speed, focused on edge cases. Resolve the findings, add regression tests, rerun the checks and wait for CI.
 - After the last branch of a stack, get a fresh independent integration review of the whole stack against the specification by **GPT-6.3 Astra, medium effort**, Standard 1× speed.
-- Merge only after approval, bottom up.
-- Release only from master: merge the version bump, then tag the merge commit. Never tag a branch. Follow the [release steps](docs/development.md#release).
+- Merge only after approval, bottom up. Squash every PR.
+- Release only from master: merge the version bump, then tag the resulting commit on master. Never tag a branch. Follow the [release steps](docs/development.md#release).
