@@ -2,6 +2,7 @@
 
 #include "ota/UpdateSession.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -9,20 +10,32 @@ namespace releaseService
 {
 inline constexpr size_t ticketSize = 32;
 
+// Call from setup(), before the tasks start. Takes over an install requested before the restart.
+void begin();
+
 // Machine loop only. Actual busy transitions invalidate preparation, probe settling doesn't.
 void setMachineReady(bool safe, bool bootConfirmed, bool probeSettling = false);
 // Machine loop only, after applying outputs. A selected direct update can record
 // its outcome before reboot even though it still holds the machine in update mode.
+// Restarts an idle machine for an accepted install request, and after a failed install to get Bluetooth back.
 void persist(bool idle, bool waterOff);
 bool directRestartAllowed();
+// The ota::Result of a failed install, once. None means interrupted or rolled back. Save it before persist().
+std::optional<int> takeInstallFailure();
 
-// MQTT authorizes the caller first. A broker reset revokes tickets and pending checks.
+// Bluetooth task only. False while a check or an install needs the memory. Once true, no check starts.
+bool mayStartBluetooth(uint64_t seconds);
+// Without Wi-Fi settings there is nothing to wait for.
+void skipCheck();
+bool checking();   // The one check after the start isn't finished yet.
+bool installing(); // This start installs an update, with Bluetooth off.
+
+// MQTT authorizes the caller first. A broker reset revokes tickets.
 void resetMqtt();
-void mqttCheck();
 void mqttInstall(std::string_view ticket);
 
 // Network task only. Poll before publishing online availability, including with no MQTT broker.
-void poll(bool wifi, uint64_t seconds, ota::AttachTrust trust);
+void poll(bool wifi, bool clockSet, uint64_t seconds, ota::AttachTrust trust);
 
 struct Publication
 {

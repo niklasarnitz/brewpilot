@@ -36,6 +36,7 @@ constexpr struct { Source source; Severity severity; } kinds[] = {
     {Source::Scale, Severity::Error},     // ScaleHandoffTimeout
     {Source::Scale, Severity::Warning},   // ScaleReadingLost
     {Source::Scale, Severity::Warning},   // ScaleCupRemoved
+    {Source::Boot, Severity::Warning},    // FirmwareInstall
 };
 static_assert(std::size(kinds) == unsigned(Code::Count));
 }
@@ -140,12 +141,14 @@ void Journal::record(Code code, uint8_t context, int32_t measurement, time_t now
     event = {stamp, measurement, {}, code, context, kind.source, kind.severity};
     std::memcpy(event.firmware, log.firmware, sizeof(event.firmware));
     event.firmware[sizeof(event.firmware) - 1] = '\0';
+    dirty = true;
+    if (unsigned(code) >= log.totals.size())
+        return;
     auto &total = log.totals[unsigned(code)];
     if (!total.count)
         total.first = stamp;
     total.last = stamp;
     ++total.count;
-    dirty = true;
 }
 
 void Journal::condition(Code code, uint8_t context, bool present, int32_t measurement)
@@ -208,6 +211,8 @@ void Journal::clear()
     loadState = LoadState::Ready;
     dirty = true;
 }
+
+void Journal::writeSoon() { nextWrite.clear(); }
 
 void Journal::persist(PreferenceHelper &store, bool idle)
 {

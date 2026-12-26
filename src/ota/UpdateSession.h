@@ -97,12 +97,13 @@ using Status = std::array<uint8_t, 12>;
 
 // Loop only. Confirmation writes OTA metadata, so wait for an idle machine as well as working BLE.
 // A failed check leaves rollback armed and blocks new updates until reset.
+// An image confirmed on an earlier start (proven) only needs the idle machine.
 class Probation
 {
 public:
-    template <typename Confirm> bool poll(bool settled, bool reachable, uint32_t uptime, Confirm confirm)
+    template <typename Confirm> bool poll(bool settled, bool proven, bool reachable, uint32_t uptime, Confirm confirm)
     {
-        if (!checked && settled && reachable && uptime >= 30000)
+        if (!checked && settled && (proven || (reachable && uptime >= 30000)))
         {
             checked = true;
             confirmed = confirm();

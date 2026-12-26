@@ -374,8 +374,9 @@ bool loop(bool settled, bool boilerFilling, bool probeSettling, bool directResta
 {
     if (bootImage == BootImage::Unchecked)
         bootImage = readRunningImage();
+    // A new image must run for 30 s with Bluetooth before an update may overwrite the previous one.
     static ota::Probation probation;
-    bootIsConfirmed = probation.poll(settled && !boilerFilling, reachable, millis(), confirmRunningImage);
+    bootIsConfirmed = probation.poll(settled && !boilerFilling, bootImage == BootImage::Confirmed, reachable, millis(), confirmRunningImage);
 
     // Never wait on flash writes or TLS I/O. Only the BLE task sends notifications.
     auto &update = shared();

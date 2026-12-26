@@ -169,7 +169,7 @@ Result diagnostic(unsigned kind, unsigned index, Writer out)
         }
         return Result::Ok;
     }
-    if (kind != 1 || index >= unsigned(diagnostics::Code::Count))
+    if (kind != 1 || index >= log.totals.size())
         return Result::Invalid;
     const auto &total = log.totals[index];
     out.put(total.count);

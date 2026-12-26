@@ -534,19 +534,23 @@ struct TransferTests
             fake::imageState = ESP_OTA_IMG_PENDING_VERIFY;
         if (boot == "mark-error")
             fake::markImageValid = ESP_FAIL;
-        firmwareUpdate::advertising();
+        if (failedProbation)
+            firmwareUpdate::advertising(); // A confirmed image installs updates with Bluetooth off.
         check(firmwareUpdate::slotCapacity() == (boot == "no-slot" ? 0u : 0x1e0000u), "offers use the real slot capacity");
-        fake::now = 29999;
-        check(!firmwareUpdate::loop(true, false) && fake::stateReads == 1 && fake::confirmations == 0,
+        fake::now = failedProbation ? 29999 : 1000;
+        check(!firmwareUpdate::loop(false, false) && fake::stateReads == 1 && fake::confirmations == 0,
               "read the slot state before persistence, without skipping OTA probation");
+        check(!failedProbation || (!firmwareUpdate::loop(true, false) && fake::stateReads == 1 && fake::confirmations == 0),
+              "an unproven image waits for 30 s even on an idle machine");
         check(firmwareUpdate::canWriteNewShotSlots() == !failedProbation,
               "USB, factory and confirmed images need not defer new shot slots");
-        check(!firmwareUpdate::bootConfirmed(), "release offers still wait for OTA probation");
+        check(!firmwareUpdate::bootConfirmed(), "release offers wait for OTA probation or an idle machine");
         check(!firmwareUpdate::loop(false, false, true), "probe settling cannot bypass probation");
         check(download() == ota::Result::Busy && fake::httpClients == 0,
               "permission to persist shot slots does not bypass the OTA admission delay");
-        ++fake::now;
-        check(!firmwareUpdate::loop(true, true) && fake::confirmations == 0, "probation waits for safety fill");
+        ++fake::now; // 30 s for an unproven image, still about 1 s for a confirmed one.
+        check(!firmwareUpdate::loop(true, true) && fake::confirmations == 0 && !firmwareUpdate::bootConfirmed(),
+              "probation waits for safety fill");
         check(!firmwareUpdate::loop(true, false) && firmwareUpdate::canWriteNewShotSlots() == !failedProbation,
               "the shared boot check retains the write fence if confirmation fails");
         check(firmwareUpdate::bootConfirmed() != failedProbation, "published confirmation agrees with OTA admission");

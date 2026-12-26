@@ -45,6 +45,7 @@ constexpr const char *diagnosticCodes[] = {
     "SettingsUnreadable", "SettingsWrite", "HistoryUnreadable", "HistoryWrite", "JournalUnreadable", "JournalWrite",
     "AbnormalReset", "WatchdogUnavailable", "FlowSetup", "ProbeRead", "BoilerFill", "NoFlow", "ScaleUnavailable",
     "ScaleAborted", "ScaleSessionFailed", "ScaleHandoffTimeout", "ScaleReadingLost", "ScaleCupRemoved",
+    "FirmwareInstall",
 };
 static_assert(std::size(diagnosticCodes) == unsigned(diagnostics::Code::Count));
 
@@ -177,7 +178,7 @@ void history(const diagnostics::Log &log, const JsonSink &write)
         flush();
     }
     json += "],\"totals\":{";
-    for (unsigned i = 0; i < std::size(diagnosticCodes); ++i)
+    for (unsigned i = 0; i < log.totals.size(); ++i)
     {
         const auto &total = log.totals[i];
         if (!total.count)

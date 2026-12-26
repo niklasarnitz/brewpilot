@@ -47,6 +47,7 @@ void setup()
     shotHistory.load(preferenceHelper);
     stateHandler.usageCounters().load(preferenceHelper);
     startSerialLog();
+    releaseService::begin();
     radios.start();
     machineReady = true;
 }
@@ -86,6 +87,11 @@ void loop()
     const auto snapshot = stateHandler.snapshot();
     diagnostics::journalConditions(snapshot, stateHandler.probe().raw);
     radios.publish(snapshot);
+    if (const auto failure = releaseService::takeInstallFailure())
+    {
+        journal.record(diagnostics::Code::FirmwareInstall, 0, *failure);
+        journal.writeSoon(); // A restart may follow.
+    }
     journal.persist(preferenceHelper, idle);
     const auto outputs = state.outputs();
     releaseService::persist(idle, !outputs.pump() && !outputs.tea);

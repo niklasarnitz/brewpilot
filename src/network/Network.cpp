@@ -194,12 +194,6 @@ void queueSetting(const esp_mqtt_event_handle_t message)
     std::string_view value{message->data_len ? message->data : "", size_t(message->data_len)};
     if (key == homeAssistant::firmware::installKey)
         return releaseService::mqttInstall(value);
-    if (key == homeAssistant::firmware::checkKey)
-    {
-        if (value == homeAssistant::firmware::checkPayload)
-            releaseService::mqttCheck();
-        return;
-    }
     const bool destructive = destructiveKey(key);
     if (destructive)
     {
@@ -395,7 +389,7 @@ struct Connection
     {
         // The event also catches a disconnect and reconnect between network task polls.
         if (wifiDisconnected.exchange(false))
-            releaseService::poll(false, seconds, attachBrokerTrust);
+            releaseService::poll(false, false, seconds, attachBrokerTrust);
         if (!WiFi.isConnected())
         {
             if (link != Link::Wifi)
@@ -444,7 +438,8 @@ struct Connection
 
     bool brokerReady(const std::string &subscription)
     {
-        if (!settings.port)
+        // Memory doesn't allow two TLS connections. Only a plain broker connection shows the install progress.
+        if (!settings.port || (settings.tls && releaseService::installing()))
             return false;
         if (!client)
             client = startBroker(settings);
@@ -603,18 +598,24 @@ struct Connection
         if (reconfigured || held != pauseRequested)
         {
             held = pauseRequested;
-            releaseService::poll(false, seconds, attachBrokerTrust);
+            releaseService::poll(false, false, seconds, attachBrokerTrust);
             connection.restart(held);
             appliedGeneration = connection.settings.generation;
         }
         if (!connection.settings.ssid[0] || held)
         {
-            releaseService::poll(false, seconds, attachBrokerTrust);
+            releaseService::poll(false, false, seconds, attachBrokerTrust);
+            releaseService::skipCheck();
             wait = pdMS_TO_TICKS(250);
             continue;
         }
         const bool wifi = connection.wifiReady(seconds);
-        releaseService::poll(wifi, seconds, attachBrokerTrust);
+        releaseService::poll(wifi, diagnostics::synchronizedTime() > 0, seconds, attachBrokerTrust);
+        if (releaseService::checking())
+        {
+            wait = pdMS_TO_TICKS(100); // The broker connection needs memory too.
+            continue;
+        }
         if (!wifi || !connection.brokerReady(subscription))
         {
             wait = pdMS_TO_TICKS(1000);

@@ -30,14 +30,6 @@ bool discovery(std::string_view id, std::string_view name, std::string_view avai
         quote(json, std::string(base).append("/").append(installKey).append("/set"));
     }
     json += common;
-    if (!publish(topic.c_str(), json.c_str()))
-        return false;
-
-    const auto checkTopic = std::string("homeassistant/button/").append(id).append("/firmware_check/config");
-    json = R"({"name":"Check for firmware update","entity_category":"config","unique_id":)";
-    quote(json, std::string(id).append("_firmware_check")).append(R"(,"payload_press":)");
-    quote(json, checkPayload).append(R"(,"command_topic":)");
-    quote(json, std::string(base).append("/").append(checkKey).append("/set")) += common;
-    return publish(checkTopic.c_str(), json.c_str());
+    return publish(topic.c_str(), json.c_str());
 }
 } // namespace homeAssistant::firmware

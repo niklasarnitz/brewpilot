@@ -3,6 +3,7 @@
 #include "NimBLEDevice.h"
 #include "config/SelectedMachine.h"
 #include "network/Network.h"
+#include "ota/ReleaseService.h"
 #include "protocol/Published.h"
 
 #include <cstdarg>
@@ -27,6 +28,7 @@ std::vector<std::string> started;
 std::vector<uint16_t> otaDisconnects;
 unsigned networkDisconnects = 0;
 bool omitNetwork = false;
+unsigned bluetoothHeld = 0;
 std::vector<uint64_t> updatePolls;
 
 NimBLECharacteristic &characteristic(const char *uuid)
@@ -90,8 +92,11 @@ void bootFailures()
 
     resetBoot();
     NimBLEDevice::failInit = true;
+    bluetoothHeld = 3; // The task itself waits for the update check, never startBle().
     startBle(mac);
+    assert(bluetoothHeld == 3);
     runTask();
+    assert(!bluetoothHeld);
     assert(fake::taskDeleted && started.empty() && NimBLEDevice::server.service.characteristics.empty());
     assert(logs == std::vector<std::string>{"BLE init failed; continuing without it"});
     NimBLEDevice::failInit = false;
@@ -392,6 +397,7 @@ std::array<NimBLECharacteristic *, 3> network::characteristics()
 
 void firmwareUpdate::advertising() { started.emplace_back("advertising"); }
 void firmwareUpdate::publishPending() { updatePolls.push_back(fake::now); }
+bool releaseService::mayStartBluetooth(uint64_t) { return !bluetoothHeld || !bluetoothHeld--; }
 void firmwareUpdate::disconnected(uint16_t connection) { otaDisconnects.push_back(connection); }
 void network::disconnected() { ++networkDisconnects; }
 void scale::startClient(bool dual)

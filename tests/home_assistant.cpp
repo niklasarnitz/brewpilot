@@ -279,7 +279,7 @@ static void testDetails(const char *device)
             event = {latest, INT32_MIN, {}, Code::ScaleHandoffTimeout, 255, Source::Scale, Severity::Warning};
             std::fill_n(event.firmware, sizeof(event.firmware), 'v');
         }
-        for (unsigned i = 0; i < unsigned(Code::Count); ++i)
+        for (unsigned i = 0; i < full.totals.size(); ++i)
             full.totals[i] = {UINT32_MAX, latest, latest};
         writeHistory(full);
         assert(history.size() > 4096 && largestPart <= 256); // Parts stay small however full the journal is.

@@ -430,13 +430,14 @@ Image an die Maschine. Dafür braucht die Maschine kein Internet. Während der
 Übertragung in Reichweite bleiben und die App geöffnet lassen.
 
 In Home Assistant beim BrewPilot-Gerät **Firmware** öffnen und **Installieren**
-wählen. **Check for firmware update** stößt die Suche an. Die Maschine lädt
-selbst übers Internet; ein Handy ist nicht nötig. WLAN und MQTT
-bleiben bei der direkten Übertragung für Status und Fortschritt verfügbar, soweit
-die Verbindungen bestehen. Dieser Weg bietet nur neuere passende stabile
+wählen. Die Maschine sucht einmal nach jedem Start; für eine neue Suche neu
+starten. Sie lädt selbst übers Internet; ein Handy ist nicht nötig. Zum
+Installieren startet sie ohne Bluetooth neu, lädt bei vollem Kessel und startet
+noch einmal. Die App ist so lange getrennt. Home Assistant zeigt den Fortschritt,
+außer bei einem Broker mit TLS. Dieser Weg bietet nur neuere passende stabile
 Releases an und installiert nicht automatisch. Ist die Maschine beschäftigt oder
 bricht der Download ab, den aktuellen Stand prüfen und einen neuen Versuch
-ausdrücklich starten. Die Annahme der Anfrage bestätigt die Installation noch nicht.
+ausdrücklich starten. Fehlschläge stehen im Diagnoseverlauf. Die Annahme der Anfrage bestätigt die Installation noch nicht.
 
 ### Firmware über Bluetooth aktualisieren
 
@@ -471,8 +472,8 @@ in `mobile/src/ble/protocol.ts` anheben. Ältere Firmware braucht dann ebenfalls
 
 Beide Übertragungswege starten nur auf Anfrage und bei ruhender
 Maschine: Kessel zuletzt als voll gemessen, keine Füllung, Pumpe aus, kein
-Bezug, kein Tee, kein Rückspülen, kein Programmieren, und die laufende Firmware
-ist mindestens 30 Sekunden alt. Sonst antwortet die Firmware mit „nicht
+Bezug, kein Tee, kein Rückspülen, kein Programmieren. Neue Firmware muss
+außerdem erst als gut gelten (siehe unten). Sonst antwortet die Firmware mit „nicht
 bereit“. **Während des Updates den Dampfhahn nicht öffnen.**
 
 Schon eine in der App geöffnete Programmierung blockiert das Update. Im Update-Modus bleiben die Gruppen- und
