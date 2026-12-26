@@ -120,7 +120,7 @@ export default function Dashboard() {
                     {!!g.target && (
                       <View className="h-1.5 overflow-hidden rounded-full bg-line">
                         <View
-                          className="h-full rounded-full bg-accent"
+                          className="h-full bg-accent"
                           // eslint-disable-next-line no-restricted-syntax -- Live progress has no class.
                           style={{ width: `${Math.min(100, (100 * g.pulses) / g.target)}%` }}
                         />
