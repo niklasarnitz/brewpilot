@@ -1,6 +1,6 @@
 import { use, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
-import { Canvas, Rect, RoundedRect } from '@shopify/react-native-skia';
+import { Canvas, Group, Rect, RoundedRect, rect, rrect } from '@shopify/react-native-skia';
 import { router, Stack } from 'expo-router';
 import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
 import { buttons, errorText } from '@/ble/protocol';
@@ -16,7 +16,7 @@ import { isBusy } from '@/lib/activities';
 import { weighedTenths } from '@/lib/doses';
 import {
   canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, programFailure, programStep,
-  programSteps, supportsWeightLearning, weightBar,
+  programSteps, shotCorrection, supportsWeightLearning, weightBar,
 } from '@/lib/program-progress';
 import { tenths } from '@/lib/shot-format';
 
@@ -74,8 +74,10 @@ function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: n
       {width > 0 && (
         <Canvas style={{ width, height }}>
           <RoundedRect x={0} y={4} width={width} height={8} r={4} color={trackColor} />
-          <RoundedRect x={0} y={4} width={bar.fill * width} height={8} r={4} color={cupColor} />
-          <Rect x={bar.fill * width} y={4} width={bar.drip * width} height={8} color={dripColor} />
+          <Group clip={rrect(rect(0, 4, width, 8), 4, 4)}>
+            <Rect x={0} y={4} width={bar.fill * width} height={8} color={cupColor} />
+            <Rect x={bar.fill * width} y={4} width={bar.drip * width} height={8} color={dripColor} />
+          </Group>
           <Rect x={bar.target * width - 1} y={0} width={2} height={height} color={markColor} />
         </Canvas>
       )}
@@ -104,6 +106,7 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
   }, [baseline, request]);
 
   const dose = result?.dose;
+  const final = last === null ? undefined : Math.round(last * 10);
   const reading = !result && baseline?.request === request;
   return (
     <Card className="gap-2">
@@ -115,9 +118,10 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
           <Text variant="detail">
             {`Target ${tenths(armed)} g · Final ${last.toFixed(1)} g · Drip ${Math.max(0, last - closesAt(armed) / 10).toFixed(1)} g`}
           </Text>
-          {Math.abs(Math.round(last * 10) - armed) >= 5 && (
+          {final !== undefined && Math.abs(final - armed) >= 5 && (
             <Text variant="detail">
-              {`This shot ended at ${last.toFixed(1)} g, so the saved amount was corrected to ${tenths(armed)} g.`}
+              {(dose && shotCorrection(dose, final)) ??
+                `This shot ended at ${tenths(final)} g, so the saved amount was corrected to ${tenths(armed)} g.`}
             </Text>
           )}
         </>
