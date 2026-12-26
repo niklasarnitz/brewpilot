@@ -118,7 +118,7 @@ export default function Dashboard() {
                   <>
                     <Text variant="detail">{pulseCount(g.pulses, g.target)}</Text>
                     {!!g.target && (
-                      <View className="h-1.5 overflow-hidden rounded-full bg-line">
+                      <View className="h-2 overflow-hidden rounded-full bg-line">
                         <View
                           className="h-full bg-accent"
                           // eslint-disable-next-line no-restricted-syntax -- Live progress has no class.
