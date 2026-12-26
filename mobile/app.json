@@ -3,17 +3,17 @@
     "name": "BrewPilot",
     "slug": "brewpilot",
     "scheme": "brewpilot",
-    "version": "0.2.4",
+    "version": "0.2.5",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#000000",
     "ios": {
-      "buildNumber": "10",
+      "buildNumber": "11",
       "bundleIdentifier": "com.niklasarnitz.brewpilot"
     },
     "android": {
-      "versionCode": 9,
+      "versionCode": 10,
       "package": "com.niklasarnitz.brewpilot",
       "adaptiveIcon": {
         "backgroundColor": "#000000",
