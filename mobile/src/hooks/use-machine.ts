@@ -1,52 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PermissionsAndroid, Platform } from 'react-native';
-import { BleATTErrorCode, BleError, BleManager, Characteristic, Device, State, Subscription } from 'react-native-ble-plx';
-import { toByteArray } from 'base64-js';
+import { BleManager } from 'react-native-ble-plx';
 import * as storage from 'expo-secure-store';
-import { Board, decodeInfo, Release, verifyImage } from '@/ble/firmware';
-import { firmwareControl, firmwareData, UpdateProgress, uploadFirmware } from '@/ble/ota';
-import { commandCharacteristic, openBleCommands } from '@/ble/machine-commands';
-import { decodeScaleActivity, machineCommands as machineSettings, selectScaleObservation, type MachineSettings } from '@/ble/machine-settings';
-import { watchNetwork, type NetworkStatus } from '@/ble/watch-network';
-import {
-  telemetry,
-  infoId,
-  decode,
-  logReader,
-  logs,
-  network,
-  networkConfig,
-  firmwareSupport,
-  scaleActivity,
-  service,
-  Snapshot,
-} from '@/ble/protocol';
+import type { UpdateProgress } from '@/ble/ota';
+import { connectMachine, type ConnectedBoard, type LogLine } from '@/ble/machine-connection';
+import { type decodeScaleActivity, machineCommands as machineSettings, selectScaleObservation, type MachineSettings } from '@/ble/machine-settings';
+import type { NetworkStatus } from '@/ble/watch-network';
+import type { Snapshot } from '@/ble/protocol';
 import { bleRecovery } from '@/lib/ble-recovery';
 import { bleInstall } from '@/lib/ble-install';
 import { machineCommands, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
-import { bleAdvertisedId, gattAuthorizationRejected, hardwareId } from '@/lib/machine-identity';
 import { trackPulls, type Pulls } from '@/lib/pulls';
 import { useShotHistory } from '@/hooks/use-shot-history';
 
 type Machine = { id: string; name?: string };
 type Request = { scan: true } | (Machine & { attempt?: number });
 type Discovery = ReturnType<typeof machineDiscovery>;
-// Firmware lines read "[SOURCE] [task] message" (src/Log.cpp).
-export type LogLine = { time: string; source: string; text: string };
-const logFormat = /^\[([^\]]+)\] \[[^\]]*\] (.*)$/;
 const maxAttempts = 4;
 const savedKey = 'machine-discovery-v3';
 let manager: BleManager | undefined;
-
-const pairingFailed = 'Bluetooth pairing did not complete. Reconnect and accept the pairing prompt.';
-function pairingRejected(error: unknown) {
-  return error instanceof BleError && (
-    error.attErrorCode === BleATTErrorCode.InsufficientAuthentication ||
-    error.attErrorCode === BleATTErrorCode.InsufficientEncryption ||
-    error.attErrorCode === BleATTErrorCode.InsufficientEncryptionKeySize
-  );
-}
 
 async function allowed() {
   if (Platform.OS !== 'android') return true;
@@ -70,9 +43,7 @@ export function useMachine() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [pulls, setPulls] = useState<Pulls>();
   const [hasLogs, setHasLogs] = useState(false);
-  const [board, setBoard] = useState<
-    Board & { name: string; updateOnly?: true; install?: (release: Release) => Promise<void> }
-  >();
+  const [board, setBoard] = useState<ConnectedBoard>();
   const [updating, setUpdating] = useState<UpdateProgress & { version: string }>();
   const [installNotice, setInstallNotice] = useState('');
   const [installation] = useState(() => bleInstall((failure) => {
@@ -230,372 +201,68 @@ export function useMachine() {
       setSnapshot(state);
     }
 
-    const bluetooth = bleRecovery((signal, endAttempt) => {
-      let active = true;
-      let scanning = false;
-      let connecting: Device | undefined;
-      const subscriptions: Subscription[] = [];
-      let timer: ReturnType<typeof setTimeout>;
-      let activityTimer: ReturnType<typeof setTimeout>;
-      let discoveryTimer: ReturnType<typeof setInterval>;
-      let detachBle = () => {};
-      let transferring = false;
-      let installed = false;
-      let updateOnly = false;
-      let pending = 0;
-      let tail: Promise<unknown> = Promise.resolve();
-      const writing = () => pending > 0;
-
-      function enqueue<T>(job: () => Promise<T>): Promise<T> {
-        if (!active || installed) return Promise.reject(new Error('Disconnected'));
-        pending++;
-        const run = tail.then(async () => {
-          try {
-            if (!active || installed) throw new Error('Disconnected');
-            return await job();
-          } finally {
-            pending--;
+    const bluetooth = bleRecovery((signal, endAttempt) => connectMachine(signal, {
+      selection,
+      platform: { android: Platform.OS === 'android', allowed, manager: () => (manager ??= new BleManager()) },
+      router,
+      installation,
+      knownName: (id) => savedMachines.current.get(id)?.name,
+      on: {
+        scanning: publishNearby,
+        seen: (id, name) => registry.observe(id, name, performance.now() + 30000),
+        hasLogs: setHasLogs,
+        ready(board) {
+          setBoard(board);
+          if (connectedOnce && selection && board.name !== savedMachines.current.get(selection.id)?.name)
+            rememberMachine(board.name);
+          setReady(true);
+        },
+        updateOnly(board) {
+          clearTimeout(outageTimer);
+          outageTimer = undefined;
+          connectedOnce = true;
+          rememberMachine(board.name);
+          setNotice('');
+          setReconnecting(false);
+          setSettings(undefined);
+          setSnapshot(undefined);
+          setBoard(board);
+        },
+        status: acceptStatus,
+        activity(data) {
+          setActivity(data);
+          setActivityFresh(true);
+        },
+        activityLost: () => setActivityFresh(false),
+        lines: (added) => setLines((old) => [...old, ...added].slice(-500)),
+        network: setMqtt,
+        installing(progress) {
+          if (progress?.phase === 'download') setInstallNotice('');
+          setUpdating(progress);
+        },
+        notice: setNotice,
+        failed(message, { retry, installed }) {
+          bleError = message;
+          const retryDelay = installed ? 5000 : 1500;
+          endAttempt(selection && retry ? retryDelay : undefined);
+          setReady(false);
+          setHasLogs(false);
+          setMqtt((old) => old && { ...old, link: null, tlsIssue: undefined });
+          setActivityFresh(false);
+          setBoard((old) => old && { ...old, install: undefined });
+          if (!installed && !installation.pending) setUpdating(undefined);
+          if (!selection) {
+            setNotice(message);
+            return;
           }
-        });
-        tail = run.catch(() => {});
-        return run;
-      }
-
-      function stopScan() {
-        if (scanning) void manager?.stopDeviceScan().catch(() => {});
-        scanning = false;
-        clearInterval(discoveryTimer);
-      }
-
-      signal.addEventListener('abort', () => {
-        active = false;
-        clearTimeout(timer);
-        clearTimeout(activityTimer);
-        stopScan();
-        subscriptions.splice(0).forEach((sub) => sub.remove());
-        void connecting?.cancelConnection().catch(() => {});
-        detachBle();
-      }, { once: true });
-
-      function fail(message: string, retry = false) {
-        if (!active) return;
-        bleError = message;
-        const retryDelay = installed ? 5000 : 1500;
-        endAttempt(selection && retry ? retryDelay : undefined);
-        setReady(false);
-        setHasLogs(false);
-        setMqtt((old) => old && { ...old, link: null, tlsIssue: undefined });
-        setActivityFresh(false);
-        setBoard((old) => old && { ...old, install: undefined });
-        if (!installed && !installation.pending) setUpdating(undefined);
-        if (!selection) {
-          setNotice(message);
-          return;
-        }
-        if (connectedOnce) {
-          setReconnecting(true);
-          if (outageTimer === undefined)
-            outageTimer = setTimeout(() => retrySelection(message), installed ? 20000 : 12000);
-        }
-      }
-
-      function deadline(ms: number, message: string, retry = false) {
-        clearTimeout(timer);
-        timer = setTimeout(() => fail(message, retry), ms);
-      }
-
-      function install(device: Device, info: Board, release: Release) {
-        return enqueue(() => transfer(device, info, release));
-      }
-
-      async function transfer(device: Device, info: Board, release: Release) {
-        setInstallNotice('');
-        setUpdating({ phase: 'download', version: release.version });
-        const download = new AbortController();
-        const stop = () => download.abort();
-        signal.addEventListener('abort', stop);
-        const timeout = setTimeout(stop, 60000);
-        try {
-          const get = async (url: string) => {
-            const response = await fetch(url, { signal: download.signal });
-            if (!response.ok) throw new Error('Download failed. Check your connection and try again.');
-            return new Uint8Array(await response.arrayBuffer());
-          };
-          const image = await get(release.url);
-          verifyImage(info, release, image);
-          const signature = await get(release.signatureUrl);
-          if (!active) return;
-          const connection = Platform.OS === 'android' ? await device.requestMTU(517) : device;
-          if (!active) return;
-          transferring = true;
-          clearTimeout(timer);
-          setUpdating({ phase: 'waiting', version: release.version });
-          const transferStartedAt = performance.now();
-          await uploadFirmware(
-            connection,
-            image,
-            (progress) => {
-              if (!active) return;
-              if (progress.phase === 'installed' && selection) {
-                installation.wait({ id: selection.id, version: release.version, transferStartedAt });
-              }
-              setUpdating({ ...progress, version: release.version });
-            },
-            signal,
-            signature,
-          );
-          installed = true;
-          if (active) {
-            deadline(30000, 'Firmware installed. Reconnect after the machine restarts.', true);
+          if (connectedOnce) {
+            setReconnecting(true);
+            if (outageTimer === undefined)
+              outageTimer = setTimeout(() => retrySelection(message), installed ? 20000 : 12000);
           }
-        } finally {
-          clearTimeout(timeout);
-          signal.removeEventListener('abort', stop);
-          if (active && !installed) {
-            transferring = false;
-            setUpdating(undefined);
-            // Firmware that can only be updated sends no status the app understands.
-            if (!updateOnly) deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
-          }
-        }
-      }
-
-      // Older firmware: everything stays blocked except the signed update.
-      async function offerUpdate(device: Device, info: Board, characteristics: Characteristic[], id: string,
-        advertisedName: string) {
-        // Protocol 2 has no ID in its info. The advertised name carries the same factory ID.
-        if (info.id !== undefined && hardwareId(info.id) !== id)
-          return fail('Bluetooth identity changed. Scan for the machine again.');
-        const find = (uuid: string) => characteristics.find((item) => item.uuid.toLowerCase() === uuid);
-        if (!find(firmwareControl)?.isWritableWithResponse || !find(firmwareData)?.isWritableWithoutResponse)
-          return fail('This firmware does not support updates from the app. Install new firmware over USB.');
-        try {
-          // Pair now, so that the prompt does not run into the time limit of the update request.
-          // Protocol 2 encrypts only the network settings read, not the update status.
-          await device.readCharacteristicForService(service, find(networkConfig)?.isReadable ? networkConfig : firmwareControl);
-        } catch (error) {
-          if (pairingRejected(error)) return fail(pairingFailed);
-          throw error;
-        }
-        if (!active) return;
-        clearTimeout(timer);
-        clearTimeout(outageTimer);
-        outageTimer = undefined;
-        updateOnly = true;
-        connectedOnce = true;
-        const name = info.name || savedMachines.current.get(id)?.name || advertisedName;
-        rememberMachine(name);
-        setNotice('');
-        setReconnecting(false);
-        setSettings(undefined);
-        setSnapshot(undefined);
-        setBoard({ ...info, id, name, updateOnly, install: (release) => install(device, info, release) });
-      }
-
-      async function connect(device: Device, id: string, advertisedName: string) {
-        stopScan();
-        connecting = device;
-        deadline(15000, 'Connection timed out. Move closer and try again.', true);
-        try {
-          await device.connect({ timeout: 10000 });
-          if (!active) return;
-          function disconnected() {
-            if (installed) return fail('Firmware installed. Reconnect after the machine restarts.', true);
-            if (transferring)
-              return fail('Update interrupted. Reconnect to check the installed version.', true);
-            fail('Connection lost. Reconnect to resume.', true);
-          }
-          subscriptions.push(device.onDisconnected(disconnected));
-          device = await device.discoverAllServicesAndCharacteristics();
-          const characteristics = await device.characteristicsForService(service);
-          if (!active) return;
-          const hasInfo = characteristics.some((item) => item.uuid.toLowerCase() === infoId && item.isReadable);
-          let info: Board | undefined;
-          const installAtInfoRead = installation.pending;
-          if (hasInfo) {
-            try {
-              const value = await device.readCharacteristicForService(service, infoId);
-              info = decodeInfo(toByteArray(value.value ?? ''));
-            } catch {
-              // Info is public. A failed read cannot establish compatibility.
-            }
-          }
-          if (!active) return;
-          if (hasInfo && !info) return fail('Machine information unavailable. Reconnect to retry.', true);
-          if (!info) return fail('Machine information is missing. Check the firmware version.');
-          const support = firmwareSupport(info.protocol);
-          if (support === 'app-outdated') return fail('The machine firmware is newer than this app. Update the app.');
-          if (support === 'none') return fail('This firmware is too old to update from the app. Install new firmware over USB.');
-          if (support === 'update-only') return await offerUpdate(device, info, characteristics, id, advertisedName);
-          const peerId = hardwareId(info.id);
-          if (!peerId || peerId !== id) return fail('Bluetooth identity changed. Scan for the machine again.');
-          const find = (uuid: string) => characteristics.find((item) => item.uuid.toLowerCase() === uuid);
-          const status = find(telemetry);
-          const command = find(commandCharacteristic);
-          if (!status?.isReadable || !status.isNotifiable || !command?.isReadable || !command.isWritableWithResponse)
-            return fail('Machine status or commands are missing. Check the firmware version.');
-          const statusRequestedAt = performance.now();
-          let initialStatus: Snapshot;
-          {
-            try {
-              const value = await device.readCharacteristicForService(service, telemetry);
-              initialStatus = decode(toByteArray(value.value ?? ''));
-            } catch (error) {
-              if (pairingRejected(error)) return fail(pairingFailed);
-              throw error;
-            }
-          }
-          function acceptActivity(data: ReturnType<typeof decodeScaleActivity>) {
-            clearTimeout(activityTimer);
-            if (active) {
-              setActivity(data);
-              setActivityFresh(true);
-              activityTimer = setTimeout(() => setActivityFresh(false), 1500);
-            }
-          }
-          let initialActivity: ReturnType<typeof decodeScaleActivity>;
-          try {
-            const value = await device.readCharacteristicForService(service, scaleActivity);
-            initialActivity = decodeScaleActivity(toByteArray(value.value ?? ''));
-          } catch {
-            return fail('Incompatible machine activity. Use matching app and firmware versions.');
-          }
-          if (!active) return;
-          if (Platform.OS === 'android')
-            device = await device.requestMTU(247).catch(() => device);
-          if (!active) return;
-          if (!manager || !router) return fail('Bluetooth command connection ended. Reconnect to retry.', true);
-          let send: Awaited<ReturnType<typeof openBleCommands>>;
-          try {
-            const ble = manager;
-            send = await enqueue(() => openBleCommands(device, ble, signal));
-          } catch {
-            return fail('Bluetooth commands unavailable or incompatible. Check the firmware version and reconnect.');
-          }
-          if (!active) return;
-          const commandRouter = router;
-          const name = info?.name || savedMachines.current.get(id)?.name || advertisedName;
-          registry.observe(id, name, performance.now() + 30000);
-          setHasLogs(!!find(logs)?.isNotifiable);
-          const read = logReader();
-          function initializeStatus(bytes: Uint8Array) {
-            if (info) {
-              const board = info;
-              if ((bytes[7] === 1) !== (board.machine === 'rancilio-s27')) {
-                fail('Machine information does not match its status.');
-                return false;
-              }
-              setBoard({
-                ...board,
-                id: board.id === undefined ? undefined : peerId,
-                name,
-                install: find(firmwareControl)?.isWritableWithResponse && find(firmwareData)?.isWritableWithoutResponse ? (release) => install(device, board, release) : undefined,
-              });
-            }
-            if (connectedOnce && name !== savedMachines.current.get(id)?.name) rememberMachine(name);
-            detachBle = commandRouter.attach(id, { request: (op, bytes) => enqueue(() => send(op, bytes)), failed: () => {
-              fail('Bluetooth command connection stopped. Reconnecting…', true);
-            } });
-            acceptActivity(initialActivity);
-            setReady(true);
-            return true;
-          }
-          let first = true;
-          subscriptions.push(
-            device.monitorCharacteristicForService(service, telemetry, (error, data) => {
-              if (!active) return;
-              if (installed && error) return disconnected();
-              if (error || !data?.value)
-                return fail('Bluetooth status stopped. Reconnecting…', true);
-              try {
-                const bytes = toByteArray(data.value);
-                const state = decode(bytes);
-                const firstStatus = first;
-                if (first) {
-                  first = false;
-                  if (!initializeStatus(bytes)) return;
-                }
-                acceptStatus(state, name);
-                if (firstStatus && info && peerId === selection?.id)
-                  installation.verifyBle(installAtInfoRead, peerId, info.firmware, statusRequestedAt, initialStatus.uptime);
-                if (!transferring) deadline(4000, 'Machine updates stopped. Reconnect to resume.', true);
-              } catch {
-                fail('Unsupported machine data. Check the firmware version.');
-              }
-            }),
-          );
-          if (find(logs)?.isNotifiable)
-            subscriptions.push(
-              device.monitorCharacteristicForService(service, logs, (error, data) => {
-                if (!active) return;
-                if (error || !data?.value)
-                  return setNotice('Log stream stopped. Reconnect to resume logging.');
-                const batch = read(toByteArray(data.value));
-                if (batch.length) {
-                  const time = new Date().toTimeString().slice(0, 8);
-                  const parsed = batch.map((line) => {
-                    const match = logFormat.exec(line);
-                    return match
-                      ? { time, source: match[1], text: match[2] }
-                      : { time, source: 'Other', text: line };
-                  });
-                  setLines((old) => [...old, ...parsed].slice(-500));
-                }
-              }),
-            );
-          if (find(network)?.isWritableWithResponse && find(networkConfig)?.isReadable)
-            watchNetwork(device, signal, enqueue, writing, setMqtt);
-          subscriptions.push(device.monitorCharacteristicForService(service, scaleActivity, (error, data) => {
-            if (!active || !bleReady) return;
-            try {
-              if (error || !data?.value) throw new Error('Scale activity unavailable');
-              acceptActivity(decodeScaleActivity(toByteArray(data.value)));
-            } catch {
-              setActivityFresh(false);
-            }
-          }));
-        } catch (error) {
-          if (active && gattAuthorizationRejected(error)) {
-            setNotice(pairingFailed);
-            return fail(pairingFailed);
-          }
-          fail('Could not connect. Check that no other device is connected.', true);
-        }
-      }
-
-      async function startBle() {
-        if (!(await allowed())) return fail('Allow Bluetooth access in Settings, then try again.');
-        if (!active) return;
-        const ble = (manager ??= new BleManager());
-        deadline(20000, 'Bluetooth did not start. Check permissions and try again.', true);
-        subscriptions.push(
-          ble.onStateChange((state) => {
-            if (!active || state === State.Unknown || state === State.Resetting) return;
-            if (state === State.Unauthorized)
-              return fail('Allow Bluetooth access in Settings, then try again.');
-            if (state === State.Unsupported)
-              return fail('This device does not support Bluetooth LE.');
-            if (state !== State.PoweredOn) return fail('Turn on Bluetooth and try again.', true);
-            if (connecting || scanning) return;
-            scanning = true;
-            clearTimeout(timer);
-            if (!selection) discoveryTimer = setInterval(publishNearby, 1000);
-            void ble
-              .startDeviceScan([service], { allowDuplicates: !selection }, (error, device) => {
-                if (!active || !scanning) return;
-                if (error) return fail('Scan failed. Check Bluetooth permissions and try again.', true);
-                const name = device?.localName ?? device?.name;
-                const id = bleAdvertisedId(name);
-                if (!device || !name || !id) return;
-                registry.observe(id, savedMachines.current.get(id)?.name ?? name, performance.now() + 30000);
-                if (id === selection?.id) void connect(device, id, name);
-              })
-              .catch(() => fail('Could not start scanning. Check Bluetooth permissions.', true));
-          }, true),
-        );
-      }
-      void startBle().catch(() => fail('Could not access Bluetooth. Check device settings.'));
-    });
+        },
+      },
+    }));
 
     if (selection) {
       outageTimer = setTimeout(() => retrySelection(
