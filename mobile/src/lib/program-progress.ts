@@ -1,6 +1,7 @@
 import type { MachineSettings, programStates } from '@/ble/machine-settings';
 import { buttons } from '../ble/protocol.ts';
 import type { Session } from '@/context/machine';
+import { weighedTarget } from './doses.ts';
 
 // The steps of one program-by-weight shot as the page lists them.
 export const programSteps = ['Arm', 'Tare', 'Pour', 'Measure drip', 'Save', 'Done'] as const;
@@ -84,6 +85,12 @@ type DoseSettings = Pick<MachineSettings, 'mode' | 'doseState' | 'targets' | 'na
 const same = (a: MachineSettings['weighed'][number], b: MachineSettings['weighed'][number]) =>
   a.amount === b.amount && a.tenths === b.tenths && a.flow === b.flow;
 
+const doseValue = (mode: number, amount: number) => mode === 2 ? (amount / 1000).toFixed(2) : String(amount);
+function doseAmount(mode: number, amount: number) {
+  if (mode === 2) return `${doseValue(mode, amount)} s`;
+  return amount === 1 ? '1 pulse' : `${amount} pulses`;
+}
+
 // The dose key the shot taught: the one whose target or weighed record changed, so a shot that
 // saves the same amount still names its key. Pulses in Volumetric mode, seconds in Timed mode.
 export function learnedDose(before: DoseSettings, after: DoseSettings) {
@@ -92,11 +99,26 @@ export function learnedDose(before: DoseSettings, after: DoseSettings) {
   if (key < 0) return undefined;
   const name = after.names[key].trim() || buttons[key];
   const grams = after.weighed[key].tenths;
-  const value = (amount: number) => after.mode === 2 ? (amount / 1000).toFixed(2) : String(amount);
-  const amount = `${value(after.targets[key])} ${after.mode === 2 ? 's' : 'pulses'}`;
+  const amount = doseAmount(after.mode, after.targets[key]);
   const previous = before.targets[key];
   return {
     title: grams ? `${name} saved for ${(grams / 10).toFixed(1)} g` : `${name} saved`,
-    change: previous ? `${amount} (before: ${value(previous)})` : amount,
+    change: previous ? `${amount} (before: ${doseValue(after.mode, previous)})` : amount,
+    mode: after.mode,
+    weighed: after.weighed[key],
   };
+}
+
+// What the machine changed between the shot and the dose it saved. The record holds only the saved
+// amount, so its measured flow gives back what the shot itself used to reach its final weight.
+export function shotCorrection(
+  { mode, weighed }: Pick<NonNullable<ReturnType<typeof learnedDose>>, 'mode' | 'weighed'>,
+  final: number,
+) {
+  if (!weighed.flow) return undefined;
+  const shot = weighedTarget(weighed, final);
+  const saved = weighed.amount - shot;
+  if (!saved) return undefined;
+  return `This shot ended at ${(final / 10).toFixed(1)} g after ${doseAmount(mode, shot)}. ` +
+    `The saved dose is ${doseAmount(mode, Math.abs(saved))} ${saved < 0 ? 'less' : 'more'}.`;
 }
