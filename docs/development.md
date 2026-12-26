@@ -38,7 +38,15 @@ Firmware installs only images signed with the BrewPilot key: ECDSA P-256 over th
 
 ## Release
 
-Publish a GitHub release with the tag `fw-vX.Y.Z`. GitHub Actions builds and signs one image per machine and PCB revision, such as `BrewPilot-rancilio-s27-pcb-0.3-fw-v1.2.0.bin`, and attaches `firmware.json`. PCB releases such as `v0.3` build nothing.
+App and firmware share one version.
+
+1. Open a PR that sets the version in `mobile/app.json`, `mobile/package.json` and `mobile/package-lock.json`, and raises `buildNumber` and `versionCode` in `mobile/app.json`.
+2. Merge it with a merge commit.
+3. Publish a GitHub release that creates the tag `fw-vX.Y.Z` on that merge commit on master.
+
+Never tag a branch: until it is merged, builds from master carry the old version and are offered the release as an update. The release workflows fail if the tag is not on master or doesn't match the app version. Don't move a published tag. Release a new version instead.
+
+GitHub Actions builds and signs one image per machine and PCB revision, such as `BrewPilot-rancilio-s27-pcb-0.3-fw-v1.2.0.bin`, and attaches `firmware.json`. PCB releases such as `v0.3` build nothing.
 
 - Machines read `firmware.json` from the release GitHub marks as latest. After any other release, the workflow marks the newest stable firmware release as latest again.
 - `firmware.json` also lists older images that are still the newest fit for a dropped board or a smaller update slot. **Don't delete those releases or their assets.** The [protocol](machine-protocol.md#release-manifest) describes the format.
