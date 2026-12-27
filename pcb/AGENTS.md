@@ -11,9 +11,9 @@ Treat them as project decisions for the existing hardware and installation,
 not as independently measured results or guarantees for other configurations.
 
 - **Input protection and flowmeters:** The owner explicitly accepts D6–D8 as
-  fitted (5.1 V Zeners), the direct ESP32 input connections without series
-  current limiting, and the discrepancy between the 3.3 V supply at J2/J3 and
-  the 5 V flowmeter wiring note. These remain known electrical limitations:
+  fitted (5.1 V Zeners) and the direct ESP32 input connections without series
+  current limiting. J2/J3 supply the flowmeters with 3.3 V, see
+  [wiring](../docs/wiring.md). These remain known electrical limitations:
   the clamps do not establish 5 V tolerance or reliable protection of 3.3 V
   GPIOs. Preserve this design unless a change is requested. Report it as an
   accepted risk, rather than repeatedly blocking the unchanged design on it.
@@ -38,9 +38,8 @@ not as independently measured results or guarantees for other configurations.
 The relay reset/off-state and mounting hardware clearance are separate issues,
 not covered by these acceptances.
 
-## Approved matrix / I2C revision
+## Matrix and I2C pins
 
-The approved 2026-10-10 revision supersedes the interim pin revert:
 J4.1/J4.3 use GPIO36/39; J5.4/J5.5 use GPIO13/14. J13 alone uses GPIO21/22,
 with existing 4.7 kΩ pull-ups R15/R16. Fit 10 kΩ pull-ups R22–R27 on
 GPIO36/39/23/25/26/27 and use `INPUT` in both machine variants. GPIO12
@@ -48,14 +47,12 @@ retains `INPUT_PULLUP` only after boot; a permanent external pull-up risks
 the MTDI flash-voltage strap. Flow inputs 16/35 use existing R9/R8 and `INPUT`.
 Keep boiler GPIO34/R7/R5, SSR pulldowns R17–R21, centered assemblies and
 clearance rules unchanged. The approved via budget for F01/F03/F10/F11 and
-I2C together is at most 5 rather than the original 4. The ten pull-ups
+I2C together is at most 5. The ten pull-ups
 R8/R9/R15/R16/R22–R27 share one straight row.
 
 For matrix wiring or pull-mode changes, check the schematic and update both
 machine variants with the hardware. Select the machine through its
 PlatformIO environment; `tools/build-firmware.sh` builds both without uploading.
-Old PCB wiring and new firmware are incompatible. The revision is integrated
-in `pcb/BrewPilot.kicad_sch` and `pcb/BrewPilot.kicad_pcb`.
 Logical contact-model tests do not verify the actual keyboard, boot behavior
 or I2C device operation.
 Push, flash and fabrication require separate owner authorization.
@@ -67,12 +64,11 @@ U1's two courtyards cover the PCB-level socket strips, assuming the confirmed
 elevated module; reassess this geometry if header height or under-module parts
 change. J13 is a 1x4 2.54 mm right-angle pin header for I2C (pin 1 GND, 2 3V3,
 3 SCL, 4 SDA) whose pins point at the left board edge and end about 1.5 mm
-inside it; it replaced the RJ45 on 2026-11-21. DRC does not verify physical fit; recheck
+inside it. DRC does not verify physical fit; recheck
 module and connector clearances for mechanical changes.
 
 ## Fabrication exports
 
-The obsolete May, June and July 2026 fabrication exports were removed at the
-owner's request. Generate Gerbers and drill files together from the intended
+Generate Gerbers and drill files together from the intended
 current KiCad revision when a new fabrication export is requested. Historical
 exports in Git or backup directories are not release files.
