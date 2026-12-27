@@ -3,7 +3,7 @@ import { PermissionsAndroid, Platform } from 'react-native';
 import { BleManager } from 'react-native-ble-plx';
 import * as storage from 'expo-secure-store';
 import type { UpdateProgress } from '@/ble/ota';
-import { connectMachine, type ConnectedBoard, type LogLine } from '@/ble/machine-connection';
+import { MachineConnection, type ConnectedBoard, type LogLine } from '@/ble/machine-connection';
 import { type decodeScaleActivity, machineCommands as machineSettings, selectScaleObservation, type MachineSettings } from '@/ble/machine-settings';
 import type { NetworkStatus } from '@/ble/watch-network';
 import type { Snapshot } from '@/ble/protocol';
@@ -201,7 +201,7 @@ export function useMachine() {
       setSnapshot(state);
     }
 
-    const bluetooth = bleRecovery((signal, endAttempt) => connectMachine(signal, {
+    const bluetooth = bleRecovery((signal, endAttempt) => new MachineConnection(signal, {
       selection,
       platform: { android: Platform.OS === 'android', allowed, manager: () => (manager ??= new BleManager()) },
       router,
@@ -262,7 +262,7 @@ export function useMachine() {
           }
         },
       },
-    }));
+    }).start());
 
     if (selection) {
       outageTimer = setTimeout(() => retrySelection(

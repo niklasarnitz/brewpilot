@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { bleInstall } from '../lib/ble-install.ts';
 import { machineCommands } from '../lib/machine-commands.ts';
-import { connectMachine } from './machine-connection.ts';
+import { MachineConnection } from './machine-connection.ts';
 import { commandCharacteristic } from './machine-commands.ts';
 import { firmwareControl, firmwareData } from './ota.ts';
 import { infoId, logs, newestProtocol, scaleActivity, telemetry } from './protocol.ts';
@@ -69,8 +69,8 @@ function setup(t, { selection = { id }, allowed = true, board = info, values = {
   const names = () => events.map(([name]) => name);
   const last = (name) => events.findLast(([event]) => event === name);
   const notify = (uuid, bytes) => monitors.get(uuid)(null, value(bytes));
-  connectMachine(controller.signal, { selection, router, installation, on, knownName: () => undefined,
-    platform: { android: false, allowed: async () => allowed, manager: () => manager } });
+  new MachineConnection(controller.signal, { selection, router, installation, on, knownName: () => undefined,
+    platform: { android: false, allowed: async () => allowed, manager: () => manager } }).start();
   return { controller, events, names, last, monitors, notify, calls, radio, device, router, stored, installation };
 }
 
