@@ -387,7 +387,8 @@ PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &iden
 
 bool PreferenceHelper::writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary)
 {
-    const ScaleIdentityRecord record{secondary ? scalePairVersion : sharedScaleVersion, identity, secondary.value_or(scale::Identity{})};
+    const uint8_t version = secondary ? scalePairVersion : sharedScaleVersion;
+    const ScaleIdentityRecord record{version, identity, secondary.value_or(scale::Identity{})};
     return writeBlob(scaleIdentityKey, &record, secondary ? sizeof(record) : sharedScaleSize);
 }
 
