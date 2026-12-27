@@ -24,6 +24,7 @@ ESP32 firmware, a controller PCB and a phone app for the Rancilio S27 and La Cim
 | Scale drivers | [Scale driver notes](src/ble/scales/README.md) |
 
 - If a change alters behavior, update its doc in the same PR.
+- Raise the protocol number whenever an older app or older firmware would misread or miss something it needs. Change it on both sides in the same PR: `protocol` in `src/protocol/Telemetry.h` and `newestProtocol` in `mobile/src/ble/protocol.ts`.
 - Describe how it works now, not how it got there. Git has the history.
 - Each fact lives in one place. Link to it instead of repeating it.
 - Write docs in English. Link every new doc from this table.
