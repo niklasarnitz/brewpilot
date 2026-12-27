@@ -49,13 +49,28 @@ struct QueuedCommand
     uint32_t generation;
     uint32_t connection;
 };
-// A save takes effect on the machine loop before the network task replaces the client.
+// Settings from MQTT cross three tasks. Each counter catches something that changed on the way,
+// even if it looks the same again now.
+//
+// Counter           | Changes when                        | Changed by         | Blocks
+// savedGeneration   | network settings are saved          | machine loop       | nothing itself; the next two compare with it
+// clientGeneration  | a broker client starts              | network task       | commands from a client with older settings
+// appliedGeneration | the connection restarts             | network task       | showing the app the old connection's status
+// cancelEpoch       | water starts or ends                | machine loop       | CancelArm sent before the change
+// settingEpoch      | water or programming starts or ends | machine loop       | other commands sent before the change
+// connectionEpoch   | the broker connects or disconnects  | MQTT, network task | commands and messages of an earlier session
+// actionSerial      | a destructive action is confirmed   | MQTT task          | using the same confirmation twice
+//
+// cancelEpoch and settingEpoch: odd while busy, which refuses commands right away.
+// connectionEpoch: odd while connected.
+// ReleaseService.cpp has three more for updates.
 std::atomic<uint32_t> savedGeneration{0};
 std::atomic<uint32_t> clientGeneration{0};
 std::atomic<uint32_t> appliedGeneration{0};
-// Odd epochs block admission. A transition also invalidates sends still in flight on the MQTT task.
 std::atomic<uint32_t> cancelEpoch{1};
 std::atomic<uint32_t> settingEpoch{1};
+std::atomic<uint32_t> connectionEpoch{0};
+std::atomic<uint32_t> actionSerial{0};
 QueueHandle_t commands;
 std::atomic<bool> paused{false};
 std::atomic<bool> wifiDisconnected{false};
@@ -158,9 +173,6 @@ std::mutex nameLock;
 std::atomic<bool> nameChanged{false};
 std::string commandPrefix;
 std::string availability;
-// Odd epochs identify live sessions; disconnect retires their commands immediately.
-std::atomic<uint32_t> connectionEpoch{0};
-std::atomic<uint32_t> actionSerial{0};
 std::atomic<bool> sampleDetails{false};
 QueueHandle_t details;
 
