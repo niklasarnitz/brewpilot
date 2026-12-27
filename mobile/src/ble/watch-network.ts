@@ -2,7 +2,7 @@ import { fromByteArray, toByteArray } from 'base64-js';
 import type { Device } from 'react-native-ble-plx';
 import type { Dispatch, SetStateAction } from 'react';
 import { decodeNetwork, decodeNetworkConfig, decodeNetworkTlsIssue,
-  network, networkConfig, networkTlsIssue, saveNetwork, service } from './protocol.ts';
+  network, networkConfig, networkTlsIssue, saveNetwork, service } from '@/ble/protocol';
 
 export type NetworkStatus = {
   link: number | 'applying' | null;

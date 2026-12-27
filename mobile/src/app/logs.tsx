@@ -14,7 +14,7 @@ import { Action } from '@/components/ui/action';
 import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
-import type { LogLine } from '@/hooks/use-machine';
+import type { LogLine } from '@/ble/machine-connection';
 import { filterLogs, logSeverities } from '@/lib/log-filters';
 
 // How close to the bottom a scroll has to stop to count as being at the latest line.

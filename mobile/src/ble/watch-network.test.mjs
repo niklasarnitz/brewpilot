@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { network, networkConfig } from './protocol.ts';
-import { watchNetwork } from './watch-network.ts';
+import { network, networkConfig } from '@/ble/protocol';
+import { watchNetwork } from '@/ble/watch-network';
 
 test('disconnect during the first settings packet stops the save and queued reload', async (t) => {
   const controller = new AbortController();

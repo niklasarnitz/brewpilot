@@ -1,4 +1,4 @@
-import type { LogLine } from '@/hooks/use-machine';
+import type { LogLine } from '@/ble/machine-connection';
 
 export const logSeverities = ['All', 'Notice', 'Warning', 'Error', 'Unclassified'] as const;
 

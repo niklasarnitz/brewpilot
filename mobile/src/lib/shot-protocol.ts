@@ -1,5 +1,5 @@
-import { decodeShotRecord } from '../ble/protocol.ts';
-import { op, type MachineRequest } from './machine-commands.ts';
+import { decodeShotRecord } from '@/ble/protocol';
+import { op, type MachineRequest } from '@/lib/machine-commands';
 
 const historySlots = 20;
 const summarySize = 38;

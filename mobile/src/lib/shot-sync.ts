@@ -1,7 +1,7 @@
-import { MachineCommandRejected, type MachineRequest } from './machine-commands.ts';
-import { readLiveSamples, readShotSummaries } from './shot-protocol.ts';
-import { storedId, type createShotHistory } from './shot-history.ts';
-import { minimumShotMs, weightsOf, type FinishedShot, type Sample } from './shots.ts';
+import { MachineCommandRejected, type MachineRequest } from '@/lib/machine-commands';
+import { readLiveSamples, readShotSummaries } from '@/lib/shot-protocol';
+import { storedId, type createShotHistory } from '@/lib/shot-history';
+import { minimumShotMs, weightsOf, type FinishedShot, type Sample } from '@/lib/shots';
 
 type Store = Pick<Awaited<ReturnType<typeof createShotHistory>>, 'merge' | 'discardCapture'>;
 type Window = {

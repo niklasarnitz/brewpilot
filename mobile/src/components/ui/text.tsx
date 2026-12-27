@@ -1,6 +1,6 @@
 import { Text as NativeText, type TextProps } from 'react-native';
 import type { VariantProps } from 'tailwind-variants';
-import { tv } from './variants';
+import { tv } from '@/components/ui/variants';
 
 const text = tv({
   variants: {

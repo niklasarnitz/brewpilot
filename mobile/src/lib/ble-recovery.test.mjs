@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bleRecovery } from './ble-recovery.ts';
-import { machineCommands } from './machine-commands.ts';
+import { bleRecovery } from '@/lib/ble-recovery';
+import { machineCommands } from '@/lib/machine-commands';
 
 test('a retried connection replaces the link, and events from the dead one are ignored', async ({ mock }) => {
   mock.timers.enable({ apis: ['setTimeout'] });

@@ -13,3 +13,9 @@ export function gattAuthorizationRejected(error: unknown) {
   return ('attErrorCode' in error && [5, 8, 12, 15].some((code) => code === error.attErrorCode))
     || ('androidErrorCode' in error && error.androidErrorCode === 0x89);
 }
+
+export function pairingRejected(error: unknown) {
+  // ATT insufficient authentication, key size, or encryption.
+  return typeof error === 'object' && error !== null && 'attErrorCode' in error
+    && [5, 12, 15].some((code) => code === error.attErrorCode);
+}

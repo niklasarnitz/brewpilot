@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { applyShotChanges, createShotHistory } from './shot-history.ts';
-import { MachineCommandRejected } from './machine-commands.ts';
-import { readLiveSamples, readShotSummaries } from './shot-protocol.ts';
-import { shotSync } from './shot-sync.ts';
+import { applyShotChanges, createShotHistory } from '@/lib/shot-history';
+import { MachineCommandRejected } from '@/lib/machine-commands';
+import { readLiveSamples, readShotSummaries } from '@/lib/shot-protocol';
+import { shotSync } from '@/lib/shot-sync';
 
 // Run the store's SQL on SQLite without loading Expo's native runtime in Node.
 function adapter(db) {

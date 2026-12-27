@@ -6,7 +6,7 @@ import {
   type TextInputProps,
   type TextInputRef,
 } from "@expo/ui";
-import { tv } from "./variants";
+import { tv } from "@/components/ui/variants";
 
 const field = tv({ base: "min-h-12 justify-center rounded-xl bg-page" });
 

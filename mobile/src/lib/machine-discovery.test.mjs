@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { machineDiscovery } from './machine-discovery.ts';
+import { machineDiscovery } from '@/lib/machine-discovery';
 
 test('machines that share a name stay apart by hardware ID', () => {
   const discovery = machineDiscovery();

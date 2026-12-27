@@ -1,6 +1,7 @@
 // https://docs.expo.dev/guides/using-eslint/
 const { defineConfig } = require('eslint/config');
 const expoConfig = require('eslint-config-expo/flat');
+const relativeImports = require('eslint-plugin-no-relative-import-paths');
 const tailwind = require('eslint-plugin-better-tailwindcss');
 
 // Lint against NativeWind's native preset, which defines ios:, android: and native: variants.
@@ -14,6 +15,14 @@ module.exports = defineConfig([
   expoConfig,
   {
     ignores: ['dist/*'],
+  },
+  {
+    // Import from src as @/. `npm run lint -- --fix` rewrites relative imports.
+    files: ['src/**/*.{ts,tsx,mjs}'],
+    plugins: { 'no-relative-import-paths': relativeImports },
+    rules: {
+      'no-relative-import-paths/no-relative-import-paths': ['error', { allowSameFolder: false, rootDir: 'src', prefix: '@' }],
+    },
   },
   {
     files: ['**/*.test.mjs'],

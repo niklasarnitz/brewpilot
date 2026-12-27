@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { diagnosticReport } from './diagnostic-report.ts';
+import { diagnosticReport } from '@/lib/diagnostic-report';
 
 const unavailable = { settings: 'unavailable', controller: 'unavailable', counters: 'unavailable',
   events: 'unavailable', totals: 'unavailable', logs: 'unavailable' };

@@ -1,7 +1,7 @@
 import type { Board } from '@/ble/firmware';
 import type { DiagnosticEvent, DiagnosticTotal, MachineCounters, MachineHealth, MachineSettings } from '@/ble/machine-settings';
 import type { decodeNetwork, Snapshot } from '@/ble/protocol';
-import type { LogLine } from '@/hooks/use-machine';
+import type { LogLine } from '@/ble/machine-connection';
 
 type DiagnosticInput = {
   board?: Board;

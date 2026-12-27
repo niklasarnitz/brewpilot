@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { machineCommands } from '../ble/machine-settings.ts';
-import { decode } from '../ble/protocol.ts';
-import { isBusy } from './activities.ts';
+import { machineCommands } from '@/ble/machine-settings';
+import { decode } from '@/ble/protocol';
+import { isBusy } from '@/lib/activities';
 import {
   canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, programFailure, programStep, programSteps,
   shotCorrection, supportsWeightLearning, weightBar,
-} from './program-progress.ts';
+} from '@/lib/program-progress';
 
 test('program steps follow the session state and the scale phase', () => {
   const step = (state, phase) => programSteps[programStep(state, phase).step];

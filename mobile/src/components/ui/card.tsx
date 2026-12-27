@@ -1,5 +1,5 @@
 import { View, type ViewProps } from 'react-native';
-import { tv } from './variants';
+import { tv } from '@/components/ui/variants';
 
 const card = tv({ base: 'rounded-3xl bg-card p-4' });
 

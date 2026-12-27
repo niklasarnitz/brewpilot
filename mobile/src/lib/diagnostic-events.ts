@@ -1,4 +1,4 @@
-import { diagnosticCodes, type DiagnosticEvent } from '../ble/machine-settings.ts';
+import { diagnosticCodes, type DiagnosticEvent } from '@/ble/machine-settings';
 
 const settings = [
   'Doses', 'Scale', 'Tea', 'Cleaning', 'Group 1 calibration', 'Group 2 calibration',
