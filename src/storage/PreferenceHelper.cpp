@@ -25,7 +25,8 @@ extern "C" esp_err_t __wrap_nvs_flash_init()
     const auto error = __real_nvs_flash_init();
     if (error != ESP_ERR_NVS_NO_FREE_PAGES && error != ESP_ERR_NVS_NEW_VERSION_FOUND)
         return error;
-    vTaskDelay(pdMS_TO_TICKS(100));
+    constexpr uint32_t retryDelayMs = 100;
+    vTaskDelay(pdMS_TO_TICKS(retryDelayMs));
     return __real_nvs_flash_init();
 }
 #endif
@@ -211,6 +212,7 @@ bool PreferenceHelper::writeUsage(const usage::Record &record)
 namespace
 {
 constexpr char cleaningKey[] = "CLEANING";
+constexpr uint32_t cleaningVersion = 1;
 struct CleaningRecord
 {
     uint32_t version;
@@ -233,7 +235,7 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readCleaningRecord(
     CleaningRecord record{};
     if (const auto status = readSnapshot(cleaningKey, &record, sizeof(record)); status != Read::Loaded)
         return status;
-    if (record.version != 1 || !record.settings.valid())
+    if (record.version != cleaningVersion || !record.settings.valid())
         return Read::Unreadable;
     settings = record.settings;
     return Read::Loaded;
@@ -241,7 +243,7 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readCleaningRecord(
 
 bool PreferenceHelper::writeCleaning(const cleaning::Settings &settings)
 {
-    const CleaningRecord record{1, settings};
+    const CleaningRecord record{cleaningVersion, settings};
     return writeBlob(cleaningKey, &record, sizeof(record));
 }
 
@@ -345,7 +347,9 @@ struct ScaleIdentityRecord
     scale::Identity identity;
     scale::Identity secondary;
 };
-constexpr size_t sharedScaleSize = 9;
+constexpr uint8_t sharedScaleVersion = 1;
+constexpr uint8_t scalePairVersion = 2; // M29 only.
+constexpr size_t sharedScaleSize = offsetof(ScaleIdentityRecord, secondary);
 static_assert(sizeof(ScaleIdentityRecord) == 17 && std::has_unique_object_representations_v<ScaleIdentityRecord>);
 
 bool validScales(const ScaleIdentityRecord &record, size_t size)
@@ -353,10 +357,10 @@ bool validScales(const ScaleIdentityRecord &record, size_t size)
     if (!scale::validIdentity(record.identity))
         return false;
     if constexpr (groupCount == 2)
-        if (record.version == 2)
+        if (record.version == scalePairVersion)
             return size == sizeof(record) && scale::validIdentity(record.secondary) &&
                    !scale::samePeer(record.identity, record.secondary);
-    return record.version == 1 && size == sharedScaleSize;
+    return record.version == sharedScaleVersion && size == sharedScaleSize;
 }
 } // namespace
 
@@ -376,14 +380,14 @@ PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &iden
     identity = record.identity;
     secondary.reset();
     if constexpr (groupCount == 2)
-        if (record.version == 2)
+        if (record.version == scalePairVersion)
             secondary = record.secondary;
     return Read::Loaded;
 }
 
 bool PreferenceHelper::writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary)
 {
-    const ScaleIdentityRecord record{uint8_t(secondary ? 2 : 1), identity, secondary.value_or(scale::Identity{})};
+    const ScaleIdentityRecord record{secondary ? scalePairVersion : sharedScaleVersion, identity, secondary.value_or(scale::Identity{})};
     return writeBlob(scaleIdentityKey, &record, secondary ? sizeof(record) : sharedScaleSize);
 }
 

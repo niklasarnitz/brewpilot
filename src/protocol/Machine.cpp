@@ -51,6 +51,7 @@ uint32_t doseRevision(const DoseControl &dose, uint32_t sessionToken)
 }
 
 constexpr size_t identitySize = 8;
+constexpr size_t cleaningEditSize = sizeof(uint8_t) + cleaning::fields.size() * sizeof(uint32_t); // Field mask, values.
 
 void putIdentity(Writer out, const scale::Identity &identity)
 {
@@ -328,7 +329,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
     }
     case Operation::SetCleaning:
     {
-        if (size != 17)
+        if (size != cleaningEditSize)
             return Result::Invalid;
         ++in;
         const cleaning::Settings next{bytes::get<uint32_t>(in), bytes::get<uint32_t>(in),
