@@ -32,7 +32,7 @@ function CleaningContent(form: CommandForm<CleaningData>) {
         </Card>
       </>
     );
-  return <CleaningForm key={JSON.stringify([cleaningState, cleaning])} {...form} />;
+  return <CleaningForm key={JSON.stringify(cleaning)} {...form} />;
 }
 
 function SinceBackflush({ data: { counts }, blocked, run }: CommandForm<CleaningData>) {
@@ -73,8 +73,7 @@ function GroupCount({ group, single, count, due, blocked, run }: Readonly<{
 }
 
 function CleaningForm(form: CommandForm<CleaningData>) {
-  const { data: { settings: { cleaning, cleaningState } }, blocked, run } = form;
-  const repair = cleaningState === 'unreadable';
+  const { data: { settings: { cleaning } }, blocked, run } = form;
   const [pump, setPump] = useState(String(cleaning.pumpMs));
   const [pause, setPause] = useState(String(cleaning.pauseMs));
   const [cycle, setCycle] = useState(String(cleaning.cycles));
@@ -87,11 +86,6 @@ function CleaningForm(form: CommandForm<CleaningData>) {
   function save() {
     if (!valid) return;
     const values = { pumpMs, pauseMs, cycles, reminderEvery };
-    if (repair) {
-      confirmChange('Replace cleaning settings?', 'This replaces all four stored settings with the values shown.',
-        'Replace settings', () => run((commands) => commands.repairCleaning(values)));
-      return;
-    }
     const edit: Partial<CleaningValues> = {};
     for (const key of Object.keys(values) as (keyof CleaningValues)[])
       if (values[key] !== cleaning[key]) edit[key] = values[key];
@@ -100,7 +94,6 @@ function CleaningForm(form: CommandForm<CleaningData>) {
 
   return (
     <>
-      {repair && <Text accessibilityRole="alert" tone="error">Stored cleaning settings are unreadable. Review all four values below before replacing the record.</Text>}
       <Card className="gap-3">
         <Text variant="headline">Backflush program</Text>
         <Text variant="detail" tone="muted">These timings apply to both groups. Start and stop backflushing on the machine.</Text>
@@ -115,8 +108,7 @@ function CleaningForm(form: CommandForm<CleaningData>) {
         <Text variant="detail" tone="muted">Only extractions of at least five seconds count. Enter 0 to disable the reminder.</Text>
       </Card>
       {!valid && <Text tone="error">Enter whole numbers, a positive pump time, and 1 to 255 cycles.</Text>}
-      <Action primary label={repair ? 'Replace cleaning settings' : 'Save cleaning settings'}
-        off={blocked || !valid || (!repair && !changed)} run={save} />
+      <Action primary label="Save cleaning settings" off={blocked || !valid || !changed} run={save} />
     </>
   );
 }

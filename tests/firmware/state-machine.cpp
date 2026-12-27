@@ -315,6 +315,7 @@ int main(int argc, char **argv)
     SCENARIO(testFirmwareBoot);
     SCENARIO(diagnosticJournal);
     SCENARIO(diagnosticJournalRecovery);
+    SCENARIO(droppedDataIsRecorded);
     SCENARIO(usageDispensing);
     SCENARIO(usageBatchAndResets);
     SCENARIO(usageRecovery);
@@ -325,10 +326,9 @@ int main(int argc, char **argv)
     SCENARIO(settingsKeyMapping);
     SCENARIO(settingsInvalidAndLoadFailure);
     SCENARIO(persistencePowerCuts);
-    SCENARIO(doseMarkerFaults);
     SCENARIO(doseSnapshotValidation);
     SCENARIO(unconfirmedModeCommit);
-    SCENARIO(doseRecoveryAndRepair);
+    SCENARIO(doseRecovery);
     SCENARIO(teaRecovery);
     SCENARIO(corruptStorageIsIsolated);
     SCENARIO(cleaningSettings);

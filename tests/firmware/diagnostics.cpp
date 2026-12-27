@@ -150,7 +150,7 @@ void diagnosticJournalRecovery()
     testFailOpen = false;
     log.clear();
     log.persist(store, true);
-    require(log.activeContexts(Code::JournalUnreadable) == 0, "confirmed explicit clear repairs the journal");
+    require(log.activeContexts(Code::JournalUnreadable) == 0, "an explicit clear replaces a journal that could not be read");
     const auto good = testBlobs.at("DIAG");
     auto futureFormat = good;
     auto invalidSize = good;
@@ -160,31 +160,40 @@ void diagnosticJournalRecovery()
     legacy[0] = 1;
     for (const auto &bad : {good.substr(1), good + 'x', futureFormat, invalidSize, legacy})
     {
+        testStorage["DIAG"] = bad.size();
         testBlobs["DIAG"] = bad;
         log.begin(store, ESP_RST_POWERON, "image");
+        const auto &fresh = log.entries();
+        require(!testBlobs.count("DIAG") && fresh.size == 1 && fresh.events[0].code == Code::JournalUnreadable &&
+                    fresh.events[0].measurement == dropped && fresh.events[0].at.boot == 1 && fresh.boot == 1 &&
+                    !log.activeContexts(Code::JournalUnreadable),
+                "wrong length, unsupported format and invalid ring cursor start a journal that only says so");
         log.persist(store, true);
-        require(log.entries().size == 1 && log.entries().events[0].code == Code::JournalUnreadable &&
-                    testBlobs.at("DIAG") == bad,
-                "wrong length, unsupported format and invalid ring cursor block automatic replacement");
+        require(testBlobs.at("DIAG").size() == good.size() && testBlobs.at("DIAG")[0] == good[0], "which saves again");
+        Journal reboot;
+        reboot.begin(store, ESP_RST_POWERON, "image");
+        require(reboot.entries().size == 1 && reboot.entries().events[0].measurement == dropped,
+                "the entry survives a reboot and is not repeated");
     }
 
     testBlobs.erase("DIAG");
-    testStorage["DIAG"] = 17;
     for (const auto error : {ESP_ERR_NVS_NOT_FOUND, ESP_ERR_NVS_TYPE_MISMATCH})
     {
+        testStorage["DIAG"] = 17;
+        testBlobs.erase("DIAG");
         if (error == ESP_ERR_NVS_TYPE_MISMATCH)
         {
             testFailReadKey = "DIAG";
             testBlobReadError = error;
         }
         log.begin(store, ESP_RST_POWERON, "image");
-        log.persist(store, true);
-        require(log.activeContexts(Code::JournalUnreadable) == 1 && !testBlobs.count("DIAG") && testStorage.at("DIAG") == 17,
-                "a key holding a different NVS type is not missing");
+        require(!log.activeContexts(Code::JournalUnreadable) && !testStorage.count("DIAG"),
+                "a key holding a different NVS type is deleted");
     }
     testFailReadKey.clear();
     testBlobReadError = -1;
 
+    testStorage["DIAG"] = good.size();
     testBlobs["DIAG"] = good;
     log.begin(store, ESP_RST_POWERON, "image");
     log.record(Code::SettingsUnreadable, uint8_t(Setting::Doses));
@@ -291,13 +300,98 @@ void diagnosticJournalRecovery()
     testBlobs["DIAG"] = futureFormat;
     testMillis += 5000;
     log.persist(store, true);
-    testMillis += 300000;
-    log.persist(store, true);
-    require(testBlobs.at("DIAG") == futureFormat && log.entries().size == 1 &&
-                log.activeContexts(Code::JournalUnreadable),
-            "discovering an unsupported snapshot during retry preserves it and leaves the fault active");
-    log.clear();
-    log.persist(store, true);
-    require(!log.activeContexts(Code::JournalUnreadable) && log.entries().size == 0 && testBlobs.at("DIAG")[0] == 2,
-            "an explicit idle clear may replace an unsupported snapshot discovered during retry");
+    require(testBlobs.at("DIAG")[0] == 2 && !log.activeContexts(Code::JournalUnreadable) && log.entries().size == 2 &&
+                log.entries().events[1].code == Code::JournalUnreadable && log.entries().events[1].measurement == dropped,
+            "an unsupported snapshot discovered during retry is replaced with this boot's events");
+
+    testBlobs["DIAG"] = futureFormat;
+    testFailWriteKey = "DIAG";
+    log.begin(store, ESP_RST_POWERON, "image");
+    testFailWriteKey.clear();
+    require(testBlobs.at("DIAG") == futureFormat && log.activeContexts(Code::JournalUnreadable) == 1 &&
+                log.entries().size == 1 && !log.entries().events[0].measurement,
+            "a journal that cannot be deleted is a fault, not a drop");
+    testFailOpen = true;
+    require(store.dropDiagnostics() == PreferenceHelper::Read::Unavailable, "deleting the journal needs an open store");
+    testFailOpen = false;
+}
+
+void droppedDataIsRecorded()
+{
+    StateMachineFixture machine;
+    auto &store = machine.preferences;
+    const auto &log = journal.entries();
+    const auto spoil = [](const std::string &key) {
+        testStorage[key] = 3;
+        testBlobs[key] = "bad";
+    };
+    const auto expectOnly = [&](Code code, uint8_t context, int32_t measurement, const char *message) {
+        const auto &event = log.events[0];
+        require(log.size == 1 && event.code == code && event.context == context && event.measurement == measurement &&
+                    event.severity == Severity::Error && !journal.activeContexts(code), message);
+    };
+    const auto settingsEntry = [&](Setting setting) {
+        expectOnly(Code::SettingsUnreadable, uint8_t(setting), dropped, "a dropped setting leaves one entry and no active fault");
+    };
+    const auto start = [&] {
+        MachineSettings settings(store);
+        settings.setup();
+        ShotHistory().load(store);
+        usage::Counters().load(store);
+    };
+    journal.begin(store, ESP_RST_POWERON, "image");
+    start();
+    require(!log.size, "a new machine has nothing to report");
+    constexpr std::pair<const char *, Setting> records[]{
+        {"DOSE_CFG", Setting::Doses}, {"SCALE_ID", Setting::Scale}, {"T_M", Setting::Tea},
+        {"CLEANING", Setting::Backflush}, {"USAGE", Setting::Usage},
+    };
+    for (const auto &[key, setting] : records)
+    {
+        journal.clear();
+        spoil(key);
+        start();
+        settingsEntry(setting);
+        start();
+        settingsEntry(setting);
+    }
+
+    journal.clear();
+    std::string name;
+    spoil("MACHINE_NAME");
+    PreferenceHelper::readMachineName(name);
+    settingsEntry(Setting::MachineName);
+    journal.clear();
+    testNetworkBytes = "bad";
+    PreferenceHelper::dropNetwork();
+    settingsEntry(Setting::Network);
+
+    journal.clear();
+    testStorage["SHOT_EPOCH"] = 0;
+    start();
+    settingsEntry(Setting::ShotIdentity);
+    journal.clear();
+    spoil("SHOT_NAMESPACE");
+    start();
+    settingsEntry(Setting::ShotNamespace);
+
+    // A new shot format spoils every slot at once. The older entries must not be pushed out by that.
+    journal.clear();
+    for (unsigned slot = 0; slot < shots::capacity; ++slot)
+        spoil(std::string("SHOT") + char('0' + slot / 10) + char('0' + slot % 10));
+    start();
+    expectOnly(Code::HistoryUnreadable, droppedShots, (1 << shots::capacity) - 1, "all dropped shots share one entry");
+
+    // The startup libraries erase the partition before the journal is read.
+    testStorage.clear();
+    testBlobs.clear();
+    PreferenceHelper::storageErased = true;
+    journal.begin(store, ESP_RST_POWERON, "image");
+    PreferenceHelper::storageErased = false;
+    start();
+    settingsEntry(Setting::All);
+    journal.persist(store, true);
+    journal.begin(store, ESP_RST_POWERON, "image");
+    settingsEntry(Setting::All);
+    require(std::string_view(log.events[0].firmware) == "image", "the entry names the firmware that found it");
 }

@@ -4,8 +4,8 @@ export const logSeverities = ['All', 'Notice', 'Warning', 'Error', 'Unclassified
 
 const errorLogs = new Map([
   ['BOILER', /^Probe ADC error /],
-  ['NVS', /^(?:Unreadable (?:record|setting): |Write not confirmed: |Could not open NVS$)/],
-  ['BREW', /^(?:Dose settings unreadable; automatic dosing disabled|Dose save not confirmed)$/],
+  ['NVS', /^(?:Could not (?:read|remove unreadable) record: |Write not confirmed: |Could not open NVS$)/],
+  ['BREW', /^(?:Dose settings unavailable; automatic dosing disabled|Dose save not confirmed)$/],
   ['TEA', /^Tea duration NOT saved; left programming$/],
   ['SHOT', /^Shot \d{1,10} NOT saved$/],
   ['BOOT', /^(?:Loop watchdog unavailable \(-?\d{1,10}\)|Flow interrupts unavailable); machine disabled$/],

@@ -19,11 +19,12 @@ class ShotHistory
     uint64_t syncNamespace = 0;
     uint32_t boot = 0; // Zero until reserved. The upper half of every shot ID.
     uint32_t serial = 0;
+    bool dropShots(PreferenceHelper &preferences, bool withBoot);
     void reserveBoot(PreferenceHelper &preferences);
     void loadNamespace(PreferenceHelper &preferences);
     void retryMetadata(PreferenceHelper &preferences);
-    // A slot known to exist stays suspect until it reads successfully, even if NVS drops it.
-    uint32_t unreadableSlots = 0;
+    // Slots that exist but could not be read. They may hold the newest shot.
+    uint32_t hiddenSlots = 0;
     void appendReady();
     // Slots not yet in flash, and when to write them.
     std::array<RetryDelay, shots::capacity> unsaved{};

@@ -64,8 +64,6 @@ class Reader {
 
 export type ScaleIdentity = { address: number[]; addressType: number; driver: number };
 export type Cleaning = { pumpMs: number; pauseMs: number; cycles: number; reminderEvery: number };
-const doseStates = ['loaded', 'unreadable', 'unavailable'] as const;
-const cleaningStates = ['ready', 'unreadable', 'unavailable'] as const;
 
 export type FoundScale = ScaleIdentity & { name: string };
 
@@ -99,10 +97,10 @@ export function decodeSettings(bytes: Uint8Array) {
   const r = new Reader(bytes);
   const revision = r.u32();
   const mode = r.byte(2);
-  const doseState = doseStates[r.byte(doseStates.length - 1)];
+  const doseState = r.byte(2) ? 'unavailable' as const : 'loaded' as const;
   const targets = Array.from({ length: 4 }, () => r.u32());
   const names = Array.from({ length: 4 }, () => r.text(32));
-  const cleaningState = cleaningStates[r.byte(cleaningStates.length - 1)];
+  const cleaningState = r.byte(2) ? 'unavailable' as const : 'ready' as const;
   const cleaning = { pumpMs: r.u32(), pauseMs: r.u32(), cycles: r.u32(), reminderEvery: r.u32() };
   if (!cleaning.pumpMs || cleaning.cycles < 1 || cleaning.cycles > 255) invalid();
   const teaMs = r.u32();
@@ -293,11 +291,6 @@ export function machineCommands(request: MachineRequest) {
       if (!mask) throw new MachineInputError('Change at least one cleaning setting.');
       return write(op.setCleaning, [mask, ...cleaningWords(values)]);
     },
-    repairCleaning: (values: Cleaning) => {
-      if (cleaningFields.some((key) => values[key] === undefined))
-        throw new MachineInputError('Enter all four cleaning settings.');
-      return write(op.repairCleaning, [1, ...cleaningWords(values)]);
-    },
     setScale: (primary: ScaleIdentity, secondary?: ScaleIdentity | null) => {
       const bytes = identityBytes(primary);
       // Only an explicit null unassigns group 2. Omission preserves the firmware's current assignment.
@@ -312,14 +305,6 @@ export function machineCommands(request: MachineRequest) {
       write(op.setSecondaryScale, secondary ? [1, ...identityBytes(secondary)] : [0]),
     reset: (reset: CounterReset) => write(op.reset, resetBytes(reset)),
     clearDiagnostics: () => write(op.clearDiagnostics, [1]),
-    repairDoses: (revision: number, mode: number, targets: readonly number[], names: readonly string[]) => {
-      if (names.length !== 4) throw new MachineInputError('Enter four dose names.');
-      const encoded = names.flatMap((name) => {
-        const bytes = nameBytes(name);
-        return [bytes.length, ...bytes];
-      });
-      return write(op.repairDoses, [...word(revision), modeByte(mode), 1, ...targetBytes(targets), ...encoded]);
-    },
     setTea: (teaMs: number) => write(op.setTea, word(ordinal(teaMs, 1, 0xffffffff))),
   };
 }

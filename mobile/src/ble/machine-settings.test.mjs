@@ -73,9 +73,7 @@ test('settings decode named timed targets and one scale without losing zero or m
   const noScale = Buffer.concat([withScale.subarray(0, -8).with(withScale.length - 9, 0), weighed]);
   assert.deepEqual(decodeSettings(noScale).weighed, decodeSettings(settings).weighed);
   assert.equal(decodeSettings(noScale).scale, undefined);
-  assert.equal(decodeSettings(noScale.with(5, 1)).doseState, 'unreadable');
   assert.equal(decodeSettings(noScale.with(5, 2)).doseState, 'unavailable');
-  assert.equal(decodeSettings(noScale.with(29, 1)).cleaningState, 'unreadable');
   assert.equal(decodeSettings(noScale.with(29, 2)).cleaningState, 'unavailable');
   assert.throws(() => decodeSettings(settings.with(29, 3)));
   assert.throws(() => decodeSettings(settings.subarray(0, -1)));
@@ -95,11 +93,9 @@ test('cleaning encodes a masked edit and a separate confirmed replacement', asyn
   });
   const commands = machineCommands(request);
   await commands.setCleaning({ cycles: 255 });
-  await commands.repairCleaning({ pumpMs: 7654, pauseMs: 28, cycles: 21, reminderEvery: 9 });
-  assert.deepEqual(frames, [golden, hex('0211 78563412 02000000 01 e61d0000 1c000000 15000000 09000000')]);
+  assert.deepEqual(frames, [golden]);
   assert.throws(() => commands.setCleaning({}), MachineInputError);
   assert.throws(() => commands.setCleaning({ cycles: 256 }), MachineInputError);
-  assert.throws(() => commands.repairCleaning({ pumpMs: 7654, cycles: 21, reminderEvery: 9 }), MachineInputError);
 });
 
 test('scale assignment reads preserve group order and reject malformed identities or flags', () => {
@@ -220,19 +216,18 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   await commands.reset({ scope: 'cleaning', group: 1 });
   await commands.reset({ scope: 'usage' });
   await commands.clearDiagnostics();
-  await commands.repairDoses(0x12345678, 1, [255, 320, 0, 0], ['', 'é', 'x', '']);
   await commands.setTea(984);
   assert.deepEqual(calls, [
     [7, hex('785634120201')], [8, hex('12345678 00000100 00000000 b80b0000 ffffffff')], [9, hex('03c3a9')], [9, hex('01')],
     [10, hex('0f 10270000 00000000 ff000000 00000000')], [11, hex('563412efcdab0102')],
     [12, hex('00020801')], [12, hex('01000401')], [12, hex('02020001')], [12, hex('03010001')], [12, hex('04000001')],
-    [13, hex('01')], [14, hex('78563412 0101 ff000000 40010000 00000000 00000000 00 02c3a9 0178 00')], [15, hex('d8030000')],
+    [13, hex('01')], [15, hex('d8030000')],
   ]);
   assert.throws(() => commands.setName(0, '☕'.repeat(11)), MachineInputError);
   assert.throws(() => commands.setName(0, 'a\nb'), MachineInputError);
   assert.throws(() => commands.setTea(0), MachineInputError);
   assert.throws(() => commands.reset({ scope: 'cleaning', group: 0 }), MachineInputError);
-  assert.equal(calls.length, 14);
+  assert.equal(calls.length, 13);
   assert.equal(parseTarget('25,3', 1), 253);
   assert.equal(parseTarget('100.1', 1), undefined);
   assert.equal(parseTarget('', 2), 0);

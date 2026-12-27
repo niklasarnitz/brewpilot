@@ -43,7 +43,6 @@ public:
     void persistCorrection(); // Call only when idle.
 
     CommandResult setMode(DoseMode value, bool busy);
-    CommandResult repair(const DoseSettings &next, bool busy);
     CommandResult setName(Preset preset, std::string_view name, bool busy);
     CommandResult setTarget(Preset preset, DoseMode mode, uint32_t value, bool busy);
     CommandResult clearTarget(Preset preset, bool busy);

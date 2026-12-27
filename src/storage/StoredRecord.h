@@ -5,8 +5,7 @@
 #include "storage/PreferenceHelper.h"
 #include "storage/RetryDelay.h"
 
-// Whether one flash record can be trusted. An unavailable record is read again after a delay;
-// an unreadable one stays until something replaces it.
+// Whether one flash record can be trusted. An unavailable record is read again after a delay.
 class StoredRecord
 {
     diagnostics::Setting setting;
@@ -18,7 +17,7 @@ public:
     RecordState state() const;
     bool ready() const;
     bool readDue() const;
-    // After reading or replacing the record. A missing record is ready: its defaults apply.
+    // After reading or replacing the record. A missing or dropped record is ready: its defaults apply.
     void loaded(PreferenceHelper::Read result);
     // A failed write may still have reached flash. Read it back before the next edit.
     void uncertain();

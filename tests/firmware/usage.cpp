@@ -233,19 +233,13 @@ void usageRecovery()
             corrupt.resize(9);
         testBlobs.at("USAGE") = corrupt;
         c.load(m.preferences);
+        require(!testBlobs.count("USAGE") && m.handler.cleaningStatus().countsReliable, "a corrupt snapshot is dropped");
         shortPour(m);
-        require(!c.reset(1, Group::Continuous) && !c.reset(Machine::UptimeMs) && !c.resetGroup(1) && !c.resetCleaning(1),
-                "unreadable storage rejects all scoped resets");
-        m.tick(Event::NONE, Event::NONE, false, 300000);
-        m.save();
-        require(testBlobs.at("USAGE") == corrupt && count(c, 1, Group::Continuous) == 1 &&
-                    count(c, 1, Group::Extractions) == 1 && count(c, Machine::UptimeMs) == testMillis,
-                "corruption neither prevents manual water nor allows reset or periodic save to overwrite the record");
-        c.resetAll();
+        require(count(c, 1, Group::Continuous) == 1 && count(c, 1, Group::Extractions) == 1 && c.reset(1, Group::Continuous),
+                "counting and scoped resets start again from zero");
         m.save();
         reboot.load(m.preferences);
-        require(testBlobs.at("USAGE").size() == 224 && count(reboot, 1, Group::Extractions) == 0,
-                "only resetting all usage replaces an unreadable snapshot");
+        require(testBlobs.at("USAGE").size() == 224 && count(reboot, 1, Group::Extractions) == 1, "and the new counts are saved");
     }
 }
 
@@ -335,21 +329,10 @@ void usageLoadRetry()
     testMillis += 5000;
     c.sample(300000, false, false, 0);
     c.persist(m.preferences, true);
-    require(!c.countsReliable() && !c.resetCleaning(1) && testBlobs.at("USAGE") == unsupported,
-            "a retry that uncovers an unsupported snapshot cannot replace it or accept a partial reset");
-    c.resetAll();
-    testFailWriteKey = "USAGE";
-    c.persist(m.preferences, true);
-    require(!c.countsReliable() && testBlobs.at("USAGE") == unsupported,
-            "authorizing a full repair does not make counts reliable until the replacement commits");
-    testFailWriteKey.clear();
-    testMillis += 5000;
-    c.sample(305000, false, false, 0);
-    c.persist(m.preferences, true);
     reboot.load(m.preferences);
-    require(c.countsReliable() && count(reboot, 1, Group::Extractions) == 0 && count(reboot, Machine::Tea) == 0 &&
-                reboot.values().sinceCleaning == std::array<uint64_t, 2>{1, 0},
-            "repair drops invalid durable data and keeps the qualifying cleaning count collected in RAM");
+    require(c.countsReliable() && testBlobs.at("USAGE")[0] == 1 && count(reboot, 1, Group::Extractions) == 1 &&
+                count(reboot, Machine::Tea) == 1 && reboot.values().sinceCleaning == std::array<uint64_t, 2>{1, 0},
+            "a retry that uncovers an unsupported snapshot replaces it with the counts collected in RAM");
 
     testBlobs["USAGE"] = unsupported;
     testFailReadKey = "USAGE";
@@ -363,7 +346,7 @@ void usageLoadRetry()
     reboot.load(m.preferences);
     require(c.countsReliable() && count(reboot, 1, Group::Extractions) == 1 &&
                 reboot.values().sinceCleaning == std::array<uint64_t, 2>{1, 0},
-            "a full reset authorized before the retry repairs a corrupt baseline and keeps post-reset activity");
+            "a full reset before the retry drops a corrupt baseline and keeps post-reset activity");
 }
 
 void usageWeightOutcomes()

@@ -77,6 +77,14 @@ network::Packet PreferenceHelper::readNetwork(Read *read)
     }
     return failRead || unavailableRead ? network::Packet{} : stored;
 }
+static bool failDrop = false;
+PreferenceHelper::Read PreferenceHelper::dropNetwork()
+{
+    if (failDrop)
+        return Read::Unavailable;
+    stored = {};
+    return Read::Missing;
+}
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
 {
     if (failWrite)
@@ -153,7 +161,7 @@ void testReconfiguration()
     constexpr uint8_t success = 0;
     constexpr uint8_t storageError = 2;
     sendSetting("cleaning_cycles", "8");
-    failRead = true;
+    failRead = failDrop = true;
     submit(true, true, storageError);
     submit(true, false, storageError);
     submit(false, true, storageError);
@@ -161,7 +169,7 @@ void testReconfiguration()
     NimBLEConnInfo peer(1);
     assert(service.characteristics[1]->read(peer) == std::vector<uint8_t>{0});
     assert(takeCommand(command) && command.value == 8);
-    failRead = false;
+    failRead = failDrop = false;
     unavailableRead = true;
     submit(false, false, storageError); // A complete request would replace the known-good but inaccessible record.
     const uint8_t off[]{0};
@@ -841,10 +849,14 @@ int main()
     assert((unconfigured.characteristics[1]->read(peer) == std::vector<uint8_t>{1, 0, 0, 0, 0, 0, 0}));
     stored = {{99}, 1};
     NimBLEService corrupt;
-    nameRead = PreferenceHelper::Read::Unreadable;
+    failDrop = true;
     start(corrupt);
     assert(network::settingsUnreadable() && !saved.port && stored.bytes[0] == 99);
-    nameRead = PreferenceHelper::Read::Loaded;
+    failDrop = false;
+    NimBLEService dropped;
+    start(dropped);
+    assert(!network::settingsUnreadable() && !saved.port && !stored.length);
+    assert((dropped.characteristics[1]->read(peer) == std::vector<uint8_t>{1, 0, 0, 0, 0, 0, 0}));
     stored = network::encode({});
     NimBLEService disabled;
     start(disabled);

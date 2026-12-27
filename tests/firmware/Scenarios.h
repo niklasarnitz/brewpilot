@@ -18,6 +18,7 @@ bool acceptanceLegacyNetwork(const network::Packet &packet);
 // diagnostics.cpp
 void diagnosticJournal();
 void diagnosticJournalRecovery();
+void droppedDataIsRecorded();
 void machineProtocol();
 
 // usage.cpp
@@ -38,10 +39,9 @@ void cleaningLoadRetry();
 void settingsKeyMapping();
 void settingsInvalidAndLoadFailure();
 void persistencePowerCuts();
-void doseMarkerFaults();
 void doseSnapshotValidation();
 void unconfirmedModeCommit();
-void doseRecoveryAndRepair();
+void doseRecovery();
 void teaRecovery();
 void corruptStorageIsIsolated();
 void standaloneDeviceDrivers();

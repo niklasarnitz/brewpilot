@@ -72,8 +72,8 @@ void cleaningSettings()
     reboot.setup();
     expect(reboot, {});
     require(reboot.cleaning.storage() == RecordState::Unavailable && reboot.cleaning.edit(4, newer, false) == CommandResult::StorageError &&
-                reboot.cleaning.repair(newer, false) == CommandResult::StorageError && testBlobs.at("CLEANING") == original,
-            "an inaccessible blob permits neither edits nor repair");
+                testBlobs.at("CLEANING") == original,
+            "an inaccessible blob permits no edits");
     testMillis += 4999;
     reboot.maintain();
     expect(reboot, {});
@@ -94,33 +94,30 @@ void cleaningSettings()
             "an edit merges with recovered settings");
     reboot.setup();
     expect(reboot, {8000, 123, 2, 12});
-    require(reboot.cleaning.repair(newer, false) == CommandResult::Invalid, "repair cannot replace a readable record");
 
     for (auto damaged : {std::string(1, '\0'), original + '\0', std::string(4, '\0') + original.substr(4),
                          original.substr(0, 4) + std::string(4, '\0') + original.substr(8), std::string{}})
     {
+        testStorage["CLEANING"] = damaged.size();
         testBlobs["CLEANING"] = damaged;
         if (damaged.empty()) testBlobs.erase("CLEANING"); // The NVS key still exists, with scalar type.
         MachineSettings corrupt{store};
         corrupt.setup();
         expect(corrupt, {});
-        const auto before = testBlobWrites;
-        require(corrupt.cleaning.storage() == RecordState::Unreadable && corrupt.cleaning.edit(4, newer, false) == CommandResult::StorageError &&
-                    corrupt.cleaning.repair(newer, true) == CommandResult::Busy && testBlobWrites == before,
-                "corrupt settings never let a partial or busy write erase siblings");
-        require(corrupt.cleaning.repair(newer, false) == CommandResult::Ok, "a complete replacement repairs the record");
+        require(corrupt.cleaning.storage() == RecordState::Ready && !testStorage.count("CLEANING"),
+                "corrupt settings are dropped for the defaults");
+        require(corrupt.cleaning.edit(4, newer, false) == CommandResult::Ok, "and can be edited again");
         corrupt.setup();
-        expect(corrupt, newer);
+        expect(corrupt, {10000, 5000, 2, 100});
     }
 
     testBlobs.erase("CLEANING"); // A scalar under the same key can also look absent to a blob read.
     testMissingBlobKey = "CLEANING";
     v.setup();
     testMissingBlobKey.clear();
-    require(v.cleaning.storage() == RecordState::Unreadable && !testBlobs.count("CLEANING"),
-            "an existing wrong-type key is repairable and never treated as a fresh store");
+    require(v.cleaning.storage() == RecordState::Ready && !testStorage.count("CLEANING"), "an existing wrong-type key is deleted");
     m.tick(Event::AUTO_BACKFLUSH);
-    require(!m.state.groupOne.washing() && !m.state.outputs().pump(), "an unreadable recipe cannot start a wash");
+    require(m.state.groupOne.washing(), "a wash runs with the defaults after a dropped recipe");
 }
 
 void cleaningPausedRecovery()
@@ -331,19 +328,12 @@ void cleaningLoadRetry()
     m.tick(Event::NONE, Event::NONE, false, 5000);
     reboot.load(m.preferences);
     require(testBlobs.at("USAGE")[0] == 1 && reboot.values().sinceCleaning[0] == 0,
-            "an explicit full reset can repair a baseline later found unreadable without inventing cleaning counts");
+            "a baseline later found unreadable is replaced without inventing cleaning counts");
 
     testBlobs.at("USAGE")[0] = 42;
     c.load(m.preferences);
     pour(m, 5000);
-    const auto degraded = m.handler.cleaningStatus();
-    require(!degraded.countsReliable && degraded.sinceCleaning[0] == 1 && degraded.reminder[0] && !c.resetCleaning(1) &&
-                testBlobs.at("USAGE")[0] == 42, "an unreadable snapshot stays protected while RAM counts remain visible");
-    c.resetAll();
-    require(!m.handler.cleaningStatus().countsReliable, "authorized repair remains degraded until it saves");
-    m.save();
-    reboot.load(m.preferences);
-    require(m.handler.cleaningStatus().countsReliable && reboot.values().sinceCleaning[0] == 1 &&
-                reboot.values().groups[0][size_t(Group::Extractions)] == 0,
-            "explicit full repair keeps qualifying RAM counts but clears ordinary usage");
+    const auto counted = m.handler.cleaningStatus();
+    require(counted.countsReliable && counted.sinceCleaning[0] == 1 && c.resetCleaning(1),
+            "counting starts again after an unreadable snapshot");
 }

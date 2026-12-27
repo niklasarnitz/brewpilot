@@ -9,7 +9,6 @@ namespace usage
 {
 namespace
 {
-constexpr uint64_t format = 1;
 static_assert(uint8_t(GroupHeadButtonEvent::LEFT_SINGLE_ESPRESSO) == uint8_t(Group::LeftSingle) &&
               uint8_t(GroupHeadButtonEvent::LEFT_DOUBLE_ESPRESSO) == uint8_t(Group::LeftDouble) &&
               uint8_t(GroupHeadButtonEvent::RIGHT_SINGLE_ESPRESSO) == uint8_t(Group::RightSingle) &&
@@ -45,9 +44,7 @@ void Counters::read(PreferenceHelper &store)
 {
     Record stored{};
     using Read = PreferenceHelper::Read;
-    auto result = store.readUsage(stored);
-    if (result == Read::Loaded && stored.version != format)
-        result = Read::Unreadable;
+    const auto result = store.readUsage(stored);
     record.loaded(result);
     storageReliable = record.ready();
     if (result != Read::Loaded)
@@ -58,11 +55,6 @@ void Counters::read(PreferenceHelper &store)
     for (size_t group = 0; group < totals.sinceCleaning.size(); ++group)
         if (!cleaned[group])
             totals.sinceCleaning[group] += stored.totals.sinceCleaning[group];
-}
-
-bool Counters::writable() const
-{
-    return record.ready() || (replaceStored && record.state() == RecordState::Unreadable);
 }
 
 void Counters::sample(uint32_t now, bool filling, bool tea, bool pump)
@@ -122,12 +114,12 @@ void Counters::persist(PreferenceHelper &store, bool idle)
         return;
     if (record.readDue())
         read(store);
-    if (!writable() || (writeRetry.pending() && !writeRetry.due()))
+    if (!record.ready() || (writeRetry.pending() && !writeRetry.due()))
         return;
     // Uptime itself changes while powered, so no separate dirty flag is needed for time batches.
     if (!resetPending && extractions < batchSize && clock - savedAt < batchMs)
         return;
-    const bool saved = store.writeUsage({format, totals});
+    const bool saved = store.writeUsage({Record::format, totals});
     storageReliable = saved;
     diagnostics::journal.condition(diagnostics::Code::SettingsWrite, context, !saved);
     if (!saved)
@@ -149,7 +141,7 @@ bool Counters::countsReliable() const { return storageReliable; }
 
 bool Counters::reset(int group, Group counter)
 {
-    if (!writable() || !installed(group) || counter >= Group::Count)
+    if (!record.ready() || !installed(group) || counter >= Group::Count)
         return false;
     totals.groups[group - 1][size_t(counter)] = 0;
     resetPending = true;
@@ -158,7 +150,7 @@ bool Counters::reset(int group, Group counter)
 
 bool Counters::reset(Machine counter)
 {
-    if (!writable() || counter >= Machine::Count)
+    if (!record.ready() || counter >= Machine::Count)
         return false;
     totals.machine[size_t(counter)] = 0;
     resetPending = true;
@@ -167,7 +159,7 @@ bool Counters::reset(Machine counter)
 
 bool Counters::resetGroup(int group)
 {
-    if (!writable() || !installed(group))
+    if (!record.ready() || !installed(group))
         return false;
     totals.groups[group - 1] = {};
     resetPending = true;
@@ -176,7 +168,7 @@ bool Counters::resetGroup(int group)
 
 bool Counters::resetCleaning(int group)
 {
-    if (!writable() || !installed(group))
+    if (!record.ready() || !installed(group))
         return false;
     clearCleaning(group);
     return true;

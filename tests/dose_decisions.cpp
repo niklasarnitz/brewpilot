@@ -26,19 +26,16 @@ int main()
     before.corrections[1][2].record(257, 234);
     auto next = before;
     next.targets[1] = 0;
-    next.keepCorrections(before, false);
+    next.keepCorrections(before);
     for (const auto &group : next.corrections)
         assert(group[1].empty());
     assert(next.corrections[0][2].offsetTenths(234) == 14);
     assert(next.corrections[1][2].offsetTenths(234) == 23);
 
-    for (const bool repair : {false, true})
-    {
-        next = before;
-        if (!repair) next.mode = DoseMode::Timed;
-        next.keepCorrections(before, repair);
-        for (const auto &group : next.corrections)
-            for (const auto &slot : group)
-                assert(slot.empty());
-    }
+    next = before;
+    next.mode = DoseMode::Timed;
+    next.keepCorrections(before);
+    for (const auto &group : next.corrections)
+        for (const auto &slot : group)
+            assert(slot.empty());
 }

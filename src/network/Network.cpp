@@ -94,7 +94,9 @@ Read loadSettings(Settings &settings)
         read = Read::Unreadable;
     if (read != Read::Loaded)
         settings = {}; // Never merge passwords from a partially decoded record.
-    configFault = read == Read::Unavailable || read == Read::Unreadable;
+    if (read == Read::Unreadable)
+        read = PreferenceHelper::dropNetwork();
+    configFault = read == Read::Unavailable;
     return read;
 }
 
@@ -649,8 +651,7 @@ struct Connection
 void start(const char *name)
 {
     device = name;
-    const auto nameRead = PreferenceHelper::readMachineName(displayName);
-    if (nameRead == Read::Unavailable || nameRead == Read::Unreadable)
+    if (PreferenceHelper::readMachineName(displayName) == Read::Unavailable)
         appLog("Network", "Could not load saved display name");
     if (displayName.empty())
         displayName = device;

@@ -27,7 +27,13 @@ enum class Setting : uint8_t
     // Older firmware recorded flow meter calibrations as 4 and 5.
     Doses, Scale, Tea, Backflush, Network = 6, ShotBoot, Usage, ShotIdentity, ShotNamespace,
     LanIdentity, // No longer recorded, but stored journals can still hold it.
+    MachineName,
+    All, // The whole settings partition.
 };
+// Measurement of an unreadable setting or journal that was deleted. A failed read has zero.
+constexpr int32_t dropped = 1;
+// Context of HistoryUnreadable for deleted shots. Measurement: their slots as a bit mask.
+constexpr uint8_t droppedShots = 1;
 // ScaleAborted uses measurement for the cause, not a potentially stale weight.
 // WaterInterlock means the tared scale moved outside zero tolerance before opening.
 enum class ScaleAbort : int32_t
@@ -67,12 +73,15 @@ struct Aggregate
 
 struct Log
 {
+    static constexpr uint32_t currentFormat = 2;
     uint32_t format;
     uint32_t size;
     uint32_t boot;
     char firmware[40]; // Build that last wrote this record, for reset attribution on the next boot.
     std::array<Event, 20> events; // Oldest first; the window and totals are committed together.
     std::array<Aggregate, 18> totals; // Fixed format capacity; appending a code does not change the blob.
+
+    bool valid() const;
 };
 static_assert(unsigned(Code::FirmwareInstall) == std::tuple_size_v<decltype(Log::totals)>);
 static_assert(sizeof(Stamp) == 12 && sizeof(Event) == 60 && sizeof(Aggregate) == 28);
@@ -81,7 +90,7 @@ static_assert(sizeof(Log) <= 20 * 64 + 512);
 
 class Journal
 {
-    enum class LoadState { Ready, Retry, Blocked };
+    enum class LoadState { Ready, Retry };
     Log log{};
     std::array<uint32_t, unsigned(Code::Count)> active{};
     RetryDelay nextWrite;
