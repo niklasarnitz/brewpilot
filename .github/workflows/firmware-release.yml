@@ -19,6 +19,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check that the tag is on master and matches the app version
+        run: ./tools/check-release.sh "$TAG"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
