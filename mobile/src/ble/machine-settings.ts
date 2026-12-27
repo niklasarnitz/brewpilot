@@ -1,5 +1,5 @@
 // Machine-command OK payloads only; the transport owns pairing, framing and request IDs.
-import { op, type MachineRequest } from '../lib/machine-commands.ts';
+import { op, type MachineRequest } from '@/lib/machine-commands';
 
 export const groupCounters = [
   'Left single', 'Left double', 'Right single', 'Right double', 'Continuous',

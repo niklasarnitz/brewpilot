@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bleInstall } from './ble-install.ts';
+import { bleInstall } from '@/lib/ble-install';
 
 const unknown = 'Could not confirm that v1.2.3 booted. Check the running firmware version.';
 const rollback = 'Update not confirmed. Expected v1.2.3; the machine is running v1.1.0.';

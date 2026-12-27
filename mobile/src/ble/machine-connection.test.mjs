@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { bleInstall } from '../lib/ble-install.ts';
-import { machineCommands } from '../lib/machine-commands.ts';
-import { MachineConnection } from './machine-connection.ts';
-import { commandCharacteristic } from './machine-commands.ts';
-import { firmwareControl, firmwareData } from './ota.ts';
-import { infoId, logs, newestProtocol, scaleActivity, telemetry } from './protocol.ts';
+import { bleInstall } from '@/lib/ble-install';
+import { machineCommands } from '@/lib/machine-commands';
+import { MachineConnection } from '@/ble/machine-connection';
+import { commandCharacteristic } from '@/ble/machine-commands';
+import { firmwareControl, firmwareData } from '@/ble/ota';
+import { infoId, logs, newestProtocol, scaleActivity, telemetry } from '@/ble/protocol';
 
 const id = '0001ABCDEF23';
 const advertised = `BrewPilot-S27-${id}`;

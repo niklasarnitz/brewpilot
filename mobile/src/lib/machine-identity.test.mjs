@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bleAdvertisedId, gattAuthorizationRejected, hardwareId } from './machine-identity.ts';
+import { bleAdvertisedId, gattAuthorizationRejected, hardwareId } from '@/lib/machine-identity';
 
 test('factory ID preserves leading zeros and keeps the BLE scan locator out of Info IDs', () => {
   const locator = 'BrewPilot-M29-00a12Fcd3456';

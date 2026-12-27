@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { availableRelease, checkAndroidUpdate, checkReleases, decodeInfo, verifyImage } from './firmware.ts';
+import { availableRelease, checkAndroidUpdate, checkReleases, decodeInfo, verifyImage } from '@/ble/firmware';
 
 const board = { protocol: 4, machine: 'rancilio-s27', pcb: '0.3', firmware: 'v1.9.0' };
 const info = Buffer.from(JSON.stringify(board));

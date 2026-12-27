@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterLogs } from './log-filters.ts';
+import { filterLogs } from '@/lib/log-filters';
 
 test('log search combines subsystem and known severity without classifying unknown text as a notice', () => {
   const error = { source: 'BOILER', text: 'Probe ADC error -93; fill disabled until next valid sample' };

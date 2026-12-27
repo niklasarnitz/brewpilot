@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { transferProgress, updateRequest, uploadFirmware } from './ota.ts';
+import { transferProgress, updateRequest, uploadFirmware } from '@/ble/ota';
 
 const service = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 const control = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';

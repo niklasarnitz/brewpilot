@@ -1,5 +1,5 @@
-import type { Snapshot } from '../ble/protocol.ts';
-import { minimumShotMs } from './shots.ts';
+import type { Snapshot } from '@/ble/protocol';
+import { minimumShotMs } from '@/lib/shots';
 
 type Groups = Pick<Snapshot['groups'][number], 'extracting' | 'cycle'>[];
 export type Pull = { start: number; end?: number }; // Unix ms on the phone. A running pull has no end.

@@ -1,7 +1,7 @@
 import type { MachineSettings, programStates } from '@/ble/machine-settings';
-import { buttons } from '../ble/protocol.ts';
+import { buttons } from '@/ble/protocol';
 import type { Session } from '@/context/machine';
-import { weighedTarget } from './doses.ts';
+import { weighedTarget } from '@/lib/doses';
 
 // The steps of one program-by-weight shot as the page lists them.
 export const programSteps = ['Arm', 'Tare', 'Pour', 'Measure drip', 'Save', 'Done'] as const;

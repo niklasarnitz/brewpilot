@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   commandSession, MachineCommandRejected, machineCommands, pendingBleReply, UncertainMachineWrite,
-} from './machine-commands.ts';
+} from '@/lib/machine-commands';
 
 const bytes = (...values) => Uint8Array.of(...values);
 const token = [0x78, 0x56, 0x34, 0x92];

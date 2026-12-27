@@ -5,7 +5,7 @@ import React from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
-import * as protocol from '../ble/protocol.ts';
+import * as protocol from '@/ble/protocol';
 
 // Render the actual components without loading native navigation, BLE or Skia in Node.
 const context = React.createContext(null);

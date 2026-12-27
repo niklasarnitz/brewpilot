@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chartAxis, flowOf } from './shots.ts';
-import { weighedTarget, weighedTenths } from './doses.ts';
+import { chartAxis, flowOf } from '@/lib/shots';
+import { weighedTarget, weighedTenths } from '@/lib/doses';
 
 test('flow: grams per second over about a second, skipping unknown weights', () => {
   const curve = [0, 250, 500, 750, 1000, 1250].map((t, i) => ({ t, grams: i === 2 ? null : i, pulses: 0 }));

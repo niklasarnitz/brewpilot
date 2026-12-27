@@ -1,12 +1,12 @@
 import { toByteArray } from 'base64-js';
 import type { BleManager, Characteristic, Device, State, Subscription } from 'react-native-ble-plx';
-import type { bleInstall } from '../lib/ble-install.ts';
-import type { machineCommands } from '../lib/machine-commands.ts';
-import { bleAdvertisedId, gattAuthorizationRejected, hardwareId, pairingRejected } from '../lib/machine-identity.ts';
-import { decodeInfo, verifyImage, type Board, type Release } from './firmware.ts';
-import { commandCharacteristic, openBleCommands } from './machine-commands.ts';
-import { decodeScaleActivity } from './machine-settings.ts';
-import { firmwareControl, firmwareData, uploadFirmware, type UpdateProgress } from './ota.ts';
+import type { bleInstall } from '@/lib/ble-install';
+import type { machineCommands } from '@/lib/machine-commands';
+import { bleAdvertisedId, gattAuthorizationRejected, hardwareId, pairingRejected } from '@/lib/machine-identity';
+import { decodeInfo, verifyImage, type Board, type Release } from '@/ble/firmware';
+import { commandCharacteristic, openBleCommands } from '@/ble/machine-commands';
+import { decodeScaleActivity } from '@/ble/machine-settings';
+import { firmwareControl, firmwareData, uploadFirmware, type UpdateProgress } from '@/ble/ota';
 import {
   decode,
   firmwareSupport,
@@ -19,9 +19,9 @@ import {
   service,
   telemetry,
   type Snapshot,
-} from './protocol.ts';
-import { watchNetwork } from './watch-network.ts';
-import { WriteQueue } from './write-queue.ts';
+} from '@/ble/protocol';
+import { watchNetwork } from '@/ble/watch-network';
+import { WriteQueue } from '@/ble/write-queue';
 
 // Firmware lines read "[SOURCE] [task] message" (src/Log.cpp).
 export type LogLine = { time: string; source: string; text: string };

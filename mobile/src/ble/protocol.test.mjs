@@ -15,7 +15,7 @@ import {
   matchingNetworkPasswords,
   networkSettings,
   networkStatus,
-} from './protocol.ts';
+} from '@/ble/protocol';
 
 const network = {
   mode: 'plain',

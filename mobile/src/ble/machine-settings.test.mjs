@@ -3,14 +3,14 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   commandSession, machineCommands as commandRouter, MachineCommandRejected, UncertainMachineWrite,
-} from '../lib/machine-commands.ts';
+} from '@/lib/machine-commands';
 import {
   decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
   machineCommands, formatScaleAddress, sameScale, parseTarget, readEvents, readDiagnosticTotals, decodeScaleActivity,
   selectScaleObservation,
-} from './machine-settings.ts';
-import { eventTitle, settingsFaults } from '../lib/diagnostic-events.ts';
-import { reconcileDoseFields } from '../lib/doses.ts';
+} from '@/ble/machine-settings';
+import { eventTitle, settingsFaults } from '@/lib/diagnostic-events';
+import { reconcileDoseFields } from '@/lib/doses';
 
 const hex = (value) => Buffer.from(value.replaceAll(' ', ''), 'hex');
 const text = (value) => [Buffer.byteLength(value), ...Buffer.from(value)];

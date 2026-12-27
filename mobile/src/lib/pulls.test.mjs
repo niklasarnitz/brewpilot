@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { trackPulls } from './pulls.ts';
+import { trackPulls } from '@/lib/pulls';
 
 const idle = { extracting: false, cycle: 0 };
 const pull = { extracting: true, cycle: 0 };

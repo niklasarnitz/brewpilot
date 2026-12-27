@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { vars } from 'nativewind';
-import { useColors } from './colors';
+import { useColors } from '@/theme/colors';
 
 // Material You colors change with the wallpaper, so the theme reads them at runtime (tailwind.config.js).
 export function ThemeRoot({ children }: Readonly<{ children: ReactNode }>) {
