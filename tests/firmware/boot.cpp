@@ -1672,8 +1672,10 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings
                 "a missing, truncated or unsupported assignment does not change the dose mode or select a scale");
         unassigned.scale.poll(unassigned.scaleEnabled());
         require(!scaleWanted, "there is no radio fallback in Brew mode without a saved identity");
-        require(!journal.entries().size && !testStorage.count("SCALE_ID"),
-                "a corrupt identity is dropped and then as normal as a missing one");
+        const auto &log = journal.entries();
+        require(log.size == (fault == -2 ? 0u : 1u) && !testStorage.count("SCALE_ID") &&
+                    !(journal.activeContexts(Code::SettingsUnreadable) & scaleContext),
+                "a corrupt identity is dropped with one entry and then as normal as a missing one");
         if (fault == 8)
             require(unassigned.scale.setScaleAssignments(replacementScale, std::nullopt, false, rebootStore) == CommandResult::Ok,
                     "a scale can be assigned right away");

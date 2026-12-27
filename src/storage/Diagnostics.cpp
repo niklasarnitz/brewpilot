@@ -62,6 +62,8 @@ void Journal::begin(PreferenceHelper &store, int resetReason, const char *firmwa
         resetReason == ESP_RST_CPU_LOCKUP)
         record(Code::AbnormalReset, 0, resetReason);
     std::snprintf(log.firmware, sizeof(log.firmware), "%s", firmware);
+    if (PreferenceHelper::storageErased)
+        record(Code::SettingsUnreadable, uint8_t(Setting::All), dropped);
     load(store);
     dirty = true;
 }
@@ -70,7 +72,14 @@ void Journal::load(PreferenceHelper &store)
 {
     using Read = PreferenceHelper::Read;
     Log stored{};
-    if (store.readDiagnostics(stored) == Read::Unavailable)
+    auto status = store.readDiagnostics(stored);
+    if (status == Read::Unreadable)
+    {
+        status = store.dropDiagnostics();
+        if (status == Read::Missing)
+            record(Code::JournalUnreadable, 0, dropped);
+    }
+    if (status == Read::Unavailable)
     {
         loadState = LoadState::Retry;
         condition(Code::JournalUnreadable, 0, true);

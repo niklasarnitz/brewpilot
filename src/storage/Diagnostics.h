@@ -27,7 +27,13 @@ enum class Setting : uint8_t
     // Older firmware recorded flow meter calibrations as 4 and 5.
     Doses, Scale, Tea, Backflush, Network = 6, ShotBoot, Usage, ShotIdentity, ShotNamespace,
     LanIdentity, // No longer recorded, but stored journals can still hold it.
+    MachineName,
+    All, // The whole settings partition.
 };
+// Measurement of an unreadable setting or journal that was deleted. A failed read has zero.
+constexpr int32_t dropped = 1;
+// Context of HistoryUnreadable for deleted shots. Measurement: their slots as a bit mask.
+constexpr uint8_t droppedShots = 1;
 // ScaleAborted uses measurement for the cause, not a potentially stale weight.
 // WaterInterlock means the tared scale moved outside zero tolerance before opening.
 enum class ScaleAbort : int32_t

@@ -315,6 +315,7 @@ int main(int argc, char **argv)
     SCENARIO(testFirmwareBoot);
     SCENARIO(diagnosticJournal);
     SCENARIO(diagnosticJournalRecovery);
+    SCENARIO(droppedDataIsRecorded);
     SCENARIO(usageDispensing);
     SCENARIO(usageBatchAndResets);
     SCENARIO(usageRecovery);

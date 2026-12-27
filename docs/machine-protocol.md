@@ -107,7 +107,7 @@ A shot appears once its weight has settled. Backflush and tea are not included.
 
 ## Stored data
 
-The firmware loads only the formats below. It deletes a record in any other format or with invalid content, logs `Removed unreadable record: <key>` and continues with the defaults. The app isn't involved.
+The firmware loads only the formats below. It deletes a record in any other format or with invalid content, logs `Removed unreadable record: <key>`, adds an entry to the diagnostic history and continues with the defaults. The app isn't asked.
 
 | Data | Loads | Without a record |
 | --- | --- | --- |
@@ -122,6 +122,10 @@ The firmware loads only the formats below. It deletes a record in any other form
 | Boot number, history namespace | `SHOT_EPOCH`, `SHOT_NAMESPACE` | If either is damaged or lost while the other or any shot remains, the firmware also deletes the stored shots and starts a new history. Otherwise the app would list them twice. |
 
 - **A record that can't be read right now is never deleted.** The firmware retries, see [internals](internals.md#flash-storage).
+- **Entries in the diagnostic history (op 4):** measurement 1 means deleted, 0 means the record couldn't be read.
+  - A setting has code 0 with the setting as its context. Context 12 is the machine name, 13 the whole settings partition.
+  - The journal itself has code 4. The entry is in the new journal.
+  - Shots have code 2, context 1 and one entry for all of them. The measurement is a bit mask of the deleted slots.
 - The whole settings partition is erased only if NVS reports a newer format or no spare page, twice in a row at startup. Any other error leaves it alone.
 
 A rollback after a failed update selects the previous image and doesn't restore stored data.

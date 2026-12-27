@@ -15,6 +15,8 @@
 #include <nvs_flash.h>
 #endif
 
+using diagnostics::Setting;
+
 #if defined(ARDUINO_ARCH_ESP32)
 extern "C" esp_err_t __real_nvs_flash_init();
 extern "C" esp_err_t __wrap_nvs_flash_init()
@@ -22,12 +24,16 @@ extern "C" esp_err_t __wrap_nvs_flash_init()
     // Both pinned startup libraries erase the default partition on these two errors, which NVS reports only
     // after reading every page: a newer format, or a layout without a spare page. Neither goes away by itself.
     // It costs every stored setting, so make sure with a second look. Any other error leaves the flash alone.
-    const auto error = __real_nvs_flash_init();
-    if (error != ESP_ERR_NVS_NO_FREE_PAGES && error != ESP_ERR_NVS_NEW_VERSION_FOUND)
+    const auto unusable = [](esp_err_t error) {
+        return error == ESP_ERR_NVS_NO_FREE_PAGES || error == ESP_ERR_NVS_NEW_VERSION_FOUND;
+    };
+    if (const auto error = __real_nvs_flash_init(); !unusable(error))
         return error;
     constexpr uint32_t retryDelayMs = 100;
     vTaskDelay(pdMS_TO_TICKS(retryDelayMs));
-    return __real_nvs_flash_init();
+    const auto error = __real_nvs_flash_init();
+    PreferenceHelper::storageErased = unusable(error);
+    return error;
 }
 #endif
 
@@ -86,6 +92,15 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::dropUnreadable(cons
     return removed ? Read::Missing : Read::Unavailable;
 }
 
+PreferenceHelper::Read PreferenceHelper::CheckedPreferences::dropSetting(const char *key, Read status,
+                                                                         diagnostics::Setting setting)
+{
+    const auto result = dropUnreadable(key, status);
+    if (status == Read::Unreadable && result == Read::Missing)
+        diagnostics::journal.record(diagnostics::Code::SettingsUnreadable, uint8_t(setting), diagnostics::dropped);
+    return result;
+}
+
 bool PreferenceHelper::CheckedPreferences::erase(const char *key)
 {
     return nvs_find_key(_handle, key, nullptr) == ESP_ERR_NVS_NOT_FOUND || remove(key);
@@ -113,7 +128,7 @@ network::Packet PreferenceHelper::readNetwork(Read *result)
 PreferenceHelper::Read PreferenceHelper::dropNetwork()
 {
     CheckedPreferences store;
-    return store.begin("network", false) ? store.dropUnreadable("config", Read::Unreadable) : Read::Unavailable;
+    return store.begin("network", false) ? store.dropSetting("config", Read::Unreadable, Setting::Network) : Read::Unavailable;
 }
 
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
@@ -144,7 +159,7 @@ PreferenceHelper::Read PreferenceHelper::readMachineName(std::string &name)
         status = Read::Unreadable;
     if (status == Read::Loaded)
         name = stored.data();
-    return store.dropUnreadable("MACHINE_NAME", status);
+    return store.dropSetting("MACHINE_NAME", status, Setting::MachineName);
 }
 
 bool PreferenceHelper::writeMachineName(std::string_view name)
@@ -182,7 +197,15 @@ PreferenceHelper::Read PreferenceHelper::readDiagnostics(diagnostics::Log &log)
         result = Read::Unreadable;
     if (result == Read::Unreadable)
         log = {};
-    result = preferences.dropUnreadable("DIAG", result);
+    close();
+    return result;
+}
+
+PreferenceHelper::Read PreferenceHelper::dropDiagnostics()
+{
+    if (!open())
+        return Read::Unavailable;
+    const auto result = preferences.dropUnreadable("DIAG", Read::Unreadable);
     close();
     return result;
 }
@@ -199,7 +222,7 @@ PreferenceHelper::Read PreferenceHelper::readUsage(usage::Record &record)
     auto result = preferences.readSnapshot("USAGE", &record, sizeof(record));
     if (result == Read::Loaded && record.version != usage::Record::format)
         result = Read::Unreadable;
-    result = preferences.dropUnreadable("USAGE", result);
+    result = preferences.dropSetting("USAGE", result, Setting::Usage);
     close();
     return result;
 }
@@ -225,7 +248,7 @@ PreferenceHelper::Read PreferenceHelper::readCleaning(cleaning::Settings &settin
 {
     if (!open())
         return Read::Unavailable;
-    const auto result = preferences.dropUnreadable(cleaningKey, preferences.readCleaningRecord(settings));
+    const auto result = preferences.dropSetting(cleaningKey, preferences.readCleaningRecord(settings), Setting::Backflush);
     close();
     return result;
 }
@@ -268,7 +291,7 @@ PreferenceHelper::Read PreferenceHelper::readDoseSettings(DoseSettings &settings
 {
     if (!open())
         return Read::Unavailable;
-    const auto result = preferences.dropUnreadable(doseKey, preferences.readDoseRecord(settings));
+    const auto result = preferences.dropSetting(doseKey, preferences.readDoseRecord(settings), Setting::Doses);
     close();
     if (result != Read::Missing)
         return result;
@@ -373,7 +396,7 @@ PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &iden
     auto result = preferences.readSnapshot(scaleIdentityKey, &record, sizeof(record), &size);
     if (result == Read::Loaded && !validScales(record, size))
         result = Read::Unreadable;
-    result = preferences.dropUnreadable(scaleIdentityKey, result);
+    result = preferences.dropSetting(scaleIdentityKey, result, Setting::Scale);
     close();
     if (result != Read::Loaded)
         return result;
@@ -419,7 +442,12 @@ PreferenceHelper::Read PreferenceHelper::readShot(unsigned slot, shots::Record &
     auto status = preferences.readSnapshot(key.data(), bytes.data(), bytes.size());
     if (status == Read::Loaded && !shots::decodeStored(bytes, slot, record))
         status = Read::Unreadable;
-    return preferences.dropUnreadable(key.data(), status);
+    return status;
+}
+
+PreferenceHelper::Read PreferenceHelper::dropShot(unsigned slot)
+{
+    return preferences.dropUnreadable(shotKey(slot).data(), Read::Unreadable);
 }
 
 bool PreferenceHelper::writeShot(unsigned slot, const shots::StoredBytes &bytes)
@@ -504,8 +532,6 @@ PreferenceHelper::Read PreferenceHelper::loadHistoryNamespace(uint64_t &value, b
 
 namespace
 {
-using diagnostics::Setting;
-
 struct ScalarSetting
 {
     const char *name;
@@ -551,7 +577,7 @@ bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
 
 PreferenceHelper::Read PreferenceHelper::readULong(PreferenceKey key, uint32_t &value)
 {
-    const char *name = scalarSetting(key).name;
+    const auto [name, context] = scalarSetting(key);
     if (name == nullptr)
     {
         appLog("NVS", "Invalid read key");
@@ -560,7 +586,7 @@ PreferenceHelper::Read PreferenceHelper::readULong(PreferenceKey key, uint32_t &
 
     if (!open())
         return Read::Unavailable;
-    const auto result = preferences.dropUnreadable(name, preferences.readULong(name, value));
+    const auto result = preferences.dropSetting(name, preferences.readULong(name, value), context);
     close();
     return result;
 }

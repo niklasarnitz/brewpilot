@@ -22,15 +22,25 @@ void ShotHistory::load(PreferenceHelper &preferences)
     }
     using Read = PreferenceHelper::Read;
     hiddenSlots = 0;
+    uint32_t droppedSlots = 0;
     for (unsigned slot = 0; slot < shots::capacity; ++slot)
     {
         shots::Record record;
-        const auto status = preferences.readShot(slot, record);
+        auto status = preferences.readShot(slot, record);
+        if (status == Read::Unreadable)
+        {
+            status = preferences.dropShot(slot);
+            if (status == Read::Missing)
+                droppedSlots |= uint32_t(1) << slot;
+        }
         if (status == Read::Loaded)
             log.records[slot] = record;
         else if (status == Read::Unavailable)
             hiddenSlots |= uint32_t(1) << slot;
     }
+    // One entry for all of them. One each could push everything else out of the journal.
+    if (droppedSlots)
+        journal.record(Code::HistoryUnreadable, diagnostics::droppedShots, int32_t(droppedSlots));
     if (!boot && !bootRetry.pending())
         reserveBoot(preferences);
     if (!syncNamespace && !namespaceRetry.pending())
@@ -53,6 +63,8 @@ bool ShotHistory::dropShots(PreferenceHelper &preferences, bool withBoot)
     if (!preferences.dropShots(withBoot))
         return false;
     appLog("SHOT", "Removed stored shots with unreadable numbering");
+    const auto setting = withBoot ? diagnostics::Setting::ShotIdentity : diagnostics::Setting::ShotNamespace;
+    journal.record(Code::SettingsUnreadable, uint8_t(setting), diagnostics::dropped);
     log = {};
     unsaved = {};
     syncNamespace = 0;

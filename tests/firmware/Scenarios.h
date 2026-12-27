@@ -18,6 +18,7 @@ bool acceptanceLegacyNetwork(const network::Packet &packet);
 // diagnostics.cpp
 void diagnosticJournal();
 void diagnosticJournalRecovery();
+void droppedDataIsRecorded();
 void machineProtocol();
 
 // usage.cpp
