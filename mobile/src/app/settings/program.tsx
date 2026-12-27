@@ -75,8 +75,11 @@ function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: n
         <Canvas style={{ width, height }}>
           <RoundedRect x={0} y={4} width={width} height={8} r={4} color={trackColor} />
           <Group clip={rrect(rect(0, 4, width, 8), 4, 4)}>
-            <Rect x={0} y={4} width={bar.fill * width} height={8} color={cupColor} />
-            <Rect x={bar.fill * width} y={4} width={bar.drip * width} height={8} color={dripColor} />
+            {/* A shape as long as the track, ending at the weight, rounds the end at any length. */}
+            <Group clip={rrect(rect((bar.fill + bar.drip - 1) * width, 4, width, 8), 4, 4)}>
+              <Rect x={0} y={4} width={bar.fill * width} height={8} color={cupColor} />
+              <Rect x={bar.fill * width} y={4} width={bar.drip * width} height={8} color={dripColor} />
+            </Group>
           </Group>
           <Rect x={bar.target * width - 1} y={0} width={2} height={height} color={markColor} />
         </Canvas>
