@@ -7,7 +7,7 @@ import { Notice } from '@/components/ui/notice';
 import { Save } from '@/components/ui/save';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { MachineContext, supportsCommands } from '@/context/machine';
-import { isBusy, isProgramOpen, writeBlock } from '@/lib/activities';
+import { isBusy, isProgramActive, writeBlock } from '@/lib/activities';
 import { PartlySaved } from '@/lib/doses';
 import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-commands';
 
@@ -104,7 +104,7 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
   }, [refresh, reloadOn]);
 
   const reason = writeBlock({
-    online: !!commands, updating: !!session.updating, busy: !readOnly && isBusy(session), programOpen: !readOnly && isProgramOpen(session),
+    online: !!commands, updating: !!session.updating, busy: !readOnly && isBusy(session), programActive: !readOnly && isProgramActive(session),
     writing: status === 'writing', reading: status === 'reading',
   });
   const pending = status === 'reading' || status === 'writing' || status === 'saving';

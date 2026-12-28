@@ -54,7 +54,9 @@ test('workflow commands distinguish cancel from screen exit and encode the entir
   await api.teach('arm', 711);
   await api.teach('cancel');
   await api.teach('disarm');
-  assert.deepEqual(calls, [[19, 2, 199, 2], [19, 0, 0, 0], [19, 3, 0, 0]]);
+  await api.teach('open');
+  await api.teach('close');
+  assert.deepEqual(calls, [[19, 2, 199, 2], [19, 0, 0, 0], [19, 3, 0, 0], [19, 1, 0, 0], [19, 4, 0, 0]]);
   assert.equal('calibrate' in api, false);
 });
 

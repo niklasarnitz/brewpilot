@@ -164,9 +164,10 @@ export function decodeDiagnosticTotal(bytes: Uint8Array) {
 }
 
 export type MachineSettings = ReturnType<typeof decodeSettings>;
-export const programStates = ['idle', 'open', 'armed', 'running', 'saving', 'saved', 'failed'] as const;
+export const programStates = ['idle', 'armed', 'running', 'saving', 'saved', 'failed'] as const;
 const phases = ['idle', 'taring', 'running', 'settling'] as const;
-const teachingCommands = { cancel: 0, open: 1, arm: 2, disarm: 3 } as const;
+// Open only shows the scale and ends with close. Disarm ends a session that still waits for its dose key, cancel also its shot.
+const teachingCommands = { cancel: 0, open: 1, arm: 2, disarm: 3, close: 4 } as const;
 export type TeachingCommand = keyof typeof teachingCommands;
 
 export function decodeScaleActivity(bytes: Uint8Array) {

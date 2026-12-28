@@ -4,8 +4,8 @@ import { machineCommands, programStates } from '@/ble/machine-settings';
 import { decode } from '@/ble/protocol';
 import { isBusy } from '@/lib/activities';
 import {
-  canArmWeight, closesAt, doneStep, endWeightLearning, isProgramShot, learnedDose, programFailure, programStep, programSteps,
-  shotCorrection, supportsWeightLearning,
+  armRun, canArmWeight, closesAt, doneStep, endWeightLearning, followRun, isProgramShot, learnedDose, programFailure, programStep,
+  programSteps, shotCorrection, startRun, supportsWeightLearning,
 } from '@/lib/program-progress';
 
 test('the page stays open only while the shot pours or saves', () => {
@@ -14,7 +14,6 @@ test('the page stays open only while the shot pours or saves', () => {
 
 test('program steps follow the session state and the scale phase', () => {
   const step = (state, phase) => programSteps[programStep(state, phase).step];
-  assert.equal(step('open'), 'Arm');
   assert.deepEqual(programStep('armed'), { step: 1, busy: false });
   assert.equal(step('running', 'taring'), 'Tare');
   assert.equal(step('running', 'running'), 'Shot');
@@ -24,7 +23,37 @@ test('program steps follow the session state and the scale phase', () => {
   assert.equal(step('saving'), 'Measure drip');
   assert.equal(step('saving', 'idle'), 'Save');
   assert.deepEqual(programStep('saved'), { step: doneStep, busy: false });
-  assert.deepEqual(programStep('idle'), { step: 0, busy: true });
+  assert.deepEqual(programStep('idle'), { step: 0, busy: false });
+});
+
+test('a run keeps the target, last weight and step of the page’s own session', () => {
+  const baseline = {};
+  const follow = (run, ...states) => states.reduce((next, [state, phase, grams = null]) => followRun(next, { state, phase, grams }), run);
+  let run = follow(startRun(), ['idle']);
+  assert.equal(followRun(run, { state: 'idle', phase: 'idle', grams: 12 }), run);
+  // The machine confirms Arm before or after it reports the session.
+  for (const armed of [
+    follow(armRun(run, 360, baseline), ['armed']),
+    armRun(follow(run, ['armed']), 360, baseline),
+  ]) {
+    assert.deepEqual([armed.own, armed.target, armed.reached], [true, 360, -1]);
+    run = follow(armed, ['armed'], ['running', 'taring', 0], ['running', 'running', 20.5], ['running', 'running'], ['saving', 'settling', 36.2], ['saved', 'idle', 99]);
+    assert.deepEqual([run.own, run.target, run.baseline, run.last, run.reached, run.result], [false, 360, baseline, 36.2, 3, true]);
+  }
+  const expired = follow(armRun(run, 360), ['armed'], ['failed']);
+  assert.deepEqual([expired.own, expired.reached, expired.result], [false, -1, true]);
+  // Armed again right after an earlier result, before the machine reports it.
+  assert.equal(follow(armRun(expired, 200), ['failed'], ['armed']).target, 200);
+});
+
+test('a run forgets the target when Home Assistant arms, and an old result is not shown', () => {
+  const state = (run, name) => followRun(run, { state: name, phase: 'idle', grams: null });
+  assert.equal(state(startRun('saved'), 'saved').result, false);
+  assert.equal(state(startRun(), 'saved').result, false);
+  const canceled = state(state(armRun(startRun('idle'), 360, {}), 'armed'), 'idle');
+  const other = state(canceled, 'armed');
+  assert.deepEqual([other.own, other.target, other.baseline], [false, undefined, undefined]);
+  assert.equal(state(state(other, 'running'), 'saved').target, undefined);
 });
 
 test('the valve closes early by a twentieth of the target, at most 2.0 g', () => {
@@ -65,7 +94,7 @@ test('Timed learning can arm without meters, but needs live writable Bluetooth a
   frame.set([2, 0, 7, 7, 0, 0, 0, 1]);
   const session = { snapshot: decode(frame) };
   assert.equal(session.snapshot.meters, false);
-  const opened = { link: 3, programState: 'open' };
+  const opened = { link: 3, programState: 'idle' };
   assert.equal(canArmWeight(opened, isBusy(session)), true);
   assert.equal(canArmWeight({ ...opened, programState: 'armed' }, isBusy(session)), true);
   assert.equal(canArmWeight({ ...opened, programState: 'running' }, isBusy(session)), false);

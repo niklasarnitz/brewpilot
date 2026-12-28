@@ -1,7 +1,7 @@
-import { use, useEffect, useRef, useState } from 'react';
-import { Pressable, View } from 'react-native';
-import { router, Stack, usePreventRemove } from 'expo-router';
-import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
+import { use, useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Pressable, View } from 'react-native';
+import { router, Stack, useFocusEffect, usePreventRemove } from 'expo-router';
+import { machineCommands } from '@/ble/machine-settings';
 import { errorText } from '@/ble/protocol';
 import { DoseName } from '@/components/dose-name';
 import { ScaleStatus } from '@/components/machine/scale-status';
@@ -14,11 +14,13 @@ import { ProgressBar } from '@/components/ui/progress-bar';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
-import { isBusy, writeBlock } from '@/lib/activities';
+import { armBlock } from '@/lib/activities';
 import { doseName, spokenDose, weighedTenths } from '@/lib/doses';
+import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-commands';
+import { holdScale } from '@/lib/open-scale';
 import {
-  canArmWeight, closesAt, doneStep, endWeightLearning, isProgramShot, learnedDose, notInBrewByWeight,
-  programFailure, programStep, programSteps, shotCorrection, supportsWeightLearning,
+  armRun, canArmWeight, closesAt, doneStep, endWeightLearning, followRun, isProgramShot, learnedDose, notInBrewByWeight,
+  programFailure, programStep, programSteps, shotCorrection, startRun, supportsWeightLearning, type ProgramRun,
 } from '@/lib/program-progress';
 import { scaleReading } from '@/lib/scales';
 import { tenths } from '@/lib/shot-format';
@@ -61,29 +63,38 @@ function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: n
   );
 }
 
-// last is the weight to keep showing once the machine has let go of the scale after a session.
-function SessionScale({ balance, starting, last }: Readonly<{
-  balance: Session['balance']; starting: boolean; last: number | null;
-}>) {
+function SessionScale({ balance, starting }: Readonly<{ balance: Session['balance']; starting: boolean }>) {
   const reading = scaleReading(balance);
-  const online = !!balance && !balance.monitorLost;
-  const released = online && balance.link === 0 && last !== null;
-  if (online && starting) reading.label = 'Starting…';
-  return (
-    <Card>
-      {released ? <ScaleStatus label="Scale disconnected" grams={last} live={false} /> : <ScaleStatus {...reading} />}
-    </Card>
-  );
+  if (starting && balance?.link === 0 && !balance.monitorLost) reading.label = 'Starting…';
+  return <Card><ScaleStatus {...reading} /></Card>;
 }
 
-type Command = 'open' | 'arm' | 'cancel';
-type Baseline = { settings: MachineSettings; request: Session['request'] };
+// Shows the scale while the page is in front. True once the machine confirmed it.
+function useOpenScale(program: NonNullable<Session['balance']>['program'] | undefined, online: boolean) {
+  const [opened, setOpened] = useState(false);
+  useFocusEffect(useCallback(() => {
+    if (!program || !online) return;
+    const release = holdScale({
+      open: () => program('open'),
+      close: () => program('close'),
+      awake: () => AppState.currentState === 'active',
+      onOpen: () => setOpened(true),
+    });
+    return () => {
+      release();
+      setOpened(false);
+    };
+  }, [program, online]));
+  return opened;
+}
+
+type Command = 'arm' | 'cancel';
 
 // Compares the settings from before arming with a fresh read to name the key and its new amount.
 function SavedDose({ armed, last, baseline, request }: Readonly<{
   armed?: number;
   last: number | null;
-  baseline?: Baseline;
+  baseline?: ProgramRun['baseline'];
   request: Session['request'];
 }>) {
   const [result, setResult] = useState<{ dose?: ReturnType<typeof learnedDose> }>();
@@ -204,43 +215,41 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
 export default function ProgramByWeight() {
   const session = use(MachineContext)!;
   const balance = session.balance;
-  const state = balance?.programState ?? 'idle';
+  const machineState = balance?.programState ?? 'idle';
+  const phase = balance?.phase;
   const supported = supportsWeightLearning(balance?.mode ?? -1, !!balance?.program, supportsCommands(session));
-  // The snapshot reports keypad programming only. Opening a scale session does not make it busy.
-  const blocked = !supported || !!balance?.monitorLost || isBusy(session);
+  const reason = armBlock(session);
+  const blocked = !supported || !!reason;
   const [value, setValue] = useState('36.0');
-  const [armed, setArmed] = useState<number>();
   const [pending, setPending] = useState<Command>();
   const sending = !!pending;
   const [error, setError] = useState('');
-  const shot = isProgramShot(state);
+  const opened = useOpenScale(balance?.program, session.connected && !session.updating);
+  const shot = isProgramShot(machineState);
   usePreventRemove(shot);
-  const progress = programStep(state, balance?.phase);
-  // The machine lets go of the scale after the drip, so keep its last weight, the step a
-  // failure ended on and the dose settings from before the shot for the summary.
-  const [last, setLast] = useState<number | null>(null);
-  // -1 until a dose key starts the shot.
-  const [reached, setReached] = useState(-1);
-  const [baseline, setBaseline] = useState<Baseline>();
-  const timed = baseline?.settings.mode === 2;
+  const progress = programStep(machineState, phase);
   const connected = balance?.link === 3 && !balance.monitorLost;
   const live = connected ? balance.grams : null;
-  const shown = live ?? last;
+  const [run, setRun] = useState(() => startRun(balance?.programState));
   // Derived from the previous render, as React recommends instead of an effect.
-  if (shot && live !== null && live !== last) setLast(live);
-  if (shot && progress.step !== reached) setReached(progress.step);
-  const latest = useRef({ session, blocked });
+  const followed = balance ? followRun(run, { state: machineState, phase, grams: live }) : run;
+  if (followed !== run) setRun(followed);
+  const { target: armed, baseline, last, reached } = followed;
+  const timed = baseline?.settings.mode === 2;
+  const shown = live ?? last;
+  // The machine keeps an earlier result. Without one of this visit the page starts over.
+  const state = machineState === 'saved' || machineState === 'failed' ? (followed.result ? machineState : 'idle') : machineState;
+  const latest = useRef({ session, blocked, own: followed.own });
   const mounted = useRef(false);
-  const inFlight = useRef(false);
+  const inFlight = useRef<Command>(undefined);
   const owner = useRef(session.machineId);
   useEffect(() => {
-    latest.current = { session, blocked };
+    latest.current = { session, blocked, own: followed.own };
   });
 
-  async function send(command: Command, targetTenths?: number) {
+  async function send(command: Command, targetTenths = 0) {
     const current = latest.current;
     const { balance, request, machineId } = current.session;
-    const arming = command === 'arm';
     const canceling = command === 'cancel';
     const cancelWarning = 'Cancel not confirmed. If water is still running, press STOP on the machine.';
     if (inFlight.current) return;
@@ -248,35 +257,33 @@ export default function ProgramByWeight() {
       if (canceling) setError(cancelWarning);
       return;
     }
-    if (!canceling && current.blocked) return;
-    if (arming && !canArmWeight(balance, false)) return;
+    if (!canceling && !canArmWeight(balance, current.blocked)) return;
     const sameConnection = () => mounted.current && latest.current.session.request === request &&
       latest.current.session.balance?.program === balance.program;
-    inFlight.current = true;
+    inFlight.current = command;
     setPending(command);
     setError('');
+    let sent: (() => void) | undefined;
     try {
-      const settings = arming ? await machineCommands(request).settings() : undefined;
+      const settings = canceling ? undefined : await machineCommands(request).settings();
       if (!sameConnection()) return;
       const { session: live, blocked } = latest.current;
       if (settings && settings.doseState !== 'loaded') throw new Error('Dose settings are unavailable.');
       if (settings && (settings.mode !== live.balance?.mode || !canArmWeight(live.balance, blocked))) {
         throw new Error('The machine or scale changed. Wait until it is ready and try again.');
       }
+      if (settings) sent = () => setRun((old) => armRun(old, targetTenths, { settings, request }));
       await balance.program(command, targetTenths);
-      if (!sameConnection() || canceling) return;
-      if (arming) {
-        setArmed(targetTenths);
-        setLast(null);
-        setReached(-1);
-      }
-      setBaseline(settings && { settings, request });
+      if (sameConnection()) sent?.();
     } catch (e) {
-      setError(canceling
-        ? cancelWarning
+      // The machine may have armed without its reply getting through.
+      if (e instanceof UncertainMachineWrite) sent?.();
+      const refused = e instanceof MachineCommandRejected && e.result === 1;
+      if (canceling) setError(cancelWarning);
+      else setError(refused ? 'Not armed: the machine is busy or its keypad is being programmed. Try again when that is finished.'
         : errorText(e, 'Not confirmed. Check your connection to the machine.'));
     } finally {
-      inFlight.current = false;
+      inFlight.current = undefined;
       setPending(undefined);
     }
   }
@@ -284,15 +291,12 @@ export default function ProgramByWeight() {
   useEffect(() => {
     mounted.current = true;
     const machineId = owner.current;
-    const initial = latest.current.session.balance?.programState;
-    if (!isProgramShot(initial)) void send('open');
-    // Leaving before a dose key was pressed ends the session and releases the scale.
+    // Leaving before a dose key was pressed ends the session armed here, not one armed in Home Assistant.
     // end() queues behind a write still in flight and checks the machine's own state.
     return () => {
       mounted.current = false;
-      void endWeightLearning(machineId, latest.current.session)?.catch(() => {});
+      if (latest.current.own || inFlight.current === 'arm') void endWeightLearning(machineId, latest.current.session)?.catch(() => {});
     };
-    // Runs once per visit; send reads the latest session through the ref.
   }, []);
 
   const cancelLabel = pending === 'cancel' ? 'Canceling…' : 'Cancel';
@@ -304,6 +308,11 @@ export default function ProgramByWeight() {
     if (weight < 10 || weight > 1000) return [];
     return [{ button: i, name: doseName(settings, i), weight: tenths(weight) }];
   }) : [];
+
+  function programAnother() {
+    setError('');
+    setRun((old) => startRun(old.seen));
+  }
 
   function stepHint() {
     if (progress.step === 1) return 'Taring the scale…';
@@ -319,17 +328,14 @@ export default function ProgramByWeight() {
   return (
     <SettingsScroll form>
       <Stack.Screen options={{ headerBackVisible: !shot, gestureEnabled: !shot }} />
-      <SessionScale balance={balance} starting={state === 'idle' && sending} last={finished ? last : null} />
+      <SessionScale balance={balance} starting={!opened} />
       {!shot && !supported && (
         <Text variant="detail" tone="muted">
           {balance?.mode === 1 ? notInBrewByWeight : 'Waiting for the machine connection…'}
         </Text>
       )}
-      {!shot && supported && <BlockHint reason={writeBlock({ online: !balance?.monitorLost, updating: !!session.updating, busy: isBusy(session) })} />}
-      {state === 'idle' && supported && !sending && (
-        <Action primary label="Open program by weight" off={blocked} run={() => void send('open')} />
-      )}
-      {state !== 'idle' && state !== 'open' && (
+      {!shot && supported && <BlockHint reason={reason} />}
+      {state !== 'idle' && (
         <Steps
           step={state === 'failed' ? Math.max(1, reached) : progress.step}
           busy={progress.busy}
@@ -337,7 +343,7 @@ export default function ProgramByWeight() {
         />
       )}
 
-      {(state === 'open' || state === 'armed') && (
+      {supported && (state === 'idle' || state === 'armed') && (
         <TargetWeight value={value} onChange={setValue} remembered={remembered} armed={armed} armedOnMachine={state === 'armed'}
           connected={connected} sending={sending} arming={pending === 'arm'} blocked={!canArmWeight(balance, blocked)}
           arm={(target) => void send('arm', target)} />
@@ -380,7 +386,7 @@ export default function ProgramByWeight() {
       {finished && (
         <>
           <Action primary label="Done" run={() => router.back()} />
-          <Action label={pending === 'open' ? 'Opening…' : 'Program another dose'} off={blocked || sending} run={() => void send('open')} />
+          <Action label="Program another dose" run={programAnother} />
         </>
       )}
     </SettingsScroll>

@@ -26,8 +26,44 @@ export function programStep(state: ProgramState, phase: Phase) {
     case 'saved':
       return { step: doneStep, busy: false };
     default:
-      return { step: 0, busy: state === 'idle' };
+      return { step: 0, busy: false };
   }
+}
+
+// What the page knows about the latest session. The machine keeps its last result until the next one, and
+// Home Assistant can arm too, so everything known about one session is dropped when another one starts.
+export type ProgramRun = {
+  seen?: ProgramState;
+  // Armed by this page, which then ends the session when it closes.
+  own: boolean;
+  // Known only if armed by this page, with the dose settings from before the shot.
+  target?: number;
+  baseline?: { settings: MachineSettings; request: Session['request'] };
+  // The last weight of the shot and the step it reached, -1 until a dose key starts it.
+  last: number | null;
+  reached: number;
+  // It ended on this page.
+  result: boolean;
+};
+const newRun: ProgramRun = { own: false, last: null, reached: -1, result: false };
+export const startRun = (seen?: ProgramState): ProgramRun => ({ ...newRun, seen });
+
+export const armRun = ({ seen }: ProgramRun, target: number, baseline?: ProgramRun['baseline']): ProgramRun =>
+  ({ ...newRun, seen, own: true, target, baseline });
+
+// Returns the same run if nothing changed.
+export function followRun(run: ProgramRun, { state, phase, grams }: { state: ProgramState; phase: Phase; grams: number | null }): ProgramRun {
+  let next = run;
+  if (state !== run.seen) {
+    // The machine can report the session before it confirms the page's Arm, which then calls armRun.
+    if (state === 'armed' && !run.own) next = startRun(state);
+    // A result that was there on the first reading belongs to an earlier visit.
+    else next = { ...run, seen: state, own: run.own && run.seen !== 'armed', result: !!run.seen && (state === 'saved' || state === 'failed') };
+  }
+  if (!isProgramShot(state)) return next;
+  const last = grams ?? next.last;
+  const reached = programStep(state, phase).step;
+  return last === next.last && reached === next.reached ? next : { ...next, last, reached };
 }
 
 export const notInBrewByWeight = 'Not needed in Brew by weight: the scale stops every shot at its target.';
@@ -47,7 +83,7 @@ export function endWeightLearning(
 
 export function programFailure(step: number, timed: boolean) {
   const keep = 'The key keeps its previous amount.';
-  if (step < 1) return `Two minutes passed without a dose key, or the session was canceled. ${keep}`;
+  if (step < 1) return `Two minutes passed without a dose key, or the shot stopped at once. ${keep}`;
   if (step === 1) return `The scale did not read zero within three seconds after the tare, or the session was canceled. ${keep}`;
   if (step === 2) return `The session was canceled, the shot timed out, the scale stopped reporting, the cup was lifted or the weight jumped. ${keep}`;
   if (step === 3) {
@@ -64,8 +100,7 @@ export function canArmWeight(
   balance: { link: number; programState: ProgramState; monitorLost?: boolean } | undefined,
   busy: boolean,
 ) {
-  return !busy && balance?.link === 3 && !balance.monitorLost &&
-    (balance.programState === 'open' || balance.programState === 'armed');
+  return !busy && balance?.link === 3 && !balance.monitorLost && !isProgramShot(balance.programState);
 }
 
 // Program by weight closes the valve early, in 0.1 g, because the drip carries the shot on.

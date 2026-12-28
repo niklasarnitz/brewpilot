@@ -9,7 +9,7 @@ import { Notice } from '@/components/ui/notice';
 import { LinkRow, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
-import { isBusy, writeBlock } from '@/lib/activities';
+import { writeBlock } from '@/lib/activities';
 import { doseAmount, doseKeys, doseSummary, dosesUnavailable } from '@/lib/doses';
 import { notInBrewByWeight } from '@/lib/program-progress';
 
@@ -54,7 +54,7 @@ function ProgramByWeight() {
   const { settings, balance } = session;
   const byWeight = settings?.mode === 1;
   const ready = !byWeight && !!settings?.scale;
-  const reason = writeBlock({ online: !!balance && !balance.monitorLost, updating: !!session.updating, busy: isBusy(session) });
+  const reason = writeBlock({ online: !!balance && !balance.monitorLost, updating: !!session.updating, busy: false });
   const detail = byWeight ? notInBrewByWeight : 'Weigh one shot to set a key. No scale needed afterwards.';
   return (
     <>
