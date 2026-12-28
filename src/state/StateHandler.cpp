@@ -53,13 +53,19 @@ void StateHandler::applyOutputs(StateActor &actor)
     StateActor::GroupFlow flows[groupCount];
     {
         const std::lock_guard lock(scale::openingMutex);
-        for (auto &group : groups)
-            group.checkOpening();
+        for (size_t i = 0; i < groupCount; ++i)
+            if (!actor.groupValveOpen(i))
+                groups[i].checkOpening();
         actor.apply(state, meters, flows);
     }
     for (size_t i = 0; i < groupCount; ++i)
-        if (flows[i].sample)
-            groups[i].outputsApplied(*flows[i].sample, flows[i].open);
+    {
+        const auto &flow = flows[i];
+        if (flow.phase == StateActor::GroupFlow::Opening)
+            groups[i].valveOpened(flow.sample);
+        else if (flow.phase != StateActor::GroupFlow::Idle)
+            groups[i].outputsApplied(flow.sample, flow.phase == StateActor::GroupFlow::Open);
+    }
     actor.showStatus(state);
     const auto frame = state.outputs();
     counters.sample(millis(), frame.fill, frame.tea, frame.pump());

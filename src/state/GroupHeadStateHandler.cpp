@@ -19,7 +19,7 @@ GroupHeadStateHandler::GroupHeadStateHandler(GroupState &group, const GroupHeadB
     : machineSettings(machineSettings), history(history), counters(counters), event(event), group(group),
       programming(machineSettings.programming),
       ownTarget(groupNumber == 1 ? ProgrammingTarget::GROUP_ONE : ProgrammingTarget::GROUP_TWO),
-      groupNumber(groupNumber) {}
+      groupNumber(groupNumber), tracker(history, counters, groupNumber) {}
 
 GroupHeadStateHandler::Input GroupHeadStateHandler::sample() const
 {
@@ -34,8 +34,7 @@ int16_t GroupHeadStateHandler::outputWeight() const
 {
     // A STOP can release a shared scale before the other group handles its key.
     if (releasedWeight) return *releasedWeight;
-    const auto button = shot.group ? GroupHeadButtonEvent(shot.button) : group.active;
-    if (button == GroupHeadButtonEvent::CONTINUOUS)
+    if (group.active == GroupHeadButtonEvent::CONTINUOUS)
         return shots::unknownWeight;
     const auto &scale = machineSettings.scale.forGroup(groupNumber);
     if constexpr (groupCount == 2)
@@ -46,23 +45,26 @@ int16_t GroupHeadStateHandler::outputWeight() const
     return scale.liveWeight(millis());
 }
 
-void GroupHeadStateHandler::openShot(const ScaleControl::Channel &scale, FlowMeter::Sample opening, int16_t weight)
+void GroupHeadStateHandler::checkOpening()
 {
-    // Exclude pulses during tare.
-    baseline = opening;
-    wearSample = baseline;
+    auto &scale = machineSettings.scale.forGroup(groupNumber);
+    if (group.open() && scale.owns(groupNumber) && !scale.confirmZero())
+        stop();
+}
+
+void GroupHeadStateHandler::valveOpened(FlowMeter::Sample flow)
+{
     // A weight dose that aborted during tare opened no record and left its outcome behind.
-    outcome = shots::Outcome::Stopped;
-    programmingEntry = false;
-    interrupted = false;
-    releasedWeight.reset();
+    ending = {};
+    tracker.valveOpened(flow);
+    if (group.washing())
+        return;
+    const auto &scale = machineSettings.scale.forGroup(groupNumber);
     // A program shot on the other group says nothing about this one.
     const bool ownsScale = scale.owns(groupNumber);
-    recording = group.active != GroupHeadButtonEvent::AUTO_BACKFLUSH;
-    shot = {};
-    shot.group = uint8_t(groupNumber);
-    shot.button = uint8_t(group.active);
     const bool learning = programming.keypad() == ownTarget || (ownsScale && scale.programming());
+    shots::Record shot{};
+    shot.button = uint8_t(group.active);
     shot.flags = (ownsScale ? shots::ByWeight : 0) | (learning ? shots::Programming : 0);
     if (ownsScale)
     {
@@ -70,67 +72,33 @@ void GroupHeadStateHandler::openShot(const ScaleControl::Channel &scale, FlowMet
         shot.correction = scale.lastShotCorrection();
     }
     shot.targetPulses = timed ? 0 : uint16_t(std::min<uint32_t>(target, UINT16_MAX));
-    if (recording)
-    {
-        shot.id = history.startShot();
-        live.begin(shot.id, weight);
-    }
-}
-
-void GroupHeadStateHandler::checkOpening()
-{
-    auto &scale = machineSettings.scale.forGroup(groupNumber);
-    if (!shot.group && group.open() && scale.owns(groupNumber) && !scale.confirmZero())
-        stop();
+    tracker.beginShot(shot, outputWeight());
 }
 
 void GroupHeadStateHandler::outputsApplied(FlowMeter::Sample flow, bool open)
 {
-    auto &scale = machineSettings.scale.forGroup(groupNumber);
     const auto weight = outputWeight();
-    if (!shot.group)
-        return openShot(scale, flow, weight);
-    counters.groupWear(groupNumber, flow.at - wearSample.at, flow.count - wearSample.count);
-    wearSample = flow;
-    if (recording)
-        live.sample({flow.at - baseline.at, flow.count - baseline.count, weight}, !open);
-    if (!open)
-    {
-        finishAppliedPour(scale, weight);
-        releasedWeight.reset();
-    }
+    tracker.sample(flow, weight, !open);
+    if (!open && tracker.recording())
+        finishAppliedPour(flow, weight);
 }
 
-void GroupHeadStateHandler::finishAppliedPour(ScaleControl::Channel &scale, int16_t weight)
+void GroupHeadStateHandler::finishAppliedPour(FlowMeter::Sample flow, int16_t weight)
 {
-    const auto pulses = wearSample.count - baseline.count;
-    const auto elapsed = timed ? wearSample.at - baseline.at : uint32_t(wearSample.at - baseline.at);
+    auto &scale = machineSettings.scale.forGroup(groupNumber);
+    const auto pulses = flow.count - tracker.opening().count;
+    const auto elapsed = timed ? flow.at - tracker.opening().at : uint32_t(flow.at - tracker.opening().at);
     // Learn only from the applied valve-open interval.
     if (group.phase == Phase::ClosingDose)
     {
         stop();
         machineSettings.queueLearnedDose(activePreset, timed ? elapsed : pulses);
     }
-    const bool awaitingWeight = (shot.flags & shots::ByWeight) && !scale.settled();
+    const bool awaitingWeight = tracker.byWeight() && !scale.settled();
     if (awaitingWeight)
-        scale.confirmClosure(wearSample.at, timed ? elapsed : pulses);
-    closeShot(pulses, uint32_t(std::min<uint64_t>(elapsed, UINT32_MAX)), weight, awaitingWeight);
-}
-
-void GroupHeadStateHandler::closeShot(uint32_t pulses, uint32_t elapsed, int16_t weight, bool awaitingWeight)
-{
-    if (recording && !programmingEntry)
-        counters.extraction(groupNumber, shot.button, interrupted, elapsed);
-    if (recording && elapsed >= shots::minimumMs)
-    {
-        shot.durationTenths = uint16_t(std::min<uint32_t>(elapsed / 100, UINT16_MAX));
-        shot.pulses = uint16_t(std::min<uint32_t>(pulses, UINT16_MAX));
-        shot.outcome = uint8_t(outcome);
-        if (shot.flags & shots::ByWeight) shot.weight = weight;
-        history.submit(shot, awaitingWeight, wearSample.at);
-    }
-    shot = {};
-    recording = false;
+        scale.confirmClosure(flow.at, timed ? elapsed : pulses);
+    tracker.finishShot(ending, uint32_t(std::min<uint64_t>(elapsed, UINT32_MAX)), weight, awaitingWeight);
+    releasedWeight.reset();
 }
 
 void GroupHeadStateHandler::releaseSavedDose()
@@ -182,6 +150,7 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     auto &control = machineSettings.scale;
     auto &scale = control.forGroup(groupNumber);
     const bool cancel = event == GroupHeadButtonEvent::CONTINUOUS && scale.phase() != scale::Phase::Settling;
+    const auto &baseline = tracker.opening();
     const uint64_t amount = timed ? flow.at - baseline.at : flow.count - baseline.count;
     auto progress = cancel ? Progress::Abort : scale.progress(activePreset, amount, now);
     if (progress == Progress::Reached && scale.programming() && !queueScaleDose())
@@ -191,9 +160,9 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     }
     if (progress == Progress::Abort)
     {
-        interrupted = true;
+        ending.interrupted = true;
         if (!cancel)
-            outcome = shots::Outcome::Aborted;
+            ending.outcome = shots::Outcome::Aborted;
         if (group.phase == Phase::Settling)
             history.abortSettlement(groupNumber);
         stop();
@@ -205,12 +174,12 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     }
     else if (progress == Progress::Settling)
     {
-        outcome = shots::Outcome::Target;
+        ending.outcome = shots::Outcome::Target;
         group.phase = Phase::Settling;
     }
     else if (progress == Progress::Reached)
     {
-        outcome = shots::Outcome::Target;
+        ending.outcome = shots::Outcome::Target;
         stop();
         if (control.savingForGroup(groupNumber))
             group.phase = Phase::AwaitingSave;
@@ -234,6 +203,7 @@ bool GroupHeadStateHandler::queueScaleDose()
 
 void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
 {
+    const auto &baseline = tracker.opening();
     const auto currentPulses = flow.count - baseline.count;
     const auto elapsed = timed ? valveTimeMs() - baseline.at : 0;
     const bool isContinuous = group.active == GroupHeadButtonEvent::CONTINUOUS;
@@ -244,7 +214,7 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
         stop();
         if (!programming.claim(ownTarget))
             return;
-        programmingEntry = true;
+        ending.programmingEntry = true;
         appLog("BREW", "Group %d: entered programming mode", groupNumber);
         group.phase = Phase::Selecting;
     }
@@ -263,7 +233,7 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
             appLog("BREW", "Group %d: stopped continuous extraction at %" PRIu32 " pulses", groupNumber, currentPulses);
         else
         {
-            interrupted = true;
+            ending.interrupted = true;
             if (timed)
                 appLog("BREW", "Group %d: canceled extraction at %" PRIu64 " of %" PRIu32 " ms", groupNumber, elapsed, target);
             else
@@ -280,7 +250,7 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
         else
             appLog("BREW", "Group %d: finished at %" PRIu32 " pulses; target: %" PRIu32 "; difference: %" PRIu32,
                    groupNumber, currentPulses, target, currentPulses - target);
-        outcome = shots::Outcome::Target;
+        ending.outcome = shots::Outcome::Target;
         stop();
     }
 }
@@ -293,6 +263,7 @@ telemetry::Group GroupHeadStateHandler::snapshot() const
     if (group.open())
     {
         const auto flow = meter.sample();
+        const auto &baseline = tracker.opening();
         const auto &scale = machineSettings.scale.forGroup(groupNumber);
         const bool usesPulses = !timed && (scale.owns(groupNumber) ? scale.programming()
                                                                  : group.active != GroupHeadButtonEvent::CONTINUOUS);
@@ -302,11 +273,11 @@ telemetry::Group GroupHeadStateHandler::snapshot() const
     return status;
 }
 
-const shots::LiveShot &GroupHeadStateHandler::liveShot() const { return live; }
+const shots::LiveShot &GroupHeadStateHandler::liveShot() const { return tracker.liveShot(); }
 
 void GroupHeadStateHandler::stop()
 {
-    if (recording) releasedWeight = outputWeight();
+    if (tracker.recording()) releasedWeight = outputWeight();
     machineSettings.scale.release(groupNumber);
     programming.release(group.phase == Phase::ClosingDose ? ProgrammingTarget::PENDING : ownTarget);
     resetOperation();

@@ -27,6 +27,8 @@ void StateActor::setup()
 #endif
 }
 
+bool StateActor::groupValveOpen(size_t group) const { return groupValves[group].isOpen(); }
+
 void StateActor::apply(const State &state, const FlowMeter *const (&meters)[groupCount], GroupFlow (&flows)[groupCount])
 {
     const auto frame = state.outputs();
@@ -37,13 +39,13 @@ void StateActor::apply(const State &state, const FlowMeter *const (&meters)[grou
     {
         auto &valve = groupValves[i];
         const bool open = demand[i];
-        const bool closing = valve.isOpen() && !open;
+        const bool wasOpen = valve.isOpen();
         // Count until the valve closes, and from the moment it has opened.
-        if (closing)
-            flows[i] = {meters[i]->sample(), false};
+        if (wasOpen && !open)
+            flows[i] = {GroupFlow::Closing, meters[i]->sample()};
         valve.setOpen(open);
         if (open)
-            flows[i] = {meters[i]->sample(), true};
+            flows[i] = {wasOpen ? GroupFlow::Open : GroupFlow::Opening, meters[i]->sample()};
     }
     pumpRelay.setEnabled(frame.pump());
 }
