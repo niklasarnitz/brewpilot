@@ -35,7 +35,7 @@ While taring or during the shot, app Cancel aborts only the addressed learning s
 
 Select a scale explicitly on first use, remember it and allow reassignment in settings. The M29 supports one shared scale or one per group. With one shared scale, reject a competing weight start with a Notice. With two, support independent concurrent shots. Never substitute a different nearby scale.
 
-The app shows a scale only while one is in use: in Brew by Weight and during Program by Weight. Each group shows the weight of its own scale. A shared scale shows at the group weighing with it, and once for both in between.
+The app shows a scale only while one is in use: in Brew by Weight and during Program by Weight. Each group shows the weight of its own scale. A shared scale shows at the group weighing with it, and once for both in between. With two scales, the Program by Weight page shows both by group and says which group has none connected. The group whose dose key is pressed first runs the session.
 
 1. Require a ready scale before starting a weight dose. Confirm tare with fresh stable zero readings before opening water. Continuous cancels during tare. Accept a cup that is already tared.
 2. Stop on reaching the corrected cutoff. A valid reading below −2 g stops the shot, warns and disqualifies it from learning.

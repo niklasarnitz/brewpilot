@@ -181,7 +181,7 @@ export function decodeScaleActivity(bytes: Uint8Array) {
   return r.end({ programState, groups });
 }
 
-export function selectScaleObservation({ groups }: ReturnType<typeof decodeScaleActivity>) {
+export function selectScaleObservation({ groups }: Pick<ReturnType<typeof decodeScaleActivity>, 'groups'>) {
   let index = groups.findIndex(({ phase }) => phase === 'taring' || phase === 'running');
   if (index < 0) index = groups.findIndex(({ phase }) => phase === 'settling');
   if (index < 0) index = Math.max(0, groups.findIndex(({ link }) => link === 3));

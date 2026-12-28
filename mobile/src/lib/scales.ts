@@ -1,4 +1,4 @@
-import type { decodeScaleActivity } from '@/ble/machine-settings';
+import { type decodeScaleActivity, selectScaleObservation } from '@/ble/machine-settings';
 import { scaleLinks } from '@/ble/protocol';
 
 type Observation = ReturnType<typeof decodeScaleActivity>['groups'][number];
@@ -22,4 +22,26 @@ export function placeScales(groups: readonly Observation[], { mode, twoGroups, s
   if (separate) return { groups: used };
   const weighing = used.map((scale) => scale && scale.phase !== 'idle' ? scale : undefined);
   return { groups: weighing, shared: separate === false && !weighing.some(Boolean) ? used[0] : undefined };
+}
+
+// The scales on the Program by weight page. The group whose dose key is pressed first runs the session with its own
+// scale. So with two scales both show, also one that is not connected, and missing says what that means.
+export function programScales(
+  scale: { groups: Observation[]; monitorLost?: boolean } | undefined,
+  { twoGroups, separate, starting }: { twoGroups: boolean; separate?: boolean; starting: boolean },
+) {
+  const monitorLost = scale?.monitorLost;
+  const read = (observation?: Observation) => {
+    const reading = scaleReading(observation && { ...observation, monitorLost });
+    return starting && observation?.link === 0 && !monitorLost ? { ...reading, label: 'Starting…' } : reading;
+  };
+  if (!scale || !twoGroups || !separate) return { readings: [{ name: undefined, ...read(scale && selectScaleObservation(scale)) }] };
+  const { groups } = scale;
+  const ready = groups.findIndex(({ link }) => link === 3);
+  const other = groups.findIndex(({ link }) => link !== 3);
+  return {
+    readings: groups.map((observation, i) => ({ name: `Group ${i + 1}`, ...read(observation) })),
+    missing: !monitorLost && ready >= 0 && other >= 0
+      ? `Group ${other + 1} has no scale connected. Only group ${ready + 1} can program a dose.` : undefined,
+  };
 }

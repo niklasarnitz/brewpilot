@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { placeScales, scaleReading } from '@/lib/scales';
+import { selectScaleObservation } from '@/ble/machine-settings';
+import { followRun, startRun } from '@/lib/program-progress';
+import { placeScales, programScales, scaleReading } from '@/lib/scales';
 
 const off = { link: 0, phase: 'idle', grams: null };
 const ready = { link: 3, phase: 'idle', grams: 0.2 };
@@ -52,4 +54,45 @@ test('a weight shows only while its scale and its updates are live', () => {
   assert.deepEqual(scaleReading({ ...weighing, monitorLost: true }), { label: 'Scale updates unavailable', grams: null, lost: false });
   assert.equal(scaleReading().grams, null);
   assert.match(scaleReading(off, false).label, /^No scale paired/);
+});
+
+const two = { twoGroups: true, separate: true, starting: false };
+const labels = ({ readings }) => readings.map(({ name, label, grams }) => [name, label, grams]);
+
+test('Program by weight shows two scales by group and says which group has none', () => {
+  const both = programScales({ groups: [ready, { ...ready, grams: 180 }] }, two);
+  assert.deepEqual(labels(both), [['Group 1', 'Scale connected', 0.2], ['Group 2', 'Scale connected', 180]]);
+  assert.equal(both.missing, undefined);
+  const second = programScales({ groups: [{ ...off, link: 1 }, ready] }, two);
+  assert.deepEqual(labels(second), [['Group 1', 'Searching for the scale…', null], ['Group 2', 'Scale connected', 0.2]]);
+  assert.equal(second.missing, 'Group 1 has no scale connected. Only group 2 can program a dose.');
+  assert.equal(programScales({ groups: [ready, lost] }, two).missing, 'Group 2 has no scale connected. Only group 1 can program a dose.');
+  assert.equal(programScales({ groups: [off, off] }, two).missing, undefined);
+  assert.deepEqual(labels(programScales({ groups: [off, off] }, { ...two, starting: true })),
+    [['Group 1', 'Starting…', null], ['Group 2', 'Starting…', null]]);
+  const stale = programScales({ groups: [ready, off], monitorLost: true }, two);
+  assert.deepEqual(stale.readings.map(({ label }) => label), ['Scale updates unavailable', 'Scale updates unavailable']);
+  assert.equal(stale.missing, undefined);
+});
+
+test('Program by weight shows one unnamed scale for one group or a shared scale', () => {
+  const one = [[undefined, 'Scale connected', 0.2]];
+  assert.deepEqual(labels(programScales({ groups: [ready, off] }, { twoGroups: false, starting: false })), one);
+  assert.deepEqual(labels(programScales({ groups: [ready, ready] }, { ...two, separate: false })), one);
+  assert.deepEqual(labels(programScales({ groups: [withheld, weighing] }, { ...two, separate: false })), [[undefined, 'Scale connected', 21.4]]);
+  assert.deepEqual(labels(programScales(undefined, two)), [[undefined, 'Scale updates unavailable', null]]);
+});
+
+test('the shot takes its weight from the group that runs it, not from the other scale', () => {
+  let run = startRun('armed');
+  const follow = (state, groups) => {
+    const { phase, grams } = selectScaleObservation({ groups });
+    run = followRun(run, { state, phase, grams });
+    return run.last;
+  };
+  const other = { ...ready, grams: 180 };
+  assert.equal(follow('running', [other, weighing]), 21.4);
+  assert.equal(follow('running', [other, lost]), 21.4);
+  assert.equal(follow('saving', [other, settling]), 36.2);
+  assert.equal(follow('saving', [other, { ...ready, grams: 36.4 }]), 36.2);
 });

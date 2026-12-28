@@ -2,7 +2,7 @@ import { use, useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, View } from 'react-native';
 import { router, Stack, useFocusEffect, usePreventRemove } from 'expo-router';
 import { machineCommands } from '@/ble/machine-settings';
-import { errorText } from '@/ble/protocol';
+import { errorText, hasTwoGroups } from '@/ble/protocol';
 import { DoseName } from '@/components/dose-name';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
@@ -22,7 +22,7 @@ import {
   armRun, canArmWeight, closesAt, doneStep, endWeightLearning, followRun, isProgramShot, learnedDose, notInBrewByWeight,
   programFailure, programStep, programSteps, shotCorrection, startRun, supportsWeightLearning, type ProgramRun,
 } from '@/lib/program-progress';
-import { scaleReading } from '@/lib/scales';
+import { programScales } from '@/lib/scales';
 import { tenths } from '@/lib/shot-format';
 
 // Each step of the shot: done, the one in progress, failed or still ahead.
@@ -64,9 +64,21 @@ function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: n
 }
 
 function SessionScale({ balance, starting }: Readonly<{ balance: Session['balance']; starting: boolean }>) {
-  const reading = scaleReading(balance);
-  if (starting && balance?.link === 0 && !balance.monitorLost) reading.label = 'Starting…';
-  return <Card><ScaleStatus {...reading} /></Card>;
+  const { snapshot, check } = use(MachineContext)!;
+  const { readings, missing } = programScales(balance, {
+    twoGroups: hasTwoGroups(snapshot), separate: check.assignments && !!check.assignments.secondary, starting,
+  });
+  return (
+    <Card className="gap-3">
+      {readings.map(({ name, ...reading }) => (
+        <View key={name ?? 'scale'}>
+          {name && <Text className="font-medium">{name}</Text>}
+          <ScaleStatus {...reading} />
+        </View>
+      ))}
+      {missing && !isProgramShot(balance?.programState) && <Text variant="detail" tone="muted">{missing}</Text>}
+    </Card>
+  );
 }
 
 // Shows the scale while the page is in front. True once the machine confirmed it.
