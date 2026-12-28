@@ -110,8 +110,6 @@ private:
     uint16_t teachingTarget = 0; // Tenths of a gram.
     Learned sessionResult{};
 
-    bool startsArmedSession(GroupHeadButtonEvent dose) const;
-
 public:
     ScaleControl(Programming &reservation, CorrectionSink corrections);
     void loadSelection(PreferenceHelper &preferences);
@@ -142,9 +140,7 @@ public:
     void disarmTeaching();
     scale::Activity activity(bool enabled) const;
     bool enabled() const;
-    bool required(GroupHeadButtonEvent dose, int group) const;
-    // A finished result for this group is waiting to be written to flash.
-    bool savingForGroup(int group) const;
+    bool startsArmedSession(GroupHeadButtonEvent dose) const;
     Learned learned() const;
     void finishSession(bool saved);
     // False until the weight after the latest shot settles or that wait ends.

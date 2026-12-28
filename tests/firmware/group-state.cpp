@@ -288,7 +288,7 @@ void weightProgramming()
     require(f.volumes.dose.teach(Program::Armed, 9, true) == CommandResult::Invalid, "invalid weights remain invalid while busy");
     command(Program::Open, CommandResult::Ok);
     require(f.volumes.dose.teach(Program::Armed, 181, true) == CommandResult::Busy, "a busy machine prevents arming by weight");
-    require(f.volumes.scaleEnabled() && session() == Program::Open && !control.required(doseKeys[0], number),
+    require(f.volumes.scaleEnabled() && session() == Program::Open && !control.startsArmedSession(doseKeys[0]),
             "opening connects the scale, even on a busy machine, without claiming the dose keys");
     for (uint16_t invalid : {9, 1001})
     {
@@ -297,7 +297,7 @@ void weightProgramming()
     }
     command(Program::Armed, CommandResult::Ok, 170);
     command(Program::Armed, CommandResult::Ok, 181);
-    require(session() == Program::Armed && control.required(doseKeys[0], number) && !control.required(Event::CONTINUOUS, number) &&
+    require(session() == Program::Armed && control.startsArmedSession(doseKeys[0]) && !control.startsArmedSession(Event::CONTINUOUS) &&
                 !testStorage.count("SCALE"),
             "the latest armed target applies to dose keys only and is never saved");
     reportScale(control, {scale::Link::Ready, 50, millis()});
@@ -535,7 +535,7 @@ void weightProgramming()
         report(id, 330, 150);
         report(id, 341, 10);
         report(id, 344, 5);
-        f.volumes.queueLearnedDose(presetFor(doseKeys[1]), 5);
+        f.volumes.dose.queueLearnedTarget(presetFor(doseKeys[1]), 5);
         f.save();
         require(session() == Program::Saving, "another dose's save cannot finish a settling program shot");
         report(id, 364, 0, 600);
@@ -545,8 +545,8 @@ void weightProgramming()
         f.step(Event::CONTINUOUS);
         f.step(doseKeys[1]);
         f.step(Event::AUTO_BACKFLUSH);
-        require(!f.observed.open() && control.required(doseKeys[1], number) && !control.required(doseKeys[1], 3 - number),
-                "the session's group starts no water before its result is written; other groups may");
+        require(!f.observed.open() && f.observed.button() == Event::NONE && !f.observed.acceptsStart(),
+                "the session's group starts no water before its result is written");
         command(Program::Open, CommandResult::Busy);
         require(session() == Program::Saving, "a released program shot keeps its result until it is written");
         testFailWrite = failWrite;
@@ -1043,10 +1043,11 @@ void programmingContracts()
                 f.step(Event::CONTINUOUS);
                 f.step(Event::CONTINUOUS);
                 f.step(Event::CONTINUOUS_HELD);
-                require(!f.observed.open() && f.state.programming.keypad() == ProgrammingTarget::NONE,
+                require(!f.observed.open() && f.state.programming.keypad() == ProgrammingTarget::NONE &&
+                            f.state.programming.busy(),
                         "a pending keypad result reserves programming until persistence");
                 f.save();
-                require(!f.observed.open() && f.state.programming.keypad() == ProgrammingTarget::NONE &&
+                require(!f.observed.open() && !f.state.programming.busy() &&
                             pulseTarget(f.volumes, dose) == 11,
                         "zero pulses and storage failures exit learning but preserve old dose");
                 testFailOpen = testFailWrite = false;

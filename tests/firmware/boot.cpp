@@ -1366,7 +1366,7 @@ void checkPanelDebounceAndBusyEdits()
     require(published().mode == DoseMode::Volumetric &&
                 storedDoses(3, 4, 5, 6) && !testStorage.count("SCALE"),
             "an active dose must reject Home Assistant settings");
-    machineSettings.queueLearnedDose(Preset::LeftDouble, 44);
+    queueKeypadDose(machineSettings, Preset::LeftDouble, 44);
     teach(1);
     loop();
     teach(2, 180);

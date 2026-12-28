@@ -39,12 +39,6 @@ void MachineSettings::maintain()
     dose.persistCorrection();
 }
 
-void MachineSettings::queueLearnedDose(Preset preset, uint64_t value)
-{
-    if (programming.claim(ProgrammingTarget::PENDING))
-        dose.queueLearnedTarget(preset, value);
-}
-
 void MachineSettings::queueLearnedTea(uint32_t elapsed)
 {
     if (elapsed && programming.claim(ProgrammingTarget::PENDING))

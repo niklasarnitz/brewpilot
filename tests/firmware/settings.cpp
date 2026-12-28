@@ -352,7 +352,7 @@ void doseRecovery()
     require(m.volumes.dose.ready() && m.volumes.dose.settings().targets == DoseValues{0, 57, 0, 0},
             "retry a boot open failure without rebooting");
 
-    m.volumes.queueLearnedDose(Preset::LeftSingle, 219);
+    queueKeypadDose(m.volumes, Preset::LeftSingle, 219);
     testFailAckKey = "DOSE_CFG";
     testFailReadKey = "DOSE_CFG";
     m.save();
@@ -383,13 +383,13 @@ void doseRecovery()
     require(m.volumes.dose.clearTarget(Preset::None, false) == CommandResult::Invalid &&
                 m.volumes.dose.clearTarget(Preset::LeftDouble, true) == CommandResult::Busy,
             "clear rejects both a non-preset and an edit during a water operation");
-    m.volumes.queueLearnedDose(Preset::LeftDouble, 185);
+    queueKeypadDose(m.volumes, Preset::LeftDouble, 185);
     require(m.volumes.dose.clearTarget(Preset::LeftDouble, false) == CommandResult::Busy,
             "a reserved internal write holds off external edits");
     m.save();
     require(testBlobWrites == writes && m.volumes.dose.settings().sameEditable(replacement),
             "a learned pulse or time cannot be stored as a weight target");
-    m.volumes.queueLearnedDose(Preset::None, 425);
+    queueKeypadDose(m.volumes, Preset::None, 425);
     m.save();
     require(testBlobWrites == writes && m.volumes.dose.settings().sameEditable(replacement) && !m.state.programming.busy(),
             "a missing preset cannot overwrite a saved slot or keep the reservation");

@@ -27,7 +27,6 @@ public:
     // Rereads records that were unavailable and saves learned corrections. Call only when idle.
     void maintain();
 
-    void queueLearnedDose(Preset preset, uint64_t value);
     void queueLearnedTea(uint32_t elapsed);
     // Learned settings wait in RAM until all water outputs are off.
     void saveLearned();
