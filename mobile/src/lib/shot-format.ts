@@ -1,25 +1,18 @@
-import { buttons, outcomes } from '@/ble/protocol';
+import { outcomes } from '@/ble/protocol';
+import { formatCount, formatDate } from '@/lib/format';
 import type { Shot } from '@/lib/shots';
 
-export function shotTime(shot: Shot) {
-  if (shot.time === null) return 'Time unknown';
-  const date = new Date(shot.time);
-  const clock = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const time = shot.estimatedTime ? `${clock} (estimated)` : clock;
-  if (date.toDateString() === new Date().toDateString()) return `Today ${time}`;
-  return `${date.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
-}
-
-export function shotTitle(shot: Shot) {
-  const button = buttons[shot.button] || 'Shot';
-  return shot.group ? `Group ${shot.group} · ${button}` : button;
+// When a shot ended, and on which group if the machine has two.
+export function shotTime({ time, estimatedTime, group }: Pick<Shot, 'time' | 'estimatedTime' | 'group'>, twoGroups: boolean) {
+  const date = time === null ? 'Time unknown' : formatDate(time);
+  return `${date}${estimatedTime ? ' (estimated)' : ''}${twoGroups && group ? ` · Group ${group}` : ''}`;
 }
 
 export const tenths = (value: number) => (value / 10).toFixed(1);
 
 // Flow meter pulses against their target, when there is one.
 export function pulseCount(pulses: number, target: number) {
-  const amount = target ? `${pulses} / ${target}` : pulses;
+  const amount = target ? `${formatCount(pulses)} / ${formatCount(target)}` : formatCount(pulses);
   return `${amount} pulses`;
 }
 

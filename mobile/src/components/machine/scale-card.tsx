@@ -4,7 +4,7 @@ import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
 
-export function ScaleCard({ balance }: Readonly<{ balance: NonNullable<Session['balance']> }>) {
+export function ScaleCard({ balance, twoGroups }: Readonly<{ balance: NonNullable<Session['balance']>; twoGroups: boolean }>) {
   const lost = balance.monitorLost || balance.link === 4;
   return (
     <Card className="gap-3">
@@ -12,7 +12,7 @@ export function ScaleCard({ balance }: Readonly<{ balance: NonNullable<Session['
         <View className="flex-1 gap-1">
           <Text variant="detail" tone={lost ? 'error' : 'muted'}>
             Scale · {balance.monitorLost ? 'Updates unavailable' : scaleLinks[balance.link]}
-            {!balance.monitorLost && !!balance.owner && ` · Group ${balance.owner}`}
+            {twoGroups && !balance.monitorLost && !!balance.owner && ` · Group ${balance.owner}`}
           </Text>
           <Text>{doseModeLabels[balance.mode]}</Text>
         </View>

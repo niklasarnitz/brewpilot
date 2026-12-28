@@ -1,7 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chartAxis, flowOf } from '@/lib/shots';
-import { weighedTarget, weighedTenths } from '@/lib/doses';
+import { doseName, weighedTarget, weighedTenths } from '@/lib/doses';
+import { pulseCount, shotTime } from '@/lib/shot-format';
+
+test('a dose is called by its current name, or its key label without one', () => {
+  const settings = { doseState: 'loaded', names: ['Espresso', '  ', '', ' Lungo '] };
+  assert.deepEqual([0, 1, 2, 3, 4].map((button) => doseName(settings, button)),
+    ['Espresso', 'Left double', 'Right single', 'Lungo', 'Continuous']);
+  assert.equal(doseName({ ...settings, doseState: 'unavailable' }, 0), 'Left single');
+  assert.equal(doseName(undefined, 0), 'Left single');
+  assert.equal(doseName(settings, -1), 'Shot');
+});
+
+test('a shot names its group next to the time, only on a machine with two', () => {
+  const shot = { time: Date.now(), group: 2 };
+  assert.match(shotTime(shot, true), /^Today .+ · Group 2$/);
+  assert.doesNotMatch(shotTime(shot, false), /Group/);
+  assert.match(shotTime({ ...shot, estimatedTime: true }, true), / \(estimated\) · Group 2$/);
+  assert.equal(shotTime({ time: null, group: 1 }, true), 'Time unknown · Group 1');
+  // A capture without a summary may not know its group.
+  assert.equal(shotTime({ time: null, group: 0 }, true), 'Time unknown');
+});
+
+test('pulses show their target if there is one', () => {
+  assert.equal(pulseCount(4212, 4200), '4212 / 4200 pulses');
+  assert.equal(pulseCount(65535, 0), '65,535 pulses');
+});
 
 test('flow: grams per second over about a second, skipping unknown weights', () => {
   const curve = [0, 250, 500, 750, 1000, 1250].map((t, i) => ({ t, grams: i === 2 ? null : i, pulses: 0 }));

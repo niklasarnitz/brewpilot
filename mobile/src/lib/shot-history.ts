@@ -51,7 +51,7 @@ function mergeEntry(saved: Entry | undefined, incoming: Entry): Entry {
 
 function captureRow(key: string, capture: ShotCapture): Shot | undefined {
   const last = capture.curve.findLast((sample) => !sample.settling);
-  // An open or abandoned window proves only a lower bound on the pour's duration.
+  // An open or abandoned window proves only a lower bound on the shot's duration.
   if (!last || last.t < 5000) return;
   return {
     key, boot: null, seq: null, uptime: null, time: capture.start === undefined ? null : capture.start + last.t,

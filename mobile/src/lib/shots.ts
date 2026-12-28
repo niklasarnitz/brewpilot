@@ -1,4 +1,4 @@
-export const minimumShotMs = 5000; // Shorter extractions are flushes, not shots.
+export const minimumShotMs = 5000; // Shorter ones are flushes, not shots.
 
 // One sample of a shot the app watched: ms since the valve opened, scale grams, flow meter pulses.
 // Controller samples also carry their lossless position in the firmware ring. The app adds the settling
@@ -29,7 +29,7 @@ export type Shot = {
   curve?: Sample[];
 };
 
-// A group extracting right now as reported by the controller. start is Unix ms.
+// A shot running right now as reported by the controller. start is Unix ms.
 export type LiveShot = {
   group: number;
   button: number;
@@ -40,7 +40,7 @@ export type LiveShot = {
   curve: Sample[];
 };
 
-// The last weighed shot of a group. Its card stays until the user closes it or the next pull starts.
+// The last weighed shot of a group. Its card stays until the user closes it or the next shot starts.
 export type FinishedShot = {
   key: string;
   group: number;

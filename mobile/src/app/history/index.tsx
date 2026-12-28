@@ -1,15 +1,16 @@
 import { use } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import { Link } from 'expo-router';
+import { hasTwoGroups } from '@/ble/protocol';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
-import { shotTitle } from '@/lib/shot-format';
+import { doseName } from '@/lib/doses';
 import { ShotRow } from '@/components/shot-row';
 
 export default function History() {
-  const { shots, machineId, historyIssue } = use(MachineContext)!;
+  const { shots, machineId, historyIssue, settings, snapshot } = use(MachineContext)!;
   return (
     <FlatList
       className="bg-page"
@@ -26,7 +27,7 @@ export default function History() {
       renderItem={({ item }) => (
         <Link href={{ pathname: '/history/[key]', params: { key: item.key, machineId } }} asChild>
           <Pressable accessibilityRole="link" className="active:opacity-60">
-            <ShotRow shot={item} title={shotTitle(item)} />
+            <ShotRow shot={item} name={doseName(settings, item.button)} twoGroups={hasTwoGroups(snapshot)} />
           </Pressable>
         </Link>
       )}

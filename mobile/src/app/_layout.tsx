@@ -15,6 +15,7 @@ import { Action } from '@/components/ui/action';
 import { Image } from '@/components/ui/image';
 import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
+import { hasTwoGroups } from '@/ble/protocol';
 import { Banner } from '@/components/machine/banner';
 import { DiagnosticAlerts } from '@/components/machine/diagnostic-alerts';
 import { MachineContext } from '@/context/machine';
@@ -106,6 +107,7 @@ function MachineApp() {
   useShotActivity(
     session.live,
     !!session.snapshot?.meters,
+    hasTwoGroups(session.snapshot),
     !!session.snapshot && !session.reconnecting,
     session.snapshot?.uptime,
   );

@@ -10,9 +10,9 @@ const staleAfterMs = 5000;
 
 type Running = { activity: LiveActivity<ShotActivityProps>; props: ShotActivityProps; sent: number };
 
-function propsOf(shot: LiveShot, meters: boolean): ShotActivityProps {
+function propsOf(shot: LiveShot, meters: boolean, twoGroups: boolean): ShotActivityProps {
   return {
-    group: shot.group,
+    title: twoGroups ? `Group ${shot.group}` : 'Shot',
     start: shot.start,
     weight: shot.grams === null ? '– g' : `${shot.grams.toFixed(1)} g`,
     detail: meters ? pulseCount(shot.pulses, shot.target) : buttons[shot.button],
@@ -27,6 +27,7 @@ function propsOf(shot: LiveShot, meters: boolean): ShotActivityProps {
 export function useShotActivity(
   live: LiveShot[],
   meters: boolean,
+  twoGroups: boolean,
   connected: boolean,
   uptime: number | undefined,
 ) {
@@ -58,7 +59,7 @@ export function useShotActivity(
     }
     const stale = new Date(now + staleAfterMs);
     for (const shot of live) {
-      const props = propsOf(shot, meters);
+      const props = propsOf(shot, meters, twoGroups);
       const entry = current.get(shot.group);
       if (!entry) {
         try {
@@ -75,5 +76,5 @@ export function useShotActivity(
         }
       }
     }
-  }, [live, meters, connected, uptime]);
+  }, [live, meters, twoGroups, connected, uptime]);
 }

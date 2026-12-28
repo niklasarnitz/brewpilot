@@ -1,6 +1,8 @@
 import { use } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { hasTwoGroups } from '@/ble/protocol';
+import { DoseName } from '@/components/dose-name';
 import { ShotChart } from '@/components/shot-chart';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
@@ -8,18 +10,19 @@ import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
-import { pulseCount, shotAmount, shotOutcome, shotTime, shotTitle, tenths } from '@/lib/shot-format';
+import { doseName } from '@/lib/doses';
+import { pulseCount, shotAmount, shotOutcome, shotTime, tenths } from '@/lib/shot-format';
 import { weightsOf, type Shot } from '@/lib/shots';
 
 export default function ShotDetail() {
   const { key, machineId: routeMachineId } = useLocalSearchParams<{ key: string; machineId?: string }>();
-  const { shots, machineId, removeShot } = use(MachineContext)!;
+  const { shots, machineId, removeShot, settings, snapshot } = use(MachineContext)!;
   const shot = machineId && machineId === routeMachineId ? shots.find((s) => s.key === key) : undefined;
-  return <Details shot={shot} remove={removeShot} />;
+  return <Details shot={shot} name={doseName(settings, shot?.button ?? -1)} twoGroups={hasTwoGroups(snapshot)} remove={removeShot} />;
 }
 
-function Details({ shot, remove }: Readonly<{
-  shot?: Shot; remove?: (id: string) => Promise<void>;
+function Details({ shot, name, twoGroups, remove }: Readonly<{
+  shot?: Shot; name: string; twoGroups: boolean; remove?: (id: string) => Promise<void>;
 }>) {
   if (!shot)
     return (
@@ -65,9 +68,9 @@ function Details({ shot, remove }: Readonly<{
       contentInsetAdjustmentBehavior="automatic"
       contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
     >
-      <Stack.Screen options={{ title: shotTime(shot) }} />
+      <Stack.Screen options={{ title: shotTime(shot, twoGroups) }} />
       <Card className="gap-3">
-        <Text variant="headline">{shotTitle(shot)}</Text>
+        <DoseName button={shot.button} name={name} variant="headline" />
         {curve && <ShotChart curve={curve} seconds={shot.duration / 10} target={shot.targetWeight / 10}
           final={shot.weight === null ? undefined : shot.weight / 10} />}
         {!curve && shot.byWeight ? (

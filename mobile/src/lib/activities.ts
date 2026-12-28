@@ -1,15 +1,22 @@
-import type { Snapshot } from '@/ble/protocol';
+import { hasTwoGroups, type Snapshot } from '@/ble/protocol';
 import type { Session } from '@/context/machine';
 
-export function activitiesFor({ groups, tea, filling, programming }: Snapshot) {
+// What the keypad programs: "Off", "Hot water" or a group's dose.
+export function programmingTarget(snapshot: Snapshot) {
+  const { programming } = snapshot;
+  return programming.startsWith('Group') && !hasTwoGroups(snapshot) ? 'Dose' : programming;
+}
+
+export function activitiesFor(snapshot: Snapshot) {
+  const { groups, tea, filling, programming } = snapshot;
   return [
     groups.some((g) => g.taring) && 'Taring',
     groups.some((g) => g.settling) && 'Settling',
     groups.some((g) => g.extracting && !g.cycle) && 'Extracting',
     groups.some((g) => g.cycle) && 'Backflushing',
-    tea && 'Dispensing water',
+    tea && 'Dispensing hot water',
     filling && 'Filling boiler',
-    programming !== 'Off' && `Programming ${programming.toLowerCase()}`,
+    programming !== 'Off' && `Programming ${programmingTarget(snapshot).toLowerCase()}`,
   ].filter(Boolean);
 }
 
