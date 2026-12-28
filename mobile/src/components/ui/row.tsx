@@ -30,8 +30,8 @@ export function Row({ icon, label, spoken, value, tone = 'muted' }: RowProps & R
 }
 
 // Opens another page. An error colors the label too. A page of another tab needs withAnchor, so that Back stays in its tab.
-export function LinkRow({ label, detail, value, tone = 'muted', href, withAnchor, off = false }: RowProps & Readonly<{
-  detail?: string; href: Href; withAnchor?: boolean; off?: boolean;
+export function LinkRow({ icon, label, detail, value, tone = 'muted', href, withAnchor, off = false }: RowProps & Readonly<{
+  icon?: ReactNode; detail?: string; href: Href; withAnchor?: boolean; off?: boolean;
 }>) {
   const open = useCallback(() => leaveGuard.leave(() => router.push(href, { withAnchor })), [href, withAnchor]);
   return (
@@ -42,6 +42,7 @@ export function LinkRow({ label, detail, value, tone = 'muted', href, withAnchor
       onPress={open}
       className={`min-h-12 flex-row items-center gap-3 py-2 active:opacity-60 ${off ? 'opacity-40' : ''}`}
     >
+      {icon}
       <View className="min-w-28 flex-1">
         <Text tone={tone === 'error' ? 'error' : 'text'}>{label}</Text>
         {!!detail && <Text variant="detail" tone="muted">{detail}</Text>}

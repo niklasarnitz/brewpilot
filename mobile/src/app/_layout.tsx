@@ -152,7 +152,7 @@ function ConnectedMachine({ session, firmware }: Readonly<{ session: Session; fi
 function Tabs({ hasLogs, updateReady }: Readonly<{ hasLogs: boolean; updateReady: boolean }>) {
   const { accent } = useColors();
   // Unsaved input holds the tabs back. A tap on another one then only reports the press, and the guard asks.
-  // A tap on Settings again must not close the page either.
+  // A tap on the open tab again is never disabled, but must not close the page either.
   const held = useSyncExternalStore(leaveGuard.subscribe, leaveGuard.active);
   return (
     <NativeTabs
@@ -167,6 +167,10 @@ function Tabs({ hasLogs, updateReady }: Readonly<{ hasLogs: boolean; updateReady
         <NativeTabs.Trigger.Icon sf="cup.and.saucer.fill" md="coffee" />
         <NativeTabs.Trigger.Label>Machine</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="doses" disabled={held} disablePopToTop={held}>
+        <NativeTabs.Trigger.Icon sf="drop.fill" md="water_drop" />
+        <NativeTabs.Trigger.Label>Doses</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="history" disabled={held}>
         <NativeTabs.Trigger.Icon sf="clock.arrow.circlepath" md="history" />
         <NativeTabs.Trigger.Label>History</NativeTabs.Trigger.Label>
@@ -175,7 +179,7 @@ function Tabs({ hasLogs, updateReady }: Readonly<{ hasLogs: boolean; updateReady
         <NativeTabs.Trigger.Icon sf="terminal.fill" md="terminal" />
         <NativeTabs.Trigger.Label>Logs</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="settings" disablePopToTop={held}>
+      <NativeTabs.Trigger name="settings" disabled={held} disablePopToTop={held}>
         <NativeTabs.Trigger.Icon sf="gearshape.fill" md="settings" />
         <NativeTabs.Trigger.Label>Settings</NativeTabs.Trigger.Label>
         {updateReady && <NativeTabs.Trigger.Badge>1</NativeTabs.Trigger.Badge>}

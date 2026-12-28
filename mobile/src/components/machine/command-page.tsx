@@ -8,6 +8,7 @@ import { Save } from '@/components/ui/save';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { MachineContext, supportsCommands } from '@/context/machine';
 import { isBusy, isProgramOpen, writeBlock } from '@/lib/activities';
+import { PartlySaved } from '@/lib/doses';
 import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-commands';
 
 type Write = (commands: MachineCommands) => Promise<void>;
@@ -35,6 +36,7 @@ export function CommandPage<T>(props: PageProps<T>) {
 }
 
 function writeIssue(error: unknown): string {
+  if (error instanceof PartlySaved) return `${error.message} ${writeIssue(error.cause)}`;
   if (error instanceof MachineInputError) return error.message;
   if (error instanceof UncertainMachineWrite)
     return 'The machine may have applied the change. Review its current values before trying again.';

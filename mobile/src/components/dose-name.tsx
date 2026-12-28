@@ -1,9 +1,7 @@
 import type { ComponentProps } from 'react';
 import { View } from 'react-native';
 import { Text } from '@/components/ui/text';
-import { spokenDose } from '@/lib/doses';
-
-const doseKeys = [0, 1, 2, 3];
+import { doseKeys, spokenDose } from '@/lib/doses';
 
 // The four dose keys from left to right with one filled, or ∞ for Continuous. Nothing for an unknown key.
 // Hidden from screen readers, so the text next to it has to name the key, see spokenDose.

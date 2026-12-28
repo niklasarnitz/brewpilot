@@ -1,20 +1,13 @@
 import { Stack } from 'expo-router';
-import { useColors } from '@/theme/colors';
+import { useStackOptions } from '@/hooks/use-stack-options';
+
+// Links from other tabs open a page above the list, see LinkRow.
+export const unstable_settings = { anchor: 'index' };
 
 export default function SettingsLayout() {
-  const c = useColors();
   return (
-    <Stack
-      screenOptions={{
-        contentStyle: { backgroundColor: c.page },
-        headerStyle: { backgroundColor: c.page },
-        headerShadowVisible: false,
-        headerBackButtonDisplayMode: 'minimal',
-      }}
-    >
+    <Stack screenOptions={useStackOptions()}>
       <Stack.Screen name="index" options={{ headerShown: false }} />
-      <Stack.Screen name="program" options={{ title: 'Program by weight' }} />
-      <Stack.Screen name="machine-doses" options={{ title: 'Doses & hot water' }} />
       <Stack.Screen name="scale" options={{ title: 'Scale' }} />
       <Stack.Screen name="cleaning" options={{ title: 'Cleaning' }} />
       <Stack.Screen name="usage" options={{ title: 'Usage' }} />

@@ -46,7 +46,7 @@ test('Timed failures distinguish an aborted shot from an unconfirmed save', () =
   assert.match(programFailure(3, true), /keeps its previous amount/);
   assert.doesNotMatch(programFailure(3, true), /settle|flow was measured/);
   assert.match(programFailure(3, false), /no flow was measured/);
-  assert.match(programFailure(4, true), /Check Doses & hot water/);
+  assert.match(programFailure(4, true), /Check Doses\.$/);
   assert.doesNotMatch(programFailure(4, true), /keeps its previous amount/);
 });
 
