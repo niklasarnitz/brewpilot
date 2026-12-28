@@ -123,7 +123,7 @@ In Home Assistant, connect the MQTT integration to the same broker with discover
 - It shows the machine state, the last shot, usage and warnings, and can change settings, doses, names, scales and cleaning.
 - It cannot start water, stop a shot or start a backflush.
 - It sets times in milliseconds.
-- Entities that an update renamed stay behind under their old name without new values. Delete them on the broker and in Home Assistant.
+- Entities that an update renamed disappear on their own once the machine connects. Dashboards and automations still need the new entity IDs.
 - Reset buttons, the buttons that change the mode, and extra diagnostics are disabled by default. Enable them on the device page.
 - **Your own automations must never send commands with retain.** See the [MQTT rules](machine-protocol.md#mqtt).
 

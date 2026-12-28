@@ -128,7 +128,12 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"sensor", "group1_calibration"}, {"sensor", "group2_calibration"},
         {"button", "calibrate_group1"}, {"button", "calibrate_group2"},
         {"sensor", "calibration_status"}, {"sensor", "calibration_group"},
-        {"binary_sensor", "group1_extracting"}, {"binary_sensor", "group2_extracting"}, // Now dispensing.
+        // Renamed.
+        {"binary_sensor", "group1_extracting"},
+        {"sensor", "usage_group1_extractions"}, {"button", "reset_usage_group1_extractions"},
+        {"binary_sensor", "tea"}, {"number", "tea_ms"},
+        {"sensor", "usage_tea"}, {"button", "reset_usage_tea"},
+        {"text", "scale_assignment"},
     };
     for (const auto &[kind, key] : retired)
     {
