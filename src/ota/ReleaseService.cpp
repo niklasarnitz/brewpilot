@@ -40,7 +40,6 @@ std::atomic<int> installFailure{-1}; // An ota::Result for the machine loop to l
 constexpr uint64_t checkStartSeconds = 15;
 constexpr uint32_t checkLimitMs = 15000;
 constexpr uint64_t installStartSeconds = 180; // Boiler, broker and boot confirmation included.
-constexpr uint64_t restartDelaySeconds = 2;   // Home Assistant sees the accepted request first.
 constexpr int workerStackBytes = 8192; // TLS and the shared verifier run on this task. A check uses 4.8 KB.
 constexpr auto attemptKey = "OTA_ATTEMPT";
 
@@ -220,7 +219,6 @@ enum class Stage : uint8_t
     CheckDue, // Waits for Wi-Fi and the clock. Bluetooth waits, too.
     Checking,
     Idle,
-    Requested,  // Home Assistant sees the accepted request first.
     RestartDue, // The machine loop saves the request and restarts, or drops it if the machine is in use.
     // The start after a request, with Bluetooth off.
     InstallCheckDue,
@@ -248,7 +246,6 @@ struct Service
     std::string mqttTicket;
 
     Attempt request;
-    uint64_t requestedAt = 0;
     bool bluetoothReleased = false; // Its memory went to the download. Only a restart brings it back.
 
     bool checkPending() const
@@ -283,8 +280,7 @@ struct Service
             return false;
         request = {BootOutcome::Requested};
         std::copy(release->tag.begin() + 3, release->tag.end(), request.version.begin());
-        requestedAt = 0;
-        stage = Stage::Requested;
+        stage = Stage::RestartDue;
         return true;
     }
 
@@ -498,7 +494,7 @@ void mqttInstall(std::string_view ticket)
         updates.commandStatus = updates.claim() ? "accepted" : "busy";
 }
 
-void poll(bool wifi, bool clockSet, uint64_t seconds, ota::AttachTrust trust)
+void poll(bool wifi, bool clockSet, ota::AttachTrust trust)
 {
     auto &updates = service();
     std::lock_guard lock(updates.lock);
@@ -506,13 +502,6 @@ void poll(bool wifi, bool clockSet, uint64_t seconds, ota::AttachTrust trust)
     if (updates.wifi && !wifi)
         ++wifiEpoch;
     updates.wifi = wifi;
-    if (updates.stage == Stage::Requested)
-    {
-        if (!updates.requestedAt)
-            updates.requestedAt = seconds;
-        else if (seconds >= updates.requestedAt + restartDelaySeconds)
-            updates.stage = Stage::RestartDue;
-    }
     if (updates.working())
         updates.collect();
     if (updates.working() || !wifi || !releaseHeapAvailable(updates.stage == Stage::InstallDue))

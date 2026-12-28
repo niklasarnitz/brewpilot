@@ -35,7 +35,7 @@ void resetMqtt();
 void mqttInstall(std::string_view ticket);
 
 // Network task only. Poll before publishing online availability, including with no MQTT broker.
-void poll(bool wifi, bool clockSet, uint64_t seconds, ota::AttachTrust trust);
+void poll(bool wifi, bool clockSet, ota::AttachTrust trust);
 
 struct Publication
 {

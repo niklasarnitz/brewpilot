@@ -9,6 +9,7 @@
 #include "protocol/Published.h"
 #include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
+#include "storage/RetryDelay.h"
 #include <atomic>
 #include <algorithm>
 #include <WiFi.h>
@@ -74,7 +75,9 @@ std::atomic<uint32_t> actionSerial{0};
 QueueHandle_t commands;
 std::atomic<bool> paused{false};
 std::atomic<bool> wifiDisconnected{false};
-std::atomic configFault{false};
+// Machine loop only.
+bool configPending = false; // The network task still waits for the stored settings.
+RetryDelay configRetry;
 std::atomic<QueueHandle_t> requests{nullptr};
 QueueHandle_t configurations;
 Transfer transfer;
@@ -96,8 +99,20 @@ Read loadSettings(Settings &settings)
         settings = {}; // Never merge passwords from a partially decoded record.
     if (read == Read::Unreadable)
         read = PreferenceHelper::dropNetwork();
-    configFault = read == Read::Unavailable;
+    if (read == Read::Unavailable)
+        configRetry.start();
+    else
+        configRetry.clear();
     return read;
+}
+
+void applyStored(Read read, Settings &settings)
+{
+    if (!configPending || read == Read::Unavailable)
+        return;
+    configPending = false;
+    settings.generation = savedGeneration.load();
+    xQueueOverwrite(configurations, &settings); // Empty means confirmed disabled, distinct from a pending read.
 }
 
 class NetworkSetting : public NimBLECharacteristic
@@ -399,11 +414,11 @@ struct Connection
         connectWifi();
     }
 
-    bool wifiReady(uint64_t seconds)
+    bool wifiReady()
     {
         // The event also catches a disconnect and reconnect between network task polls.
         if (wifiDisconnected.exchange(false))
-            releaseService::poll(false, false, seconds, attachBrokerTrust);
+            releaseService::poll(false, false, attachBrokerTrust);
         if (!WiFi.isConnected())
         {
             if (link != Link::Wifi)
@@ -608,23 +623,23 @@ struct Connection
     {
         const bool reconfigured = xQueueReceive(configurations, &connection.settings, wait);
         const bool pauseRequested = paused.load();
-        const auto seconds = uint64_t(esp_timer_get_time() / 1000000);
         if (reconfigured || held != pauseRequested)
         {
             held = pauseRequested;
-            releaseService::poll(false, false, seconds, attachBrokerTrust);
+            releaseService::poll(false, false, attachBrokerTrust);
             connection.restart(held);
             appliedGeneration = connection.settings.generation;
         }
         if (!connection.settings.ssid[0] || held)
         {
-            releaseService::poll(false, false, seconds, attachBrokerTrust);
-            releaseService::skipCheck();
+            releaseService::poll(false, false, attachBrokerTrust);
+            if (reconfigured || held)
+                releaseService::skipCheck();
             wait = pdMS_TO_TICKS(250);
             continue;
         }
-        const bool wifi = connection.wifiReady(seconds);
-        releaseService::poll(wifi, diagnostics::synchronizedTime() > 0, seconds, attachBrokerTrust);
+        const bool wifi = connection.wifiReady();
+        releaseService::poll(wifi, diagnostics::synchronizedTime() > 0, attachBrokerTrust);
         if (releaseService::checking())
         {
             wait = pdMS_TO_TICKS(100); // The broker connection needs memory too.
@@ -670,8 +685,9 @@ void start(const char *name)
         return;
     }
     Settings settings;
-    if (loadSettings(settings) == Read::Loaded && settings.ssid[0])
-        xQueueOverwrite(configurations, &settings);
+    configPending = true;
+    const auto stored = loadSettings(settings);
+    applyStored(stored, settings);
     requests = queue;
 }
 
@@ -707,7 +723,7 @@ bool setDisplayName(std::string_view name)
 
 void disconnected() { transfer = {}; }
 void pause(bool value) { paused = value; }
-bool settingsUnreadable() { return configFault.load(); }
+bool settingsUnreadable() { return configRetry.pending(); }
 void setCommandBusy(bool busy, bool programming)
 {
     if ((cancelEpoch.load() & 1) != busy)
@@ -740,26 +756,37 @@ bool takeCommand(Command &command)
 void processSettings(bool busy)
 {
     const auto queue = requests.load();
+    if (!queue)
+        return;
     Transfer received;
-    if (!queue || !xQueueReceive(queue, &received, 0))
+    const bool edit = xQueueReceive(queue, &received, 0);
+    if (busy)
+    {
+        // Loading can delete an unreadable record, so wait until the machine is idle.
+        if (edit)
+            reply.store({received.id, CommandResult::Busy});
+        return;
+    }
+    if (!edit && !configRetry.due())
         return;
     Settings saved;
     Settings settings;
     const auto stored = loadSettings(saved);
+    if (!edit)
+        return applyStored(stored, saved);
     bool missingSaved;
     if (!received.packet.decode(settings, &saved, &missingSaved))
         reply.store({received.id, missingSaved ? CommandResult::StorageError : CommandResult::Invalid});
-    else if (busy)
-        reply.store({received.id, CommandResult::Busy});
     else if (stored == Read::Unavailable || !PreferenceHelper::writeNetwork(encode(settings)))
         reply.store({received.id, CommandResult::StorageError});
     else
     {
-        configFault = false;
+        configPending = false; // The edit replaces the stored settings.
         settings.generation = ++savedGeneration;
         releaseService::resetMqtt();
         xQueueOverwrite(configurations, &settings);
         reply.store({received.id, CommandResult::Ok});
     }
+    applyStored(stored, saved); // A rejected edit can be the first successful read.
 }
 } // namespace network

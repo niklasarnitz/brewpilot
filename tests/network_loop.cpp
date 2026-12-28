@@ -31,8 +31,9 @@ static unsigned releaseCommands;
 static bool checkRunning;
 static bool updateInstalling;
 static releaseService::Publication firmware{"{}", "{}", "ticket"};
-void releaseService::poll(bool, bool, uint64_t, ota::AttachTrust) {}
-void releaseService::skipCheck() {}
+void releaseService::poll(bool, bool, ota::AttachTrust) {}
+static bool skippedCheck;
+void releaseService::skipCheck() { skippedCheck = true; }
 bool releaseService::checking() { return checkRunning; }
 bool releaseService::installing() { return updateInstalling; }
 void releaseService::resetMqtt() {}
@@ -98,6 +99,7 @@ namespace
 {
 struct Finished {};
 network::Settings saved;
+unsigned applied;
 NimBLEService service;
 
 void sendCommandTopic(std::string_view topic, std::string_view value, bool retained = false, bool fragmented = false)
@@ -176,6 +178,10 @@ void testReconfiguration()
     submitPacket(off, sizeof(off), storageError);
     assert(!writes && network::settingsUnreadable() && service.characteristics[1]->read(peer) == std::vector<uint8_t>{0});
     unavailableRead = false;
+    const auto before = applied;
+    fake::now += 5000;
+    processSettings(false);
+    assert(!settingsUnreadable() && applied == before); // The running connection already has these settings.
     submit(true, false, 3);
     submit(false, true, 3);
     assert(!writes && !strcmp(saved.ssid, "first") && !strcmp(saved.host, "old"));
@@ -311,8 +317,11 @@ void testBleSettings()
     write({1, 73, 0x80, 0});
     write({1, 74, 0x80, 0});
     status(74, Result::Busy);
+    failRead = true;
     network::processSettings(true);
+    failRead = false;
     status(73, Result::Busy);
+    assert(config.read(connection) == expected); // A busy edit never deletes an unreadable record.
     write({1, 75, 0x80, 0});
     failWrite = true;
     network::processSettings(false);
@@ -341,6 +350,7 @@ void xQueueOverwrite(QueueHandle_t queue, const network::Settings *settings)
 {
     assert(*queue == sizeof(saved));
     saved = *settings;
+    ++applied;
 }
 
 uint8_t linkStatus()
@@ -375,7 +385,7 @@ void publishJournal(uint32_t events)
 bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t wait)
 {
     assert(*queue == sizeof(saved));
-    static unsigned step = 0;
+    static int step = -1;
     static unsigned plainClients = 0;
     static unsigned configsBefore = 0;
     network::Command command;
@@ -393,7 +403,10 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     }
     switch (step++)
     {
+    case -1:
+        return false; // No configuration received yet.
     case 0:
+        assert(!skippedCheck); // The initial read is pending, not confirmed disabled.
         assert(wait == 250 && !WiFi.isConnected());
         *settings = saved;
         return true;
@@ -838,14 +851,38 @@ int main()
     nameRead = PreferenceHelper::Read::Unavailable;
     start(inactive);
     assert(networkTask && inactive.characteristics.size() == 3 && !saved.port && network::settingsUnreadable());
-    unavailableRead = false;
     nameRead = PreferenceHelper::Read::Loaded;
     const auto enabled = stored;
+    fake::now += 5000;
+    network::processSettings(false); // Still unavailable, so the next retry waits again.
+    unavailableRead = false;
+    fake::now += 4999;
+    network::processSettings(false);
+    ++fake::now;
+    network::processSettings(true);
+    assert(network::settingsUnreadable() && !applied);
+    network::processSettings(false);
+    assert(!network::settingsUnreadable() && applied == 1 && !strcmp(saved.ssid, "first"));
+
+    // An edit can be the first successful read. Only a saved one replaces the recovered settings.
+    NimBLEConnInfo peer(1);
+    for (const uint8_t type : {2, 0})
+    {
+        saved = {};
+        unavailableRead = true;
+        start(inactive);
+        unavailableRead = false;
+        const uint8_t edit[]{1, 60, 0x80, type};
+        inactive.characteristics[0]->write(peer, edit, sizeof(edit));
+        network::processSettings(false);
+        assert(!network::settingsUnreadable() && saved.port == (type ? 1883 : 0));
+    }
+    assert(applied == 3 && writes == 1 && saved.generation == 1);
+    writes = 0;
     stored = {};
     NimBLEService unconfigured;
     start(unconfigured);
     assert(!network::settingsUnreadable() && !saved.port);
-    NimBLEConnInfo peer(1);
     assert((unconfigured.characteristics[1]->read(peer) == std::vector<uint8_t>{1, 0, 0, 0, 0, 0, 0}));
     stored = {{99}, 1};
     NimBLEService corrupt;

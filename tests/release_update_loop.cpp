@@ -177,9 +177,9 @@ void testManifest()
         assert(!parse(malformed) && !newer);
 }
 
-void poll(bool online = true, uint64_t now = 1, bool clock = true) { releaseService::poll(online, clock, now, esp_crt_bundle_attach); }
+void poll(bool online = true, bool clock = true) { releaseService::poll(online, clock, esp_crt_bundle_attach); }
 
-void runWorker(bool online = true, uint64_t now = 1)
+void runWorker(bool online = true)
 {
     assert(task);
     unsigned passes = 0;
@@ -207,7 +207,7 @@ void runWorker(bool online = true, uint64_t now = 1)
     std::exchange(task, nullptr)(argument);
     fake::onDelay = nullptr;
     assert(replies.empty());
-    poll(online, now);
+    poll(online);
 }
 
 // The next check reads this manifest.
@@ -396,16 +396,16 @@ int main(int argc, char **argv)
     if (scenario == "+slow-start")
     {
         releaseService::begin();
-        poll(false, 14);
-        poll(true, 14, false); // No clock, so no certificate check.
+        poll(false);
+        poll(true, false); // No clock, so no certificate check.
         readHeap(73, 50);
-        poll(true, 14);
+        poll();
         readHeap(100, 19);
-        poll(true, 14);
+        poll();
         readHeap(100, 50);
         assert(!task && !mayStartBluetooth(14));
         assert(mayStartBluetooth(15) && !releaseService::checking());
-        poll(true, 16);
+        poll();
         assert(!task && !statusContains("latest_version"));
         return 0;
     }
@@ -418,7 +418,7 @@ int main(int argc, char **argv)
         assert(!mayStartBluetooth(500)); // Never while a check holds the memory.
         poll();
         assert(mayStartBluetooth(2) && !task && haContains(R"("check_status":"transport")") && !statusContains("latest_version"));
-        poll(true, 100000);
+        poll();
         assert(!task && !takeInstallFailure()); // One check per start.
         return 0;
     }
@@ -643,12 +643,6 @@ int main(int argc, char **argv)
         const auto offered = ticket();
         assert(install(offered) && !install(offered) && releaseService::mqttStatus().ticket.empty());
         assert(statusContains(R"("update_percentage":0)"));
-        poll(true, 10);
-        releaseService::persist(true, true);
-        poll(true, 11);
-        releaseService::persist(true, true);
-        assert(!testBlobs.count("OTA_ATTEMPT"));
-        poll(true, 12);
         if (drop == Drop::NoWrite)
             testFailWriteKey = "OTA_ATTEMPT";
         testFailOpen = drop == Drop::NoStore;
@@ -659,15 +653,13 @@ int main(int argc, char **argv)
         releaseService::setMachineReady(true, true);
         assert(!fake::restarted && !testBlobs.count("OTA_ATTEMPT") && takeInstallFailure() == reason);
         assert(statusContains(std::string(R"("install_result":)") + std::to_string(reason)) && statusContains(R"("update_percentage":null)"));
-        poll(true, 20);
+        poll();
         releaseService::persist(true, true);
         assert(!fake::restarted);
     }
 
     releaseService::setMachineReady(true, true, true); // The probe settles, the request waits for it.
     assert(install(ticket()));
-    poll(true, 30);
-    poll(true, 32);
     releaseService::persist(true, true);
     assert(!fake::restarted);
     releaseService::setMachineReady(true, true);
