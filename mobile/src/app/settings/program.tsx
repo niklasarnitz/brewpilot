@@ -1,5 +1,5 @@
 import { use, useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { Canvas, Group, Rect, RoundedRect, rect, rrect } from '@shopify/react-native-skia';
 import { router, Stack, usePreventRemove } from 'expo-router';
 import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
@@ -15,7 +15,7 @@ import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
 import { isBusy, writeBlock } from '@/lib/activities';
-import { doseName, weighedTenths } from '@/lib/doses';
+import { doseName, spokenDose, weighedTenths } from '@/lib/doses';
 import {
   canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, programFailure, programStep,
   programSteps, shotCorrection, supportsWeightLearning, weightBar,
@@ -194,11 +194,13 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
         onChangeText={onChange}
       />
       {remembered.map(({ button, name, weight }) => (
-        <View key={button} className="flex-row items-center justify-between gap-3">
+        <Pressable key={button} accessibilityRole="button" accessibilityLabel={`Use ${weight} g, ${spokenDose(name, button)}`}
+          accessibilityState={{ disabled: sending }} disabled={sending}
+          onPress={() => { onChange(weight); setFills((count) => count + 1); }}
+          className="min-h-12 flex-row items-center justify-between gap-3 active:opacity-60">
           <DoseName button={button} name={name} />
-          <Action label={`Use ${weight} g`} off={sending}
-            run={() => { onChange(weight); setFills((count) => count + 1); }} />
-        </View>
+          <Text tone={sending ? 'muted' : 'accent'}>Use {weight} g</Text>
+        </Pressable>
       ))}
       <Text variant="detail" tone={invalid ? 'error' : 'muted'}>{hint()}</Text>
       {armedOnMachine && (

@@ -14,7 +14,7 @@ import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
-import { weighedTarget, weighedTenths } from '@/lib/doses';
+import { spokenDose, weighedTarget, weighedTenths } from '@/lib/doses';
 import { parseSeconds, secondsText } from '@/lib/format';
 
 const unit = ['pulses', 'g', 's'];
@@ -146,16 +146,18 @@ function DoseTargets({ data: { mode, weighed }, edits, off }: Readonly<{
       {labels.map((label, i) => {
         const key = targetKey(mode, i);
         const name = edits.stored(nameKey(i)).trim() || label;
+        const spoken = spokenDose(name, i);
         const weight = weights[i];
         const step = (tenths: number) => edits.fill(key, targetDraft(weighedTarget(weighed[i], weight! + tenths), mode));
         return (
           <View key={label} className="gap-3">
-            <NumberField key={edits.id(key)} icon={<KeySymbol button={i} />} label={`${name} (${unit[mode]})`} {...edits.input(key)} editable={!off} decimal={mode !== 0} />
+            <NumberField key={edits.id(key)} icon={<KeySymbol button={i} />} label={`${name} (${unit[mode]})`}
+              accessibilityLabel={`${spoken} (${unit[mode]})`} {...edits.input(key)} editable={!off} decimal={mode !== 0} />
             {weight !== undefined && (
               <View className="flex-row items-center justify-end">
-                <Step sign="−" label={`${name}: 0.5 g less`} off={off || weight - 5 < 10} run={() => step(-5)} />
+                <Step sign="−" label={`${spoken}: 0.5 g less`} off={off || weight - 5 < 10} run={() => step(-5)} />
                 <Text variant="detail" className="w-20 text-center">{`≈ ${(weight / 10).toFixed(1)} g`}</Text>
-                <Step sign="+" label={`${name}: 0.5 g more`} off={off || weight + 5 > 1000} run={() => step(5)} />
+                <Step sign="+" label={`${spoken}: 0.5 g more`} off={off || weight + 5 > 1000} run={() => step(5)} />
               </View>
             )}
           </View>

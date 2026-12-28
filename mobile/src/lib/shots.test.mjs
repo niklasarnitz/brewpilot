@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chartAxis, flowOf } from '@/lib/shots';
-import { doseName, weighedTarget, weighedTenths } from '@/lib/doses';
+import { doseName, spokenDose, weighedTarget, weighedTenths } from '@/lib/doses';
 import { pulseCount, shotTime } from '@/lib/shot-format';
 
 test('a dose is called by its current name, or its key label without one', () => {
@@ -11,6 +11,13 @@ test('a dose is called by its current name, or its key label without one', () =>
   assert.equal(doseName({ ...settings, doseState: 'unavailable' }, 0), 'Left single');
   assert.equal(doseName(undefined, 0), 'Left single');
   assert.equal(doseName(settings, -1), 'Shot');
+});
+
+test('screen readers hear the key of a named dose once', () => {
+  assert.equal(spokenDose('Espresso', 0), 'Espresso, Left single');
+  assert.equal(spokenDose('Left single', 0), 'Left single');
+  assert.equal(spokenDose('Left single', 1), 'Left single, Left double');
+  assert.equal(spokenDose('Shot', -1), 'Shot');
 });
 
 test('a shot names its group next to the time, only on a machine with two', () => {

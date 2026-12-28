@@ -10,7 +10,7 @@ import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext } from '@/context/machine';
-import { doseName } from '@/lib/doses';
+import { doseName, spokenDose } from '@/lib/doses';
 import { formatCount, formatDuration } from '@/lib/format';
 
 async function load(commands: MachineCommands) {
@@ -59,6 +59,7 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Usag
           {ids.map((id, index) => (
             <Row key={`${group ?? 0}:${id}`} label={labels[index]}
               icon={group && index < 5 ? <KeySymbol button={index} /> : undefined}
+              spoken={group && index < 5 ? spokenDose(labels[index], index) : undefined}
               value={timeCounters.includes(id) ? formatDuration(Number(values[index] / 1000n)) : formatCount(values[index])} />
           ))}
         </Rows>
