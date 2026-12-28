@@ -33,6 +33,8 @@ While taring or during the shot, app Cancel aborts only the addressed learning s
 
 Select a scale explicitly on first use, remember it and allow reassignment in settings. The M29 supports one shared scale or one per group. With one shared scale, reject a competing weight start with a Notice. With two, support independent concurrent shots. Never substitute a different nearby scale.
 
+The app shows a scale only while one is in use: in Brew by Weight and during Program by Weight. Each group shows the weight of its own scale. A shared scale shows at the group weighing with it, and once for both in between.
+
 1. Require a ready scale before starting a weight dose. Confirm tare with fresh stable zero readings before opening water. Continuous cancels during tare. Accept a cup that is already tared.
 2. Stop on reaching the corrected cutoff. A valid reading below −2 g stops the shot, warns and disqualifies it from learning.
 3. **On lost or stale readings during ordinary weight dispensing, water continues with no timeout.** Keep retrying the assigned scale until stopped. Continuous must work throughout. An operator must manually stop if the scale never returns. Never act on cached readings or re-tare on recovery.
@@ -50,12 +52,13 @@ Groups can backflush simultaneously or alongside a shot on another group. Warn i
 
 Count actual dispensing, including short doses, manual stops and dose-learning shots. Exclude backflush and programming-entry flushes from beverage counts. Count physical use in wear metrics, counting shared pump time only once. Renaming or reprogramming never resets usage.
 
-Enable a per-group cleaning warning at 100 qualifying shots by default. Count shots lasting at least five seconds. Allow changing or disabling the interval. Show the warning, count and interval in app/HA. Only a completed cleaning program or explicit cleaning reset clears that group’s count. No cleaning timestamp or diagnostic slot.
+Enable a per-group cleaning warning at 100 qualifying shots by default. Count shots lasting at least five seconds. Allow changing or disabling the interval. Show the warning, count and interval in app/HA. The app shows a due cleaning on the Machine tab, with the group on machines with two. Only a completed cleaning program or explicit cleaning reset clears that group’s count. No cleaning timestamp or diagnostic slot.
 
 Allow independent, group and machine resets in app and HA. A single reset never adjusts a parent total. Disable HA reset buttons by default and reject retained reset commands. Batch usage writes after ten shots or five minutes with changes, whichever comes first, at the next idle opportunity. Abrupt power loss can lose pending increments.
 
 ## Diagnostics explain failures without wearing out flash
 
+- The app's Machine tab lists everything that is wrong right now in one card: warnings, unreadable settings and lasting faults. An entry goes when its fault ends. Only a new Error also opens a popup.
 - Notices explain routine conditions and stay transient. Warnings indicate abnormal operation that continues. Errors mean a requested operation failed. Suspicious sensor readings are diagnostic only.
 - Keep the last 20 individual Warning/Error occurrences in a persistent ring. Count transitions into a condition, not repeated polls. Track per-code counts, first/last occurrence, source, severity, context, measurement, firmware version, boot number and uptime. Include NTP time when synchronized. Buffer writes until idle. Clear history and counts explicitly via app or HA without suppressing an active condition.
 - Record watchdog resets, brownouts and crashes, including previous firmware version when known. Exclude normal power cycles. Drop stored data that can't be read and carry on with defaults, without asking in the app. If storage is only temporarily unavailable, disable only the affected features, preserve manual operation and retry.
@@ -69,6 +72,8 @@ Allow independent, group and machine resets in app and HA. A single reset never 
 Remember multiple machines by immutable hardware ID. Reconnect to the last selection. Renaming changes display names, never identity or HA entity IDs. The app connects over BLE only. Preserve navigation and shot continuity. Reconcile uncertain writes before retrying them.
 
 The app enters times in seconds and accepts every millisecond the machine can store, so showing and saving a learned time never rounds it. It shortens large numbers and long durations for reading. The diagnostic report keeps the raw values. The app names a group only on machines with two groups.
+
+A running shot shows its progress to the target as one bar, by pulses, weight or time, whichever ends it. The bar has a mark at the target and room for overshoot. Continuous and a dose being learned have no target and no bar.
 
 Settings in the app save the same way on every page. Save appears only after a real change and confirms with "Saved" once the machine confirmed the values. Leaving a page with unsaved input asks: Save, Discard or Stay. Save leaves only if it succeeded, and is not offered while the machine is busy, disconnected, another change is running or a value is invalid. Reading new values or reconnecting never replaces unsaved input, with two exceptions: changing the dose mode drops unsaved dose targets, and a typed password is dropped if its network or broker changed elsewhere. An unconfirmed write is reported and not repeated. While the machine is busy, input stays possible and blocked buttons are explained. Resets, pairing and mode changes are not input and apply at once.
 

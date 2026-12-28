@@ -84,7 +84,7 @@ Removing the cup stops the water. **If the scale disconnects, the water keeps ru
 
 Press **Continuous** to cancel, also during a pause. The default is five cycles of 10 seconds pumping and 5 seconds pause. Change this under **Settings → Cleaning** or in Home Assistant.
 
-After 100 shots of at least five seconds, a group shows a cleaning reminder. Only a complete backflush or an explicit reset clears it. Interval 0 turns the reminder off.
+After 100 shots of at least five seconds, a group shows a cleaning reminder, in the app as **Cleaning due** on the Machine tab. Only a complete backflush or an explicit reset clears it. Interval 0 turns the reminder off.
 
 ## Warnings
 
@@ -94,7 +94,7 @@ After 100 shots of at least five seconds, a group shows a cleaning reminder. Onl
 | Boiler filling too long | The boiler has been filling for 120 seconds |
 | Backflush and brewing at the same time | One group cleans while the other brews |
 
-They never stop the water. They end by themselves.
+They never stop the water. They end by themselves. The **Machine** tab of the app lists them, together with a lost scale and other faults that are present now. New errors also open a popup.
 
 ## Connect the app
 
