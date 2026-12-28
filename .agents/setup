@@ -5,18 +5,46 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 echo 'Checking native firmware and coverage tools'
 missing=()
-for package in build-essential clang llvm libclang-rt-dev python3; do
+for package in build-essential clang llvm libclang-rt-dev python3 libmbedtls-dev libcjson-dev openssl; do
     if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null) != 'install ok installed' ]]; then
         missing+=("$package")
     fi
 done
-if ((${#missing[@]})); then
-    time sudo -n apt-get update
-    time sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+
+install_native() {
+    if ((${#missing[@]})); then
+        time sudo -n apt-get update
+        time sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+    fi
+}
+
+# Overlap ESP32 downloads with apt when Python is already available. Wait even
+# if PlatformIO fails, and never publish a snapshot after an apt failure.
+if [[ -x /usr/bin/python3 ]]; then
+    install_native &
+    native_pid=$!
+    trap 'wait "$native_pid" || exit $?' EXIT
+else
+    install_native
 fi
 
 echo 'Preparing PlatformIO and ESP32 packages for both firmware environments'
 bin_dir="$HOME/.local/bin"
 mkdir -p "$bin_dir"
 time UV_TOOL_BIN_DIR="$bin_dir" uv tool install --python /usr/bin/python3 'platformio==6.1.19'
-time "$bin_dir/pio" pkg install
+
+# Even an up-to-date install copies the Xtensa toolchain once per environment.
+# Check the inputs and installed manifests instead on restored snapshots.
+stamp=.pio/orb-packages.sha256
+if [[ -f $stamp ]] && sha256sum --check --status "$stamp"; then
+    echo 'Reusing installed ESP32 packages'
+else
+    rm -f "$stamp"
+    time "$bin_dir/pio" pkg install
+    core=${PLATFORMIO_CORE_DIR:-$HOME/.platformio}
+    shopt -s nullglob
+    sha256sum .agents/setup platformio.ini "$core"/platforms/*/platform.json \
+        "$core"/{packages,tools}/*/package.json .pio/libdeps/*/integrity.dat \
+        .pio/libdeps/*/*/library.properties > "$stamp.tmp"
+    mv "$stamp.tmp" "$stamp"
+fi
