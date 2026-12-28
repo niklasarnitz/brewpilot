@@ -29,12 +29,18 @@ test('fault totals list what occurred, active faults first and then the latest',
   const active = { count: 2, active: 1, first: at(1, 5), last: at(1, 60) };
   const cleared = { ...never, active: 4 };
   const codes = (totals) => occurredFaults(totals).map(({ code }) => code);
-  assert.deepEqual(codes([never, old, undefined, recent, cleared, active]), [5, 4, 3, 1]);
-  assert.deepEqual(codes([never, undefined]), []);
+  assert.deepEqual(codes([never, old, never, recent, cleared, active]), [5, 4, 3, 1]);
+  assert.deepEqual(codes([never, never]), []);
+  // A failed save of the cleaning settings may be long over, as on the Machine tab.
+  assert.deepEqual(occurredFaults([never, { ...cleared, active: 0b1000 }]), []);
+  assert.equal(occurredFaults([never, { ...old, active: 0b1001 }])[0].active, 1);
   assert.equal(occurrenceLabel(old), 'First: Boot 1, 5 s after the start · Last: Boot 2, 15 min after the start');
   assert.equal(occurrenceLabel(recent), 'Boot 3, 10 s after the start');
   assert.match(occurrenceLabel(active), /^Active now · First: .* · Last: /);
   assert.equal(occurrenceLabel(cleared), 'Active now');
+  const dated = { ...at(3, 10), unixSeconds: 1700000100 };
+  assert.doesNotMatch(occurrenceLabel({ ...recent, last: dated }), / /);
+  assert.match(occurrenceLabel({ ...old, first: dated, last: dated }), /^First: [^ ]+ · Last: [^ ]+$/);
 });
 
 test('a repeated error in the same second is new when it shifts a full journal', async () => {

@@ -1,18 +1,19 @@
 import { use } from 'react';
 import { View } from 'react-native';
-import { diagnosticCodes, type MachineCommands, readDiagnosticTotals } from '@/ble/machine-settings';
+import { diagnosticCodes, type DiagnosticTotal, type MachineCommands } from '@/ble/machine-settings';
+import { hasTwoGroups } from '@/ble/protocol';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
-import { Notice } from '@/components/ui/notice';
 import { Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
-import { occurredFaults, occurrenceLabel } from '@/lib/diagnostic-events';
+import { faultTitle, occurredFaults, occurrenceLabel } from '@/lib/diagnostic-events';
 import { formatCount } from '@/lib/format';
 
+// All or nothing, so that a lost connection does not replace the list with a part of it.
 async function load(commands: MachineCommands) {
-  const totals = await readDiagnosticTotals(commands);
-  if (!totals.some(Boolean)) throw new Error('No fault totals');
+  const totals: DiagnosticTotal[] = [];
+  for (let code = 0; code < diagnosticCodes.length; code++) totals.push(await commands.total(code));
   return totals;
 }
 
@@ -21,17 +22,14 @@ export default function FaultTotals() {
   return <CommandPage load={load} content={Totals} reloadOn={check.additions} readOnly />;
 }
 
-function Totals({ data: totals }: CommandForm<Awaited<ReturnType<typeof load>>>) {
+function Totals({ data: totals }: CommandForm<DiagnosticTotal[]>) {
+  const twoGroups = hasTwoGroups(use(MachineContext)!.snapshot);
   const faults = occurredFaults(totals);
-  const unread = diagnosticCodes.filter((_, code) => !totals[code]);
   return (
     <>
-      <Notice message={unread.length ? `Could not read: ${unread.join(', ')}. Pull down to try again.` : ''} />
-      {(faults.length > 0 || !unread.length) && (
-        <Text variant="detail" tone="muted">
-          {faults.length ? 'Since the last clear. Faults that never occurred are not listed.' : 'No faults since the last clear.'}
-        </Text>
-      )}
+      <Text variant="detail" tone="muted">
+        {faults.length ? 'Since the last clear. Faults that never occurred are not listed.' : 'No faults since the last clear.'}
+      </Text>
       {faults.length > 0 && (
         <Card className="py-1">
           <Rows>
@@ -40,7 +38,7 @@ function Totals({ data: totals }: CommandForm<Awaited<ReturnType<typeof load>>>)
               return (
                 <View key={fault.code} className="flex-row items-center gap-3 py-2">
                   <View className="flex-1">
-                    <Text tone={tone}>{diagnosticCodes[fault.code]}</Text>
+                    <Text tone={tone}>{faultTitle(fault.code, fault.active, twoGroups)}</Text>
                     <Text variant="detail" tone="muted">{occurrenceLabel(fault)}</Text>
                   </View>
                   {fault.count > 0 && (

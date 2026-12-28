@@ -1,7 +1,7 @@
 import type { MachineSettings } from '@/ble/machine-settings';
 import { hasTwoGroups, type Snapshot } from '@/ble/protocol';
 import type { Session } from '@/context/machine';
-import { faultTitle } from '@/lib/diagnostic-events';
+import { activeContexts, faultTitle } from '@/lib/diagnostic-events';
 
 // Diagnostic codes that stay active as long as their fault lasts: storage, boiler probe and scale handoff.
 // The status itself reports a long boiler fill, missing flow and a lost scale.
@@ -36,10 +36,8 @@ export function currentFaults({ snapshot, settings, balance, active }: Readonly<
       faults.push(`${name}Scale signal lost. Water keeps running. Watch the cup and press STOP on the machine.`);
   });
   for (const code of lastingCodes) {
-    let contexts = active[code] ?? 0;
+    let contexts = activeContexts(code, active[code] ?? 0);
     if (code === 0 && dosesUnavailable) contexts &= ~1; // The line above already says it.
-    // A failed save of the cleaning settings stays set until other values are saved, so it may be long over.
-    if (code === 1) contexts &= ~(1 << 3);
     if (contexts) faults.push(`${faultTitle(code, contexts, twoGroups)}.`);
   }
   return faults;
