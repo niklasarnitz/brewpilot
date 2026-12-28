@@ -73,10 +73,7 @@ for path in sorted(sources):
             continue
         line = source[start - 1].strip()
         # LLVM versions swap the two counters for synthetic switch defaults.
-        if max(yes, no) and (name, line) in {
-                ('BoilerStateHandler.cpp', 'switch (internalState)'),
-                ('PreferenceHelper.cpp', 'switch (key)'),
-        }:
+        if max(yes, no) and (name, line) == ('BoilerStateHandler.cpp', 'switch (internalState)'):
             allowed['branches'] += (yes == 0) + (no == 0)
             print(f'UNREACHABLE (not covered): {path}:{start} {line}')
         else:

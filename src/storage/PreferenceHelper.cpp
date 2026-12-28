@@ -533,62 +533,33 @@ PreferenceHelper::Read PreferenceHelper::loadHistoryNamespace(uint64_t &value, b
 
 namespace
 {
-struct ScalarSetting
-{
-    const char *name;
-    Setting context;
-};
-
-ScalarSetting scalarSetting(PreferenceKey key)
-{
-    switch (key)
-    {
-    case PreferenceKey::TeaWaterMilliseconds:
-        return {"T_M", Setting::Tea};
-    case PreferenceKey::INVALID:
-        break;
-    }
-
-    return {};
-}
+constexpr char teaDurationKey[] = "T_M";
 } // namespace
 
-PreferenceHelper::WriteResult PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
+PreferenceHelper::Read PreferenceHelper::readTeaDuration(uint32_t &milliseconds)
 {
-    const auto [name, context] = scalarSetting(key);
-    if (name == nullptr)
-    {
-        appLog("NVS", "Invalid write key");
-        return WriteResult::Failed;
-    }
+    if (!open())
+        return Read::Unavailable;
+    const auto result =
+        preferences.dropSetting(teaDurationKey, preferences.readULong(teaDurationKey, milliseconds), Setting::Tea);
+    close();
+    return result;
+}
 
+PreferenceHelper::WriteResult PreferenceHelper::writeTeaDuration(uint32_t milliseconds)
+{
     auto result = WriteResult::Failed;
     if (open())
     {
-        result = preferences.putULong(name, value) == sizeof(uint32_t) ? WriteResult::Saved : WriteResult::Uncertain;
+        result = preferences.putULong(teaDurationKey, milliseconds) == sizeof(milliseconds) ? WriteResult::Saved
+                                                                                            : WriteResult::Uncertain;
         close();
     }
     if (result != WriteResult::Saved)
     {
-        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(context));
-        appLog("NVS", "Write not confirmed: %s", name);
+        diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(Setting::Tea));
+        appLog("NVS", "Write not confirmed: %s", teaDurationKey);
     }
-    return result;
-}
-
-PreferenceHelper::Read PreferenceHelper::readULong(PreferenceKey key, uint32_t &value)
-{
-    const auto [name, context] = scalarSetting(key);
-    if (name == nullptr)
-    {
-        appLog("NVS", "Invalid read key");
-        return Read::Unreadable;
-    }
-
-    if (!open())
-        return Read::Unavailable;
-    const auto result = preferences.dropSetting(name, preferences.readULong(name, value), context);
-    close();
     return result;
 }
 

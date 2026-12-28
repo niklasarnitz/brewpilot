@@ -19,12 +19,6 @@ enum class Setting : uint8_t;
 namespace usage { struct Record; }
 namespace cleaning { struct Settings; }
 
-enum class PreferenceKey
-{
-    INVALID,
-    TeaWaterMilliseconds,
-};
-
 class PreferenceHelper
 {
 public:
@@ -89,9 +83,8 @@ public:
     Read reserveBoot(uint32_t &boot, uint32_t atLeast, uint32_t highestStored, bool hiddenSlots);
     Read loadHistoryNamespace(uint64_t &value, bool bootReserved, bool earlierShots, bool hiddenSlots);
 
-    WriteResult setULong(PreferenceKey key, uint32_t value);
-
-    Read readULong(PreferenceKey key, uint32_t &value);
+    Read readTeaDuration(uint32_t &milliseconds);
+    WriteResult writeTeaDuration(uint32_t milliseconds);
 
     bool open();
 
