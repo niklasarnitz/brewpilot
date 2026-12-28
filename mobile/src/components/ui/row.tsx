@@ -20,8 +20,8 @@ export function Rows({ children }: PropsWithChildren) {
 // A label with its value. An error colors both.
 export function Row({ label, value, tone = 'muted' }: RowProps) {
   return (
-    <View className="min-h-12 flex-row items-center gap-3 py-2">
-      <Text tone={tone === 'error' ? 'error' : 'text'} className="min-w-28 flex-1">{label}</Text>
+    <View className="flex-row items-center gap-3 py-1.5">
+      <Text tone={tone === 'error' ? 'error' : 'text'} className="min-w-20 flex-1">{label}</Text>
       <Text selectable tone={tone} className="shrink text-right tabular-nums">{value}</Text>
     </View>
   );
