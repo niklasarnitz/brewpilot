@@ -36,8 +36,8 @@ function Links() {
   return (
     <Card className="py-0.5">
       <Rows>
-        <LinkRow label="Fault totals" href="/settings/fault-totals" />
         <LinkRow label="Live logs" href="/settings/logs" />
+        <LinkRow label="Fault totals" href="/settings/fault-totals" />
       </Rows>
     </Card>
   );
@@ -47,8 +47,8 @@ function DiagnosticContent({ data, blocked, run }: CommandForm<Awaited<ReturnTyp
   return (
     <>
       {data.health ? <Health health={data.health} /> : <Notice message="Machine health is unavailable." />}
-      <Journal events={data.events} />
       <Links />
+      <Journal events={data.events} />
       <ExportDiagnostics />
       <WriteAction destructive label="Clear diagnostic history" waiting="Clearing…" off={blocked || !data.events}
         confirm={{
