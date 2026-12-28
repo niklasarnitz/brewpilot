@@ -31,7 +31,7 @@ const safeLogs = new Map<string, readonly RegExp[]>([
   ['OTA', [/^Reading the image state FAILED \(0x[\da-f]{1,8}\)$/, /^Confirming new image (?:succeeded|FAILED) \(0x[\da-f]{1,8}\)$/]],
   ['NVS', [
     /^Could not open NVS$/,
-    /^(?:Could not read|Could not remove unreadable|Removed unreadable) record: (?:config|MACHINE_NAME|DIAG|USAGE|DOSE_CFG|SCALE_ID|CLEANING|T_M|BOOTS|SHOT[01]\d|SHOT_(?:EPOCH|NAMESPACE))$/,
+    /^(?:Could not read|Could not remove unreadable|Removed unreadable) record: (?:config|MACHINE_NAME|DIAG|USAGE|DOSE_CFG|SCALE_ID|CLEANING|T_M|SHOT[01]\d|SHOT_(?:EPOCH|NAMESPACE))$/,
     /^Write not confirmed: T_M$/,
   ]],
   ['SHOT', [

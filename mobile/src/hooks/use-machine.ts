@@ -62,6 +62,7 @@ export function useMachine() {
   const machineId = request && 'id' in request ? request.id : undefined;
   const commandsOnline = connected && !updating;
   const [settings, setSettings] = useState<MachineSettings>();
+  const [settingsFresh, setSettingsFresh] = useState(false);
   const [activity, setActivity] = useState<ReturnType<typeof decodeScaleActivity>>();
   const [activityFresh, setActivityFresh] = useState(false);
   const shotHistory = useShotHistory(machineId, commandsOnline ? send : undefined, snapshot, activity);
@@ -80,11 +81,12 @@ export function useMachine() {
     async function poll() {
       const data = await machineApi.settings().catch(() => undefined);
       if (!active) return;
+      setSettingsFresh(!!data);
       if (data) setSettings(data);
       timer = setTimeout(() => void poll(), 1000);
     }
     void poll();
-    return () => { active = false; clearTimeout(timer); };
+    return () => { active = false; clearTimeout(timer); setSettingsFresh(false); };
   }, [commandsOnline, send]);
 
   function setRequest(next?: Request) {
@@ -306,6 +308,7 @@ export function useMachine() {
     updating,
     mqtt,
     settings,
+    settingsFresh,
     balance: currentBalance,
     shots: shotHistory.shots,
     historyIssue: shotHistory.issue,

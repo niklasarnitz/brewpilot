@@ -302,7 +302,7 @@ export default function ProgramByWeight() {
 
   const finished = state === 'saved' || state === 'failed';
   // Doses taught by weight, offered as targets while the user picks one.
-  const { settings } = session;
+  const settings = session.settingsFresh ? session.settings : undefined;
   const remembered = settings?.doseState === 'loaded' ? settings.weighed.flatMap((weighed, i) => {
     const weight = Math.round(weighedTenths(weighed, settings.targets[i]) ?? 0);
     if (weight < 10 || weight > 1000) return [];
