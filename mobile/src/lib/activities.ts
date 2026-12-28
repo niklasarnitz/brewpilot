@@ -21,6 +21,15 @@ export function activitiesFor(snapshot: Snapshot) {
   ].filter(Boolean);
 }
 
+// The groups that tare, dispense, settle or backflush, one bit each. The machine counts a shot when its valve
+// closes, before the status says so. The scale phase lasts from the tare to the final weight without a gap.
+export function groupsInUse(groups: Pick<Snapshot['groups'][number], 'extracting' | 'cycle'>[] = [],
+  balance?: Pick<NonNullable<Session['balance']>, 'groups' | 'monitorLost'>) {
+  const phases = balance && !balance.monitorLost ? balance.groups : [];
+  return groups.reduce((bits, { extracting, cycle }, i) =>
+    extracting || cycle || (phases[i] && phases[i].phase !== 'idle') ? bits | (1 << i) : bits, 0);
+}
+
 // Settings change only while the machine is live and doing nothing.
 export function isBusy({ snapshot, updating, reconnecting }: Session) {
   return (
