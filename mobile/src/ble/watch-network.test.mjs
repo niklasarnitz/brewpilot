@@ -3,25 +3,26 @@ import test from 'node:test';
 import { network, networkConfig, networkPayload } from '@/ble/protocol';
 import { watchNetwork } from '@/ble/watch-network';
 
-// Commits a save, then answers the read-back with configRead.
-async function saveThenRead(t, configRead) {
+const encode = (bytes) => ({ value: Buffer.from(bytes).toString('base64') });
+const off = [1, 0, 0, 0, 0, 0, 0];
+const home = [1, 1, 0, 0, ...Buffer.from('Home\0\0\0')];
+
+// Watches a machine that confirms every save. saved runs after the last packet.
+async function watch(t, { readConfig, readStatus = () => {}, saved }) {
   const controller = new AbortController();
   t.after(() => controller.abort());
   const ready = Promise.withResolvers();
   let id = 7;
-  let committed = false;
   const device = {
     async readCharacteristicForService(_service, characteristic) {
-      const bytes = [1, id, 0, 0];
-      if (characteristic === networkConfig) {
-        if (committed) configRead(controller);
-        return { value: Buffer.from([1, 0, 0, 0, 0, 0, 0]).toString('base64') };
-      }
-      return { value: Buffer.from(bytes).toString('base64') };
+      if (characteristic === networkConfig) return encode(readConfig());
+      readStatus();
+      return encode([1, id, 0, 0]);
     },
     async writeCharacteristicWithResponseForService(_service, _characteristic, packet) {
-      id = Buffer.from(packet, 'base64')[1];
-      committed = true;
+      const chunk = Buffer.from(packet, 'base64');
+      id = chunk[1];
+      if (chunk[2] & 0x80) saved();
     },
   };
   let state;
@@ -30,7 +31,20 @@ async function saveThenRead(t, configRead) {
     ready.resolve();
   });
   await ready.promise;
-  return { message: await state.save(Uint8Array.of(0)), state: () => state };
+  return { controller, state: () => state };
+}
+
+// Commits a save, then answers the read-back with configRead.
+async function saveThenRead(t, configRead) {
+  let committed = false;
+  const { controller, state } = await watch(t, {
+    readConfig() {
+      if (committed) configRead(controller);
+      return off;
+    },
+    saved: () => { committed = true; },
+  });
+  return { message: await state().save(Uint8Array.of(0)), state };
 }
 
 test('settings are shown even if the first status read fails', async (t) => {
@@ -40,7 +54,7 @@ test('settings are shown even if the first status read fails', async (t) => {
   const device = {
     async readCharacteristicForService(_service, characteristic) {
       if (characteristic !== networkConfig) throw new Error('read failed');
-      return { value: Buffer.from([1, 0, 0, 0, 0, 0, 0]).toString('base64') };
+      return encode(off);
     },
   };
   watchNetwork(device, controller.signal, (job) => job(), () => false, published.resolve);
@@ -74,48 +88,29 @@ async function settle() {
 // The first status read after the last packet fails. The machine stores the change 50 ms after that packet.
 async function saveUnconfirmed(t, packet, readConfig, disconnect = false) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const controller = new AbortController();
-  t.after(() => controller.abort());
-  const ready = Promise.withResolvers();
-  const encode = (bytes) => ({ value: Buffer.from(bytes).toString('base64') });
-  let id = 7;
   let stored = false;
   let failing = false;
-  const device = {
-    async readCharacteristicForService(_service, characteristic) {
-      if (characteristic === networkConfig) return encode(readConfig(stored));
-      if (failing) {
-        failing = false;
-        throw new Error('read failed');
-      }
-      return encode([1, id, 0, 0]);
+  const { controller, state } = await watch(t, {
+    readConfig: () => readConfig(stored),
+    readStatus() {
+      if (!failing) return;
+      failing = false;
+      throw new Error('read failed');
     },
-    async writeCharacteristicWithResponseForService(_service, _characteristic, value) {
-      const chunk = Buffer.from(value, 'base64');
-      id = chunk[1];
-      if (!(chunk[2] & 0x80)) return;
+    saved() {
       failing = true;
       setTimeout(() => { stored = true; }, 50);
     },
-  };
-  let state;
-  watchNetwork(device, controller.signal, (job) => job(), () => false, (update) => {
-    state = typeof update === 'function' ? update(state) : update;
-    ready.resolve();
   });
-  await ready.promise;
-  const saving = state.save(packet);
+  const saving = state().save(packet);
   await settle();
   if (disconnect) controller.abort();
   for (let ms = 0; ms < 2000 && !disconnect; ms += 50) {
     t.mock.timers.tick(50);
     await settle();
   }
-  return { message: await saving, state };
+  return { message: await saving, state: state() };
 }
-
-const off = [1, 0, 0, 0, 0, 0, 0];
-const home = [1, 1, 0, 0, ...Buffer.from('Home\0\0\0')];
 
 test('an unconfirmed save shows what the machine stored', async (t) => {
   const packet = networkPayload({ mode: 'wifi', ssid: 'Home', wifiPassword: 'x'.repeat(8) });
@@ -158,8 +153,7 @@ test('disconnect during the first settings packet stops the save and queued relo
   const device = {
     async readCharacteristicForService(_service, characteristic) {
       reads.push(characteristic);
-      return { value: Buffer.from(characteristic === networkConfig
-        ? [1, 0, 0, 0, 0, 0, 0] : [1, 7, 0, 0]).toString('base64') };
+      return encode(characteristic === networkConfig ? off : [1, 7, 0, 0]);
     },
     async writeCharacteristicWithResponseForService(_service, characteristic, packet) {
       assert.equal(characteristic, network);

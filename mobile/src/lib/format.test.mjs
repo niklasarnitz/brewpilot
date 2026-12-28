@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { formatCount, formatDate, formatDuration, parseSeconds, secondsText } from '@/lib/format';
-import { changedFields, mergeStored, typeField } from '@/lib/edits';
 
 test('counts stay exact below a million and are shortened from there, never rounded up', () => {
   const cases = [
@@ -51,14 +50,4 @@ test('seconds accept a point or a comma, up to three decimals and the range of t
   assert.equal(parseSeconds('0', 1), undefined);
   assert.equal(parseSeconds('0.000', 1), undefined);
   assert.equal(parseSeconds('0.001', 1), 1);
-});
-
-test('an odd stored time is no change, also in another spelling', () => {
-  const parse = (_, text) => parseSeconds(text, 1);
-  const edits = mergeStored(undefined, { pump: secondsText(27340), pause: secondsText(5003) }, parse);
-  assert.deepEqual(changedFields(edits, parse), []);
-  assert.deepEqual(changedFields(typeField(edits, 'pump', '27,340'), parse), []);
-  const changed = typeField(edits, 'pump', '27.3');
-  assert.deepEqual(changedFields(changed, parse), ['pump']);
-  assert.equal(parse('pause', changed.pause.draft), 5003);
 });

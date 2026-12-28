@@ -64,7 +64,6 @@ The window is part of `DOSE_CFG`, so one write changes a target and clears its w
 | Still moving after five seconds | Brew by Weight learns nothing. Program by Weight uses the last plausible reading |
 | Program by Weight result discarded | More than 10 g above the target |
 | Armed Program by Weight without a dose key | Ends after two minutes |
-| Scale shown on the open Program by Weight page | Released 10 seconds after the app's last request, which it repeats every two seconds |
 
 ## Scale recovery
 
