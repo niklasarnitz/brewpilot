@@ -11,11 +11,11 @@ export function Banner() {
   return (
     <View className="gap-2 bg-card px-4 py-2.5 ios:px-5">
       {reconnecting ? (
-        <Text accessibilityLiveRegion="polite" variant="detail" tone="muted">
+        <Text accessibilityLiveRegion="polite" tone="muted" variant="detail">
           Connection lost. Reconnecting… Showing the last known state.
         </Text>
-      ) : <Notice message={notice} dismissLabel="Dismiss machine message" onDismiss={dismissNotice} />}
-      <Notice message={installNotice} dismissLabel="Dismiss firmware update result" onDismiss={dismissInstallNotice} />
+      ) : <Notice dismissLabel="Dismiss machine message" message={notice} onDismiss={dismissNotice} />}
+      <Notice dismissLabel="Dismiss firmware update result" message={installNotice} onDismiss={dismissInstallNotice} />
     </View>
   );
 }

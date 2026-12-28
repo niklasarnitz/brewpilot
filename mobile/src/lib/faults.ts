@@ -13,10 +13,10 @@ export type ActiveFaults = Readonly<Record<number, number>>;
 
 // Everything that is wrong with the machine right now.
 export function currentFaults({ snapshot, settings, balance, active }: Readonly<{
-  snapshot: Snapshot;
-  settings?: Pick<MachineSettings, 'doseState'>;
-  balance?: Pick<NonNullable<Session['balance']>, 'mode' | 'monitorLost' | 'groups'>;
   active: ActiveFaults;
+  balance?: Pick<NonNullable<Session['balance']>, 'groups' | 'mode' | 'monitorLost'>;
+  settings?: Pick<MachineSettings, 'doseState'>;
+  snapshot: Snapshot;
 }>) {
   const { groups, boilerFillWarning } = snapshot;
   const twoGroups = hasTwoGroups(snapshot);

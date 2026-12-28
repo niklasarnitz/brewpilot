@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { lastingCodes } from '@/lib/faults';
 import { machineCheck } from '@/lib/machine-check';
 

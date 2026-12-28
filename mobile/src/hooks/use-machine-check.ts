@@ -1,9 +1,9 @@
+import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState } from 'react-native';
-import { router } from 'expo-router';
 import { type DiagnosticEvent, machineCommands } from '@/ble/machine-settings';
 import { hasTwoGroups } from '@/ble/protocol';
-import { supportsCommands, type Session } from '@/context/machine';
+import { type Session, supportsCommands } from '@/context/machine';
 import { leaveGuard } from '@/hooks/use-leave-guard';
 import { groupsInUse } from '@/lib/activities';
 import { eventTitle } from '@/lib/diagnostic-events';
@@ -24,7 +24,7 @@ function reportErrors(added: readonly DiagnosticEvent[], twoGroups: boolean) {
 // Keeps the last values while reconnecting. A new error in the diagnostic history also opens a popup.
 export function useMachineCheck(session: Session) {
   const { request, machineId, reconnecting, updating, snapshot, balance, nameRead } = session;
-  const recent = useRef<{ machineId: string; events: DiagnosticEvent[] }>(null);
+  const recent = useRef<{ events: DiagnosticEvent[]; machineId: string }>(null);
   const running = useRef<ReturnType<typeof machineCheck>>(undefined);
   const [observed, setObserved] = useState<{ machineId: string; state: CheckedState }>();
   // Pages that show the diagnostic history read it again when this changes.

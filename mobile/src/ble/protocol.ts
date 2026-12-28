@@ -40,7 +40,7 @@ export function decodeNetworkTlsIssue(bytes: Uint8Array) {
   return bytes.length === 1 ? tlsIssues[bytes[0]] : undefined;
 }
 
-export type NetworkMode = 'wifi' | 'plain' | 'tls';
+export type NetworkMode = 'plain' | 'tls' | 'wifi';
 
 export function defaultMqttPort(mode: NetworkMode) {
   return mode === 'tls' ? '8883' : '1883';
@@ -53,13 +53,13 @@ export function mqttPortDraft(port: string, mode: NetworkMode) {
 
 // A null password keeps the one saved on the machine.
 export type NetworkSettings = {
-  mode: NetworkMode;
-  ssid: string;
-  wifiPassword: string | null;
   host: string;
-  port: string;
-  username: string;
+  mode: NetworkMode;
   mqttPassword: string | null;
+  port: string;
+  ssid: string;
+  username: string;
+  wifiPassword: string | null;
 };
 
 // Everything saved except the passwords, which only report whether they are set.
@@ -86,7 +86,7 @@ export function decodeNetworkConfig(bytes: Uint8Array) {
 }
 
 export function matchingNetworkPasswords(
-  draft: Pick<NetworkSettings, 'mode' | 'ssid' | 'host' | 'port' | 'username'>,
+  draft: Pick<NetworkSettings, 'host' | 'mode' | 'port' | 'ssid' | 'username'>,
   saved?: ReturnType<typeof decodeNetworkConfig>,
 ) {
   return {
@@ -106,13 +106,13 @@ function validBrokerHost(host: string) {
 // The form's text and which saved passwords it still holds. A held password that was not
 // retyped becomes null, which networkPayload sends as the keep marker (a lone 0xFF byte).
 export function networkSettings(
-  draft: Omit<NetworkSettings, 'wifiPassword' | 'mqttPassword'> & {
-    wifiPassword: string;
+  draft: Omit<NetworkSettings, 'mqttPassword' | 'wifiPassword'> & {
     mqttPassword: string;
+    wifiPassword: string;
   },
-  kept: { wifiPassword: boolean; mqttPassword: boolean },
+  kept: { mqttPassword: boolean; wifiPassword: boolean },
 ): NetworkSettings {
-  const secret = (key: 'wifiPassword' | 'mqttPassword') =>
+  const secret = (key: 'mqttPassword' | 'wifiPassword') =>
     kept[key] && !draft[key] ? null : draft[key];
   return {
     ...draft,

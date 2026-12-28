@@ -38,17 +38,17 @@ function TimeBar({ pull, target }: Readonly<{ pull: Pull; target: number }>) {
 // How far the shot is: by weight, by time or by pulses, whichever ends it. A scale in use always shows its weight.
 function Progress({ group, target, scale, meters, pull }: Readonly<{
   group: Group;
-  target: ReturnType<typeof runningTarget>;
-  scale?: ReturnType<typeof scaleReading>;
   meters: boolean;
   pull?: Pull;
+  scale?: ReturnType<typeof scaleReading>;
+  target: ReturnType<typeof runningTarget>;
 }>) {
   const pouring = group.extracting && !group.cycle;
   const grams = target?.unit === 'grams' ? target.amount : undefined;
   let amount: ReactNode;
   if (pouring && target?.unit === 'time') amount = (
     <>
-      <Text variant="detail" tone="muted">Target {secondsText(target.amount)} s</Text>
+      <Text tone="muted" variant="detail">Target {secondsText(target.amount)} s</Text>
       {pull && <TimeBar pull={pull} target={target.amount} />}
     </>
   );
@@ -68,37 +68,37 @@ function Progress({ group, target, scale, meters, pull }: Readonly<{
 }
 
 export function GroupCard({ group, button, number, twoGroups, programming, learning, settings, scale, meters, pull, recorded }: Readonly<{
-  group: Group;
   button: string; // Of the running shot, or of the one still dripping.
-  number: number;
-  twoGroups: boolean;
-  programming: boolean; // At the keypad.
+  group: Group;
   learning: boolean; // The shot teaches a dose, so its old target does not count.
-  settings?: MachineSettings;
-  scale?: ReturnType<typeof scaleReading>;
   meters: boolean;
+  number: number;
+  programming: boolean; // At the keypad.
   pull?: Pull; // Only to show its time.
   recorded?: number;
+  scale?: ReturnType<typeof scaleReading>;
+  settings?: MachineSettings;
+  twoGroups: boolean;
 }>) {
   const running = group.extracting && !group.cycle;
   const cycles = settings?.cleaningState === 'ready' ? settings.cleaning.cycles : undefined;
   return (
     <Card className="flex-1 gap-1.5">
-      {twoGroups && <Text variant="detail" tone="muted">Group {number}</Text>}
-      <Panel group={group} dual={twoGroups} />
+      {twoGroups && <Text tone="muted" variant="detail">Group {number}</Text>}
+      <Panel dual={twoGroups} group={group} />
       {/* One line, so that the label cannot push the time below it. */}
       <View className="flex-row items-end gap-2">
-        <Text variant="headline" tone={group.extracting || programming ? 'accent' : 'text'} numberOfLines={1} className="flex-1">
+        <Text className="flex-1" numberOfLines={1} tone={group.extracting || programming ? 'accent' : 'text'} variant="headline">
           {groupStatus(group, programming, cycles)}
         </Text>
-        {pull && !running && <Text variant="detail" tone="muted">Last shot</Text>}
+        {pull && !running && <Text tone="muted" variant="detail">Last shot</Text>}
       </View>
       <View className="min-h-6 flex-row items-start gap-2">
-        <Text variant="detail" tone="muted" className="flex-1 pt-0.5">{groupDetail(group, button, programming, settings)}</Text>
+        <Text className="flex-1 pt-0.5" tone="muted" variant="detail">{groupDetail(group, button, programming, settings)}</Text>
         {pull && <PullTime key={pull.start} pull={pull} recorded={recorded} />}
       </View>
-      <Progress group={group} target={runningTarget({ ...group, button }, settings, learning)} scale={scale} meters={meters}
-        pull={running ? pull : undefined} />
+      <Progress group={group} meters={meters} pull={running ? pull : undefined} scale={scale}
+        target={runningTarget({ ...group, button }, settings, learning)} />
     </Card>
   );
 }

@@ -62,8 +62,8 @@ async function bounded<T>(operation: Promise<T>, signal?: AbortSignal): Promise<
 }
 
 export type UpdateProgress =
-  | { phase: 'download' | 'waiting' | 'installed' }
-  | { phase: 'transfer'; fraction: number; seconds?: number };
+  | { fraction: number; phase: 'transfer'; seconds?: number }
+  | { phase: 'download' | 'installed' | 'waiting' };
 
 export function transferProgress(received: number, size: number, elapsedMs: number) {
   // Use the board's durable offset, so retries cost time without counting twice.

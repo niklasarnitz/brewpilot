@@ -1,10 +1,10 @@
+import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
 import { use, useCallback } from 'react';
 import { Pressable, View } from 'react-native';
-import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
-import { buttons } from '@/ble/protocol';
 import { type MachineSettings, parseTarget, validName } from '@/ble/machine-settings';
+import { buttons } from '@/ble/protocol';
 import { KeySymbol } from '@/components/dose-name';
-import { CommandPage, type CommandForm } from '@/components/machine/command-page';
+import { type CommandForm, CommandPage } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
 import { NumberField, TextField } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
@@ -30,7 +30,7 @@ export default function Dose() {
   return (
     <>
       <Stack.Screen options={{ title: doseName(settings, button) }} />
-      <CommandPage load={loadSettings} content={DoseContent} />
+      <CommandPage content={DoseContent} load={loadSettings} />
     </>
   );
 }
@@ -77,42 +77,43 @@ function DoseContent({ data, save: write, saver }: CommandForm<MachineSettings>)
     <>
       <View className="flex-row items-center gap-2">
         <KeySymbol button={button} />
-        <Text variant="detail" tone="muted">{label}</Text>
+        <Text tone="muted" variant="detail">{label}</Text>
       </View>
       {unavailable && <Notice message={`${dosesUnavailable}, then pull down to refresh.`} />}
       <Card className="gap-3">
         <TextField key={edits.id('name')} label="Name" placeholder={label} {...edits.input('name')} editable={!off} />
-        <Text variant="detail" tone={validName(edits.text('name')) ? 'muted' : 'error'}>
+        <Text tone={validName(edits.text('name')) ? 'muted' : 'error'} variant="detail">
           Up to 32 UTF-8 bytes. Leave blank to use {label}.
         </Text>
-        <NumberField key={edits.id(targetField)} label={`Amount (${unit[mode]})`} {...edits.input(targetField)} editable={!off} decimal={mode !== 0} />
+        <NumberField key={edits.id(targetField)} label={`Amount (${unit[mode]})`} {...edits.input(targetField)}
+          decimal={mode !== 0} editable={!off} />
         {weight !== undefined && (
           <View className="flex-row items-center justify-end">
-            <Step sign="−" label="0.5 g less" change={-5} off={off || weight - 5 < 10} step={step} />
-            <Text variant="detail" className="w-20 text-center">{`≈ ${tenths(weight)} g`}</Text>
-            <Step sign="+" label="0.5 g more" change={5} off={off || weight + 5 > 1000} step={step} />
+            <Step change={-5} label="0.5 g less" off={off || weight - 5 < 10} sign="−" step={step} />
+            <Text className="w-20 text-center" variant="detail">{`≈ ${tenths(weight)} g`}</Text>
+            <Step change={5} label="0.5 g more" off={off || weight + 5 > 1000} sign="+" step={step} />
           </View>
         )}
-        <Text variant="detail" tone={target === undefined ? 'error' : 'muted'}>{targetHint[mode]} Leave blank to unset.</Text>
+        <Text tone={target === undefined ? 'error' : 'muted'} variant="detail">{targetHint[mode]} Leave blank to unset.</Text>
         {weight !== undefined && (
-          <Text variant="detail" tone="muted">Weight estimated from the last shot programmed by weight.</Text>
+          <Text tone="muted" variant="detail">Weight estimated from the last shot programmed by weight.</Text>
         )}
       </Card>
-      <Save {...saver} changed={edits.changed.length > 0} save={save} discard={edits.discard}
-        blocked={saver.blocked ?? (unavailable ? 'Dose settings are temporarily unavailable.' : undefined)}
-        invalid={edits.valid ? undefined : 'Some values are not valid. See the hints in red.'} />
+      <Save {...saver} blocked={saver.blocked ?? (unavailable ? 'Dose settings are temporarily unavailable.' : undefined)}
+        changed={edits.changed.length > 0} discard={edits.discard}
+        invalid={edits.valid ? undefined : 'Some values are not valid. See the hints in red.'} save={save} />
     </>
   );
 }
 
 function Step({ sign, label, change, off, step }: Readonly<{
-  sign: string; label: string; change: number; off: boolean; step: (change: number) => void;
+  change: number; label: string; off: boolean; sign: string; step: (change: number) => void;
 }>) {
   const press = useCallback(() => step(change), [change, step]);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off }} disabled={off}
-      onPress={press} hitSlop={6} className="px-4 py-1 active:opacity-60">
-      <Text variant="headline" tone={off ? 'muted' : 'accent'}>{sign}</Text>
+    <Pressable accessibilityLabel={label} accessibilityRole="button" accessibilityState={{ disabled: off }}
+      className="px-4 py-1 active:opacity-60" disabled={off} hitSlop={6} onPress={press}>
+      <Text tone={off ? 'muted' : 'accent'} variant="headline">{sign}</Text>
     </Pressable>
   );
 }

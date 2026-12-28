@@ -1,6 +1,6 @@
+import { usePreventRemove } from 'expo-router';
 import { useCallback, useEffect, useId } from 'react';
 import { Alert } from 'react-native';
-import { usePreventRemove } from 'expo-router';
 import { createLeaveGuard, type GuardedPage } from '@/lib/leave-guard';
 
 export const leaveGuard = createLeaveGuard(({ blocked, stay, discard, save }) => {

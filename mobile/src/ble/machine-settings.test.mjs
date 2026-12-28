@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  commandSession, createCommandRouter, MachineCommandRejected, UncertainMachineWrite,
-} from '@/lib/machine-commands';
-import {
-  decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
-  machineCommands, formatScaleAddress, sameScale, parseTarget, readEvents, readDiagnosticTotals, decodeScaleActivity,
+  decodeCounters, decodeDiagnosticTotal, decodeEvent, decodeHealth, decodeScaleActivity, decodeScaleAssignments, decodeSettings,
+  formatScaleAddress, machineCommands, MachineInputError, parseTarget, readDiagnosticTotals, readEvents, sameScale,
   selectScaleObservation,
 } from '@/ble/machine-settings';
 import { eventTitle, faultTitle } from '@/lib/diagnostic-events';
+import {
+  commandSession, createCommandRouter, MachineCommandRejected, UncertainMachineWrite,
+} from '@/lib/machine-commands';
 
 const hex = (value) => Buffer.from(value.replaceAll(' ', ''), 'hex');
 const text = (value) => [Buffer.byteLength(value), ...Buffer.from(value)];

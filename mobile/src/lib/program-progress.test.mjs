@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { machineCommands, programStates } from '@/ble/machine-settings';
 import { decode } from '@/ble/protocol';
 import { isBusy } from '@/lib/activities';

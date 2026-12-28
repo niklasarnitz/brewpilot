@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
 import type { LiveActivity } from 'expo-widgets';
+import { useEffect, useRef } from 'react';
 import { buttons } from '@/ble/protocol';
 import { shotActivity, type ShotActivityProps } from '@/lib/shot-activity';
 import { pulseCount } from '@/lib/shot-format';

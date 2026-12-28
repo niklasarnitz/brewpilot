@@ -1,18 +1,18 @@
 import type { Board } from '@/ble/firmware';
+import type { LogLine } from '@/ble/machine-connection';
 import type { DiagnosticEvent, DiagnosticTotal, MachineCounters, MachineHealth, MachineSettings } from '@/ble/machine-settings';
 import type { decodeNetwork, Snapshot } from '@/ble/protocol';
-import type { LogLine } from '@/ble/machine-connection';
 
 type DiagnosticInput = {
-  board?: Board;
-  snapshot?: Snapshot;
   balance?: { link: number; monitorLost?: boolean };
-  mqtt?: { link: ReturnType<typeof decodeNetwork>['link'] | 'applying' | null } | null;
-  lines?: readonly LogLine[];
-  settings?: MachineSettings;
-  health?: MachineHealth;
+  board?: Board;
   counters?: MachineCounters;
   events?: readonly DiagnosticEvent[];
+  health?: MachineHealth;
+  lines?: readonly LogLine[];
+  mqtt?: { link: 'applying' | ReturnType<typeof decodeNetwork>['link'] | null } | null;
+  settings?: MachineSettings;
+  snapshot?: Snapshot;
   totals?: readonly (DiagnosticTotal | undefined)[];
 };
 

@@ -1,6 +1,6 @@
 // Machine-command OK payloads only; the transport owns pairing, framing and request IDs.
 import { parseSeconds } from '@/lib/format';
-import { op, type MachineRequest } from '@/lib/machine-commands';
+import { type MachineRequest, op } from '@/lib/machine-commands';
 
 export const groupCounters = [
   'Left single', 'Left double', 'Right single', 'Right double', 'Continuous',
@@ -67,7 +67,7 @@ class Reader {
 }
 
 export type ScaleIdentity = { address: number[]; addressType: number; driver: number };
-export type Cleaning = { pumpMs: number; pauseMs: number; cycles: number; reminderEvery: number };
+export type Cleaning = { cycles: number; pauseMs: number; pumpMs: number; reminderEvery: number };
 
 export type FoundScale = ScaleIdentity & { name: string };
 
@@ -195,9 +195,9 @@ export type DiagnosticTotal = ReturnType<typeof decodeDiagnosticTotal>;
 export class MachineInputError extends Error {}
 
 export type CounterReset =
-  | { scope: 'groupCounter'; group: number; counter: number }
-  | { scope: 'machineCounter'; counter: number }
-  | { scope: 'group' | 'cleaning'; group: number }
+  | { counter: number; group: number; scope: 'groupCounter' }
+  | { counter: number; scope: 'machineCounter' }
+  | { group: number; scope: 'cleaning' | 'group' }
   | { scope: 'usage' };
 
 export function parseUnsigned(text: string, min = 0, max = 0xffffffff) {

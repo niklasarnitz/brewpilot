@@ -3,9 +3,9 @@ import { newEvents } from '@/lib/diagnostic-events';
 import { type ActiveFaults, lastingCodes } from '@/lib/faults';
 
 export type CheckedState = {
-  faults: ActiveFaults;
-  counters?: Awaited<ReturnType<MachineCommands['counters']>>;
   assignments?: Awaited<ReturnType<MachineCommands['scaleAssignments']>>;
+  counters?: Awaited<ReturnType<MachineCommands['counters']>>;
+  faults: ActiveFaults;
 };
 
 const checkMs = 30_000;
@@ -13,12 +13,12 @@ const checkMs = 30_000;
 // Repeats reading what the status does not carry, one run at a time: new diagnostic events, lasting faults, the
 // shots since cleaning and, with two groups, the scales. Failed reads change nothing.
 export function machineCheck({ commands, twoGroups, previous, awake, onEvents, onState }: {
-  commands: Pick<MachineCommands, 'event' | 'total' | 'counters' | 'scaleAssignments'>;
-  twoGroups: boolean;
-  previous?: readonly DiagnosticEvent[]; // From before a reconnect.
   awake: () => boolean;
+  commands: Pick<MachineCommands, 'counters' | 'event' | 'scaleAssignments' | 'total'>;
   onEvents: (events: DiagnosticEvent[], added: DiagnosticEvent[]) => void;
   onState: (part: Partial<CheckedState>) => void;
+  previous?: readonly DiagnosticEvent[]; // From before a reconnect.
+  twoGroups: boolean;
 }) {
   const codes = new Set<number>();
   const faults: Record<number, number> = {};

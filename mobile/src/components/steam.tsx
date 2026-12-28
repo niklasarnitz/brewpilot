@@ -1,5 +1,3 @@
-import { useCallback, useEffect } from 'react';
-import { type LayoutChangeEvent, View } from 'react-native';
 import {
   Canvas,
   Fill,
@@ -9,6 +7,8 @@ import {
   useClock,
   useImage,
 } from '@shopify/react-native-skia';
+import { useCallback, useEffect } from 'react';
+import { type LayoutChangeEvent, View } from 'react-native';
 import { Easing, useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated';
 
 // Bend the same moving plume into an arc. At a full turn, overlap the ends
@@ -96,7 +96,7 @@ export function Steam({ active, found }: Readonly<{ active: boolean; found?: str
     size.set({ width, height });
   }, [size]);
   return (
-    <View className="absolute inset-0" pointerEvents="none" onLayout={measure}>
+    <View className="absolute inset-0" onLayout={measure} pointerEvents="none">
       <Canvas style={{ flex: 1 }}>
         {image && (
           <Fill>

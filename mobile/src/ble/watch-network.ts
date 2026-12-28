@@ -1,17 +1,17 @@
 import { fromByteArray, toByteArray } from 'base64-js';
-import type { Device } from 'react-native-ble-plx';
 import type { Dispatch, SetStateAction } from 'react';
+import type { Device } from 'react-native-ble-plx';
 import { decodeNetwork, decodeNetworkConfig, decodeNetworkTlsIssue,
   network, networkConfig, networkTlsIssue, saveNetwork, service } from '@/ble/protocol';
 
 export type NetworkStatus = {
-  link: number | 'applying' | null;
-  tlsIssue?: string;
   config?: ReturnType<typeof decodeNetworkConfig>;
   // A failed read leaves settings unknown; the UI must not replace them.
   configFailed: boolean;
+  link: 'applying' | number | null;
   reload: () => Promise<void>;
   save: (payload: Uint8Array) => Promise<string>; // Empty once saved and read back, otherwise what went wrong.
+  tlsIssue?: string;
 };
 
 const notConfirmed = 'Save not confirmed. Check Bluetooth pairing and reconnect.';

@@ -1,7 +1,7 @@
-import { Platform } from 'react-native';
 import { Host } from '@expo/ui';
 import { Button, Text } from '@expo/ui/swift-ui';
 import { buttonStyle, controlSize, disabled, frame } from '@expo/ui/swift-ui/modifiers';
+import { Platform } from 'react-native';
 
 const glass = Number.parseInt(Platform.Version as string, 10) >= 26;
 const prominent = glass ? 'glassProminent' : 'borderedProminent';
@@ -14,11 +14,11 @@ export function Action({
   destructive = false,
   off = false,
 }: Readonly<{
-  label: string;
-  run: () => void;
-  primary?: boolean;
   destructive?: boolean;
+  label: string;
   off?: boolean;
+  primary?: boolean;
+  run: () => void;
 }>) {
   const variant = primary ? prominent : regular;
   return (
@@ -27,9 +27,9 @@ export function Action({
       style={primary ? { width: '100%' } : { alignSelf: 'center' }}
     >
       <Button
-        role={destructive ? 'destructive' : undefined}
-        onPress={run}
         modifiers={[buttonStyle(variant), controlSize(primary ? 'large' : 'regular'), disabled(off)]}
+        onPress={run}
+        role={destructive ? 'destructive' : undefined}
       >
         <Text modifiers={primary ? [frame({ maxWidth: 1000 })] : []}>{label}</Text>
       </Button>

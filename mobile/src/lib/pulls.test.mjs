@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { recordedSeconds, trackPulls } from '@/lib/pulls';
 
 const idle = { extracting: false, cycle: 0 };

@@ -17,8 +17,8 @@ export function TabPage({ title, children }: PropsWithChildren<Readonly<{ title:
   return (
     <ScrollView
       className="bg-page"
-      contentInsetAdjustmentBehavior="automatic"
       contentContainerClassName="gap-4 px-4 pb-5 ios:px-5"
+      contentInsetAdjustmentBehavior="automatic"
     >
       <TabHeader title={title} />
       {children}

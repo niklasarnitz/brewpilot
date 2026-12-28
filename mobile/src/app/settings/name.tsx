@@ -1,6 +1,6 @@
 import { use, useCallback } from 'react';
 import { type MachineCommands, validName } from '@/ble/machine-settings';
-import { CommandPage, type CommandForm } from '@/components/machine/command-page';
+import { type CommandForm, CommandPage } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
 import { TextField } from '@/components/ui/field';
 import { Save } from '@/components/ui/save';
@@ -17,7 +17,7 @@ function parse(_: 'name', text: string) {
 export default function MachineName() {
   const { nameRead } = use(MachineContext)!;
   const load = useCallback(async (commands: MachineCommands) => nameRead(await commands.machineName()), [nameRead]);
-  return <CommandPage load={load} content={NameContent} />;
+  return <CommandPage content={NameContent} load={load} />;
 }
 
 function NameContent({ save: write, saver }: CommandForm<void>) {
@@ -34,12 +34,12 @@ function NameContent({ save: write, saver }: CommandForm<void>) {
     <>
       <Card className="gap-3">
         <TextField key={edits.id('name')} label="Name" placeholder={snapshot?.model} {...edits.input('name')} editable={!saver.saving} />
-        <Text variant="detail" tone={edits.valid ? 'muted' : 'error'}>
+        <Text tone={edits.valid ? 'muted' : 'error'} variant="detail">
           Up to 32 UTF-8 bytes. Leave blank to use {snapshot?.model}. Also changes the name in Home Assistant.
         </Text>
       </Card>
-      <Save {...saver} changed={edits.changed.length > 0} save={save} discard={edits.discard}
-        invalid={edits.valid ? undefined : 'The name is not valid.'} />
+      <Save {...saver} changed={edits.changed.length > 0} discard={edits.discard}
+        invalid={edits.valid ? undefined : 'The name is not valid.'} save={save} />
     </>
   );
 }

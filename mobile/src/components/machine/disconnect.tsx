@@ -10,9 +10,9 @@ export function Disconnect({ setRequest, off = false }: Pick<Session, 'setReques
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled: off }}
+      className={`min-h-14 items-center justify-center rounded-3xl bg-card px-4 active:opacity-60 ${off ? 'opacity-40' : ''}`}
       disabled={off}
       onPress={disconnect}
-      className={`min-h-14 items-center justify-center rounded-3xl bg-card px-4 active:opacity-60 ${off ? 'opacity-40' : ''}`}
     >
       <Text className="font-medium" tone="error">
         Disconnect

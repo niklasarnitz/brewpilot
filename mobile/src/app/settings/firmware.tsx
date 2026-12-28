@@ -1,5 +1,5 @@
-import { use } from 'react';
 import { Stack } from 'expo-router';
+import { use } from 'react';
 import { BluetoothFirmware } from '@/components/machine/bluetooth-firmware';
 import { MachineCard } from '@/components/machine/machine-card';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
@@ -25,7 +25,7 @@ export default function FirmwareSettings() {
     <SettingsScroll>
       <Stack.Screen options={{ headerShown: true, gestureEnabled: true }} />
       <MachineCard session={session} />
-      <BluetoothFirmware board={board} firmware={firmware} blocked={blocked} />
+      <BluetoothFirmware blocked={blocked} board={board} firmware={firmware} />
     </SettingsScroll>
   );
 }

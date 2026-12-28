@@ -1,10 +1,10 @@
 import { use, useCallback } from 'react';
 import { View } from 'react-native';
 import {
-  formatScaleAddress, sameScale, scaleDrivers, type FoundScale, type MachineCommands, type ScaleIdentity,
+  formatScaleAddress, type FoundScale, type MachineCommands, sameScale, scaleDrivers, type ScaleIdentity,
 } from '@/ble/machine-settings';
 import { hasTwoGroups } from '@/ble/protocol';
-import { CommandPage, type CommandForm } from '@/components/machine/command-page';
+import { type CommandForm, CommandPage } from '@/components/machine/command-page';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
@@ -15,10 +15,10 @@ import { useScaleSearch } from '@/hooks/use-scale-search';
 
 const loadAssignment = (commands: MachineCommands) => commands.scaleAssignments();
 
-type AssignmentForm = Pick<CommandForm<Awaited<ReturnType<typeof loadAssignment>>>, 'data' | 'commands' | 'blocked' | 'run'>;
+type AssignmentForm = Pick<CommandForm<Awaited<ReturnType<typeof loadAssignment>>>, 'blocked' | 'commands' | 'data' | 'run'>;
 
 export default function Scale() {
-  return <CommandPage load={loadAssignment} content={Assignment} />;
+  return <CommandPage content={Assignment} load={loadAssignment} />;
 }
 
 function Assignment({ data, commands, blocked, run }: AssignmentForm) {
@@ -31,46 +31,48 @@ function Assignment({ data, commands, blocked, run }: AssignmentForm) {
 
   return (
     <>
-      {dual && <Text variant="detail" tone="muted">With one scale, both groups share it. With two, the primary serves group 1 and the second serves group 2.</Text>}
-      <PairedScale title={dual ? 'Primary scale' : 'Scale'} scale={primary} blocked={blocked}
-        remove={removePrimary} question={secondary
+      {dual && <Text tone="muted" variant="detail">With one scale, both groups share it. With two, the primary serves group 1 and the second serves group 2.</Text>}
+      <PairedScale blocked={blocked} question={secondary
           ? { title: 'Remove both scales?', message: 'The group 2 scale needs a primary scale, so both are removed.', label: 'Remove both' }
-          : { title: 'Remove the scale?', message: 'Dosing by weight needs a paired scale.', label: 'Remove scale' }} />
+          : { title: 'Remove the scale?', message: 'Dosing by weight needs a paired scale.', label: 'Remove scale' }} remove={removePrimary}
+        scale={primary} title={dual ? 'Primary scale' : 'Scale'} />
       {dual && primary && (
-        <PairedScale title="Group 2 scale" scale={secondary} blocked={blocked} remove={removeSecondary}
-          question={{ title: 'Remove the group 2 scale?', message: 'Both groups will share the primary scale.', label: 'Remove scale' }} />
+        <PairedScale blocked={blocked}
+          question={{ title: 'Remove the group 2 scale?', message: 'Both groups will share the primary scale.', label: 'Remove scale' }}
+          remove={removeSecondary} scale={secondary} title="Group 2 scale" />
       )}
-      <ScaleSearch data={data} dual={dual} commands={commands} blocked={blocked} run={run} />
+      <ScaleSearch blocked={blocked} commands={commands} data={data} dual={dual} run={run} />
     </>
   );
 }
 
 function PairedScale({ title, scale, blocked, remove, question }: Readonly<{
-  title: string;
-  scale?: ScaleIdentity;
   blocked: boolean;
+  question: Readonly<{ label: string; message: string; title: string }>;
   remove: () => Promise<boolean>;
-  question: Readonly<{ title: string; message: string; label: string }>;
+  scale?: ScaleIdentity;
+  title: string;
 }>) {
   return (
     <Card className="gap-1">
       <Text variant="headline">{title}</Text>
       <Text>{scale ? scaleDrivers[scale.driver] : 'Not paired'}</Text>
-      {scale && <Text variant="detail" tone="muted">{formatScaleAddress(scale.address)}</Text>}
+      {scale && <Text tone="muted" variant="detail">{formatScaleAddress(scale.address)}</Text>}
       {scale && (
-        <WriteAction destructive label={`Remove ${title.toLowerCase()}`} waiting="Removing…" off={blocked} confirm={question} write={remove} />
+        <WriteAction confirm={question} destructive label={`Remove ${title.toLowerCase()}`} off={blocked} waiting="Removing…"
+          write={remove} />
       )}
     </Card>
   );
 }
 
 function NearbyScale({ scale, paired, second, blocked, pair }: Readonly<{
-  scale: FoundScale;
-  paired: boolean;
-  // It can also become the scale of group 2.
-  second: boolean;
   blocked: boolean;
   pair: (write: (commands: MachineCommands) => Promise<void>) => Promise<boolean>;
+  paired: boolean;
+  scale: FoundScale;
+  // It can also become the scale of group 2.
+  second: boolean;
 }>) {
   const pairPrimary = useCallback(() => pair((machine) => machine.setScale(scale)), [pair, scale]);
   const pairSecondary = useCallback(() => pair((machine) => machine.setSecondaryScale(scale)), [pair, scale]);
@@ -78,11 +80,11 @@ function NearbyScale({ scale, paired, second, blocked, pair }: Readonly<{
     <View className="flex-row flex-wrap items-center gap-3">
       <View className="flex-1 gap-1">
         <Text>{scale.name}</Text>
-        <Text variant="detail" tone="muted">{scaleDrivers[scale.driver]} · {formatScaleAddress(scale.address)}</Text>
+        <Text tone="muted" variant="detail">{scaleDrivers[scale.driver]} · {formatScaleAddress(scale.address)}</Text>
       </View>
       {paired ? <Text tone="muted">Paired</Text>
-        : <WriteAction label={second ? 'Pair as primary' : 'Pair'} waiting="Pairing…" off={blocked} write={pairPrimary} />}
-      {!paired && second && <WriteAction label="Pair for group 2" waiting="Pairing…" off={blocked} write={pairSecondary} />}
+        : <WriteAction label={second ? 'Pair as primary' : 'Pair'} off={blocked} waiting="Pairing…" write={pairPrimary} />}
+      {!paired && second && <WriteAction label="Pair for group 2" off={blocked} waiting="Pairing…" write={pairSecondary} />}
     </View>
   );
 }
@@ -100,17 +102,17 @@ function ScaleSearch({ data: { primary, secondary }, dual, commands, blocked, ru
       <Text variant="headline">Nearby scales</Text>
       <Notice message={issue} />
       {found?.map((scale) => (
-        <NearbyScale key={`${formatScaleAddress(scale.address)}/${scale.addressType}`} scale={scale} blocked={blocked} pair={pair}
-          paired={sameScale(scale, primary) || sameScale(scale, secondary)} second={dual && !!primary} />
+        <NearbyScale key={`${formatScaleAddress(scale.address)}/${scale.addressType}`} blocked={blocked} pair={pair}
+          paired={sameScale(scale, primary) || sameScale(scale, secondary)} scale={scale} second={dual && !!primary} />
       ))}
       {searching ? (
-        <Text variant="detail" tone="muted" accessibilityLiveRegion="polite">
+        <Text accessibilityLiveRegion="polite" tone="muted" variant="detail">
           Searching… Turn on the scale and disconnect it from other apps.
         </Text>
       ) : found?.length === 0 && !issue && (
-        <Text variant="detail" tone="muted">No Acaia, Bookoo or Felicita scale found.</Text>
+        <Text tone="muted" variant="detail">No Acaia, Bookoo or Felicita scale found.</Text>
       )}
-      <Action primary label={searching ? 'Stop search' : 'Search for scales'} off={blocked && !searching} run={searching ? stop : start} />
+      <Action label={searching ? 'Stop search' : 'Search for scales'} off={blocked && !searching} primary run={searching ? stop : start} />
     </Card>
   );
 }

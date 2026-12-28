@@ -2,30 +2,30 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import type { DeletedShot, Sample, Shot } from '@/lib/shots';
 
 // The transport supplies an opaque firmware ID for both the capture and the summary.
-export type IdentifiedShot = Omit<Shot, 'key'> & { id: string; start?: number; curve?: Sample[] };
-export type ShotCapture = { id: string; curve: Sample[]; group?: number; button?: number; start?: number };
+export type IdentifiedShot = Omit<Shot, 'key'> & { curve?: Sample[]; id: string; start?: number };
+export type ShotCapture = { button?: number; curve: Sample[]; group?: number; id: string; start?: number };
 type Entry = IdentifiedShot | ShotCapture;
 // What stays of a deleted shot, so that a sync doesn't bring it back. Null until the machine has numbered the shot.
 type Deletion = Omit<DeletedShot, 'key'> | null;
 // Without the curve, which is read when its shot is opened.
-export type StoredShot = Shot | DeletedShot;
+export type StoredShot = DeletedShot | Shot;
 type Changes = ReadonlyMap<string, StoredShot | undefined>;
 type Listener = (machineId: string, changes: Changes) => void;
 
 // Keep the same table so unnamespaced rows remain readable without ever matching a new reply.
 export const storedId = (namespace: bigint, id: string) => `${namespace}:${id}`;
 
-const isDeletion = (entry: Entry | Deletion): entry is Deletion => !entry || 'deleted' in entry;
+const isDeletion = (entry: Deletion | Entry): entry is Deletion => !entry || 'deleted' in entry;
 
-function deletionOf(entry?: Entry | Deletion): Deletion {
+function deletionOf(entry?: Deletion | Entry): Deletion {
   return entry && 'seq' in entry && entry.seq !== null ? { deleted: true, boot: entry.boot, seq: entry.seq } : null;
 }
 
 // Undefined for data that cannot be read. The next sync overwrites it.
-function parseEntry(data?: string): Entry | Deletion | undefined {
+function parseEntry(data?: string): Deletion | Entry | undefined {
   if (data === undefined) return undefined;
   try {
-    const entry = JSON.parse(data) as Entry | Deletion;
+    const entry = JSON.parse(data) as Deletion | Entry;
     if (isDeletion(entry) || Array.isArray(entry.curve)) return entry;
     return 'outcome' in entry ? { ...entry, curve: undefined } : undefined;
   } catch {
@@ -84,7 +84,7 @@ function captureRow(key: string, capture: ShotCapture): Shot | undefined {
   };
 }
 
-function storedShot(key: string, entry: Entry | Deletion): StoredShot | undefined {
+function storedShot(key: string, entry: Deletion | Entry): StoredShot | undefined {
   if (isDeletion(entry)) return { key, deleted: true, boot: entry?.boot ?? null, seq: entry?.seq ?? null };
   if (!('outcome' in entry)) return captureRow(key, entry);
   const { curve, ...shot } = entry;
@@ -212,7 +212,7 @@ export async function createShotHistory(database: Pick<
       // A full read and subsequent notifications must follow the same commit order.
       return serialize(async () => {
         // Only a capture without a summary needs its curve here, for its duration.
-        const rows = await database.getAllAsync<{ key: string; data: string }>(`
+        const rows = await database.getAllAsync<{ data: string; key: string }>(`
           SELECT shot_id AS key,
             CASE WHEN json_type(data, '$.outcome') IS NULL THEN data ELSE json_remove(data, '$.curve') END AS data
           FROM shot_history WHERE machine_id = ? AND json_valid(data)
@@ -255,7 +255,7 @@ export async function createShotHistory(database: Pick<
               INSERT INTO shot_history (machine_id, shot_id, data) VALUES (?, ?, ?)
               ON CONFLICT (machine_id, shot_id) DO UPDATE SET data = excluded.data
             `, machineId, key, data);
-            const stored = storedShot(key, JSON.parse(data) as Entry | Deletion);
+            const stored = storedShot(key, JSON.parse(data) as Deletion | Entry);
             if (stored || (saved && storedShot(key, saved))) changes.set(key, stored);
           }
         });

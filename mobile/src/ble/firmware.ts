@@ -4,12 +4,12 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 const repo = 'niklasarnitz/brewpilot';
 
 export type Board = {
-  machine: 'rancilio-s27' | 'la-cimbali-m29-select';
-  pcb: string;
   firmware: string;
-  protocol: number;
   id?: string;
+  machine: 'la-cimbali-m29-select' | 'rancilio-s27';
   name?: string;
+  pcb: string;
+  protocol: number;
 };
 
 export function decodeInfo(bytes: Uint8Array): Board {
@@ -30,20 +30,20 @@ export function decodeInfo(bytes: Uint8Array): Board {
 }
 
 export type Release = {
-  version: string;
-  notes: string;
-  url: string;
   digest: string;
-  size: number;
+  notes: string;
   signatureUrl: string;
+  size: number;
+  url: string;
+  version: string;
 };
 export const signatureSize = 64;
 type GithubRelease = {
-  tag_name: string;
+  assets: { digest: string; name: string; size: number; state: string }[];
+  body: string | null;
   draft: boolean;
   prerelease: boolean;
-  body: string | null;
-  assets: { name: string; state: string; digest: string; size: number }[];
+  tag_name: string;
 };
 
 function compare(a: string, b: string) {

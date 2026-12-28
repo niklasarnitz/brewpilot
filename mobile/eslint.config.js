@@ -1,8 +1,10 @@
 // https://docs.expo.dev/guides/using-eslint/
-const { defineConfig } = require('eslint/config');
+
 const expoConfig = require('eslint-config-expo/flat');
-const relativeImports = require('eslint-plugin-no-relative-import-paths');
 const tailwind = require('eslint-plugin-better-tailwindcss');
+const relativeImports = require('eslint-plugin-no-relative-import-paths');
+const perfectionist = require('eslint-plugin-perfectionist');
+const { defineConfig } = require('eslint/config');
 
 // Lint against NativeWind's native preset, which defines ios:, android: and native: variants.
 process.env.TAILWIND_MODE ??= 'lint';
@@ -22,6 +24,34 @@ module.exports = defineConfig([
     plugins: { 'no-relative-import-paths': relativeImports },
     rules: {
       'no-relative-import-paths/no-relative-import-paths': ['error', { allowSameFolder: false, rootDir: 'src', prefix: '@' }],
+    },
+  },
+  {
+    // Off because the order has a meaning:
+    // sort-objects, sort-variable-declarations: decoders read bytes in this order, and some objects are shown in it.
+    // sort-classes: the byte reader and the connection stand in the order they run.
+    // sort-modules: helpers stand before what uses them, and constants must.
+    // sort-arrays, sort-maps, sort-sets, sort-switch-case: in the order of the protocol or grouped by meaning.
+    // The other rules, like sort-enums, have nothing to sort here.
+    files: ['**/*.{js,mjs,ts,tsx}'],
+    plugins: { perfectionist },
+    settings: { perfectionist: { type: 'natural' } },
+    rules: {
+      'perfectionist/sort-array-includes': 'error',
+      // Imports without a name, like global.css, stay where they are.
+      'perfectionist/sort-imports': ['error', {
+        groups: ['builtin', 'external', 'internal', ['parent', 'sibling', 'index']],
+        internalPattern: ['^@/'],
+        newlinesBetween: 0,
+      }],
+      'perfectionist/sort-intersection-types': 'error',
+      'perfectionist/sort-jsx-props': ['error', {
+        customGroups: [{ groupName: 'identity', elementNamePattern: '^(key|ref)$' }],
+        groups: ['identity', 'unknown'],
+      }],
+      'perfectionist/sort-named-imports': 'error',
+      'perfectionist/sort-object-types': 'error',
+      'perfectionist/sort-union-types': ['error', { groups: ['unknown', 'nullish'] }],
     },
   },
   {

@@ -16,14 +16,14 @@ export function SettingsScroll({ children, form = false, onRefresh }: PropsWithC
   }, [onRefresh]);
   return (
     <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
       automaticallyAdjustKeyboardInsets={form || undefined}
+      contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
+      contentInsetAdjustmentBehavior="automatic"
       keyboardDismissMode={form ? 'on-drag' : undefined}
       keyboardShouldPersistTaps={form ? 'handled' : undefined}
       refreshControl={onRefresh && (
-        <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.muted}
-          colors={[colors.accent]} progressBackgroundColor={colors.card} />
+        <RefreshControl colors={[colors.accent]} onRefresh={refresh} progressBackgroundColor={colors.card}
+          refreshing={refreshing} tintColor={colors.muted} />
       )}
     >
       {children}

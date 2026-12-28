@@ -1,21 +1,21 @@
+import * as storage from 'expo-secure-store';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PermissionsAndroid, Platform } from 'react-native';
 import { BleManager } from 'react-native-ble-plx';
-import * as storage from 'expo-secure-store';
+import { type ConnectedBoard, type LogLine, MachineConnection } from '@/ble/machine-connection';
+import { type decodeScaleActivity, machineCommands, type MachineSettings, selectScaleObservation } from '@/ble/machine-settings';
 import type { UpdateProgress } from '@/ble/ota';
-import { MachineConnection, type ConnectedBoard, type LogLine } from '@/ble/machine-connection';
-import { type decodeScaleActivity, machineCommands, selectScaleObservation, type MachineSettings } from '@/ble/machine-settings';
-import type { NetworkStatus } from '@/ble/watch-network';
 import type { Snapshot } from '@/ble/protocol';
-import { bleRecovery } from '@/lib/ble-recovery';
+import type { NetworkStatus } from '@/ble/watch-network';
+import { useShotHistory } from '@/hooks/use-shot-history';
 import { bleInstall } from '@/lib/ble-install';
+import { bleRecovery } from '@/lib/ble-recovery';
 import { createCommandRouter, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
-import { trackPulls, type Pulls } from '@/lib/pulls';
-import { useShotHistory } from '@/hooks/use-shot-history';
+import { type Pulls, trackPulls } from '@/lib/pulls';
 
 type Machine = { id: string; name?: string };
-type Request = { scan: true } | (Machine & { attempt?: number });
+type Request = (Machine & { attempt?: number }) | { scan: true };
 type Discovery = ReturnType<typeof machineDiscovery>;
 const maxAttempts = 4;
 const savedKey = 'machine-discovery-v3';
@@ -33,7 +33,7 @@ async function allowed() {
 export function useMachine() {
   const discovery = useRef(machineDiscovery());
   const savedMachines = useRef(new Map<string, Machine>());
-  const commands = useRef<{ selection: Request; router: ReturnType<typeof createCommandRouter> }>(undefined);
+  const commands = useRef<{ router: ReturnType<typeof createCommandRouter>; selection: Request }>(undefined);
   const [saved, setSaved] = useState<Machine>();
   const [remembered, setRemembered] = useState<Machine[]>([]);
   const [restored, setRestored] = useState(false);
@@ -137,7 +137,7 @@ export function useMachine() {
         const raw = await storage.getItemAsync(savedKey);
         if (!active) return;
         if (!raw) return;
-        const remembered: { machines: Machine[]; lastSelectedId?: string } = JSON.parse(raw);
+        const remembered: { lastSelectedId?: string; machines: Machine[] } = JSON.parse(raw);
         discovery.current = machineDiscovery(remembered.machines);
         savedMachines.current = new Map(remembered.machines.map((machine) => [machine.id, machine]));
         setRemembered([...savedMachines.current.values()]);

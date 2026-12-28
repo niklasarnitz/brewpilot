@@ -1,15 +1,15 @@
 import { MachineCommandRejected, type MachineRequest } from '@/lib/machine-commands';
+import { type createShotHistory, storedId } from '@/lib/shot-history';
 import { readLiveSamples, readShotSummaries } from '@/lib/shot-protocol';
-import { storedId, type createShotHistory } from '@/lib/shot-history';
-import { minimumShotMs, type FinishedShot, type Sample } from '@/lib/shots';
+import { type FinishedShot, minimumShotMs, type Sample } from '@/lib/shots';
 
-type Store = Pick<Awaited<ReturnType<typeof createShotHistory>>, 'merge' | 'discardCapture'>;
+type Store = Pick<Awaited<ReturnType<typeof createShotHistory>>, 'discardCapture' | 'merge'>;
 type Window = {
-  id: bigint; key: string; next: bigint; active: boolean; button?: number; start?: number; curve: Sample[];
+  active: boolean; button?: number; curve: Sample[]; id: bigint; key: string; next: bigint; saved: number;
   // Scale readings after the valve closed, and how many of them the store has.
-  settling: { t: number; grams: number }[]; saved: number;
+  settling: { grams: number; t: number }[]; start?: number;
 };
-type Observation = { phase: string; grams: number | null };
+type Observation = { grams: number | null; phase: string };
 
 // The machine stops sampling when the valve closes. Number the readings after it from there.
 function settlingSamples({ next, curve, settling }: Window): Sample[] {

@@ -5,8 +5,8 @@ import type { useMachineCheck } from '@/hooks/use-machine-check';
 
 export type Session = ReturnType<typeof useMachine>;
 export const MachineContext = createContext<(Session & {
-  firmware: ReturnType<typeof useFirmware>;
   check: ReturnType<typeof useMachineCheck>;
+  firmware: ReturnType<typeof useFirmware>;
 }) | null>(null);
 
 export function supportsCommands({ connected }: Session) {

@@ -1,5 +1,5 @@
-import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
+import { Pressable, View } from 'react-native';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
@@ -9,7 +9,7 @@ import { machineLabel, ownName } from '@/lib/machine-identity';
 const rename = () => router.push('/settings/name');
 
 // The connected machine. Without onlyUpdate it can be renamed.
-export function MachineCard({ session, onlyUpdate = false }: Readonly<{ session: Session; onlyUpdate?: boolean }>) {
+export function MachineCard({ session, onlyUpdate = false }: Readonly<{ onlyUpdate?: boolean; session: Session }>) {
   const { saved, snapshot, board } = session;
   if (!saved) return null;
   // Without an own name, the model is the headline.
@@ -17,16 +17,16 @@ export function MachineCard({ session, onlyUpdate = false }: Readonly<{ session:
   return (
     <Card className="gap-1">
       <View className="flex-row items-center gap-3">
-        <Text selectable variant="headline" className="flex-1">{machineLabel(saved)}</Text>
+        <Text className="flex-1" selectable variant="headline">{machineLabel(saved)}</Text>
         {!onlyUpdate && (
-          <Pressable accessibilityRole="button" onPress={rename} hitSlop={12} className="active:opacity-60">
+          <Pressable accessibilityRole="button" className="active:opacity-60" hitSlop={12} onPress={rename}>
             <Text tone="accent">Rename</Text>
           </Pressable>
         )}
       </View>
-      <Text variant="detail" tone="muted">{[model, board && `PCB ${board.pcb}`].filter(Boolean).join(' · ')}</Text>
-      <Text selectable variant="detail" tone="muted">Machine ID · {saved.id}</Text>
-      <Text selectable variant="detail" tone="muted">Firmware {board?.firmware} · App {appBuild}</Text>
+      <Text tone="muted" variant="detail">{[model, board && `PCB ${board.pcb}`].filter(Boolean).join(' · ')}</Text>
+      <Text selectable tone="muted" variant="detail">Machine ID · {saved.id}</Text>
+      <Text selectable tone="muted" variant="detail">Firmware {board?.firmware} · App {appBuild}</Text>
     </Card>
   );
 }

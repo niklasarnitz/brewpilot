@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { applyShotChanges, createShotHistory, listShots } from '@/lib/shot-history';
 import { MachineCommandRejected } from '@/lib/machine-commands';
+import { applyShotChanges, createShotHistory, listShots } from '@/lib/shot-history';
 import { readLiveSamples, readShotSummaries } from '@/lib/shot-protocol';
 import { shotSync } from '@/lib/shot-sync';
 

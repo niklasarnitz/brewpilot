@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { selectScaleObservation } from '@/ble/machine-settings';
 import { followRun, startRun } from '@/lib/program-progress';
 import { placeScales, programScales, scaleReading } from '@/lib/scales';

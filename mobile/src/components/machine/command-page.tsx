@@ -1,5 +1,5 @@
-import { type ComponentProps, type ComponentType, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { type ComponentProps, type ComponentType, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { machineCommands, type MachineCommands, MachineInputError } from '@/ble/machine-settings';
 import { Action } from '@/components/ui/action';
 import { BlockHint } from '@/components/ui/block-hint';
@@ -14,25 +14,25 @@ import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-com
 type Write = (commands: MachineCommands) => Promise<void>;
 
 export type CommandForm<T> = Readonly<{
-  data: T;
-  commands: MachineCommands;
   blocked: boolean;
+  commands: MachineCommands;
+  data: T;
   // For actions that write at once. Both return true once the machine confirmed.
   run: (write: Write) => Promise<boolean>;
   // For input, together with the Save component.
   save: (write: Write) => Promise<boolean>;
-  saver: Pick<ComponentProps<typeof Save>, 'blocked' | 'issue' | 'saving' | 'saved'>;
+  saver: Pick<ComponentProps<typeof Save>, 'blocked' | 'issue' | 'saved' | 'saving'>;
 }>;
 
 type PageProps<T> = Readonly<{
-  load: (commands: MachineCommands) => Promise<T>;
   content: ComponentType<CommandForm<T>>;
+  load: (commands: MachineCommands) => Promise<T>;
   // What works without the machine, shown as long as nothing could be read.
   offline?: ReactNode;
-  // Reads again when it changes.
-  reloadOn?: number;
   // Without buttons, a busy machine does not matter.
   readOnly?: boolean;
+  // Reads again when it changes.
+  reloadOn?: number;
 }>;
 
 export function CommandPage<T>(props: PageProps<T>) {
@@ -63,11 +63,11 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
   const request = online && session.machineId ? session.request : undefined;
   const commands = useMemo(() => request && machineCommands(request), [request]);
   const [loaded, setLoaded] = useState<{ commands: MachineCommands; data: T }>();
-  const [status, setStatus] = useState<'reading' | 'writing' | 'saving' | 'saved'>();
+  const [status, setStatus] = useState<'reading' | 'saved' | 'saving' | 'writing'>();
   const [readFailed, setReadFailed] = useState(false);
   const [issue, setIssue] = useState<{ message: string; saving: boolean }>();
   const writeVersion = useRef(0);
-  const operation = useRef<{ commands: MachineCommands; busy: boolean; data?: T }>(null);
+  const operation = useRef<{ busy: boolean; commands: MachineCommands; data?: T }>(null);
   const store = useCallback((owner: NonNullable<typeof operation.current>, data: T) => {
     if (operation.current !== owner) return;
     owner.data = data;
@@ -163,17 +163,17 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
       {/* Stays while reconnecting, so unsaved input is kept. */}
       {loaded && (
         <Content
-          data={loaded.data}
-          commands={loaded.commands}
           blocked={pending || readFailed || !!reason}
+          commands={loaded.commands}
+          data={loaded.data}
           run={run}
+          save={save}
           saver={{
             blocked: reason ?? (readFailed ? readIssue : undefined),
             issue: issue?.saving ? issue.message : undefined,
             saving: status === 'saving',
             saved: status === 'saved',
           }}
-          save={save}
         />
       )}
       {!loaded && (!commands || !!session.updating) && offline}

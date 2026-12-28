@@ -46,16 +46,16 @@ export default function Dashboard() {
         {status}
       </Text>
       {faults.length > 0 && (
-        <Card className="gap-2" accessibilityLiveRegion="polite">
-          <Text variant="headline" tone="error">Machine warnings</Text>
+        <Card accessibilityLiveRegion="polite" className="gap-2">
+          <Text tone="error" variant="headline">Machine warnings</Text>
           {faults.map((fault) => (
-            <Text key={fault} variant="detail" selectable>{fault}</Text>
+            <Text key={fault} selectable variant="detail">{fault}</Text>
           ))}
         </Card>
       )}
       {due.length > 0 && (
         <Card className="py-2">
-          <LinkRow label="Cleaning due" detail={due.join('\n')} tone="error" href="/settings/cleaning" withAnchor />
+          <LinkRow detail={due.join('\n')} href="/settings/cleaning" label="Cleaning due" tone="error" withAnchor />
         </Card>
       )}
       <View className={largeText ? 'gap-3' : 'flex-row gap-3'}>
@@ -69,29 +69,31 @@ export default function Dashboard() {
           const showTime = !!pull && (running ? !reconnecting : !lastShots.some(({ group }) => group === number));
           const programming = state.programming === `Group ${number}`;
           return (
-            <GroupCard key={number} group={g} number={number} twoGroups={twoGroups} programming={programming}
+            <GroupCard key={number} button={g.settling && g.button === 'None' ? buttons[shot?.button ?? -1] ?? 'None' : g.button}
+              group={g}
               // Outside Brew by weight, a group only weighs for Program by weight.
               learning={programming || (balance?.mode !== 1 && !!balance && balance.groups[i].phase !== 'idle')}
-              button={g.settling && g.button === 'None' ? buttons[shot?.button ?? -1] ?? 'None' : g.button}
-              settings={settings} scale={reading(scales.groups[i])} meters={meters} pull={showTime ? pull : undefined}
-              recorded={pull && !running ? recordedSeconds(pull, number, finishedShots, shots) : undefined} />
+              meters={meters} number={number} programming={programming} pull={showTime ? pull : undefined}
+              recorded={pull && !running ? recordedSeconds(pull, number, finishedShots, shots) : undefined}
+              scale={reading(scales.groups[i])} settings={settings} twoGroups={twoGroups} />
           );
         })}
       </View>
       {sharedScale && <Card><ScaleStatus {...sharedScale} /></Card>}
       <Card className="py-2.5">
         <Rows>
-          <Row label="Boiler" value={filling ? 'Filling' : 'Idle'} tone={filling ? 'accent' : 'muted'} />
-          <Row label="Hot water" value={tea ? 'Dispensing' : 'Idle'} tone={tea ? 'accent' : 'muted'} />
+          <Row label="Boiler" tone={filling ? 'accent' : 'muted'} value={filling ? 'Filling' : 'Idle'} />
+          <Row label="Hot water" tone={tea ? 'accent' : 'muted'} value={tea ? 'Dispensing' : 'Idle'} />
         </Rows>
       </Card>
       {live.map((shot) => (
-        <LiveShot key={shot.group} shot={shot} name={doseName(settings, shot.button)} twoGroups={twoGroups}
-          targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} />
+        <LiveShot key={shot.group} name={doseName(settings, shot.button)} shot={shot}
+          targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} twoGroups={twoGroups} />
       ))}
       {lastShots.map((shot) => (
-        <FinishedShot key={shot.key} shot={shot} record={shots.find(({ key }) => key === shot.key)}
-          name={doseName(settings, shot.button)} twoGroups={twoGroups} targetWeight={targetWeights?.[shot.button] ?? 0} close={closeFinishedShot} />
+        <FinishedShot key={shot.key} close={closeFinishedShot} name={doseName(settings, shot.button)}
+          record={shots.find(({ key }) => key === shot.key)} shot={shot} targetWeight={targetWeights?.[shot.button] ?? 0}
+          twoGroups={twoGroups} />
       ))}
     </TabPage>
   );

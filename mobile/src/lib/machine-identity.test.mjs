@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { bleAdvertisedId, gattAuthorizationRejected, hardwareId, machineLabel, ownName, sharesLabel } from '@/lib/machine-identity';
 
 test('factory ID preserves leading zeros and keeps the BLE scan locator out of Info IDs', () => {

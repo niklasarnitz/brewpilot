@@ -1,8 +1,8 @@
-import { matchingNetworkPasswords, type decodeNetworkConfig, type NetworkSettings } from '@/ble/protocol';
+import { type decodeNetworkConfig, matchingNetworkPasswords, type NetworkSettings } from '@/ble/protocol';
 
 type Config = ReturnType<typeof decodeNetworkConfig>;
-type Status = Readonly<{ link: number | 'applying' | null; config?: Config; tlsIssue?: string }>;
-export type NetworkState = 'unknown' | 'off' | 'paused' | 'applying' | 'connecting' | 'waiting' | 'error' | 'connected';
+type Status = Readonly<{ config?: Config; link: 'applying' | number | null; tlsIssue?: string }>;
+export type NetworkState = 'applying' | 'connected' | 'connecting' | 'error' | 'off' | 'paused' | 'unknown' | 'waiting';
 
 export const networkStateText: Record<NetworkState, string> = {
   unknown: 'Status unavailable',
@@ -51,13 +51,13 @@ export function networkSummary(status: Status) {
   return state === 'error' ? 'MQTT TLS problem' : networkStateText[state];
 }
 
-type Draft = Pick<NetworkSettings, 'mode' | 'ssid' | 'host' | 'port' | 'username'>
-  & Readonly<{ wifiPassword: string; mqttPassword: string }>;
+type Draft = Pick<NetworkSettings, 'host' | 'mode' | 'port' | 'ssid' | 'username'>
+  & Readonly<{ mqttPassword: string; wifiPassword: string }>;
 
 // Warns before saving deletes a stored password that was not replaced.
 export function lostPasswords(draft: Draft, config?: Config) {
   const kept = matchingNetworkPasswords(draft, config);
-  const lost = (key: 'wifiPassword' | 'mqttPassword') => !!config?.[key] && !kept[key] && !draft[key];
+  const lost = (key: 'mqttPassword' | 'wifiPassword') => !!config?.[key] && !kept[key] && !draft[key];
   const mqtt = draft.username
     ? 'The MQTT connection changed. Saving deletes the old password. Enter it again if the broker needs one.'
     : 'Without a username, saving deletes the stored password.';

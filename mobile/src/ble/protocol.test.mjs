@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import {
   decode,
   decodeNetwork,
@@ -7,12 +7,12 @@ import {
   decodeNetworkTlsIssue,
   defaultMqttPort,
   firmwareSupport,
-  mqttPortDraft,
-  networkPayload,
-  saveNetwork,
   logReader,
   matchingNetworkPasswords,
+  mqttPortDraft,
+  networkPayload,
   networkSettings,
+  saveNetwork,
 } from '@/ble/protocol';
 
 const network = {

@@ -76,7 +76,7 @@ export function pendingBleReply(bytes: Uint8Array, frame: Uint8Array) {
   return reply.result === 6 && reply.id === id && reply.operation === frame[1];
 }
 
-type Link = { request: MachineRequest; failed: () => void };
+type Link = { failed: () => void; request: MachineRequest };
 
 // A router lives for one selection. Reconnecting replaces its link, never its machine ID.
 export function createCommandRouter(machineId: string) {

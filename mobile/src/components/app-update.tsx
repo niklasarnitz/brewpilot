@@ -40,10 +40,10 @@ export function AppUpdate({ hidden }: Readonly<{ hidden: boolean }>) {
   }, []);
 
   if (hidden || !update || dismissed === update.version) return null;
-  return <Available update={update} dismiss={setDismissed} />;
+  return <Available dismiss={setDismissed} update={update} />;
 }
 
-function Available({ update: { version, url }, dismiss }: Readonly<{ update: Update; dismiss: (version: string) => void }>) {
+function Available({ update: { version, url }, dismiss }: Readonly<{ dismiss: (version: string) => void; update: Update }>) {
   const later = useCallback(() => dismiss(version), [dismiss, version]);
   const download = useCallback(() => {
     void Linking.openURL(url).catch(() =>

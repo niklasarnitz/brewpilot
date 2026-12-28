@@ -3,7 +3,7 @@ import { checkReleases, Release } from '@/ble/firmware';
 import type { Session } from '@/context/machine';
 
 type Board = Session['board'];
-type Check = { board: Board; attempt: number; release?: Release; error: string };
+type Check = { attempt: number; board: Board; error: string; release?: Release };
 
 // Results remember which board and attempt they belong to, so a new board or retry
 // shows "checking" without resetting state inside the effect. An install error belongs to

@@ -21,8 +21,8 @@ export function spokenDose(name: string, button: number) {
 // What ends the running dose of a group: pulses, 0.1 g or ms. Nothing for Continuous, before the
 // tare is done and while a dose is learned. The machine reports only pulse targets itself.
 export function runningTarget(
-  { target, button, taring }: Pick<Snapshot['groups'][number], 'target' | 'button' | 'taring'>,
-  settings: Pick<MachineSettings, 'mode' | 'doseState' | 'targets'> | undefined,
+  { target, button, taring }: Pick<Snapshot['groups'][number], 'button' | 'target' | 'taring'>,
+  settings: Pick<MachineSettings, 'doseState' | 'mode' | 'targets'> | undefined,
   learning: boolean,
 ) {
   if (target) return { unit: 'pulses' as const, amount: target };
@@ -42,7 +42,7 @@ export function doseAmount(mode: number, amount: number) {
   return `${doseValue(mode, amount)} ${mode === 0 && amount === 1 ? 'pulse' : unit}`;
 }
 
-type Weighed = { amount: number; tenths: number; flow: number };
+type Weighed = { amount: number; flow: number; tenths: number };
 
 // The weight in 0.1 g that a target pours: the weighed shot plus the measured flow (micrograms per
 // pulse or ms) for the difference. Undefined without a measured flow or target, or below 1.0 g.
@@ -57,7 +57,7 @@ export function weighedTarget({ amount, tenths, flow }: Weighed, wanted: number)
   return Math.max(1, Math.round(amount + ((wanted - tenths) * 100000) / flow));
 }
 
-export type DoseSettings = Pick<MachineSettings, 'mode' | 'doseState' | 'targets' | 'names' | 'weighed'>;
+export type DoseSettings = Pick<MachineSettings, 'doseState' | 'mode' | 'names' | 'targets' | 'weighed'>;
 
 // How the list shows a key. Its weight is an estimate from the current settings, so it hides while those are not fresh.
 export function doseSummary(settings: DoseSettings | undefined, button: number, fresh: boolean) {
@@ -82,10 +82,10 @@ export class PartlySaved extends Error {
 
 // Writes what changed. The amount goes first: the machine rejects it if its mode or a target changed elsewhere.
 export async function saveDose(
-  commands: Pick<MachineCommands, 'setTargets' | 'setName'>,
+  commands: Pick<MachineCommands, 'setName' | 'setTargets'>,
   { revision, targets }: Pick<MachineSettings, 'revision' | 'targets'>,
   button: number,
-  { target, name }: { target?: number; name?: string },
+  { target, name }: { name?: string; target?: number },
 ) {
   if (target !== undefined) await commands.setTargets(revision, targets.map((stored, i) => i === button ? target : stored));
   if (name === undefined) return;

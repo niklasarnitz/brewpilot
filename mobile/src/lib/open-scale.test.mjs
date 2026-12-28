@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { holdScale } from '@/lib/open-scale';
 
 const settle = async () => { for (let i = 0; i < 10; ++i) await Promise.resolve(); };

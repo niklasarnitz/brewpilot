@@ -1,15 +1,15 @@
-import { View } from 'react-native';
 import { Host, Picker } from '@expo/ui';
+import { View } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { useLargeText } from '@/hooks/use-large-text';
 
 type ChoiceProps = Readonly<{
-  label: string; options: readonly string[]; value: number; onChange: (value: number) => void; blocked?: boolean;
+  blocked?: boolean; label: string; onChange: (value: number) => void; options: readonly string[]; value: number;
 }>;
 
 function Options({ label, options, value, onChange, blocked }: ChoiceProps) {
   return (
-    <Picker accessibilityLabel={label} selectedValue={value} enabled={!blocked} onValueChange={onChange}>
+    <Picker accessibilityLabel={label} enabled={!blocked} onValueChange={onChange} selectedValue={value}>
       {options.map((name, index) => <Picker.Item key={name} label={name} value={index} />)}
     </Picker>
   );
@@ -31,7 +31,7 @@ export function Filter(props: ChoiceProps) {
   const largeText = useLargeText();
   return (
     <View className={largeText ? 'w-full gap-1' : 'flex-1 gap-1'}>
-      <Text variant="detail" tone="muted">{props.label}</Text>
+      <Text tone="muted" variant="detail">{props.label}</Text>
       <View className="min-h-12 justify-center rounded-xl ios:bg-page">
         <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
           <Options {...props} />

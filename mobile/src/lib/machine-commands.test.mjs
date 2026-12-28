@@ -1,7 +1,7 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import {
-  commandSession, MachineCommandRejected, createCommandRouter, pendingBleReply, UncertainMachineWrite,
+  commandSession, createCommandRouter, MachineCommandRejected, pendingBleReply, UncertainMachineWrite,
 } from '@/lib/machine-commands';
 
 const bytes = (...values) => Uint8Array.of(...values);

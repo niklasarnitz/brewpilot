@@ -3,55 +3,55 @@ export const minimumShotMs = 5000; // Shorter ones are flushes, not shots.
 // One sample of a shot the app watched: ms since the valve opened, scale grams, flow meter pulses.
 // Controller samples also carry their lossless position in the firmware ring. The app adds the settling
 // ones, read from the scale after the valve closed.
-export type Sample = { t: number; grams: number | null; pulses: number; index?: string; settling?: true };
+export type Sample = { grams: number | null; index?: string; pulses: number; settling?: true; t: number };
 
 // Weights and durations keep the firmware units: tenths of a gram and of a second.
 export type Shot = {
-  key: string;
   boot: number | null;
-  seq: number | null;
-  uptime: number | null;
-  // Unix ms at shot end, null when unknown.
-  time: number | null;
-  estimatedTime?: boolean;
-  incomplete?: boolean;
-  group: number;
   button: number;
-  outcome: number | null;
   byWeight: boolean;
-  programming: boolean;
+  correction: number;
   duration: number;
+  estimatedTime?: boolean;
+  group: number;
+  incomplete?: boolean;
+  key: string;
+  outcome: number | null;
+  programming: boolean;
   pulses: number;
+  seq: number | null;
   targetPulses: number;
   targetWeight: number;
+  // Unix ms at shot end, null when unknown.
+  time: number | null;
+  uptime: number | null;
   weight: number | null;
-  correction: number;
 };
 
 // Keeps the number of a shot the user deleted, so that it doesn't count as missing.
-export type DeletedShot = Pick<Shot, 'key' | 'boot' | 'seq'> & { deleted: true };
+export type DeletedShot = Pick<Shot, 'boot' | 'key' | 'seq'> & { deleted: true };
 
 // A shot running right now as reported by the controller. start is Unix ms.
 export type LiveShot = {
-  group: number;
   button: number;
-  start: number;
-  pulses: number;
-  target: number;
-  grams: number | null;
   curve: Sample[];
+  grams: number | null;
+  group: number;
+  pulses: number;
+  start: number;
+  target: number;
 };
 
 // The last shot of a group that the app watched. start is Unix ms. If a scale weighed it, its card stays until
 // the user closes it or the next shot starts.
 export type FinishedShot = {
-  key: string;
-  group: number;
   button: number;
-  start: number;
-  seconds: number;
-  curve: Sample[];
   closed?: boolean;
+  curve: Sample[];
+  group: number;
+  key: string;
+  seconds: number;
+  start: number;
 };
 
 // The weight line in grams. Empty when no scale weighed the shot.

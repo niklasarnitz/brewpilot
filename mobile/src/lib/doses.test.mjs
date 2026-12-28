@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { doseAmount, doseSummary, PartlySaved, runningTarget, saveDose } from '@/lib/doses';
 
 const settings = (mode, doseState = 'loaded') => ({ mode, doseState, targets: [360, 0, 28_000, 0] });

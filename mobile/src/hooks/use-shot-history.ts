@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import type { decodeScaleActivity } from '@/ble/machine-settings';
 import { buttons, type Snapshot } from '@/ble/protocol';
-import type { FinishedShot, LiveShot } from '@/lib/shots';
+import type { MachineRequest } from '@/lib/machine-commands';
 import { applyShotChanges, listShots, type StoredShot } from '@/lib/shot-history';
 import { openShotHistory } from '@/lib/shot-store';
-import type { decodeScaleActivity } from '@/ble/machine-settings';
-import type { MachineRequest } from '@/lib/machine-commands';
 import { shotSync } from '@/lib/shot-sync';
+import type { FinishedShot, LiveShot } from '@/lib/shots';
 
-type State = { machineId: string; stored: StoredShot[]; live: LiveShot[]; finished: FinishedShot[]; issue: string };
+type State = { finished: FinishedShot[]; issue: string; live: LiveShot[]; machineId: string; stored: StoredShot[] };
 
 // The selected hardware ID outlives a command link or a pause for OTA.
 export function useShotHistory(

@@ -8,11 +8,11 @@ export function Action({
   destructive = false,
   off = false,
 }: Readonly<{
-  label: string;
-  run: () => void;
-  primary?: boolean;
   destructive?: boolean;
+  label: string;
   off?: boolean;
+  primary?: boolean;
+  run: () => void;
 }>) {
   const { error } = useColors();
   return (
@@ -21,11 +21,11 @@ export function Action({
       style={primary ? { width: '100%' } : { alignSelf: 'center' }}
     >
       <Button
-        variant={primary ? 'filled' : 'text'}
+        disabled={off}
         label={label}
         onPress={run}
-        disabled={off}
         style={primary ? { width: '100%', height: 56 } : undefined}
+        variant={primary ? 'filled' : 'text'}
       >
         {/* Without children the button shows its label. Its own color dims it while disabled. */}
         {destructive && !off ? <Label textStyle={{ color: error }}>{label}</Label> : undefined}

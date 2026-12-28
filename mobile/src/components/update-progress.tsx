@@ -1,5 +1,3 @@
-import { useEffect } from 'react';
-import { ScrollView, View } from 'react-native';
 import {
   BlurMask,
   Canvas,
@@ -10,6 +8,8 @@ import {
   vec,
 } from '@shopify/react-native-skia';
 import { useKeepAwake } from 'expo-keep-awake';
+import { useEffect } from 'react';
+import { ScrollView, View } from 'react-native';
 import {
   Easing,
   useDerivedValue,
@@ -64,22 +64,22 @@ function Dial({ fraction }: Readonly<{ fraction?: number }>) {
   });
   return (
     <Canvas style={{ width: 288, height: 288 }}>
-      <Path path={ticks} color="#52606e" style="stroke" strokeWidth={1.5} strokeCap="round" />
-      <Circle c={center} r={112} color="#192533" style="stroke" strokeWidth={12} />
+      <Path color="#52606e" path={ticks} strokeCap="round" strokeWidth={1.5} style="stroke" />
+      <Circle c={center} color="#192533" r={112} strokeWidth={12} style="stroke" />
       <Group origin={center} transform={transform}>
         <Path
-          path={ring}
           end={preparing ? 0.25 : end}
-          style="stroke"
-          strokeWidth={12}
+          path={ring}
           strokeCap="round"
+          strokeWidth={12}
+          style="stroke"
         >
           <SweepGradient c={center} colors={[accent, '#64b5ff', accent]} />
         </Path>
-        <Circle c={tip} r={13} color={accent}>
+        <Circle c={tip} color={accent} r={13}>
           <BlurMask blur={10} style="normal" />
         </Circle>
-        <Circle c={tip} r={5} color="white" />
+        <Circle c={tip} color="white" r={5} />
       </Group>
     </Canvas>
   );
@@ -105,32 +105,32 @@ export function Installation({ progress, version }: Readonly<{ progress: UpdateP
   return (
     <ScrollView contentContainerClassName="grow items-center justify-center gap-8 px-4 py-8">
       <View className="items-center gap-2">
-        <Text tone="muted" className="text-center font-medium">
+        <Text className="text-center font-medium" tone="muted">
           BrewPilot {version}
         </Text>
-        <Text accessibilityRole="header" variant="title" className="text-center">
+        <Text accessibilityRole="header" className="text-center" variant="title">
           {title}
         </Text>
       </View>
       <View
-        accessible
-        accessibilityRole="progressbar"
         accessibilityLabel={title}
+        accessibilityRole="progressbar"
         accessibilityValue={
           percent === undefined ? { text: title } : { now: percent, min: 0, max: 100 }
         }
+        accessible
       >
         <Dial fraction={fraction} />
         <View className="absolute inset-0 items-center justify-center gap-2 px-12">
           {done && (
             <Canvas style={{ width: 80, height: 80 }}>
               <Path
-                path="M12 42 L32 62 L69 20"
                 color={success}
-                style="stroke"
-                strokeWidth={7}
-                strokeJoin="round"
+                path="M12 42 L32 62 L69 20"
                 strokeCap="round"
+                strokeJoin="round"
+                strokeWidth={7}
+                style="stroke"
               />
             </Canvas>
           )}
@@ -142,9 +142,9 @@ export function Installation({ progress, version }: Readonly<{ progress: UpdateP
           {!done && percent !== undefined && (
             <Text
               key="percent"
+              className="tabular-nums"
               maxFontSizeMultiplier={1.2}
               variant="hero"
-              className="tabular-nums"
             >
               {percent}%
             </Text>
@@ -152,10 +152,10 @@ export function Installation({ progress, version }: Readonly<{ progress: UpdateP
         </View>
       </View>
       <View className="max-w-xs items-center gap-3">
-        <Text variant="headline" className="text-center tabular-nums">
+        <Text className="text-center tabular-nums" variant="headline">
           {timeRemaining(progress)}
         </Text>
-        <Text tone="muted" className="text-center">
+        <Text className="text-center" tone="muted">
           Keep the machine powered on and stay nearby with the app open until it restarts.
         </Text>
       </View>

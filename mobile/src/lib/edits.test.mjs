@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { changedFields, discardEdits, fillField, mergeStored, typeField } from '@/lib/edits';
 
 const parse = (key, text) => key === 'name' ? text : /^\d+$/.test(text) ? Number(text) : undefined;

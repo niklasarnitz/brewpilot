@@ -1,6 +1,6 @@
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { use, useCallback, useEffect, useState } from 'react';
 import { Alert, View } from 'react-native';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { hasTwoGroups } from '@/ble/protocol';
 import { ShotResult } from '@/components/shot-result';
 import { Action } from '@/components/ui/action';
@@ -12,9 +12,9 @@ import { MachineContext } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
 import { doseName } from '@/lib/doses';
 import { shotDetails, shotTime } from '@/lib/shot-format';
-import { weightsOf, type Sample, type Shot } from '@/lib/shots';
+import { type Sample, type Shot, weightsOf } from '@/lib/shots';
 
-type Read = { shot: Shot; curve?: Sample[]; status: 'loading' | 'loaded' | 'failed' };
+type Read = { curve?: Sample[]; shot: Shot; status: 'failed' | 'loaded' | 'loading' };
 
 export default function ShotDetail() {
   const { key, machineId: routeMachineId } = useLocalSearchParams<{ key: string; machineId?: string }>();
@@ -67,8 +67,8 @@ function Details({ shot: latest }: Readonly<{ shot: Shot }>) {
   return (
     <SettingsScroll>
       <Stack.Screen options={{ title: shotTime(shot, hasTwoGroups(snapshot)) }} />
-      <ShotResult shot={shot} name={doseName(settings, shot.button)} curve={curve}>
-        {!!hint && <Text variant="detail" tone={status === 'failed' ? 'error' : 'muted'}>{hint}</Text>}
+      <ShotResult curve={curve} name={doseName(settings, shot.button)} shot={shot}>
+        {!!hint && <Text tone={status === 'failed' ? 'error' : 'muted'} variant="detail">{hint}</Text>}
       </ShotResult>
       <Card className="py-2.5">
         <Rows>

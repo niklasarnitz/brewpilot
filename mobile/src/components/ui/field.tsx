@@ -1,11 +1,11 @@
-import { useCallback, useRef, type Ref } from "react";
-import { Pressable, View } from "react-native";
 import {
   Host,
   TextInput,
   type TextInputProps,
   type TextInputRef,
 } from "@expo/ui";
+import { type Ref, useCallback, useRef } from "react";
+import { Pressable, View } from "react-native";
 import { Text } from "@/components/ui/text";
 import { tv } from "@/components/ui/variants";
 import { useColors } from "@/theme/colors";
@@ -13,7 +13,7 @@ import { useColors } from "@/theme/colors";
 const field = tv({ base: "min-h-12 justify-center rounded-xl bg-page px-3" });
 
 type FieldProps = Readonly<
-  TextInputProps & { ref?: Ref<TextInputRef | null>; className?: string }
+  TextInputProps & { className?: string; ref?: Ref<TextInputRef | null> }
 >;
 
 // The native input is only as tall as its text, so taps on the rest of the box would miss it.
@@ -40,9 +40,9 @@ export function Field({
   return (
     <Pressable
       accessible={false}
+      className={field({ className })}
       disabled={props.editable === false}
       onPress={focus}
-      className={field({ className })}
     >
       <Host matchContents={{ vertical: true }} style={{ width: "100%" }}>
         <TextInput
@@ -62,7 +62,7 @@ export function TextField({
 }: FieldProps & Readonly<{ label: string }>) {
   return (
     <View className="gap-1">
-      <Text variant="detail" tone="muted">{label}</Text>
+      <Text tone="muted" variant="detail">{label}</Text>
       <Field accessibilityLabel={label} {...props} />
     </View>
   );
@@ -73,16 +73,16 @@ export function NumberField({
   label,
   decimal = false,
   ...props
-}: FieldProps & Readonly<{ label: string; decimal?: boolean }>) {
+}: FieldProps & Readonly<{ decimal?: boolean; label: string }>) {
   return (
     <View className="flex-row items-center gap-3">
       <Text className="flex-1">{label}</Text>
       <Field
-        className="w-32"
         accessibilityLabel={label}
-        textAlign="center"
-        selectTextOnFocus
+        className="w-32"
         keyboardType={decimal ? "decimal-pad" : "number-pad"}
+        selectTextOnFocus
+        textAlign="center"
         {...props}
       />
     </View>

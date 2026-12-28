@@ -1,7 +1,7 @@
 import { use } from 'react';
 import { View } from 'react-native';
 import { diagnosticCodes, type DiagnosticTotal, type MachineCommands } from '@/ble/machine-settings';
-import { CommandPage, type CommandForm } from '@/components/machine/command-page';
+import { type CommandForm, CommandPage } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
 import { Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
@@ -18,14 +18,14 @@ async function load(commands: MachineCommands) {
 
 export default function FaultTotals() {
   const { check } = use(MachineContext)!;
-  return <CommandPage load={load} content={Totals} reloadOn={check.additions} readOnly />;
+  return <CommandPage content={Totals} load={load} readOnly reloadOn={check.additions} />;
 }
 
 function Totals({ data: totals }: CommandForm<DiagnosticTotal[]>) {
   const faults = occurredFaults(totals);
   return (
     <>
-      <Text variant="detail" tone="muted">
+      <Text tone="muted" variant="detail">
         {faults.length ? 'Since the last clear. Faults that never occurred are not listed.' : 'No faults since the last clear.'}
       </Text>
       {faults.length > 0 && (
@@ -37,11 +37,11 @@ function Totals({ data: totals }: CommandForm<DiagnosticTotal[]>) {
                 <View key={fault.code} className="flex-row items-center gap-3 py-2">
                   <View className="flex-1">
                     <Text tone={tone}>{faultTitle(fault.code, fault.active)}</Text>
-                    <Text variant="detail" tone="muted">{occurrenceLabel(fault)}</Text>
+                    <Text tone="muted" variant="detail">{occurrenceLabel(fault)}</Text>
                   </View>
                   {fault.count > 0 && (
-                    <Text tone={tone ?? 'muted'} className="tabular-nums"
-                      accessibilityLabel={`${formatCount(fault.count)} ${fault.count === 1 ? 'time' : 'times'}`}>
+                    <Text accessibilityLabel={`${formatCount(fault.count)} ${fault.count === 1 ? 'time' : 'times'}`}
+                      className="tabular-nums" tone={tone ?? 'muted'}>
                       {formatCount(fault.count)} ×
                     </Text>
                   )}

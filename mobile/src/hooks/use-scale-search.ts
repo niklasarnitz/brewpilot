@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import type { FoundScale, MachineCommands } from '@/ble/machine-settings';
 import { MachineCommandRejected } from '@/lib/machine-commands';
 

@@ -3,7 +3,7 @@
 const million = 1_000_000;
 
 // Groups digits from 10,000 on and shortens millions. Shortened numbers are rounded down.
-export function formatCount(value: number | bigint) {
+export function formatCount(value: bigint | number) {
   const count = Number(value);
   if (count < million) return groupDigits(count);
   const billions = count >= 1000 * million;

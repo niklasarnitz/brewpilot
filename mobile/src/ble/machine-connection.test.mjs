@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { bleInstall } from '@/lib/ble-install';
-import { createCommandRouter } from '@/lib/machine-commands';
-import { MachineConnection } from '@/ble/machine-connection';
 import { commandCharacteristic } from '@/ble/machine-commands';
+import { MachineConnection } from '@/ble/machine-connection';
 import { firmwareControl, firmwareData } from '@/ble/ota';
 import { infoId, logs, network, networkConfig, newestProtocol, scaleActivity, telemetry } from '@/ble/protocol';
+import { bleInstall } from '@/lib/ble-install';
+import { createCommandRouter } from '@/lib/machine-commands';
 
 const id = '0001ABCDEF23';
 const advertised = `BrewPilot-S27-${id}`;

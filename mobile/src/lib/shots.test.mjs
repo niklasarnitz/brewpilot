@@ -1,8 +1,8 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chartAxis, flowOf, samplesMissing, wholeTenths } from '@/lib/shots';
+import test from 'node:test';
 import { doseName, spokenDose, weighedTarget, weighedTenths } from '@/lib/doses';
 import { pulseCount, shotDetails, shotOutcome, shotTarget, shotTime } from '@/lib/shot-format';
+import { chartAxis, flowOf, samplesMissing, wholeTenths } from '@/lib/shots';
 
 test('a dose is called by its current name, or its key label without one', () => {
   const settings = { doseState: 'loaded', names: ['Espresso', '  ', '', ' Lungo '] };
