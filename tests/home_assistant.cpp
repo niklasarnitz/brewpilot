@@ -219,7 +219,7 @@ static void testDetails(const char *device)
     snapshot.health.nvsFree = 24;
     snapshot.scale = scale::Identity{{1, 2, 3, 4, 5, 6}, 1, scale::Driver::Bookoo};
     snapshot.secondaryScale = scale::Identity{{9, 8, 7, 6, 5, 4}, 0, scale::Driver::Felicita};
-    snapshot.groupScales = {{{scale::Link::Ready, -9}, {scale::Link::Stale, 713}}};
+    snapshot.activity.groups = {{{scale::Link::Ready, scale::Phase::Idle, -9}, {scale::Link::Stale, scale::Phase::Idle, 713}}};
     snapshot.doses.mode = DoseMode::Timed;
     snapshot.doses.targets[1] = 23456;
     constexpr char blend[] = "Café \"Nord\"\\\n";
@@ -286,7 +286,7 @@ static void testDetails(const char *device)
         puts(history.c_str());
     }
     homeAssistant::detailsState({}, empty);
-    snapshot.groupScales[0].tenths = shots::unknownWeight;
+    snapshot.activity.groups[0].tenths = INT32_MIN;
     homeAssistant::detailsState(snapshot, state);
     assert(state.find(R"("group1_scale_weight":null)") != std::string::npos);
     snapshot.cleaningStorage = RecordState::Unavailable;

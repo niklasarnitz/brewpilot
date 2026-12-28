@@ -24,9 +24,7 @@ struct Details
     diagnostics::Log diagnostics;
     DoseSettings doses;
     std::optional<scale::Identity> scale;
-    scale::Program program;
-    struct ScaleReading { scale::Link link; int32_t tenths; };
-    std::array<ScaleReading, 2> groupScales{};
+    scale::Activity activity;
     std::optional<scale::Identity> secondaryScale{};
     uint32_t teaMs = 0;
     RecordState cleaningStorage = RecordState::Ready;

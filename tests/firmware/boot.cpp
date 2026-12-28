@@ -324,21 +324,21 @@ void homeAssistantDetails(PreferenceHelper &store)
                 matches(savedSecond, second), "primary edits preserve the secondary and the same peer cannot occupy both slots");
     }
     command("program_weight", "26.4");
-    require(details.program == scale::Program::Armed, "HA arms pulse learning without starting water");
+    require(details.activity.teaching == scale::Program::Armed, "HA arms pulse learning without starting water");
     scaleSample = {scale::Link::Ready, -13, millis()};
     secondScaleSample = {scale::Link::Ready, 387, millis()};
     sampleDetails = true;
     loop();
-    require(details.groupScales[0].link == scale::Link::Ready && details.groupScales[0].tenths == -13,
+    require(details.activity.groups[0].link == scale::Link::Ready && details.activity.groups[0].tenths == -13,
             "group one reads its scale");
     if constexpr (groupCount == 2)
-        require(details.groupScales[1].link == scale::Link::Ready && details.groupScales[1].tenths == 387,
+        require(details.activity.groups[1].link == scale::Link::Ready && details.activity.groups[1].tenths == 387,
                 "group two reads its distinct scale");
     command("cancel_arm");
-    require(details.program == scale::Program::Idle, "HA can cancel an armed weight program");
+    require(details.activity.teaching == scale::Program::Idle, "HA can cancel an armed weight program");
     require(machineSettings.programming.claim(ProgrammingTarget::TEA), "reserve the keypad for tea");
     command("program_weight", "26.4");
-    require(refused("Program by weight refused: machine busy") && details.program == scale::Program::Idle,
+    require(refused("Program by weight refused: machine busy") && details.activity.teaching == scale::Program::Idle,
             "a command that meets another session says so in the log");
     machineSettings.programming.release(ProgrammingTarget::TEA);
     if constexpr (groupCount == 2)
@@ -377,20 +377,20 @@ void homeAssistantDetails(PreferenceHelper &store)
     command("cancel_arm");
     require(control.program(scale::Program::Open, 0) == CommandResult::Ok, "the local user can open the weight program");
     command("cancel_arm");
-    require(details.program == scale::Program::Idle, "HA can cancel an open program before it arms");
+    require(details.activity.teaching == scale::Program::Idle, "HA can cancel an open program before it arms");
     command("program_weight", "26.4");
-    require(details.program == scale::Program::Armed, "HA arms Timed learning without starting water");
+    require(details.activity.teaching == scale::Program::Armed, "HA arms Timed learning without starting water");
     teach(0);
     loop();
     const auto timedRevision = std::to_string(dose.editRevision());
     command("confirm_mode_weight", timedRevision.c_str());
     command("program_weight", "26.4");
-    require(details.doses.mode == DoseMode::BrewByWeight && details.program == scale::Program::Idle,
+    require(details.doses.mode == DoseMode::BrewByWeight && details.activity.teaching == scale::Program::Idle,
             "HA cannot arm weight learning in Brew by Weight mode");
     updating = true;
     sampleDetails = true;
     loop();
-    require(details.groupScales[0].link == scale::Link::Off, "maintenance treats the scale radio as unavailable during OTA");
+    require(details.activity.groups[0].link == scale::Link::Off, "maintenance treats the scale radio as unavailable during OTA");
     updating = false;
     loop();
     const auto weightRevision = std::to_string(dose.editRevision());
@@ -399,7 +399,7 @@ void homeAssistantDetails(PreferenceHelper &store)
     dose.load();
     testFailOpen = false;
     command("program_weight", "26.4");
-    require(details.program == scale::Program::Idle, "unavailable settings block arming");
+    require(details.activity.teaching == scale::Program::Idle, "unavailable settings block arming");
 }
 
 // The eleventh 10 ms zero sample qualifies the tare. Cross every ordering of
@@ -1632,7 +1632,7 @@ void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings
         loop();
         require(!scaleWanted && matches(radioIdentity, bootScale) && published().activity.groups[0].link != scale::Link::Ready,
                 "the old peer stays disabled while its connection closes");
-        require(details.groupScales[0].link == scale::Link::Off, "HA hides the outgoing peer during handoff");
+        require(details.activity.groups[0].link == scale::Link::Off, "HA hides the outgoing peer during handoff");
         require(control.forGroup(1).liveWeight(millis()) == shots::unknownWeight, "live shots also reject the outgoing peer's weight");
         require(handoffErrors() == (elapsed >= 10000 ? beforeHandoff + 1 : beforeHandoff),
                 "diagnose a stuck handoff once at ten seconds");
