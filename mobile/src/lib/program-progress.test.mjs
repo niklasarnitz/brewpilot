@@ -37,8 +37,8 @@ test('a run keeps the target, last weight and step of the page’s own session',
     armRun(follow(run, ['armed']), 360, baseline),
   ]) {
     assert.deepEqual([armed.own, armed.target, armed.reached], [true, 360, -1]);
-    run = follow(armed, ['armed'], ['running', 'taring', 0], ['running', 'running', 20.5], ['running', 'running'], ['saving', 'settling', 36.2], ['saved', 'idle', 99]);
-    assert.deepEqual([run.own, run.target, run.baseline, run.last, run.reached, run.result], [false, 360, baseline, 36.2, 3, true]);
+    run = follow(armed, ['armed'], ['running', 'taring', 0], ['running', 'running', 20.5], ['running', 'running'], ['saving', 'settling', 36.2], ['saving', 'idle', -180], ['saved', 'idle', 99]);
+    assert.deepEqual([run.own, run.target, run.baseline, run.last, run.reached, run.result], [false, 360, baseline, 36.2, 4, true]);
   }
   const expired = follow(armRun(run, 360), ['armed'], ['failed']);
   assert.deepEqual([expired.own, expired.reached, expired.result], [false, -1, true]);
@@ -54,6 +54,27 @@ test('a run forgets the target when Home Assistant arms, and an old result is no
   const other = state(canceled, 'armed');
   assert.deepEqual([other.own, other.target, other.baseline], [false, undefined, undefined]);
   assert.equal(state(state(other, 'running'), 'saved').target, undefined);
+});
+
+test('the page’s Arm never claims a later session', () => {
+  const follow = (run, ...states) => states.reduce((next, state) => followRun(next, { state, phase: 'idle', grams: null }), run);
+  // The dose key was pressed before the page saw the machine armed.
+  const quick = follow(armRun(startRun('idle'), 360, {}), 'running');
+  assert.deepEqual([quick.own, quick.target], [false, 360]);
+  const later = follow(quick, 'saved', 'armed');
+  assert.deepEqual([later.own, later.target], [false, undefined]);
+  // The reply was lost, and the machine never armed.
+  const lost = armRun(startRun('idle'), 360, {}, true);
+  const other = follow(lost, 'idle', 'armed');
+  assert.deepEqual([other.own, other.target], [false, undefined]);
+  // It did arm, or its dose key was already pressed.
+  const armed = follow(lost, 'armed');
+  assert.deepEqual([armed.own, armed.target], [true, 360]);
+  assert.equal(follow(armed, 'armed'), armed);
+  assert.equal(follow(armed, 'idle', 'armed').target, undefined);
+  assert.equal(follow(lost, 'running', 'saved').target, 360);
+  // The armed session got another target, but the reply was lost.
+  assert.equal(follow(armRun(armed, 200, {}, true), 'armed').target, 200);
 });
 
 test('the valve closes early by a twentieth of the target, at most 2.0 g', () => {

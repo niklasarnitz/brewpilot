@@ -36,6 +36,8 @@ export type ProgramRun = {
   seen?: ProgramState;
   // Armed by this page, which then ends the session when it closes.
   own: boolean;
+  // The reply to Arm was lost. The first reading after the reconnect shows if the machine armed.
+  unsure?: boolean;
   // Known only if armed by this page, with the dose settings from before the shot.
   target?: number;
   baseline?: { settings: MachineSettings; request: Session['request'] };
@@ -48,20 +50,22 @@ export type ProgramRun = {
 const newRun: ProgramRun = { own: false, last: null, reached: -1, result: false };
 export const startRun = (seen?: ProgramState): ProgramRun => ({ ...newRun, seen });
 
-export const armRun = ({ seen }: ProgramRun, target: number, baseline?: ProgramRun['baseline']): ProgramRun =>
-  ({ ...newRun, seen, own: true, target, baseline });
+export const armRun = ({ seen }: ProgramRun, target: number, baseline?: ProgramRun['baseline'], unsure = false): ProgramRun =>
+  ({ ...newRun, seen, own: true, unsure, target, baseline });
 
-// Returns the same run if nothing changed.
+// Returns the same run if nothing changed. Call it only with live readings.
 export function followRun(run: ProgramRun, { state, phase, grams }: { state: ProgramState; phase: Phase; grams: number | null }): ProgramRun {
   let next = run;
+  if (run.unsure) next = state === run.seen && state !== 'armed' ? startRun(state) : { ...run, unsure: false };
   if (state !== run.seen) {
     // The machine can report the session before it confirms the page's Arm, which then calls armRun.
     if (state === 'armed' && !run.own) next = startRun(state);
     // A result that was there on the first reading belongs to an earlier visit.
-    else next = { ...run, seen: state, own: run.own && run.seen !== 'armed', result: !!run.seen && (state === 'saved' || state === 'failed') };
+    else next = { ...next, seen: state, own: state === 'armed', result: !!run.seen && (state === 'saved' || state === 'failed') };
   }
   if (!isProgramShot(state)) return next;
-  const last = grams ?? next.last;
+  // While the result waits to be saved, the scale is free again and shows something else.
+  const last = phase === 'idle' ? next.last : grams ?? next.last;
   const reached = programStep(state, phase).step;
   return last === next.last && reached === next.reached ? next : { ...next, last, reached };
 }

@@ -173,7 +173,7 @@ export type TeachingCommand = keyof typeof teachingCommands;
 export function decodeScaleActivity(bytes: Uint8Array) {
   const r = new Reader(bytes);
   if (r.byte() !== 2) invalid();
-  const programState = programStates[r.byte(6)];
+  const programState = programStates[r.byte(5)];
   const groups = [1, 2].map(() => {
     const link = r.byte(4), phase = phases[r.byte(3)], tenths = r.i32();
     return { link, phase, grams: link === 3 && tenths !== -0x80000000 ? tenths / 10 : null };

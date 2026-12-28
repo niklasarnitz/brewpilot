@@ -33,6 +33,7 @@ test('the firmware activity stream keeps each group’s phase and signed weight'
   assert.throws(() => decodeScaleActivity(golden.subarray(0, -1)));
   assert.throws(() => decodeScaleActivity(Uint8Array.of(...golden, 0)));
   assert.throws(() => decodeScaleActivity(golden.with(0, 1)));
+  assert.throws(() => decodeScaleActivity(golden.with(1, 6)));
 });
 
 test('the scale of a session is the one that weighs, else a connected one', () => {

@@ -232,11 +232,10 @@ export default function ProgramByWeight() {
   const live = connected ? balance.grams : null;
   const [run, setRun] = useState(() => startRun(balance?.programState));
   // Derived from the previous render, as React recommends instead of an effect.
-  const followed = balance ? followRun(run, { state: machineState, phase, grams: live }) : run;
+  const followed = balance && !balance.monitorLost ? followRun(run, { state: machineState, phase, grams: live }) : run;
   if (followed !== run) setRun(followed);
   const { target: armed, baseline, last, reached } = followed;
   const timed = baseline?.settings.mode === 2;
-  const shown = live ?? last;
   // The machine keeps an earlier result. Without one of this visit the page starts over.
   const state = machineState === 'saved' || machineState === 'failed' ? (followed.result ? machineState : 'idle') : machineState;
   const latest = useRef({ session, blocked, own: followed.own });
@@ -263,7 +262,7 @@ export default function ProgramByWeight() {
     inFlight.current = command;
     setPending(command);
     setError('');
-    let sent: (() => void) | undefined;
+    let sent: ((unsure?: boolean) => void) | undefined;
     try {
       const settings = canceling ? undefined : await machineCommands(request).settings();
       if (!sameConnection()) return;
@@ -272,12 +271,12 @@ export default function ProgramByWeight() {
       if (settings && (settings.mode !== live.balance?.mode || !canArmWeight(live.balance, blocked))) {
         throw new Error('The machine or scale changed. Wait until it is ready and try again.');
       }
-      if (settings) sent = () => setRun((old) => armRun(old, targetTenths, { settings, request }));
+      if (settings) sent = (unsure) => setRun((old) => armRun(old, targetTenths, { settings, request }, unsure));
       await balance.program(command, targetTenths);
       if (sameConnection()) sent?.();
     } catch (e) {
       // The machine may have armed without its reply getting through.
-      if (e instanceof UncertainMachineWrite) sent?.();
+      if (e instanceof UncertainMachineWrite) sent?.(true);
       const refused = e instanceof MachineCommandRejected && e.result === 1;
       if (canceling) setError(cancelWarning);
       else setError(refused ? 'Not armed: the machine is busy or its keypad is being programmed. Try again when that is finished.'
@@ -355,10 +354,10 @@ export default function ProgramByWeight() {
           <View className="flex-row items-baseline justify-between">
             <Text className="font-medium">{programSteps[progress.step]}</Text>
             <Text variant="title" className="font-semibold tabular-nums">
-              {shown === null ? '– g' : `${shown.toFixed(1)} g`}
+              {last === null ? '– g' : `${last.toFixed(1)} g`}
             </Text>
           </View>
-          {armed !== undefined && <WeightBar grams={shown} target={armed} />}
+          {armed !== undefined && <WeightBar grams={last} target={armed} />}
           <Text variant="detail" tone="muted">
             {stepHint()}
           </Text>
