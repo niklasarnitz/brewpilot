@@ -1,9 +1,9 @@
 #include "network/HomeAssistantMachine.h"
 
 #include "Log.h"
+#include "domain/CommandResult.h"
 #include "network/HomeAssistantDetails.h"
 #include "network/Network.h"
-#include "protocol/Machine.h"
 #include "state/StateHandler.h"
 #include <algorithm>
 #include <iterator>
@@ -13,7 +13,7 @@ namespace homeAssistant
 namespace
 {
 using Kind = network::Command::Kind;
-using protocol::Result;
+using Result = CommandResult;
 
 const char *commandName(Kind kind)
 {
@@ -26,13 +26,13 @@ const char *commandName(Kind kind)
     return size_t(kind) < std::size(names) ? names[size_t(kind)] : "Unknown command";
 }
 
-Result saved(bool success) { return success ? Result::Ok : Result::Storage; }
+Result saved(bool success) { return success ? Result::Ok : Result::StorageError; }
 
 Result editCleaning(const network::Command &command, CleaningControl &control)
 {
     cleaning::Settings values;
     values.*cleaning::fields[command.index] = command.value;
-    return Result(control.edit(1u << command.index, values, false));
+    return control.edit(1u << command.index, values, false);
 }
 
 Result assignScale(const network::Command &command, ScaleControl &control, PreferenceHelper &store)
@@ -41,8 +41,8 @@ Result assignScale(const network::Command &command, ScaleControl &control, Prefe
     std::copy_n(command.text.begin(), identity.address.size(), identity.address.begin());
     if constexpr (groupCount == 2)
         if (!command.value)
-            return Result(control.setScaleSlot(scale::ClientSlot::Secondary, std::nullopt, false, store));
-    return Result(control.setScaleSlot(scale::ClientSlot(command.index), identity, false, store));
+            return control.setScaleSlot(scale::ClientSlot::Secondary, std::nullopt, false, store);
+    return control.setScaleSlot(scale::ClientSlot(command.index), identity, false, store);
 }
 
 Result execute(const network::Command &command, MachineSettings &settings, StateHandler &state, PreferenceHelper &store,
@@ -64,15 +64,15 @@ Result execute(const network::Command &command, MachineSettings &settings, State
     switch (command.kind)
     {
     case Kind::Target:
-        return Result(dose.setTarget(preset, DoseMode::BrewByWeight, command.value, false));
+        return dose.setTarget(preset, DoseMode::BrewByWeight, command.value, false);
     case Kind::Dose:
-        return Result(dose.setTarget(preset, DoseMode::Volumetric, command.value, false));
+        return dose.setTarget(preset, DoseMode::Volumetric, command.value, false);
     case Kind::TimedDose:
-        return Result(dose.setTarget(preset, DoseMode::Timed, command.value, false));
+        return dose.setTarget(preset, DoseMode::Timed, command.value, false);
     case Kind::ClearTarget:
-        return command.value == dose.editRevision() ? Result(dose.clearTarget(preset, false)) : Result::Stale;
+        return command.value == dose.editRevision() ? dose.clearTarget(preset, false) : Result::Stale;
     case Kind::ConfirmMode:
-        return command.value == dose.editRevision() ? Result(dose.setMode(DoseMode(command.index), false)) : Result::Stale;
+        return command.value == dose.editRevision() ? dose.setMode(DoseMode(command.index), false) : Result::Stale;
     case Kind::Cleaning:
         return editCleaning(command, settings.cleaning);
     case Kind::ResetAll:
@@ -95,18 +95,18 @@ Result execute(const network::Command &command, MachineSettings &settings, State
         const auto end = std::find(command.text.begin(), command.text.end(), '\0');
         const std::string_view name(command.text.data(), size_t(end - command.text.begin()));
         return command.kind == Kind::MachineName ? saved(network::setDisplayName(name))
-                                                 : Result(dose.setName(preset, name, false));
+                                                 : dose.setName(preset, name, false);
     }
     case Kind::TeaTime:
-        return Result(settings.tea.setDuration(command.value, false));
+        return settings.tea.setDuration(command.value, false);
     case Kind::ProgramWeight:
         if (!dose.ready())
-            return Result::Storage;
+            return Result::StorageError;
         if (dose.settings().mode == DoseMode::BrewByWeight)
             return Result::Invalid;
         // Both transitions enforce the same scale reservation; Armed also requires Open.
         dose.teach(scale::Program::Open, 0, false);
-        return Result(dose.teach(scale::Program::Armed, uint16_t(command.value), false));
+        return dose.teach(scale::Program::Armed, uint16_t(command.value), false);
     case Kind::AssignScale:
         return assignScale(command, control, store);
     default:
@@ -142,14 +142,9 @@ void publishDetails(const MachineSettings &settings, StateHandler &state, const 
     details.diagnostics = diagnostics::journal.entries();
     details.doses = settings.dose.settings();
     details.scale = control.scaleIdentity();
-    details.program = activity.teaching;
+    details.activity = activity;
     details.teaMs = settings.tea.duration();
     details.secondaryScale = control.secondaryIdentity();
-    for (int group = 1; group <= int(groupCount); ++group)
-    {
-        const auto &reading = activity.groups[group - 1];
-        details.groupScales[group - 1] = {reading.link, reading.tenths == INT32_MIN ? shots::unknownWeight : reading.tenths};
-    }
     network::publishDetails(details);
 }
 }

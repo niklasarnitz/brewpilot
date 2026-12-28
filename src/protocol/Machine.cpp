@@ -14,7 +14,8 @@ namespace
 constexpr size_t replyHeader = headerSize + 1;
 constexpr size_t textLimit = 48;
 static_assert(Result(CommandResult::Ok) == Result::Ok && Result(CommandResult::Busy) == Result::Busy &&
-              Result(CommandResult::StorageError) == Result::Storage && Result(CommandResult::Invalid) == Result::Invalid);
+              Result(CommandResult::StorageError) == Result::Storage && Result(CommandResult::Invalid) == Result::Invalid &&
+              Result(CommandResult::Stale) == Result::Stale);
 
 struct Writer
 {

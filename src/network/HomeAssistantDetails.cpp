@@ -1,5 +1,4 @@
 #include "HomeAssistantDetails.h"
-#include "domain/Shots.h"
 #include "config/BuildIdentity.h"
 #include "config/SelectedMachine.h"
 #include "utils/Json.h"
@@ -484,10 +483,10 @@ void detailsState(const Details &snapshot, std::string &json, std::string_view d
         fields.binary(join({prefix, "_cleaning_due"}), snapshot.cleaning.reminder[group - 1]);
         fields.number(join({prefix, "_flow_total"}), flow.count);
         fields.number(join({prefix, "_flow_edge_ms"}), flow.lastAt);
-        const auto &reading = snapshot.groupScales[group - 1];
+        const auto &reading = snapshot.activity.groups[group - 1];
         fields.text(join({prefix, "_scale_link"}), scaleLinks[unsigned(reading.link)]);
         auto &weight = fields.key(join({prefix, "_scale_weight"}));
-        if (reading.link == scale::Link::Ready && reading.tenths != shots::unknownWeight)
+        if (reading.link == scale::Link::Ready && reading.tenths != INT32_MIN)
             appendGrams(weight, reading.tenths);
         else
             weight += "null";
@@ -497,7 +496,7 @@ void detailsState(const Details &snapshot, std::string &json, std::string_view d
     constexpr const char *modes[]{"Volumetric", "Brew by weight", "Timed"};
     constexpr const char *program[]{"Idle", "Open", "Armed", "Running", "Saving", "Saved", "Failed"};
     fields.text("dose_mode", modes[unsigned(snapshot.doses.mode)]);
-    fields.text("program_status", program[unsigned(snapshot.program)]);
+    fields.text("program_status", program[unsigned(snapshot.activity.teaching)]);
     const auto assignment = [&](std::string_view key, const std::optional<scale::Identity> &scale, std::string_view unassigned) {
         if (!scale)
         {
