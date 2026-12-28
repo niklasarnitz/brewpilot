@@ -5,7 +5,7 @@
 #include "config/SelectedMachine.h"
 #include "input/ButtonEvents.h"
 #include "state/State.h"
-#include "storage/StoredRecord.h"
+#include "storage/ScaleAssignments.h"
 #include <functional>
 #include <optional>
 
@@ -95,14 +95,11 @@ public:
 private:
     Programming &reservation;
     const CorrectionSink corrections;
-    std::optional<scale::Identity> selection;
-    std::optional<scale::Identity> secondarySelection;
+    ScaleAssignments assignments;
     std::optional<uint32_t> selectionSince;
     std::optional<uint32_t> searchedAt;
     bool editBlocked(bool busy) const;
-    CommandResult saveSelection(std::optional<scale::Identity> primary, std::optional<scale::Identity> secondary,
-                                PreferenceHelper &preferences);
-    StoredRecord selectionRecord{diagnostics::Setting::Scale};
+    CommandResult saveSelection(const ScaleAssignments::Pair &next, bool busy, PreferenceHelper &preferences);
     std::array<Channel, groupCount> channels;
     unsigned channelIndex(int group) const;
     scale::Observation observe(int group, uint32_t now, bool enabled) const;
