@@ -68,8 +68,7 @@ export function watchNetwork(
       const tlsIssue = link === 2 && !writing() ? await readTlsIssue() : undefined;
       if (signal.aborted) return;
       if (!writing())
-        publish((previous) => link === null && !previous
-          ? undefined : { link, tlsIssue, config, configFailed, reload, save });
+        publish({ link, tlsIssue, config, configFailed, reload, save });
     }
     timer = setTimeout(poll, 3000);
   }

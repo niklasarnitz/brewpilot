@@ -28,7 +28,8 @@ export default function FirmwareSettings() {
       <Stack.Screen options={{ headerShown: true, gestureEnabled: true }} />
       <Card className="gap-1">
         <Text variant="headline">{snapshot?.model}</Text>
-        {board && <Text selectable variant="detail" tone="muted">Installed {board.firmware}</Text>}
+        {board ? <Text selectable variant="detail" tone="muted">Installed {board.firmware}</Text>
+          : <Text variant="detail" tone="muted">Reading the firmware version…</Text>}
         {board && <Text variant="detail" tone="muted">PCB {board.pcb}</Text>}
         <Text selectable variant="detail" tone="muted">App {appBuild}</Text>
       </Card>

@@ -33,6 +33,21 @@ async function saveThenRead(t, configRead) {
   return { message: await state.save(Uint8Array.of(0)), state: () => state };
 }
 
+test('settings are shown even if the first status read fails', async (t) => {
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const published = Promise.withResolvers();
+  const device = {
+    async readCharacteristicForService(_service, characteristic) {
+      if (characteristic !== networkConfig) throw new Error('read failed');
+      return { value: Buffer.from([1, 0, 0, 0, 0, 0, 0]).toString('base64') };
+    },
+  };
+  watchNetwork(device, controller.signal, (job) => job(), () => false, published.resolve);
+  const { link, config, configFailed } = await published.promise;
+  assert.deepEqual([link, config.ssid, configFailed], [null, '', false]);
+});
+
 test('a save counts only once its settings were read back', async (t) => {
   const { message } = await saveThenRead(t, () => {});
   assert.equal(message, '');
