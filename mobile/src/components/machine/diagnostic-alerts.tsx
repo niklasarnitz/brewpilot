@@ -1,19 +1,10 @@
 import { use, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, View } from 'react-native';
 import { router } from 'expo-router';
-import { type DiagnosticEvent, type MachineCommands, machineCommands, readEvents } from '@/ble/machine-settings';
+import { type DiagnosticEvent, machineCommands, readEvents } from '@/ble/machine-settings';
 import { MachineContext, supportsCommands } from '@/context/machine';
 import { Text } from '@/components/ui/text';
-import { eventKey, eventTitle, newEvents, settingsFaults } from '@/lib/diagnostic-events';
-
-async function changedEvents(commands: MachineCommands, previous: DiagnosticEvent[] | undefined) {
-  const first = await commands.event(0);
-  if (first.count <= 1) return first.event ? [first.event] : [];
-  const latest = await commands.event(first.count - 1);
-  const last = previous?.at(-1);
-  return previous?.length === latest.count && last && latest.event && eventKey(last) === eventKey(latest.event)
-    ? previous : readEvents(commands);
-}
+import { eventTitle, newEvents, settingsFaults } from '@/lib/diagnostic-events';
 
 export function DiagnosticAlerts() {
   const session = use(MachineContext)!;
@@ -34,8 +25,8 @@ export function DiagnosticAlerts() {
         if (stopped) return;
         if (total) setObserved((old) => ({ events: old?.machineId === machineId ? old?.events : undefined, machineId, mask: total.active }));
         const previous = recent.current?.machineId === machineId ? recent.current.events : undefined;
-        const events = await changedEvents(commands, previous);
-        if (stopped || events === previous) return;
+        const events = await readEvents(commands);
+        if (stopped) return;
         recent.current = { machineId, events };
         setObserved((old) => ({ mask: old?.machineId === machineId ? old?.mask : undefined, machineId, events }));
         if (!previous) return;
