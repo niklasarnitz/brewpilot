@@ -15,7 +15,10 @@ export function FinishedShot({ shot, record, name, twoGroups, targetWeight, clos
 }>) {
   const onClose = useCallback(() => close(shot.key), [close, shot.key]);
   const summary = record?.incomplete ? undefined : record;
-  const watched = { button: shot.button, duration: wholeTenths(shot.seconds), targetWeight };
+  const watched = {
+    button: shot.button, duration: wholeTenths(shot.seconds), targetWeight,
+    pulses: shot.curve.at(-1)?.pulses ?? 0, targetPulses: 0,
+  };
   const weight = summary?.weight ?? Math.round((weightsOf(shot.curve).at(-1)?.v ?? 0) * 10);
   return (
     <ShotResult shot={{ ...(summary ?? watched), weight }} name={name} curve={shot.curve}

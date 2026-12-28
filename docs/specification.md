@@ -62,7 +62,7 @@ Allow independent, group and machine resets in app and HA. A single reset never 
 - Expose build/hardware, heap, uptime, reset reason, radio quality, control-loop timing, storage, probe and flow diagnostics. Disable optional HA diagnostic entities by default. Support app log filtering by subsystem/severity, search, pause, clear and export. Keep live logs in RAM. Export a diagnostic report with settings, health, counters, events and available logs, excluding secrets.
 - Give each shot a stable unique ID. Keep bounded live samples per group in RAM across reconnects. Retain 20 summaries on the ESP32 for shots of at least five seconds. Sync and deduplicate available records per machine on connection. Keep history and captured curves locally on the phone until deleted. A summary cannot reconstruct missed samples.
 - Keep every shot on the phone, without a limit. Load the list without curves and read a curve when its shot is opened. Between two listed shots, show how many never reached the app, at least. List a shot without a clock time next to its neighbors by number. Shots the user deleted don't count as missing.
-- Show a finished shot the same way on the Machine tab and in the history: time, weight and chart. The history adds the details. Use the machine's record as soon as it has arrived. If it has no final weight, the Machine tab keeps the scale's last reading.
+- Show a finished shot the same way on the Machine tab and in the history: time, weight and chart. A shot without a weight shows its pulses instead. The history adds the details. Use the machine's record as soon as it has arrived. If it has no final weight, the Machine tab keeps the scale's last reading.
 
 ## One machine identity spans reconnects
 

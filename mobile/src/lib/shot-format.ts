@@ -33,12 +33,18 @@ export function shotOutcome(shot: Shot) {
   return parts.join(' · ');
 }
 
-// What a finished shot says below its time, weight and chart.
+// The target of a finished shot, above its weight or pulses. Empty without one.
+export function shotTarget({ targetWeight, targetPulses }: Pick<Shot, 'targetWeight' | 'targetPulses'>) {
+  if (targetWeight) return `Target ${tenths(targetWeight)} g`;
+  return targetPulses ? `Target ${formatCount(targetPulses)}` : '';
+}
+
+// What a finished shot says below its time, weight and chart. Without a weight its pulses stand there.
 export function shotDetails(shot: Shot): [string, string][] {
-  if (shot.incomplete) return [['Flow meter', pulseCount(shot.pulses, 0)], ['Record', 'No machine summary received']];
+  if (shot.incomplete) return [['Record', 'No machine summary received']];
   const pulseControl = shot.targetPulses ? 'Flow meter' : 'No pulse target';
   return [
-    ['Flow meter', pulseCount(shot.pulses, shot.targetPulses)],
+    ...(shot.weight === null ? [] : [['Flow meter', pulseCount(shot.pulses, shot.targetPulses)] as [string, string]]),
     ['Control', shot.byWeight ? 'Weight' : pulseControl],
     ['Result', shotOutcome(shot)],
     ['Record', shot.seq === null ? 'Not on the machine yet' : `#${shot.seq} · power-on ${shot.boot}`],

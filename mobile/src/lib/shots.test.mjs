@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chartAxis, flowOf, samplesMissing, wholeTenths } from '@/lib/shots';
 import { doseName, spokenDose, weighedTarget, weighedTenths } from '@/lib/doses';
-import { pulseCount, shotDetails, shotOutcome, shotTime } from '@/lib/shot-format';
+import { pulseCount, shotDetails, shotOutcome, shotTarget, shotTime } from '@/lib/shot-format';
 
 test('a dose is called by its current name, or its key label without one', () => {
   const settings = { doseState: 'loaded', names: ['Espresso', '  ', '', ' Lungo '] };
@@ -75,10 +75,13 @@ test('the details of a shot name its pulses and its early stop once', () => {
     ['Flow meter', '4188 pulses'], ['Control', 'Weight'], ['Result', 'Finished · Stopped 1.2 g early'], ['Record', '#430 · power-on 41'],
   ]);
   assert.equal(shotOutcome({ ...shot, outcome: 1 }), 'Stopped');
-  assert.deepEqual(shotDetails({ ...shot, byWeight: false, targetPulses: 4200, weight: null, correction: 0 }).slice(0, 3), [
-    ['Flow meter', '4188 / 4200 pulses'], ['Control', 'Flow meter'], ['Result', 'Finished'],
+  assert.deepEqual(shotDetails({ ...shot, byWeight: false, targetPulses: 4200, weight: null, correction: 0 }).slice(0, 2), [
+    ['Control', 'Flow meter'], ['Result', 'Finished'], // The pulses stand in place of the weight.
   ]);
-  assert.deepEqual(shotDetails({ ...shot, incomplete: true }), [['Flow meter', '4188 pulses'], ['Record', 'No machine summary received']]);
+  assert.equal(shotTarget({ targetPulses: 4200, targetWeight: 0 }), 'Target 4200');
+  assert.equal(shotTarget({ targetPulses: 0, targetWeight: 360 }), 'Target 36.0 g');
+  assert.equal(shotTarget({ targetPulses: 0, targetWeight: 0 }), '');
+  assert.deepEqual(shotDetails({ ...shot, incomplete: true }), [['Record', 'No machine summary received']]);
 });
 
 test('a curve says if samples are missing at its start, in between or at its end', () => {
