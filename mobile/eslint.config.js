@@ -5,6 +5,7 @@ const tailwind = require('eslint-plugin-better-tailwindcss');
 const relativeImports = require('eslint-plugin-no-relative-import-paths');
 const perfectionist = require('eslint-plugin-perfectionist');
 const { defineConfig } = require('eslint/config');
+const typescript = require('typescript-eslint');
 
 // Lint against NativeWind's native preset, which defines ios:, android: and native: variants.
 process.env.TAILWIND_MODE ??= 'lint';
@@ -24,6 +25,22 @@ module.exports = defineConfig([
     plugins: { 'no-relative-import-paths': relativeImports },
     rules: {
       'no-relative-import-paths/no-relative-import-paths': ['error', { allowSameFolder: false, rootDir: 'src', prefix: '@' }],
+    },
+  },
+  {
+    files: ['**/*.{ts,tsx}'],
+    extends: [typescript.configs.strictTypeChecked],
+    languageOptions: { parserOptions: { projectService: true } },
+    rules: {
+      // return this.fail(…) and () => setOpen(true) are short and clear.
+      '@typescript-eslint/no-confusing-void-expression': 'off',
+      // Handlers may be async, as nothing uses what they return.
+      '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: { attributes: false } }],
+      // The types promise more than data from Bluetooth and storage holds, and miss what changes during an await.
+      // It would remove those checks.
+      '@typescript-eslint/no-unnecessary-condition': 'off',
+      // Numbers in texts are fine.
+      '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
     },
   },
   {
