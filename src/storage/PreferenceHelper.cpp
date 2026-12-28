@@ -179,9 +179,9 @@ bool PreferenceHelper::writeMachineName(std::string_view name)
     return saved;
 }
 
-bool PreferenceHelper::writeBlob(const char *key, const void *data, size_t size)
+bool PreferenceHelper::writeBlob(const char *key, const void *data, size_t size, bool *attempted)
 {
-    if (!open())
+    if (!open(attempted))
         return false;
     const bool saved = preferences.putBytes(key, data, size) == size;
     close();
@@ -408,16 +408,17 @@ PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &iden
     return Read::Loaded;
 }
 
-bool PreferenceHelper::writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary)
+bool PreferenceHelper::writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary,
+                                          bool *attempted)
 {
     const uint8_t version = secondary ? scalePairVersion : sharedScaleVersion;
     const ScaleIdentityRecord record{version, identity, secondary.value_or(scale::Identity{})};
-    return writeBlob(scaleIdentityKey, &record, secondary ? sizeof(record) : sharedScaleSize);
+    return writeBlob(scaleIdentityKey, &record, secondary ? sizeof(record) : sharedScaleSize, attempted);
 }
 
-bool PreferenceHelper::removeScaleIdentity()
+bool PreferenceHelper::removeScaleIdentity(bool *attempted)
 {
-    if (!open())
+    if (!open(attempted))
         return false;
     const bool removed = preferences.remove(scaleIdentityKey);
     close();
@@ -552,7 +553,7 @@ ScalarSetting scalarSetting(PreferenceKey key)
 }
 } // namespace
 
-bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
+bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value, bool *attempted)
 {
     const auto [name, context] = scalarSetting(key);
     if (name == nullptr)
@@ -562,7 +563,7 @@ bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
     }
 
     bool saved = false;
-    if (open())
+    if (open(attempted))
     {
         saved = preferences.putULong(name, value) == sizeof(uint32_t);
         close();
@@ -591,14 +592,14 @@ PreferenceHelper::Read PreferenceHelper::readULong(PreferenceKey key, uint32_t &
     return result;
 }
 
-bool PreferenceHelper::open()
+bool PreferenceHelper::open(bool *opened)
 {
-    if (!preferences.begin("brewpilot", false))
-    {
+    const bool success = preferences.begin("brewpilot", false);
+    if (opened)
+        *opened = success;
+    if (!success)
         appLog("NVS", "Could not open NVS");
-        return false;
-    }
-    return true;
+    return success;
 }
 
 void PreferenceHelper::close()

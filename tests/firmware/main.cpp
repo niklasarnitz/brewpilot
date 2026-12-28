@@ -60,8 +60,8 @@ void failedStoragePreservesSettings()
                 "settings storage failures identify the affected setting");
     }
     testFailAckKey = "T_M";
-    require(machine.volumes.tea.setDuration(4500, false) != CommandResult::Ok && machine.volumes.tea.duration() == 7000,
-            "an unacknowledged write reports failure without applying the value in RAM");
+    require(machine.volumes.tea.setDuration(4500, false) != CommandResult::Ok && !machine.volumes.tea.duration(),
+            "an unacknowledged write reports failure and leaves no duration to start tea with");
     testFailAckKey.clear();
     rebootVolumes.setup();
     require(rebootVolumes.tea.duration() == 4500, "an unacknowledged write can still survive reboot");

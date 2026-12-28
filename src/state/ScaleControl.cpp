@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <inttypes.h>
+#include <tuple>
 #include <utility>
 
 namespace
@@ -16,6 +17,16 @@ using diagnostics::Code;
 using diagnostics::ScaleAbort;
 using diagnostics::journal;
 using Read = PreferenceHelper::Read;
+using Assignments = std::pair<std::optional<scale::Identity>, std::optional<scale::Identity>>;
+
+Read readAssignments(PreferenceHelper &preferences, Assignments &stored)
+{
+    scale::Identity primary{};
+    const auto read = preferences.readScaleIdentity(primary, stored.second);
+    if (read == Read::Loaded)
+        stored.first = primary;
+    return read;
+}
 } // namespace
 
 ScaleControl::ScaleControl(Programming &reservation, CorrectionSink corrections)
@@ -29,14 +40,14 @@ ScaleControl::Channel::Channel(ScaleControl &control, scale::ClientSlot slot) : 
 
 void ScaleControl::loadSelection(PreferenceHelper &preferences)
 {
-    scale::Identity identity{};
-    const auto read = preferences.readScaleIdentity(identity, secondarySelection);
-    if (read == Read::Loaded)
+    Assignments stored;
+    selectionRecord.loaded(readAssignments(preferences, stored));
+    // A missing record also replaces the selection: an unconfirmed removal may have reached flash.
+    if (selectionRecord.ready() && stored != Assignments{selection, secondarySelection})
     {
-        selection = identity;
+        std::tie(selection, secondarySelection) = stored;
         selectionSince = millis();
     }
-    selectionRecord.loaded(read);
 }
 
 void ScaleControl::recover(PreferenceHelper &preferences)
@@ -62,6 +73,27 @@ void ScaleControl::endSearch()
     scale::searchClient(false);
 }
 
+CommandResult ScaleControl::saveSelection(std::optional<scale::Identity> primary, std::optional<scale::Identity> secondary,
+                                          PreferenceHelper &preferences)
+{
+    bool attempted = false;
+    if (!(primary ? preferences.writeScaleIdentity(*primary, secondary, &attempted)
+                  : preferences.removeScaleIdentity(&attempted)))
+    {
+        Assignments stored;
+        if (attempted && (readAssignments(preferences, stored) == Read::Unavailable ||
+                          stored != Assignments{selection, secondarySelection}))
+            selectionRecord.uncertain();
+        journal.record(Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
+        return CommandResult::StorageError;
+    }
+    endSearch();
+    selection = primary;
+    secondarySelection = secondary;
+    selectionSince = millis();
+    return CommandResult::Ok;
+}
+
 CommandResult ScaleControl::setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
                                           bool busy, PreferenceHelper &preferences)
 {
@@ -74,7 +106,7 @@ CommandResult ScaleControl::setScaleAssignments(const scale::Identity &primary, 
         else if (!scale::validIdentity(*secondary) || scale::samePeer(primary, *secondary))
             return CommandResult::Invalid;
     }
-    if (selection == primary)
+    if (selectionRecord.ready() && selection == primary)
     {
         if constexpr (groupCount == 1)
             return CommandResult::Ok;
@@ -85,17 +117,7 @@ CommandResult ScaleControl::setScaleAssignments(const scale::Identity &primary, 
         return CommandResult::Busy;
     if (selectionRecord.state() == RecordState::Unavailable)
         return CommandResult::StorageError; // A group-specific edit cannot replace an assignment we could not read.
-    if (!preferences.writeScaleIdentity(primary, secondary))
-    {
-        journal.record(Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
-        return CommandResult::StorageError;
-    }
-    endSearch();
-    selection = primary;
-    secondarySelection = secondary;
-    selectionSince = millis();
-    selectionRecord.loaded(Read::Loaded);
-    return CommandResult::Ok;
+    return saveSelection(primary, secondary, preferences);
 }
 
 CommandResult ScaleControl::clearScaleAssignments(bool busy, PreferenceHelper &preferences)
@@ -107,17 +129,7 @@ CommandResult ScaleControl::clearScaleAssignments(bool busy, PreferenceHelper &p
         return CommandResult::Busy;
     if (selectionRecord.state() == RecordState::Unavailable)
         return CommandResult::StorageError; // The assignment would return with the next successful read.
-    if (!preferences.removeScaleIdentity())
-    {
-        journal.record(Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
-        return CommandResult::StorageError;
-    }
-    endSearch();
-    selection.reset();
-    secondarySelection.reset();
-    selectionSince = millis();
-    selectionRecord.loaded(Read::Missing);
-    return CommandResult::Ok;
+    return saveSelection(std::nullopt, std::nullopt, preferences);
 }
 
 const std::optional<scale::Identity> &ScaleControl::scaleIdentity() const { return selection; }
@@ -403,6 +415,9 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent button, uint32_t now, c
 
 bool ScaleControl::Channel::begin(int group, GroupHeadButtonEvent button, uint32_t now, const std::optional<WeightDose> &dose)
 {
+    // Until an uncertain assignment is read back, the connected scale may not be the saved one.
+    if (!control.selectionRecord.ready())
+        return false;
     // A negative weight is tared away before any water flows.
     if (owner || saving() || link(now) != scale::Link::Ready || sample.interrupted)
         return false;

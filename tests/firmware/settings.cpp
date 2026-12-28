@@ -411,8 +411,62 @@ void doseRecovery()
             "recovery reconciles the new weight snapshot");
 }
 
+// Certain failures, which keep the old value usable, are covered by failedStoragePreservesSettings and the boot test.
+static void unconfirmedWrites(bool clear, bool durable)
+{
+    const scale::Identity first{{1, 2, 3, 4, 5, 6}, 1, scale::Driver::Bookoo};
+    const scale::Identity second{{1, 2, 3, 4, 5, 7}, 1, scale::Driver::Bookoo};
+    const auto pair = groupCount == 2 ? std::optional(first) : std::nullopt;
+    StateMachineFixture m;
+    auto &tea = m.volumes.tea;
+    auto &control = m.volumes.scale;
+    const auto assign = [&](const auto &primary, const auto &secondary) {
+        return control.setScaleAssignments(primary, secondary, false, m.preferences);
+    };
+    const auto change = [&] { return clear ? control.clearScaleAssignments(false, m.preferences) : assign(second, pair); };
+    control.poll(false); // An earlier scenario may have left the simulated radio polling.
+    m.enableWeight({360, 0, 0, 0});
+    require(tea.setDuration(3000, false) == CommandResult::Ok && assign(first, std::nullopt) == CommandResult::Ok, "seed both records");
+    reportScale(control, {scale::Link::Ready, 1200, millis()});
+
+    for (const char *key : {"T_M", "SCALE_ID"})
+    {
+        (durable ? testFailAckKey : testFailWriteKey) = key;
+        if (!durable)
+            testFailReadKey = key;
+        require((key[0] == 'T' ? tea.setDuration(8000, false) : change()) == CommandResult::StorageError, "report the failed write");
+        testFailAckKey.clear();
+        testFailWriteKey.clear();
+        testFailReadKey.clear();
+    }
+    require(tea.setDuration(3000, false) == CommandResult::StorageError && change() == CommandResult::StorageError &&
+                assign(first, std::nullopt) == CommandResult::StorageError,
+            "neither the old nor the new value is confirmed before the read");
+    m.tick(Event::LEFT_SINGLE_ESPRESSO, Event::NONE, true);
+    require(!control.anyActive() && !m.state.outputs().tea, "neither a weight dose nor tea starts on an uncertain setting");
+    m.tick(Event::NONE, Event::NONE, false, 50, true);
+    require(!m.state.programming.busy(), "holding Tea cannot reserve programming and prevent the idle read");
+    m.tick(Event::CONTINUOUS);
+    require(m.state.groupOne.open(), "Continuous stays available");
+    m.tick(Event::NONE, Event::NONE, false, 5000);
+    require(!tea.duration() && control.scaleIdentity() == first, "live water postpones the read");
+    m.tick(Event::CONTINUOUS);
+    const auto expected = !durable ? std::optional(first) : clear ? std::nullopt : std::optional(second);
+    require(tea.duration() == (durable ? 8000u : 3000u) && control.scaleIdentity() == expected &&
+                control.secondaryIdentity() == (durable && !clear ? pair : std::nullopt),
+            "the idle read adopts what flash holds");
+    require((control.activity(true).groups[0].link == scale::Link::Off) == durable, "only a different scale is handed off");
+    testFailWrite = durable;
+    require(change() == CommandResult::Ok, "edits work again, and repeating a recovered change writes nothing");
+    testFailWrite = false;
+    control.poll(false); // Hand the selection to the simulated radio.
+}
+
 void teaRecovery()
 {
+    for (const bool clear : {false, true})
+        for (const bool durable : {false, true})
+            unconfirmedWrites(clear, durable);
     for (const bool learnTea : {false, true})
     {
         StateMachineFixture m;

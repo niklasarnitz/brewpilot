@@ -49,7 +49,7 @@ private:
         bool putDoseRecord(const DoseSettings &settings);
     } preferences;
 
-    bool writeBlob(const char *key, const void *data, size_t size);
+    bool writeBlob(const char *key, const void *data, size_t size, bool *attempted = nullptr);
 
 public:
     // This start found the whole settings partition unusable, so the startup libraries erased it.
@@ -75,8 +75,10 @@ public:
     DoseWrite writeDoseSettings(const DoseSettings &settings, const DoseSettings *previous = nullptr);
     bool writeDoseCorrection(const DoseSettings &settings);
     Read readScaleIdentity(scale::Identity &identity, std::optional<scale::Identity> &secondary);
-    bool writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary = std::nullopt);
-    bool removeScaleIdentity();
+    // These writes set attempted once the store is open. Only then can a failed write have changed flash.
+    bool writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary = std::nullopt,
+                            bool *attempted = nullptr);
+    bool removeScaleIdentity(bool *attempted = nullptr);
 
     // Shot reads and boot reservation need an open handle; a slot write opens its own.
     Read readShot(unsigned slot, shots::Record &record);
@@ -88,11 +90,11 @@ public:
     Read reserveBoot(uint32_t &boot, uint32_t atLeast, uint32_t highestStored, bool hiddenSlots);
     Read loadHistoryNamespace(uint64_t &value, bool bootReserved, bool earlierShots, bool hiddenSlots);
 
-    bool setULong(PreferenceKey key, uint32_t value);
+    bool setULong(PreferenceKey key, uint32_t value, bool *attempted = nullptr); // Like writeScaleIdentity.
 
     Read readULong(PreferenceKey key, uint32_t &value);
 
-    bool open();
+    bool open(bool *opened = nullptr);
 
     void close();
 };

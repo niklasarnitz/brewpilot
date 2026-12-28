@@ -100,6 +100,8 @@ private:
     std::optional<uint32_t> selectionSince;
     std::optional<uint32_t> searchedAt;
     bool editBlocked(bool busy) const;
+    CommandResult saveSelection(std::optional<scale::Identity> primary, std::optional<scale::Identity> secondary,
+                                PreferenceHelper &preferences);
     StoredRecord selectionRecord{diagnostics::Setting::Scale};
     std::array<Channel, groupCount> channels;
     unsigned channelIndex(int group) const;

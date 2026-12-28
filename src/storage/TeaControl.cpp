@@ -11,7 +11,10 @@ void TeaControl::load()
     uint32_t stored = 0;
     record.loaded(preferences.readULong(PreferenceKey::TeaWaterMilliseconds, stored));
     if (record.ready())
+    {
         savedMs = stored;
+        writeUncertain = false;
+    }
 }
 
 void TeaControl::recover()
@@ -20,7 +23,14 @@ void TeaControl::recover()
         load();
 }
 
-uint32_t TeaControl::duration() const { return learnedMs ? learnedMs : savedMs; }
+uint32_t TeaControl::duration() const
+{
+    if (learnedMs)
+        return learnedMs;
+    return writeUncertain ? 0 : savedMs;
+}
+
+bool TeaControl::canProgram() const { return !writeUncertain; }
 
 CommandResult TeaControl::setDuration(uint32_t milliseconds, bool busy)
 {
@@ -28,8 +38,20 @@ CommandResult TeaControl::setDuration(uint32_t milliseconds, bool busy)
         return CommandResult::Invalid;
     if (busy)
         return CommandResult::Busy;
-    if (!preferences.setULong(PreferenceKey::TeaWaterMilliseconds, milliseconds))
+    if (!canProgram())
         return CommandResult::StorageError;
+    bool attempted = false;
+    if (!preferences.setULong(PreferenceKey::TeaWaterMilliseconds, milliseconds, &attempted))
+    {
+        uint32_t stored = 0;
+        if (attempted && (preferences.readULong(PreferenceKey::TeaWaterMilliseconds, stored) == Read::Unavailable ||
+                          stored != savedMs))
+        {
+            writeUncertain = true;
+            record.uncertain();
+        }
+        return CommandResult::StorageError;
+    }
     savedMs = milliseconds;
     record.loaded(Read::Loaded);
     return CommandResult::Ok;
