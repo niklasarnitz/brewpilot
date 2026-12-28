@@ -1,5 +1,5 @@
 import { outcomes } from '@/ble/protocol';
-import { formatCount, formatDate } from '@/lib/format';
+import { formatCount, formatDate, tenths } from '@/lib/format';
 import type { Shot } from '@/lib/shots';
 
 // When a shot ended, and on which group if the machine has two.
@@ -7,8 +7,6 @@ export function shotTime({ time, estimatedTime, group }: Pick<Shot, 'time' | 'es
   const date = time === null ? 'Time unknown' : formatDate(time, now);
   return `${date}${estimatedTime ? ' (estimated)' : ''}${twoGroups && group ? ` · Group ${group}` : ''}`;
 }
-
-export const tenths = (value: number) => (value / 10).toFixed(1);
 
 // Flow meter pulses against their target, when there is one.
 export function pulseCount(pulses: number, target: number) {

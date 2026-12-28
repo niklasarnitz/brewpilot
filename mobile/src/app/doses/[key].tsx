@@ -2,7 +2,7 @@ import { use } from 'react';
 import { Pressable, View } from 'react-native';
 import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
 import { buttons } from '@/ble/protocol';
-import { type MachineCommands, type MachineSettings, parseTarget, validName } from '@/ble/machine-settings';
+import { type MachineSettings, parseTarget, validName } from '@/ble/machine-settings';
 import { KeySymbol } from '@/components/dose-name';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
@@ -12,8 +12,8 @@ import { Save } from '@/components/ui/save';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
-import { doseKeys, doseName, dosesUnavailable, saveDose, weighedTarget, weighedTenths } from '@/lib/doses';
-import { secondsText } from '@/lib/format';
+import { doseKeys, doseName, dosesUnavailable, loadSettings, saveDose, weighedTarget, weighedTenths } from '@/lib/doses';
+import { secondsText, tenths } from '@/lib/format';
 
 const unit = ['pulses', 'g', 's'];
 const targetHint = [
@@ -21,7 +21,6 @@ const targetHint = [
   'Enter 1.0 to 100.0 g, with up to one decimal.',
   'Enter seconds above 0, with up to three decimals.',
 ];
-const loadSettings = (commands: MachineCommands) => commands.settings();
 const useButton = () => Number(useLocalSearchParams<{ key: string }>().key);
 
 export default function Dose() {
@@ -62,7 +61,7 @@ function DoseContent({ data, save: write, saver }: CommandForm<MachineSettings>)
   // The weight the draft pours, from the last shot programmed by weight.
   const weighed = data.weighed[button];
   const weight = mode === 1 ? undefined : weighedTenths(weighed, target ?? 0);
-  const step = (tenths: number) => edits.fill(targetField, targetDraft(weighedTarget(weighed, weight! + tenths), mode));
+  const step = (change: number) => edits.fill(targetField, targetDraft(weighedTarget(weighed, weight! + change), mode));
 
   function save() {
     return write((commands) => saveDose(commands, data, button, {
@@ -87,7 +86,7 @@ function DoseContent({ data, save: write, saver }: CommandForm<MachineSettings>)
         {weight !== undefined && (
           <View className="flex-row items-center justify-end">
             <Step sign="−" label="0.5 g less" off={off || weight - 5 < 10} run={() => step(-5)} />
-            <Text variant="detail" className="w-20 text-center">{`≈ ${(weight / 10).toFixed(1)} g`}</Text>
+            <Text variant="detail" className="w-20 text-center">{`≈ ${tenths(weight)} g`}</Text>
             <Step sign="+" label="0.5 g more" off={off || weight + 5 > 1000} run={() => step(5)} />
           </View>
         )}

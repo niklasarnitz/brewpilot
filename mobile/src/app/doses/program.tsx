@@ -1,7 +1,7 @@
 import { use, useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, View } from 'react-native';
 import { router, Stack, useFocusEffect, usePreventRemove } from 'expo-router';
-import { machineCommands } from '@/ble/machine-settings';
+import { machineCommands, parseTarget } from '@/ble/machine-settings';
 import { errorText, hasTwoGroups } from '@/ble/protocol';
 import { DoseName } from '@/components/dose-name';
 import { ScaleStatus } from '@/components/machine/scale-status';
@@ -16,6 +16,7 @@ import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
 import { armBlock } from '@/lib/activities';
 import { doseName, spokenDose, weighedTenths } from '@/lib/doses';
+import { tenths } from '@/lib/format';
 import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-commands';
 import { holdScale } from '@/lib/open-scale';
 import {
@@ -23,7 +24,6 @@ import {
   programFailure, programStep, programSteps, shotCorrection, startRun, supportsWeightLearning, type ProgramRun,
 } from '@/lib/program-progress';
 import { programScales } from '@/lib/scales';
-import { tenths } from '@/lib/shot-format';
 
 // Each step of the shot: done, the one in progress, failed or still ahead.
 function Steps({ step, busy, failed }: Readonly<{ step: number; busy: boolean; failed: boolean }>) {
@@ -162,10 +162,8 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
   blocked: boolean;
   arm: (target: number) => void;
 }>) {
-  const target = /^\d{1,3}([.,]\d)?$/.test(value)
-    ? Math.round(Number(value.replace(',', '.')) * 10)
-    : 0;
-  const invalid = target < 10 || target > 1000;
+  const target = parseTarget(value, 1) ?? 0;
+  const invalid = !target;
   const ready = armedOnMachine && armed === target;
   // The field is uncontrolled, so a remembered weight remounts it.
   const [fills, setFills] = useState(0);

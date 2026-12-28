@@ -10,10 +10,10 @@ import { ProgressBar } from '@/components/ui/progress-bar';
 import { Text } from '@/components/ui/text';
 import { usePullSeconds } from '@/hooks/use-pull-seconds';
 import { doseName, runningTarget } from '@/lib/doses';
-import { secondsText } from '@/lib/format';
+import { secondsText, tenths } from '@/lib/format';
 import type { Pull } from '@/lib/pulls';
 import type { scaleReading } from '@/lib/scales';
-import { pulseCount, tenths } from '@/lib/shot-format';
+import { pulseCount } from '@/lib/shot-format';
 
 type Group = Snapshot['groups'][number];
 

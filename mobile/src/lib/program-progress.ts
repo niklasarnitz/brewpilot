@@ -1,6 +1,7 @@
 import type { MachineSettings, programStates } from '@/ble/machine-settings';
 import type { Session } from '@/context/machine';
-import { doseAmount, doseName, doseValue, weighedTarget } from '@/lib/doses';
+import { doseAmount, doseName, type DoseSettings, doseValue, weighedTarget } from '@/lib/doses';
+import { tenths } from '@/lib/format';
 
 // The steps of one program-by-weight shot as the page lists them.
 export const programSteps = ['Arm', 'Tare', 'Shot', 'Measure drip', 'Save', 'Done'] as const;
@@ -114,7 +115,6 @@ export function canArmWeight(
 // Program by weight closes the valve early, in 0.1 g, because the drip carries the shot on.
 export const closesAt = (target: number) => target - Math.min(Math.floor(target / 20), 20);
 
-type DoseSettings = Pick<MachineSettings, 'mode' | 'doseState' | 'targets' | 'names' | 'weighed'>;
 const same = (a: MachineSettings['weighed'][number], b: MachineSettings['weighed'][number]) =>
   a.amount === b.amount && a.tenths === b.tenths && a.flow === b.flow;
 
@@ -130,7 +130,7 @@ export function learnedDose(before: DoseSettings, after: DoseSettings) {
   const previous = before.targets[key];
   return {
     button: key,
-    title: grams ? `${name} saved for ${(grams / 10).toFixed(1)} g` : `${name} saved`,
+    title: grams ? `${name} saved for ${tenths(grams)} g` : `${name} saved`,
     change: previous ? `${amount} (before: ${doseValue(after.mode, previous)})` : amount,
     mode: after.mode,
     weighed: after.weighed[key],
@@ -147,6 +147,6 @@ export function shotCorrection(
   const shot = weighedTarget(weighed, final);
   const saved = weighed.amount - shot;
   if (!saved) return undefined;
-  return `This shot ended at ${(final / 10).toFixed(1)} g after ${doseAmount(mode, shot)}. ` +
+  return `This shot ended at ${tenths(final)} g after ${doseAmount(mode, shot)}. ` +
     `The saved dose is ${doseAmount(mode, Math.abs(saved))} ${saved < 0 ? 'less' : 'more'}.`;
 }

@@ -1,13 +1,13 @@
-import { type MachineCommands, type MachineSettings } from '@/ble/machine-settings';
+import type { MachineSettings } from '@/ble/machine-settings';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
 import { NumberField } from '@/components/ui/field';
 import { Save } from '@/components/ui/save';
 import { Text } from '@/components/ui/text';
 import { useEdits } from '@/hooks/use-edits';
+import { loadSettings } from '@/lib/doses';
 import { parseSeconds, secondsText } from '@/lib/format';
 
-const loadSettings = (commands: MachineCommands) => commands.settings();
 const parse = (_: 'tea', text: string) => parseSeconds(text, 1);
 
 export default function HotWater() {

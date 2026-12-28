@@ -4,8 +4,8 @@ import { DoseName } from '@/components/dose-name';
 import { ShotChart } from '@/components/shot-chart';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
-import { formatCount } from '@/lib/format';
-import { shotTarget, tenths } from '@/lib/shot-format';
+import { formatCount, tenths } from '@/lib/format';
+import { shotTarget } from '@/lib/shot-format';
 import { samplesMissing, weightsOf, type Sample, type Shot } from '@/lib/shots';
 
 type Result = Pick<Shot, 'button' | 'duration' | 'weight' | 'pulses' | 'targetWeight' | 'targetPulses' | 'incomplete'>;

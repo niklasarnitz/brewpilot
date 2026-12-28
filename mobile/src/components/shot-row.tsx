@@ -5,8 +5,8 @@ import { DoseName } from '@/components/dose-name';
 import { Card } from '@/components/ui/card';
 import { Chevron } from '@/components/ui/chevron';
 import { Text } from '@/components/ui/text';
-import { formatCount } from '@/lib/format';
-import { shotAmount, shotOutcome, tenths } from '@/lib/shot-format';
+import { formatCount, tenths } from '@/lib/format';
+import { shotAmount, shotOutcome } from '@/lib/shot-format';
 import type { Shot } from '@/lib/shots';
 
 // One shot of the list, then how many are missing before it. Memoized, because the page renders with every status.
