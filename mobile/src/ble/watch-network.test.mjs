@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { network, networkConfig } from '@/ble/protocol';
+import { network, networkConfig, networkPayload } from '@/ble/protocol';
 import { watchNetwork } from '@/ble/watch-network';
 
 // Commits a save, then answers the read-back with configRead.
@@ -64,6 +64,65 @@ test('a committed save whose settings cannot be read is not reported as saved', 
 test('a disconnect after the commit is not reported as saved', async (t) => {
   const { message } = await saveThenRead(t, (controller) => { controller.abort(); throw new Error('disconnected'); });
   assert.match(message, /accepted.*could not be read back/);
+});
+
+// Stores the change, then the first status read fails.
+async function saveUnconfirmed(t, packet, readConfig) {
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const ready = Promise.withResolvers();
+  const encode = (bytes) => ({ value: Buffer.from(bytes).toString('base64') });
+  let id = 7;
+  let stored = false;
+  let failing = false;
+  const device = {
+    async readCharacteristicForService(_service, characteristic) {
+      if (characteristic === networkConfig) return encode(readConfig(stored));
+      if (failing) {
+        failing = false;
+        throw new Error('read failed');
+      }
+      return encode([1, id, 0, 0]);
+    },
+    async writeCharacteristicWithResponseForService(_service, _characteristic, value) {
+      const chunk = Buffer.from(value, 'base64');
+      id = chunk[1];
+      stored = failing = !!(chunk[2] & 0x80);
+    },
+  };
+  let state;
+  watchNetwork(device, controller.signal, (job) => job(), () => false, (update) => {
+    state = typeof update === 'function' ? update(state) : update;
+    ready.resolve();
+  });
+  await ready.promise;
+  const message = await state.save(packet);
+  return { message, state };
+}
+
+const off = [1, 0, 0, 0, 0, 0, 0];
+const home = [1, 1, 0, 0, ...Buffer.from('Home\0\0\0')];
+
+test('an unconfirmed save shows what the machine stored', async (t) => {
+  const packet = networkPayload({ mode: 'wifi', ssid: 'Home', wifiPassword: 'x'.repeat(8) });
+  const { message, state } = await saveUnconfirmed(t, packet, (stored) => stored ? home : off);
+  assert.match(message, /not confirmed/);
+  assert.deepEqual([state.config.ssid, state.config.wifiPassword, state.configFailed, state.link], ['Home', true, false, null]);
+});
+
+test('an unconfirmed forget shows that the settings are gone', async (t) => {
+  const { message, state } = await saveUnconfirmed(t, networkPayload(null), (stored) => stored ? off : home);
+  assert.match(message, /not confirmed/);
+  assert.deepEqual([state.config.ssid, state.configFailed], ['', false]);
+});
+
+test('an unconfirmed save leaves the settings unknown if they cannot be read either', async (t) => {
+  const { message, state } = await saveUnconfirmed(t, networkPayload(null), (stored) => {
+    if (stored) throw new Error('read failed');
+    return home;
+  });
+  assert.match(message, /not confirmed/);
+  assert.deepEqual([state.config, state.configFailed], [undefined, true]);
 });
 
 test('disconnect during the first settings packet stops the save and queued reload', async (t) => {
