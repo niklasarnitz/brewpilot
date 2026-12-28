@@ -53,7 +53,7 @@ function Health({ health }: Readonly<{ health: MachineHealth }>) {
   const twoGroups = hasTwoGroups(snapshot);
   const rows: [string, string | number][] = [
     ['Firmware', health.firmware], ['PCB', health.board], ['Uptime', formatDuration(health.uptimeSeconds)],
-    ['Boot', health.boot], ['Reset reason', health.resetReason],
+    ['Pump', snapshot?.pump ? 'Running' : 'Off'], ['Boot', health.boot], ['Reset reason', health.resetReason],
     ['Free / minimum heap', `${kilobytes(health.freeHeap)} / ${kilobytes(health.minimumHeap)} KB`],
     ['Loop / max work', `${formatCount(health.loopUs)} / ${formatCount(health.maxLoopUs)} µs`],
     ['Wi-Fi signal', health.rssi ? `${health.rssi} dBm` : 'Not connected'],

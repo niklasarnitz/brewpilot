@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { decode } from '@/ble/protocol';
+import { currentFaults } from '@/lib/faults';
+
+const group = { enabled: true, extracting: false, noFlow: false, cycle: 0 };
+const pouring = { ...group, extracting: true };
+const machine = (groups, boilerFillWarning = false) => ({ groups, boilerFillWarning });
+const single = { ...group, enabled: false };
+const faults = (snapshot, active = {}, more = {}) => currentFaults({ snapshot, active, ...more });
+
+test('a healthy machine has no faults, also before anything was read', () => {
+  assert.deepEqual(faults(machine([group, single])), []);
+  assert.deepEqual(faults(machine([pouring, single]), { 0: 0, 9: 0 }, { settings: { doseState: 'loaded' } }), []);
+});
+
+test('several faults show at once, with the group only on machines with two', () => {
+  const blocked = { ...pouring, noFlow: true };
+  const two = faults(machine([{ ...group, cycle: 2 }, blocked], true), { 9: 1, 3: 0b100 });
+  assert.equal(two.length, 5);
+  assert.match(two[0], /boiler has been filling/);
+  assert.match(two[1], /Cleaning and brewing/);
+  assert.match(two[2], /^Group 2: No flow/);
+  assert.deepEqual(two.slice(3), ['Shot history save failed.', 'Boiler probe read failed.']);
+  assert.match(faults(machine([blocked, single]))[0], /^No flow/);
+});
+
+test('a lasting fault ends with its bit and shows again when it returns', () => {
+  const state = machine([group, single]);
+  assert.deepEqual([1, 0, 1].map((bit) => faults(state, { 9: bit }).length), [1, 0, 1]);
+});
+
+test('unreadable settings are one line, and doses are not named twice', () => {
+  const state = machine([group, single]);
+  assert.deepEqual(faults(state, { 0: 0b1011 }), ['Unreadable settings: Doses, Scale, Cleaning.']);
+  const unavailable = { settings: { doseState: 'unavailable' } };
+  assert.deepEqual(faults(state, { 0: 0b1011 }, unavailable).slice(1), ['Unreadable settings: Scale, Cleaning.']);
+  assert.equal(faults(state, { 0: 1 }, unavailable).length, 1);
+});
+
+test('a scale lost during a weighed shot warns that water keeps running', () => {
+  const lost = { link: 4, phase: 'running', grams: null };
+  const ready = { link: 3, phase: 'running', grams: 12 };
+  const idle = { link: 4, phase: 'idle', grams: null };
+  const both = machine([pouring, pouring]);
+  const balance = (groups, more) => ({ balance: { mode: 1, monitorLost: false, groups, ...more } });
+  assert.match(faults(both, {}, balance([ready, lost])).join(), /^Group 2: Scale signal lost\. Water keeps running/);
+  assert.equal(faults(both, {}, balance([ready, { ...lost, link: 1 }])).length, 1); // Reconnecting to the scale.
+  assert.deepEqual(faults(both, {}, balance([ready, idle])), []); // Continuous does not use it.
+  assert.deepEqual(faults(both, {}, balance([ready, lost], { monitorLost: true })), []);
+  assert.deepEqual(faults(both, {}, balance([ready, lost], { mode: 0 })), []); // Program by weight stops by itself.
+});
+
+test('the status of the machine itself carries the warnings', () => {
+  const state = decode(Buffer.from([2, 0x28, 0, 7, 0xa0, 0, 0, 1, ...Buffer.alloc(12)]));
+  assert.equal(faults(state).length, 2);
+});

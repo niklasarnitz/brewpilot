@@ -179,8 +179,7 @@ export function selectScaleObservation({ groups }: ReturnType<typeof decodeScale
   let index = groups.findIndex(({ phase }) => phase === 'taring' || phase === 'running');
   if (index < 0) index = groups.findIndex(({ phase }) => phase === 'settling');
   if (index < 0) index = Math.max(0, groups.findIndex(({ link }) => link === 3));
-  const observation = groups[index];
-  return { ...observation, owner: observation.phase === 'idle' ? 0 : index + 1 };
+  return groups[index];
 }
 
 export type MachineHealth = ReturnType<typeof decodeHealth>;

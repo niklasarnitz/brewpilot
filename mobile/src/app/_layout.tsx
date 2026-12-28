@@ -17,11 +17,11 @@ import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
 import { hasTwoGroups } from '@/ble/protocol';
 import { Banner } from '@/components/machine/banner';
-import { DiagnosticAlerts } from '@/components/machine/diagnostic-alerts';
-import { MachineContext } from '@/context/machine';
+import { MachineContext, type Session } from '@/context/machine';
 import { useFirmware } from '@/hooks/use-firmware';
 import { leaveGuard } from '@/hooks/use-leave-guard';
 import { useMachine } from '@/hooks/use-machine';
+import { useMachineCheck } from '@/hooks/use-machine-check';
 import { useShotActivity } from '@/hooks/use-shot-activity';
 import { isBusy } from '@/lib/activities';
 import { useColors } from '@/theme/colors';
@@ -124,11 +124,7 @@ function MachineApp() {
         )}
         {session.snapshot ? (
           <Animated.View key="monitor" entering={FadeIn.duration(260)} style={{ flex: 1 }}>
-            <MachineContext value={{ ...session, firmware }}>
-              <Banner />
-              <DiagnosticAlerts />
-              <Tabs hasLogs={session.hasLogs} updateReady={!!firmware.release && !session.updating} />
-            </MachineContext>
+            <ConnectedMachine session={session} firmware={firmware} />
           </Animated.View>
         ) : outdated ? (
           <OutdatedFirmware session={session} firmware={firmware} />
@@ -139,6 +135,17 @@ function MachineApp() {
         )}
       </SafeAreaView>
     </ThemeProvider>
+  );
+}
+
+// Mounted per connection, so the check starts over with each one.
+function ConnectedMachine({ session, firmware }: Readonly<{ session: Session; firmware: ReturnType<typeof useFirmware> }>) {
+  const check = useMachineCheck(session);
+  return (
+    <MachineContext value={{ ...session, firmware, check }}>
+      <Banner />
+      <Tabs hasLogs={session.hasLogs} updateReady={!!firmware.release && !session.updating} />
+    </MachineContext>
   );
 }
 

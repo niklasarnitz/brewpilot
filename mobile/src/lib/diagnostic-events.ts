@@ -3,7 +3,7 @@ import { formatCount, formatDate, formatDuration } from '@/lib/format';
 
 const settings = [
   'Doses', 'Scale', 'Hot water', 'Cleaning', 'Group 1 calibration', 'Group 2 calibration',
-  'Network', 'History boot', 'Usage counters', 'Shot identity', 'Shot history namespace', 'LAN identity',
+  'Network', 'History boot', 'Usage counters', 'Shot identity', 'Shot history namespace', 'LAN identity', 'Machine name',
 ];
 
 // The machine keeps no total for these, so they stay out of diagnosticCodes.
@@ -13,12 +13,10 @@ function settingName(index: number, twoGroups: boolean) {
   return index === 4 && !twoGroups ? 'Calibration' : settings[index];
 }
 
-export function settingsFaults(active: number, twoGroups: boolean, events?: readonly DiagnosticEvent[]) {
-  const names = settings.map((_, i) => settingName(i, twoGroups));
-  const current = names.filter((_, i) => (active & (1 << i)) !== 0);
-  const recorded = [2, 4, 5].filter((i) => !(active & (1 << i)) &&
-    events?.some((event) => event.code === 0 && event.context === i)).map((i) => names[i]);
-  return { current, recorded };
+// A fault that lasts, with the settings it affects. active has a bit for each.
+export function faultTitle(code: number, active: number, twoGroups: boolean) {
+  const names = code > 1 ? [] : settings.map((_, i) => settingName(i, twoGroups)).filter((_, i) => (active & (1 << i)) !== 0);
+  return names.length ? `${diagnosticCodes[code]}: ${names.join(', ')}` : diagnosticCodes[code];
 }
 
 export function eventTitle(event: DiagnosticEvent, twoGroups: boolean) {

@@ -2,7 +2,7 @@ import { hasTwoGroups, type Snapshot } from '@/ble/protocol';
 import type { Session } from '@/context/machine';
 
 // What the keypad programs: "Off", "Hot water" or a group's dose.
-export function programmingTarget(snapshot: Snapshot) {
+function programmingTarget(snapshot: Snapshot) {
   const { programming } = snapshot;
   return programming.startsWith('Group') && !hasTwoGroups(snapshot) ? 'Dose' : programming;
 }
