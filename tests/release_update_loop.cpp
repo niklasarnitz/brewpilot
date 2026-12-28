@@ -8,6 +8,7 @@
 #include <esp_bt.h>
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
+#include <esp_transport.h>
 #include <freertos/task.h>
 
 #include <algorithm>
@@ -109,6 +110,12 @@ void testHttpsGet()
     for (const auto &location : {std::string{}, std::string("http://localhost/x"), "https://" + std::string(4089, 'x')})
         assert(attempt({{302, 0, {}, location}}) == Result::BadRequest);
     assert(attempt({{302, 0, {}, taggedManifest}, {302, 0, {}, storageUrl}, {302, 0, {}, storageUrl}}) == Result::BadRequest);
+    for (const uint32_t elapsed : {14999u, 15000u})
+    {
+        replies = {{200, 5, "hello"}};
+        ota::HttpsGet get(ota::manifestUrl, esp_crt_bundle_attach);
+        assert(get.open(fake::now - elapsed, 15000) == (elapsed < 15000 ? Result::None : Result::Timeout));
+    }
 }
 
 void testManifest()
@@ -433,7 +440,24 @@ int main(int argc, char **argv)
         if (scenario == "+big-manifest")
             body += std::string(8193 - compatible.size(), ' ');
         if (scenario == "+lost-manifest")
-            fake::httpRead = [](char *, int) { return -1; };
+        {
+            // The redirect, the headers and all reads share 15 seconds, also across the millis() rollover.
+            fake::now = UINT32_MAX - 5000;
+            fake::httpHeaders = [headers = fake::httpHeaders] {
+                assert(fake::httpTimeout == (replies.size() == 2 ? 15000 : 9000));
+                headers();
+                fake::now += 6000;
+            };
+            fake::transportRead = [](int timeout) {
+                assert(timeout == (offset ? 1000 : 3000));
+                fake::now += offset ? 1000 : 2000;
+                return offset++ ? ERR_TCP_TRANSPORT_CONNECTION_TIMEOUT : 1;
+            };
+            fake::httpRead = [](char *out, int) {
+                *out = '{';
+                return __wrap_esp_transport_read(nullptr, out, 1, 30000) == 1 ? 1 : -ESP_ERR_HTTP_EAGAIN;
+            };
+        }
         if (scenario == "+cut-manifest")
             fake::httpComplete = [] { return false; };
         if (scenario == "+wifi-lost")
@@ -442,6 +466,7 @@ int main(int argc, char **argv)
         if (scenario == "+refused-manifest")
             replies = {{404, 0, {}}};
         runWorker();
+        assert(scenario != "+lost-manifest" || (offset == 2 && fake::now == 9999)); // Exactly 15 seconds.
         const bool format = scenario == "+broken-manifest" || scenario == "+big-manifest";
         assert(haContains(format ? R"("check_status":"format")" : R"("check_status":"transport")"));
         assert(statusContains(R"("check_failed":true)") && !statusContains("latest_version") && mayStartBluetooth(1));

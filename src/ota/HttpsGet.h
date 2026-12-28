@@ -10,7 +10,7 @@ struct esp_http_client; // The SDK header clashes with Arduino.h when it comes f
 namespace ota
 {
 // One HTTPS GET. Follows GitHub's redirects to its asset storage and never retries.
-// Every call can block for the stall timeout, so use it only from a worker task.
+// Calls can block up to the configured limit. Use only from a worker task.
 class HttpsGet
 {
 public:
@@ -18,7 +18,8 @@ public:
 
     // None once a 200 response is ready to read.
     Result open();
-    Result open(uint32_t start);
+    // The limit covers all redirects from start on, and each read from its progressedAt on.
+    Result open(uint32_t start, uint32_t limit = stallTimeoutMs);
     // From Content-Length; zero for a chunked response.
     int64_t length() const;
     // Returns the bytes read, zero at the end of the response, or a negative error for failure().
@@ -32,6 +33,7 @@ private:
     AttachTrust trust;
     std::string location;
     uint32_t startedAt = 0;
+    uint32_t limitMs = stallTimeoutMs;
     int64_t contentLength = 0;
     struct Cleanup { void operator()(esp_http_client *client) const; };
     std::unique_ptr<esp_http_client, Cleanup> client;

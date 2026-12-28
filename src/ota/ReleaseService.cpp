@@ -174,9 +174,9 @@ CheckResult checkLatest(ota::AttachTrust trust, std::optional<ota::Release> &new
 {
     ota::HttpsGet response(ota::manifestUrl, trust);
     // The workflow attaches the manifest after it publishes a release, so a missing file is worth a retry too.
-    // One start time for the whole check, moved back so that the stall timeout ends it after checkLimitMs.
-    const uint32_t start = millis() - (ota::stallTimeoutMs - checkLimitMs);
-    if (response.open(start) != ota::Result::None)
+    // One start time for the whole check, so checkLimitMs covers the redirects and every read.
+    const uint32_t start = millis();
+    if (response.open(start, checkLimitMs) != ota::Result::None)
         return CheckResult::Transport;
     std::string manifest;
     char chunk[512];
