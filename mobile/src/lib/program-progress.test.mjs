@@ -73,8 +73,8 @@ test('the page’s Arm never claims a later session', () => {
   assert.equal(follow(armed, 'armed'), armed);
   assert.equal(follow(armed, 'idle', 'armed').target, undefined);
   assert.equal(follow(lost, 'running', 'saved').target, 360);
-  // The armed session got another target, but the reply was lost.
-  assert.equal(follow(armRun(armed, 200, {}, true), 'armed').target, 200);
+  // Still armed, but maybe for the target from before.
+  assert.equal(follow(armRun(armed, 200, {}, true), 'armed').target, undefined);
 });
 
 test('the valve closes early by a twentieth of the target, at most 2.0 g', () => {

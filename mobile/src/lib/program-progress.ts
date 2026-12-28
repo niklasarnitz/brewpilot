@@ -56,7 +56,11 @@ export const armRun = ({ seen }: ProgramRun, target: number, baseline?: ProgramR
 // Returns the same run if nothing changed. Call it only with live readings.
 export function followRun(run: ProgramRun, { state, phase, grams }: { state: ProgramState; phase: Phase; grams: number | null }): ProgramRun {
   let next = run;
-  if (run.unsure) next = state === run.seen && state !== 'armed' ? startRun(state) : { ...run, unsure: false };
+  if (run.unsure) {
+    next = { ...run, unsure: false };
+    // Unchanged: not armed, or still armed for the weight from before.
+    if (state === run.seen) next = state === 'armed' ? { ...next, target: undefined } : startRun(state);
+  }
   if (state !== run.seen) {
     // The machine can report the session before it confirms the page's Arm, which then calls armRun.
     if (state === 'armed' && !run.own) next = startRun(state);
