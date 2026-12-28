@@ -129,7 +129,7 @@ For volumetric brewing, select **Volumetric** and use the machine’s keypad:
 3. Release **Continuous** and press the dose button you want to program.
 4. Press **Continuous** on the same group when you reach the desired amount. This stops the shot and saves the dose.
 
-For [brewing by weight](docs/firmware.md#scales), set your scale to grams and disconnect it from other devices. Open **Settings → Scale**, tap **Search for scales**, then **Pair**. Select **Brew by weight** and set a target for a dose button.
+For [brewing by weight](docs/firmware.md#scales), set your scale to grams and disconnect it from other devices. Open **Settings → Scale**, tap **Search for scales**, then **Pair**. On the **Doses** tab, select **Brew by weight** under **Dose mode**, then tap a dose button to set its target.
 
 ## Firmware updates
 
