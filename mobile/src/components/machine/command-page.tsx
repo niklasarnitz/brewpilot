@@ -91,7 +91,9 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
     };
   }, [refresh]));
 
-  const reason = writeBlock({ online: !!commands, busy: isBusy(session), reading: status === 'reading' });
+  const reason = writeBlock({
+    online: !!commands, busy: isBusy(session), writing: status === 'writing', reading: status === 'reading',
+  });
   const pending = status === 'reading' || status === 'writing' || status === 'saving';
 
   // True once the machine confirmed the change and its values were read back.

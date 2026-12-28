@@ -83,6 +83,32 @@ test('leaving during a write waits for it and then leaves once', async () => {
   assert.deepEqual(log, ['discard', 'left']);
 });
 
+test('a second attempt to leave is ignored until the question is answered', () => {
+  for (const answer of ['stay', 'discard', 'save']) {
+    const { guard, questions, go } = setup();
+    guard.leave(go);
+    guard.leave(go);
+    assert.equal(questions.length, 1);
+    questions[0][answer]();
+    guard.leave(go);
+    assert.equal(questions.length, 2, answer);
+  }
+});
+
+test('another write such as Forget network holds the page until it is confirmed', async () => {
+  for (const confirmed of [true, false]) {
+    const { guard, page, log, questions, go } = setup();
+    const write = Promise.withResolvers();
+    guard.show('page', { ...page, changed: false, saving: true });
+    const running = guard.run(() => write.promise);
+    guard.leave(go);
+    assert.deepEqual([log, questions], [[], []]);
+    write.resolve(confirmed);
+    await running;
+    assert.deepEqual(log, confirmed ? ['left'] : []);
+  }
+});
+
 test('a failed write keeps the page open', async () => {
   const { guard, page, log, go } = setup();
   const write = Promise.withResolvers();

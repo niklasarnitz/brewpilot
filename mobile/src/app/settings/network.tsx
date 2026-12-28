@@ -23,6 +23,7 @@ import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext, type Session } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
+import { leaveGuard } from '@/hooks/use-leave-guard';
 import { isBusy, writeBlock } from '@/lib/activities';
 
 type Mqtt = NonNullable<Session['mqtt']>;
@@ -85,10 +86,11 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const [issue, setIssue] = useState('');
   const inputs = useRef<(TextInputRef | null)[]>([]);
   const saving = status === 'saving';
-  const locked = saving || status === 'writing';
+  const writing = status === 'writing';
+  const locked = saving || writing;
   const pending = locked || status === 'reading';
   const reason = writeBlock({
-    online: session.connected && !session.reconnecting, busy: isBusy(session), reading: status === 'reading',
+    online: session.connected && !session.reconnecting, busy: isBusy(session), writing, reading: status === 'reading',
   });
   const defaultPort = defaultMqttPort(mode);
   const draft = {
@@ -115,6 +117,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const read = useCallback(async () => {
     if (pending) return;
     setStatus('reading');
+    setIssue('');
     await reload().catch(() => {});
     setStatus(undefined);
   }, [pending, reload]);
@@ -130,7 +133,9 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   }
 
   async function forget() {
-    if (await write(networkPayload(null), 'writing')) edits.discard();
+    const done = await write(networkPayload(null), 'writing');
+    if (done) edits.discard();
+    return done;
   }
 
   return (
@@ -222,7 +227,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
         </>
       )}
       <Save changed={changed} invalid={invalid} blocked={reason ?? (configFailed ? 'Could not read saved settings.' : undefined)}
-        issue={issue} saving={saving} saved={status === 'saved'} discard={edits.discard}
+        issue={issue} saving={saving} holding={writing} saved={status === 'saved'} discard={edits.discard}
         save={async () => !!payload && write(payload, 'saving')} />
       <BlockHint reason={reason} />
       {(configFailed || config?.ssid || mqtt.link !== 0) && (
@@ -232,7 +237,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
             message: 'This turns off Wi-Fi and MQTT and erases the saved credentials from the machine.',
             label: 'Turn off & forget',
           }}
-          write={forget} />
+          write={() => leaveGuard.run(forget)} />
       )}
     </SettingsScroll>
   );

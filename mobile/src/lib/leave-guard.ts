@@ -1,5 +1,6 @@
 export type GuardedPage = Readonly<{
   changed: boolean;
+  // A write runs. Leaving waits for it.
   saving: boolean;
   // Why saving is not possible now.
   blocked?: string;
@@ -7,7 +8,7 @@ export type GuardedPage = Readonly<{
   discard: () => void;
 }>;
 
-type Question = Readonly<{ blocked?: string; discard: () => void; save?: () => void }>;
+type Question = Readonly<{ blocked?: string; stay: () => void; discard: () => void; save?: () => void }>;
 
 const holdsBack = ({ changed, saving }: GuardedPage) => changed || saving;
 
@@ -16,6 +17,7 @@ export function createLeaveGuard(ask: (question: Question) => void) {
   const pages = new Map<string, GuardedPage>();
   const listeners = new Set<() => void>();
   let next: (() => void) | undefined;
+  let asking = false;
 
   const active = () => [...pages.values()].some(holdsBack);
 
@@ -25,17 +27,22 @@ export function createLeaveGuard(ask: (question: Question) => void) {
     if (active() !== before) listeners.forEach((listener) => listener());
   }
 
-  async function save(id: string) {
-    const page = pages.get(id);
-    // The machine may have become busy while the question was open.
-    const saved = !!page && !page.blocked && await page.save();
+  // Leaves afterwards if that was asked for meanwhile, but only after a confirmed write.
+  async function run(write: () => Promise<boolean>) {
+    const done = await write();
     const go = next;
     next = undefined;
-    if (!saved) return;
+    if (done) go?.();
+  }
+
+  const save = (id: string) => run(async () => {
+    const page = pages.get(id);
+    // The machine may have become busy while the question was open.
+    if (!page || page.blocked || !await page.save()) return false;
     // Shows what the machine stored, and clears typed passwords.
     pages.get(id)?.discard();
-    go?.();
-  }
+    return true;
+  });
 
   return {
     active,
@@ -46,6 +53,7 @@ export function createLeaveGuard(ask: (question: Question) => void) {
     show: (id: string, page: GuardedPage) => update(() => pages.set(id, page)),
     remove: (id: string) => update(() => pages.delete(id)),
     save,
+    run,
     // Runs go now, after a save, or not at all.
     leave(go: () => void) {
       const held = [...pages].find(([, page]) => holdsBack(page));
@@ -58,13 +66,19 @@ export function createLeaveGuard(ask: (question: Question) => void) {
         next = go;
         return;
       }
+      if (asking) return;
+      asking = true;
+      const answered = () => { asking = false; };
       ask({
         blocked,
+        stay: answered,
         discard() {
+          answered();
           pages.get(id)?.discard();
           go();
         },
         save: blocked ? undefined : () => {
+          answered();
           next = go;
           void save(id);
         },

@@ -3,12 +3,12 @@ import { Alert } from 'react-native';
 import { usePreventRemove } from 'expo-router';
 import { createLeaveGuard, type GuardedPage } from '@/lib/leave-guard';
 
-export const leaveGuard = createLeaveGuard(({ blocked, discard, save }) => {
+export const leaveGuard = createLeaveGuard(({ blocked, stay, discard, save }) => {
   Alert.alert('Save changes?', blocked ? `Saving is not possible now. ${blocked}` : 'Your changes have not been saved to the machine.', [
-    { text: 'Stay', style: 'cancel' },
+    { text: 'Stay', style: 'cancel', onPress: stay },
     { text: 'Discard', style: 'destructive', onPress: discard },
     ...(save ? [{ text: 'Save', onPress: save }] : []),
-  ]);
+  ], { cancelable: true, onDismiss: stay });
 });
 
 // Asks before a page with unsaved input is left. Returns its save.
