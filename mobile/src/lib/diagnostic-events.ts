@@ -1,5 +1,5 @@
-import { diagnosticCodes, type DiagnosticEvent } from '@/ble/machine-settings';
-import { formatDate, formatDuration } from '@/lib/format';
+import { diagnosticCodes, type DiagnosticEvent, type MachineHealth } from '@/ble/machine-settings';
+import { formatCount, formatDate, formatDuration } from '@/lib/format';
 
 const settings = [
   'Doses', 'Scale', 'Hot water', 'Cleaning', 'Group 1 calibration', 'Group 2 calibration',
@@ -35,6 +35,14 @@ export function stampLabel({ boot, uptimeSeconds, unixSeconds }: DiagnosticEvent
   if (unixSeconds) return formatDate(unixSeconds * 1000);
   const label = boot ? `Boot ${boot}` : 'Unknown boot';
   return `${label}, ${formatDuration(uptimeSeconds)} after the start`;
+}
+
+// The machine keeps the time of the last pulse in 32 bits, so the age wraps after 49 days.
+export function flowLabel({ pulses, sampleMs, lastEdgeMs }: MachineHealth['flow'][number]) {
+  const count = `${formatCount(pulses)} pulses`;
+  if (!pulses) return count;
+  const age = Number(BigInt.asUintN(32, sampleMs - BigInt(lastEdgeMs)));
+  return `${count} · last ${formatDuration(age / 1000)} ago`;
 }
 
 export function eventKey({ at, code, context, measurement, source, severity, firmware }: DiagnosticEvent) {

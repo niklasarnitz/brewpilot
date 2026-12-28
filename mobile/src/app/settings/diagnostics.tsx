@@ -14,7 +14,7 @@ import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext } from '@/context/machine';
-import { eventKey, eventTitle, stampLabel } from '@/lib/diagnostic-events';
+import { eventKey, eventTitle, flowLabel, stampLabel } from '@/lib/diagnostic-events';
 import { formatCount, formatDuration } from '@/lib/format';
 
 const kilobytes = (bytes: number) => formatCount(Math.round(bytes / 1024));
@@ -60,7 +60,7 @@ function Health({ health }: Readonly<{ health: MachineHealth }>) {
     ['NVS entries', storage ? `${storage.used} used · ${storage.free} free` : 'Unavailable'],
     ['Boiler probe', probe ? `Raw ${probe.raw} · status ${probe.status}` : 'Not sampled'],
     ...flow.flatMap<[string, string]>((item, i) => snapshot?.groups[i]?.enabled
-      ? [[twoGroups ? `Flow meter, group ${i + 1}` : 'Flow meter', `${formatCount(item.pulses)} pulses`]] : []),
+      ? [[twoGroups ? `Flow meter, group ${i + 1}` : 'Flow meter', flowLabel(item)]] : []),
   ];
   return (
     <Card className="gap-1 pb-2">
