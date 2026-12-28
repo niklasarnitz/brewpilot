@@ -27,7 +27,7 @@ GroupHeadStateHandler::Input GroupHeadStateHandler::sample() const
     const auto &dose = machineSettings.dose;
     const bool weightDosing = event != GroupHeadButtonEvent::CONTINUOUS &&
                               dose.settings().mode == DoseMode::BrewByWeight && dose.ready();
-    return {meter.sample(), weightDosing || machineSettings.scale.required(event, groupNumber)};
+    return {meter.sample(), weightDosing || machineSettings.scale.startsArmedSession(event)};
 }
 
 int16_t GroupHeadStateHandler::outputWeight() const
@@ -91,8 +91,8 @@ void GroupHeadStateHandler::finishAppliedPour(FlowMeter::Sample flow, int16_t we
     // Learn only from the applied valve-open interval.
     if (group.phase == Phase::ClosingDose)
     {
-        stop();
-        machineSettings.queueLearnedDose(activePreset, timed ? elapsed : pulses);
+        machineSettings.dose.queueLearnedTarget(activePreset, timed ? elapsed : pulses);
+        resetOperation(); // PENDING stays reserved until the dose is saved.
     }
     const bool awaitingWeight = tracker.byWeight() && !scale.settled();
     if (awaitingWeight)
@@ -180,8 +180,9 @@ void GroupHeadStateHandler::handleScaleDose(FlowMeter::Sample flow, uint32_t now
     else if (progress == Progress::Reached)
     {
         ending.outcome = shots::Outcome::Target;
+        const bool savesDose = scale.programming();
         stop();
-        if (control.savingForGroup(groupNumber))
+        if (savesDose)
             group.phase = Phase::AwaitingSave;
     }
 }
@@ -279,7 +280,7 @@ void GroupHeadStateHandler::stop()
 {
     if (tracker.recording()) releasedWeight = outputWeight();
     machineSettings.scale.release(groupNumber);
-    programming.release(group.phase == Phase::ClosingDose ? ProgrammingTarget::PENDING : ownTarget);
+    programming.release(ownTarget);
     resetOperation();
 }
 

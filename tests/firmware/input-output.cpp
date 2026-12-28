@@ -484,7 +484,7 @@ void physicalDoseSettingChanges()
             require(m.volumes.dose.setTarget(Preset(key), DoseMode::BrewByWeight, 425, busy) == CommandResult::Ok, "change only the weight target");
         else
         {
-            m.volumes.queueLearnedDose(presetFor(panelEvents[key]), 9);
+            queueKeypadDose(m.volumes, presetFor(panelEvents[key]), 9);
             m.volumes.saveLearned();
         }
         scan(20);

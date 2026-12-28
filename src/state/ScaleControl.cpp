@@ -217,17 +217,6 @@ bool ScaleControl::startsArmedSession(GroupHeadButtonEvent dose) const
     return session == scale::Program::Armed && dose != GroupHeadButtonEvent::CONTINUOUS;
 }
 
-bool ScaleControl::required(GroupHeadButtonEvent dose, int group) const
-{
-    // The session's group starts no water until its result is written: begin() refuses every key during Saving.
-    return savingForGroup(group) || startsArmedSession(dose);
-}
-
-bool ScaleControl::savingForGroup(int group) const
-{
-    return session == scale::Program::Saving && group == sessionResult.group;
-}
-
 ScaleControl::Learned ScaleControl::Channel::learnedDose() const
 {
     // The flow of the second half describes this coffee once the puck is wet. Use it to move the

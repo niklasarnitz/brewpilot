@@ -39,6 +39,13 @@ inline uint32_t pulseTarget(const MachineSettings &volumes, Event key)
     return settings.mode == DoseMode::Volumetric && isPreset(preset) ? settings.targets[unsigned(preset)] : 0;
 }
 
+// Leaves the machine as a keypad STOP does: a learned dose waits for flash and reserves programming.
+inline void queueKeypadDose(MachineSettings &settings, Preset preset, uint64_t value)
+{
+    require(settings.programming.claim(ProgrammingTarget::PENDING), "a waiting dose reserves programming");
+    settings.dose.queueLearnedTarget(preset, value);
+}
+
 // The simulated radio in boot.cpp hands this to the primary channel, whether or not a scale is assigned.
 inline std::optional<scale::Sample> testScaleReading;
 inline void reportScale(ScaleControl &control, scale::Sample reading)

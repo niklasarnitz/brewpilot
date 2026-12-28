@@ -846,7 +846,7 @@ void flashWritesWaitForClosedValves()
     const auto startupWrites = testBlobWrites;
     auto &v = m.volumes;
     // A learned dose reserves the write. No competing result may displace it.
-    v.queueLearnedDose(Preset::LeftDouble, 33);
+    queueKeypadDose(v, Preset::LeftDouble, 33);
     v.queueLearnedTea(4200);
     shots::Record shot;
     shot.group = 1;
@@ -869,7 +869,7 @@ void flashWritesWaitForClosedValves()
     const auto written = testBlobWrites;
     m.save();
     require(testBlobWrites == written, "each write happens once");
-    v.queueLearnedDose(Preset::LeftDouble, 44);
+    queueKeypadDose(v, Preset::LeftDouble, 44);
     testFailWrite = true;
     m.save();
     testFailWrite = false;
