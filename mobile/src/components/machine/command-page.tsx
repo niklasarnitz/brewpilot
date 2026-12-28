@@ -104,7 +104,7 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
   }, [refresh, reloadOn]);
 
   const reason = writeBlock({
-    online: !!commands, busy: !readOnly && isBusy(session), programOpen: !readOnly && isProgramOpen(session),
+    online: !!commands, updating: !!session.updating, busy: !readOnly && isBusy(session), programOpen: !readOnly && isProgramOpen(session),
     writing: status === 'writing', reading: status === 'reading',
   });
   const pending = status === 'reading' || status === 'writing' || status === 'saving';
@@ -115,7 +115,7 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
     if (reason) return false;
     // The page can read again while a question is open. What it asked about may have changed since.
     if (!owner || owner.busy || commands !== owner.commands || owner.data !== loaded?.data) {
-      setIssue({ message: 'Nothing was changed, because the values were read again. Check them and try again.', saving });
+      setIssue({ message: 'This change was not sent. Check the current values and try again.', saving });
       return false;
     }
     owner.busy = true;

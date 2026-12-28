@@ -37,10 +37,11 @@ export function isProgramOpen({ balance }: Session) {
 const idleHint = 'Available when the machine is idle';
 
 // Why the machine takes no changes now. Every page shows it the same way.
-export function writeBlock({ online, busy, programOpen = false, writing = false, reading = false }: {
-  online: boolean; busy: boolean; programOpen?: boolean; writing?: boolean; reading?: boolean;
+export function writeBlock({ online, updating = false, busy, programOpen = false, writing = false, reading = false }: {
+  online: boolean; updating?: boolean; busy: boolean; programOpen?: boolean; writing?: boolean; reading?: boolean;
 }) {
   if (!online) return 'Waiting for the machine connection…';
+  if (updating) return 'Available when the firmware update is finished';
   if (busy) return idleHint;
   if (programOpen) return 'Available when Program by weight is closed';
   if (writing) return 'Wait for the current change to finish.';
