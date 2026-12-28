@@ -24,6 +24,7 @@ import { useMachine } from '@/hooks/use-machine';
 import { useMachineCheck } from '@/hooks/use-machine-check';
 import { useShotActivity } from '@/hooks/use-shot-activity';
 import { isBusy } from '@/lib/activities';
+import { isProgramShot } from '@/lib/program-progress';
 import { useColors } from '@/theme/colors';
 import { ThemeRoot } from '@/theme/theme-root';
 
@@ -144,12 +145,13 @@ function ConnectedMachine({ session, firmware }: Readonly<{ session: Session; fi
   return (
     <MachineContext value={{ ...session, firmware, check }}>
       <Banner />
-      <Tabs hasLogs={session.hasLogs} updateReady={!!firmware.release && !session.updating} />
+      <Tabs hasLogs={session.hasLogs} programShot={isProgramShot(session.balance?.programState)}
+        updateReady={!!firmware.release && !session.updating} />
     </MachineContext>
   );
 }
 
-function Tabs({ hasLogs, updateReady }: Readonly<{ hasLogs: boolean; updateReady: boolean }>) {
+function Tabs({ hasLogs, programShot, updateReady }: Readonly<{ hasLogs: boolean; programShot: boolean; updateReady: boolean }>) {
   const { accent } = useColors();
   // Unsaved input holds the tabs back. A tap on another one then only reports the press, and the guard asks.
   // A tap on the open tab again is never disabled, but must not close the page either.
@@ -167,7 +169,8 @@ function Tabs({ hasLogs, updateReady }: Readonly<{ hasLogs: boolean; updateReady
         <NativeTabs.Trigger.Icon sf="cup.and.saucer.fill" md="coffee" />
         <NativeTabs.Trigger.Label>Machine</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="doses" disabled={held} disablePopToTop={held}>
+      {/* The native pop ignores usePreventRemove, so it is off while Program by weight holds its page. */}
+      <NativeTabs.Trigger name="doses" disabled={held} disablePopToTop={held || programShot}>
         <NativeTabs.Trigger.Icon sf="drop.fill" md="water_drop" />
         <NativeTabs.Trigger.Label>Doses</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>

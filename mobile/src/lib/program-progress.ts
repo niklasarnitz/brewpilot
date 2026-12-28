@@ -9,6 +9,9 @@ export const doneStep = programSteps.length - 1;
 type ProgramState = (typeof programStates)[number];
 type Phase = 'idle' | 'taring' | 'running' | 'settling' | undefined;
 
+// While the shot pours or its result is saved, its page must stay open.
+export const isProgramShot = (state?: ProgramState) => state === 'running' || state === 'saving';
+
 // The step in progress, or the next one while the machine waits for the user (armed). After the
 // target the firmware reports saving both while it still weighs the drip (its scale phase is
 // settling) and while it writes the result (the group released the scale).

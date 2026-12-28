@@ -17,8 +17,8 @@ import { MachineContext, supportsCommands, type Session } from '@/context/machin
 import { isBusy, writeBlock } from '@/lib/activities';
 import { doseName, spokenDose, weighedTenths } from '@/lib/doses';
 import {
-  canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, notInBrewByWeight, programFailure,
-  programStep, programSteps, shotCorrection, supportsWeightLearning,
+  canArmWeight, closesAt, doneStep, endWeightLearning, isProgramShot, learnedDose, notInBrewByWeight,
+  programFailure, programStep, programSteps, shotCorrection, supportsWeightLearning,
 } from '@/lib/program-progress';
 import { scaleReading } from '@/lib/scales';
 import { tenths } from '@/lib/shot-format';
@@ -213,7 +213,7 @@ export default function ProgramByWeight() {
   const [pending, setPending] = useState<Command>();
   const sending = !!pending;
   const [error, setError] = useState('');
-  const shot = state === 'running' || state === 'saving';
+  const shot = isProgramShot(state);
   usePreventRemove(shot);
   const progress = programStep(state, balance?.phase);
   // The machine lets go of the scale after the drip, so keep its last weight, the step a
@@ -285,7 +285,7 @@ export default function ProgramByWeight() {
     mounted.current = true;
     const machineId = owner.current;
     const initial = latest.current.session.balance?.programState;
-    if (initial !== 'running' && initial !== 'saving') void send('open');
+    if (!isProgramShot(initial)) void send('open');
     // Leaving before a dose key was pressed ends the session and releases the scale.
     // end() queues behind a write still in flight and checks the machine's own state.
     return () => {

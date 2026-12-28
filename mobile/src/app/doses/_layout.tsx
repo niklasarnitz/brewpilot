@@ -1,6 +1,9 @@
 import { Stack } from 'expo-router';
 import { useStackOptions } from '@/hooks/use-stack-options';
 
+// A page opened by a link has the list below it.
+export const unstable_settings = { anchor: 'index' };
+
 export default function DosesLayout() {
   return (
     <Stack screenOptions={useStackOptions()}>

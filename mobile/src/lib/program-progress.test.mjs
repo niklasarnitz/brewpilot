@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { machineCommands } from '@/ble/machine-settings';
+import { machineCommands, programStates } from '@/ble/machine-settings';
 import { decode } from '@/ble/protocol';
 import { isBusy } from '@/lib/activities';
 import {
-  canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, programFailure, programStep, programSteps,
+  canArmWeight, closesAt, doneStep, endWeightLearning, isProgramShot, learnedDose, programFailure, programStep, programSteps,
   shotCorrection, supportsWeightLearning,
 } from '@/lib/program-progress';
+
+test('the page stays open only while the shot pours or saves', () => {
+  assert.deepEqual([undefined, ...programStates].filter(isProgramShot), ['running', 'saving']);
+});
 
 test('program steps follow the session state and the scale phase', () => {
   const step = (state, phase) => programSteps[programStep(state, phase).step];
