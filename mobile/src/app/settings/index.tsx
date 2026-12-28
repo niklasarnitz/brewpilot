@@ -11,6 +11,7 @@ import { networkSummary } from '@/lib/network';
 export default function Settings() {
   const { board, updating, firmware, snapshot, machineId, mqtt, setRequest } = use(MachineContext)!;
   const locked = !!updating;
+  const network = mqtt ? networkSummary(mqtt) : undefined;
   const nextFirmware = firmware.release?.version;
 
   function disconnect() {
@@ -42,7 +43,7 @@ export default function Settings() {
           <LinkRow label="Cleaning" href="/settings/cleaning" />
           <LinkRow label="Usage" href="/settings/usage" />
           {/* The values follow once they are read. */}
-          <LinkRow label="Wi-Fi & MQTT" value={mqtt && networkSummary(mqtt)} href="/settings/network" />
+          <LinkRow label="Wi-Fi & MQTT" value={mqtt === null ? 'Not available' : network} href="/settings/network" />
           <LinkRow label="Firmware" value={nextFirmware ? `Update ${nextFirmware}` : board?.firmware}
             tone={nextFirmware ? 'accent' : 'muted'} href="/settings/firmware" />
           {/* Also while reconnecting: it leads to the logs. */}

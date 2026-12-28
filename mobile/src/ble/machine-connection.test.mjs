@@ -104,10 +104,11 @@ test('scanning without a selection reports machines and never connects', async (
 
 test('a machine is ready before its first status, then streams', async (t) => {
   const m = await connected(t);
-  assert.deepEqual(m.names(), ['seen', 'seen', 'hasLogs']);
+  assert.deepEqual(m.names(), ['seen', 'seen', 'hasLogs', 'network']);
+  assert.equal(m.last('network')[1], null); // This machine offers no network settings.
   m.notify(scaleActivity, activity); // Ignored until the first status.
   m.notify(telemetry, status);
-  assert.deepEqual(m.names().slice(3), ['activity', 'ready', 'status']);
+  assert.deepEqual(m.names().slice(4), ['activity', 'ready', 'status']);
   const [, board] = m.last('ready');
   assert.deepEqual([board.id, board.name, typeof board.install], [id, 'Bar', 'function']);
   assert.equal(m.last('status')[2], 'Bar');

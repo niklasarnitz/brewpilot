@@ -50,7 +50,8 @@ export function useMachine() {
     setUpdating(undefined);
     setInstallNotice(failure);
   }));
-  const [mqtt, setMqtt] = useState<NetworkStatus>();
+  // Undefined until it is read, null if the machine offers no network settings.
+  const [mqtt, setMqtt] = useState<NetworkStatus | null>();
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);

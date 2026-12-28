@@ -344,6 +344,7 @@ export class MachineConnection {
     }
     if (find(characteristics, network)?.isWritableWithResponse && find(characteristics, networkConfig)?.isReadable)
       watchNetwork(device, this.signal, (job) => this.queue.add(job), () => this.queue.busy, this.on.network);
+    else this.on.network(null);
     this.subscriptions.push(device.monitorCharacteristicForService(service, scaleActivity,
       (error, data) => this.activityReceived(error, data)));
   }

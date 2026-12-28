@@ -21,7 +21,7 @@ export function watchNetwork(
   signal: AbortSignal,
   enqueue: <T>(job: () => Promise<T>) => Promise<T>,
   writing: () => boolean,
-  publish: Dispatch<SetStateAction<NetworkStatus | undefined>>,
+  publish: Dispatch<SetStateAction<NetworkStatus | null | undefined>>,
 ) {
   let config: NetworkStatus['config'];
   let configFailed = false;

@@ -59,9 +59,11 @@ function createFocus() {
 
 export default function NetworkSettings() {
   const { mqtt, connected } = use(MachineContext)!;
+  const missing = mqtt === null
+    ? 'Wi-Fi is not available on the machine right now. Restarting the machine may help.' : 'Reading network settings…';
   if (!mqtt) return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="px-4 py-4 ios:px-5">
-      <Text tone="muted">{connected ? 'Reading network settings…' : 'Waiting for the machine connection…'}</Text>
+      <Text tone="muted">{connected ? missing : 'Waiting for the machine connection…'}</Text>
     </ScrollView>
   );
   return <NetworkForm mqtt={mqtt} />;

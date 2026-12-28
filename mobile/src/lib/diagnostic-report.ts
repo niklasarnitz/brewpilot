@@ -7,7 +7,7 @@ type DiagnosticInput = {
   board?: Board;
   snapshot?: Snapshot;
   balance?: { link: number; monitorLost?: boolean };
-  mqtt?: { link: ReturnType<typeof decodeNetwork>['link'] | 'applying' | null };
+  mqtt?: { link: ReturnType<typeof decodeNetwork>['link'] | 'applying' | null } | null;
   lines?: readonly LogLine[];
   settings?: MachineSettings;
   health?: MachineHealth;
