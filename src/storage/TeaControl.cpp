@@ -3,6 +3,7 @@
 #include "Log.h"
 
 using Read = PreferenceHelper::Read;
+using WriteResult = PreferenceHelper::WriteResult;
 
 TeaControl::TeaControl(PreferenceHelper &preferences) : preferences(preferences) {}
 
@@ -40,12 +41,12 @@ CommandResult TeaControl::setDuration(uint32_t milliseconds, bool busy)
         return CommandResult::Busy;
     if (!canProgram())
         return CommandResult::StorageError;
-    bool attempted = false;
-    if (!preferences.setULong(PreferenceKey::TeaWaterMilliseconds, milliseconds, &attempted))
+    const auto write = preferences.setULong(PreferenceKey::TeaWaterMilliseconds, milliseconds);
+    if (write != WriteResult::Saved)
     {
         uint32_t stored = 0;
-        if (attempted && (preferences.readULong(PreferenceKey::TeaWaterMilliseconds, stored) == Read::Unavailable ||
-                          stored != savedMs))
+        if (write == WriteResult::Uncertain &&
+            (preferences.readULong(PreferenceKey::TeaWaterMilliseconds, stored) == Read::Unavailable || stored != savedMs))
         {
             writeUncertain = true;
             record.uncertain();

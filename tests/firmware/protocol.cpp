@@ -289,11 +289,35 @@ void wireScaleAssignments(Client &client)
     client.call(Op::SetScale, duplicate, Result::Invalid);
     client.call(Op::SetSecondaryScale, {1}, Result::Invalid);
     client.call(Op::SetSecondaryScale, {1, 7}, Result::Invalid);
+    client.call(Op::SetScale);
+    testFailAckKey = "SCALE_ID";
+    client.call(Op::SetScale, primary, Result::Storage);
+    testFailAckKey.clear();
+    client.call(Op::SetScale, Bytes(8), Result::Invalid);
+    client.access = CommandAccess::Operation;
+    client.call(Op::SetScale, primary, Result::Busy);
+    client.access = CommandAccess::Free;
+    client.call(Op::SetScale, primary, Result::Storage);
+    if constexpr (groupCount == 2)
+    {
+        client.call(Op::SetSecondaryScale, secondaryEdit, Result::Storage);
+        client.call(Op::SetSecondaryScale, {0}, Result::Storage);
+    }
+    client.f.tick(Event::NONE, Event::NONE, false, 5000);
     if constexpr (groupCount == 2)
     {
         secondaryEdit[0] = 0;
         client.call(Op::SetSecondaryScale, secondaryEdit, Result::Invalid);
         secondaryEdit[0] = 1;
+        client.call(Op::SetSecondaryScale, secondaryEdit);
+
+        // The old secondary no longer conflicts with a primary-only edit after readback.
+        testFailAckKey = "SCALE_ID";
+        client.call(Op::SetSecondaryScale, {0}, Result::Storage);
+        testFailAckKey.clear();
+        client.call(Op::SetScale, secondary, Result::Storage);
+        client.f.tick(Event::NONE, Event::NONE, false, 5000);
+        client.call(Op::SetScale, secondary);
         client.call(Op::SetScale, dual);
         auto changedPrimary = primary;
         changedPrimary[2] = 123;

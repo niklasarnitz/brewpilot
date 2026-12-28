@@ -270,12 +270,12 @@ Result setScale(const Machine &machine, const uint8_t *data, size_t size)
     if (!size)
         return Result(scale.clearScaleAssignments(editsBlocked(machine.access), machine.store));
     constexpr auto extended = identitySize + 1;
-    auto secondary = scale.secondaryIdentity();
-    if (size == extended && data[identitySize] == 0)
-        secondary.reset();
-    else if (size == extended + identitySize && data[identitySize] == 1)
+    if (size == identitySize)
+        return Result(scale.setScaleSlot(scale::ClientSlot::Primary, getIdentity(data), editsBlocked(machine.access), machine.store));
+    std::optional<scale::Identity> secondary;
+    if (size == extended + identitySize && data[identitySize] == 1)
         secondary = getIdentity(data + extended);
-    else if (size != identitySize)
+    else if (size != extended || data[identitySize] != 0)
         return Result::Invalid;
     return Result(scale.setScaleAssignments(getIdentity(data), secondary, editsBlocked(machine.access), machine.store));
 }
@@ -287,15 +287,12 @@ Result setSecondaryScale(const Machine &machine, const uint8_t *data, size_t siz
     else
     {
         auto &scale = machine.settings.scale;
-        const auto &primary = scale.scaleIdentity();
-        if (!primary)
-            return Result::Invalid;
         std::optional<scale::Identity> secondary;
         if (size == identitySize + 1 && data[0] == 1)
             secondary = getIdentity(data + 1);
         else if (size != 1 || data[0] != 0)
             return Result::Invalid;
-        return Result(scale.setScaleAssignments(*primary, secondary, editsBlocked(machine.access), machine.store));
+        return Result(scale.setScaleSlot(scale::ClientSlot::Secondary, secondary, editsBlocked(machine.access), machine.store));
     }
 }
 
@@ -440,10 +437,6 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
 }
 
 } // namespace
-
-bool editsBlocked(CommandAccess access) { return access != CommandAccess::Free; }
-bool teachingBlocked(CommandAccess access) { return access == CommandAccess::Programming || access == CommandAccess::Operation; }
-bool remoteDisarmBlocked(CommandAccess access) { return access == CommandAccess::Operation; }
 
 Reply execute(const Machine &machine, Session &session, const Request &request)
 {

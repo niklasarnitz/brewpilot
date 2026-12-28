@@ -179,13 +179,13 @@ bool PreferenceHelper::writeMachineName(std::string_view name)
     return saved;
 }
 
-bool PreferenceHelper::writeBlob(const char *key, const void *data, size_t size, bool *attempted)
+PreferenceHelper::WriteResult PreferenceHelper::writeBlob(const char *key, const void *data, size_t size)
 {
-    if (!open(attempted))
-        return false;
+    if (!open())
+        return WriteResult::Failed;
     const bool saved = preferences.putBytes(key, data, size) == size;
     close();
-    return saved;
+    return saved ? WriteResult::Saved : WriteResult::Uncertain;
 }
 
 PreferenceHelper::Read PreferenceHelper::readDiagnostics(diagnostics::Log &log)
@@ -212,7 +212,7 @@ PreferenceHelper::Read PreferenceHelper::dropDiagnostics()
 
 bool PreferenceHelper::writeDiagnostics(const diagnostics::Log &log)
 {
-    return writeBlob("DIAG", &log, sizeof(log));
+    return writeBlob("DIAG", &log, sizeof(log)) == WriteResult::Saved;
 }
 
 PreferenceHelper::Read PreferenceHelper::readUsage(usage::Record &record)
@@ -229,7 +229,7 @@ PreferenceHelper::Read PreferenceHelper::readUsage(usage::Record &record)
 
 bool PreferenceHelper::writeUsage(const usage::Record &record)
 {
-    return writeBlob("USAGE", &record, sizeof(record));
+    return writeBlob("USAGE", &record, sizeof(record)) == WriteResult::Saved;
 }
 
 namespace
@@ -267,7 +267,7 @@ PreferenceHelper::Read PreferenceHelper::CheckedPreferences::readCleaningRecord(
 bool PreferenceHelper::writeCleaning(const cleaning::Settings &settings)
 {
     const CleaningRecord record{cleaningVersion, settings};
-    return writeBlob(cleaningKey, &record, sizeof(record));
+    return writeBlob(cleaningKey, &record, sizeof(record)) == WriteResult::Saved;
 }
 
 namespace
@@ -334,27 +334,27 @@ bool PreferenceHelper::writeDoseCorrection(const DoseSettings &settings)
     return saved;
 }
 
-PreferenceHelper::DoseWrite PreferenceHelper::writeDoseSettings(const DoseSettings &settings,
-                                                                const DoseSettings *previous)
+PreferenceHelper::WriteResult PreferenceHelper::writeDoseSettings(const DoseSettings &settings,
+                                                                  const DoseSettings *previous)
 {
     CheckedPreferences store;
-    auto outcome = DoseWrite::Failed;
+    auto outcome = WriteResult::Failed;
     if (store.begin("brewpilot", false))
     {
-        outcome = DoseWrite::Uncertain;
+        outcome = WriteResult::Uncertain;
         if (store.putDoseRecord(settings))
-            outcome = DoseWrite::Saved;
+            outcome = WriteResult::Saved;
         else if (previous)
         {
             // A config edit always changes editable settings. A buffered correction
             // can differ from the durable window even when the edit did not publish.
             DoseSettings observed;
             if (store.readDoseRecord(observed) == Read::Loaded && observed.sameEditable(*previous))
-                outcome = DoseWrite::Failed;
+                outcome = WriteResult::Failed;
         }
         store.end();
     }
-    if (outcome != DoseWrite::Saved)
+    if (outcome != WriteResult::Saved)
         diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses));
     else
         diagnostics::journal.condition(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Doses), false);
@@ -408,21 +408,21 @@ PreferenceHelper::Read PreferenceHelper::readScaleIdentity(scale::Identity &iden
     return Read::Loaded;
 }
 
-bool PreferenceHelper::writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary,
-                                          bool *attempted)
+PreferenceHelper::WriteResult PreferenceHelper::writeScaleIdentity(const scale::Identity &identity,
+                                                                   std::optional<scale::Identity> secondary)
 {
     const uint8_t version = secondary ? scalePairVersion : sharedScaleVersion;
     const ScaleIdentityRecord record{version, identity, secondary.value_or(scale::Identity{})};
-    return writeBlob(scaleIdentityKey, &record, secondary ? sizeof(record) : sharedScaleSize, attempted);
+    return writeBlob(scaleIdentityKey, &record, secondary ? sizeof(record) : sharedScaleSize);
 }
 
-bool PreferenceHelper::removeScaleIdentity(bool *attempted)
+PreferenceHelper::WriteResult PreferenceHelper::removeScaleIdentity()
 {
-    if (!open(attempted))
-        return false;
+    if (!open())
+        return WriteResult::Failed;
     const bool removed = preferences.remove(scaleIdentityKey);
     close();
-    return removed;
+    return removed ? WriteResult::Saved : WriteResult::Uncertain;
 }
 
 namespace
@@ -453,7 +453,7 @@ PreferenceHelper::Read PreferenceHelper::dropShot(unsigned slot)
 
 bool PreferenceHelper::writeShot(unsigned slot, const shots::StoredBytes &bytes)
 {
-    return writeBlob(shotKey(slot).data(), bytes.data(), bytes.size());
+    return writeBlob(shotKey(slot).data(), bytes.data(), bytes.size()) == WriteResult::Saved;
 }
 
 bool PreferenceHelper::dropShots(bool withBoot)
@@ -553,27 +553,27 @@ ScalarSetting scalarSetting(PreferenceKey key)
 }
 } // namespace
 
-bool PreferenceHelper::setULong(PreferenceKey key, uint32_t value, bool *attempted)
+PreferenceHelper::WriteResult PreferenceHelper::setULong(PreferenceKey key, uint32_t value)
 {
     const auto [name, context] = scalarSetting(key);
     if (name == nullptr)
     {
         appLog("NVS", "Invalid write key");
-        return false;
+        return WriteResult::Failed;
     }
 
-    bool saved = false;
-    if (open(attempted))
+    auto result = WriteResult::Failed;
+    if (open())
     {
-        saved = preferences.putULong(name, value) == sizeof(uint32_t);
+        result = preferences.putULong(name, value) == sizeof(uint32_t) ? WriteResult::Saved : WriteResult::Uncertain;
         close();
     }
-    if (!saved)
+    if (result != WriteResult::Saved)
     {
         diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(context));
         appLog("NVS", "Write not confirmed: %s", name);
     }
-    return saved;
+    return result;
 }
 
 PreferenceHelper::Read PreferenceHelper::readULong(PreferenceKey key, uint32_t &value)
@@ -592,11 +592,9 @@ PreferenceHelper::Read PreferenceHelper::readULong(PreferenceKey key, uint32_t &
     return result;
 }
 
-bool PreferenceHelper::open(bool *opened)
+bool PreferenceHelper::open()
 {
     const bool success = preferences.begin("brewpilot", false);
-    if (opened)
-        *opened = success;
     if (!success)
         appLog("NVS", "Could not open NVS");
     return success;

@@ -57,18 +57,37 @@ void ScaleControl::endSearch()
 
 CommandResult ScaleControl::saveSelection(const ScaleAssignments::Pair &next, bool busy, PreferenceHelper &preferences)
 {
-    const bool changes = !(next == assignments.current());
-    const auto result = assignments.edit(next, editBlocked(busy), preferences);
-    if (changes && result == CommandResult::Ok)
+    if (assignments.ready() && next == assignments.current())
+        return CommandResult::Ok;
+    if (editBlocked(busy))
+        return CommandResult::Busy;
+    // An edit cannot replace or remove an assignment we could not read.
+    if (!assignments.ready() || !assignments.save(next, preferences))
+        return CommandResult::StorageError;
+    endSearch();
+    selectionSince = millis();
+    return CommandResult::Ok;
+}
+
+CommandResult ScaleControl::setScaleSlot(scale::ClientSlot slot, std::optional<scale::Identity> identity,
+                                         bool busy, PreferenceHelper &preferences)
+{
+    if constexpr (groupCount == 2)
     {
-        endSearch();
-        selectionSince = millis();
+        if (!assignments.ready())
+        {
+            if (identity && !scale::validIdentity(*identity))
+                return CommandResult::Invalid;
+            return editBlocked(busy) ? CommandResult::Busy : CommandResult::StorageError;
+        }
+        if (slot == scale::ClientSlot::Secondary)
+            return setScaleAssignments(scaleIdentity().value_or(scale::Identity{}), identity, busy, preferences);
     }
-    return result;
+    return setScaleAssignments(identity.value_or(scale::Identity{}), secondaryIdentity(), busy, preferences);
 }
 
 CommandResult ScaleControl::setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
-                                          bool busy, PreferenceHelper &preferences)
+                                                bool busy, PreferenceHelper &preferences)
 {
     if (!scale::validIdentity(primary))
         return CommandResult::Invalid;

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "domain/CommandResult.h"
 #include "domain/Scale.h"
 #include "storage/StoredRecord.h"
 #include <optional>
@@ -21,8 +20,8 @@ public:
     bool readDue() const;
     // Returns whether the pair changed.
     bool load(PreferenceHelper &preferences);
-    // Takes a valid pair. Without a primary, the record is removed.
-    CommandResult edit(const Pair &next, bool blocked, PreferenceHelper &preferences);
+    // Call only when ready and with a valid pair. Without a primary, the record is removed. Returns whether it was saved.
+    bool save(const Pair &next, PreferenceHelper &preferences);
 
 private:
     Pair pair;

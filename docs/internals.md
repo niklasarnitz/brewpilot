@@ -8,7 +8,7 @@ All settings and history live in 20 KiB of NVS, shared with Wi-Fi and the Blueto
 
 - **A save replaces exactly one key.** After a power cut, NVS returns either the complete old or the complete new value. Never erase a valid record first, and never spread one change over two keys.
 - **"Missing", "unreadable" and "temporarily unavailable" are different.** Missing means defaults. Unreadable means the read worked but the content doesn't fit, for example after a format change. That record is deleted, see [stored data](machine-protocol.md#stored-data). Unavailable means the open or read failed, so the firmware retries every five seconds while idle and keeps the last good values.
-- If a write fails and the result is unknown, only operations that depend on that record wait for an idle readback. For example, an uncertain scale assignment blocks weight starts, not timed or volumetric pours.
+- If a write fails and the result is unknown, only operations that depend on that record wait for an idle readback. An uncertain scale assignment blocks weight starts, not timed or volumetric pours. If the network is still waiting for its startup settings, it waits for readback rather than connecting with possibly replaced credentials.
 - Continuous works in every storage state.
 
 | Record | Content | Written |

@@ -73,10 +73,10 @@ void failedStoragePreservesSettings()
     };
     for (const auto &[key, name, setting] : scalars)
     {
-        require(machine.preferences.setULong(key, 37) && testStorage.at(name) == 37, "seed the scalar NVS key");
+        require(machine.preferences.setULong(key, 37) == PreferenceHelper::WriteResult::Saved && testStorage.at(name) == 37, "seed the scalar NVS key");
         const auto before = log.size;
         testFailWriteKey = name;
-        const bool saved = machine.preferences.setULong(key, 92);
+        const bool saved = machine.preferences.setULong(key, 92) == PreferenceHelper::WriteResult::Saved;
         testFailWriteKey.clear();
         require(!saved && testStorage.at(name) == 37, "a failed scalar write preserves the saved value");
         require(log.size == before + 1 && log.events[before].code == Code::SettingsWrite &&

@@ -117,6 +117,8 @@ public:
     void loadSelection(PreferenceHelper &preferences);
     void recover(PreferenceHelper &preferences); // Call only when idle.
     // Loop task only. Pass busy for active operations, OTA and the pass that stops them.
+    CommandResult setScaleSlot(scale::ClientSlot slot, std::optional<scale::Identity> identity,
+                               bool busy, PreferenceHelper &preferences);
     CommandResult setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
                                       bool busy, PreferenceHelper &preferences);
     // Forgets every assigned scale.

@@ -37,33 +37,26 @@ Result editCleaning(const network::Command &command, CleaningControl &control)
 
 Result assignScale(const network::Command &command, ScaleControl &control, PreferenceHelper &store)
 {
-    scale::Identity primary{{}, uint8_t(command.text[6]), scale::Driver(command.text[7])};
-    std::copy_n(command.text.begin(), primary.address.size(), primary.address.begin());
-    auto secondary = control.secondaryIdentity();
+    scale::Identity identity{{}, uint8_t(command.text[6]), scale::Driver(command.text[7])};
+    std::copy_n(command.text.begin(), identity.address.size(), identity.address.begin());
     if constexpr (groupCount == 2)
-    {
-        if (command.index == 1)
-        {
-            secondary = command.value ? std::optional(primary) : std::nullopt;
-            // The shared setter rejects an empty primary before touching either assignment.
-            primary = control.scaleIdentity().value_or(scale::Identity{});
-        }
-    }
-    return Result(control.setScaleAssignments(primary, secondary, false, store));
+        if (!command.value)
+            return Result(control.setScaleSlot(scale::ClientSlot::Secondary, std::nullopt, false, store));
+    return Result(control.setScaleSlot(scale::ClientSlot(command.index), identity, false, store));
 }
 
 Result execute(const network::Command &command, MachineSettings &settings, StateHandler &state, PreferenceHelper &store,
-               protocol::CommandAccess access)
+               CommandAccess access)
 {
     auto &control = settings.scale;
     if (command.kind == Kind::CancelArm)
     {
-        if (protocol::remoteDisarmBlocked(access))
+        if (remoteDisarmBlocked(access))
             return Result::Busy;
         control.disarmTeaching();
         return Result::Ok;
     }
-    if (protocol::editsBlocked(access))
+    if (editsBlocked(access))
         return Result::Busy;
     auto &dose = settings.dose;
     auto &counters = state.usageCounters();
@@ -123,7 +116,7 @@ Result execute(const network::Command &command, MachineSettings &settings, State
 } // namespace
 
 void processCommand(MachineSettings &settings, StateHandler &state, PreferenceHelper &store,
-                    protocol::CommandAccess access)
+                    CommandAccess access)
 {
     network::Command command;
     if (!network::takeCommand(command))

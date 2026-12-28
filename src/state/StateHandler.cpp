@@ -99,7 +99,16 @@ void StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
     counters.persist(preferences, canMaintainSettings);
 }
 
-bool StateHandler::idle() const { return !state.settingsBlockedByOperation() && !state.programming.busy(); }
+bool StateHandler::idle() const { return !editsBlocked(commandAccess()); }
+
+CommandAccess StateHandler::commandAccess(CommandAccess atStart) const
+{
+    if (atStart == CommandAccess::Operation || state.settingsBlockedByOperation())
+        return CommandAccess::Operation;
+    if (atStart == CommandAccess::Free && !state.programming.busy())
+        return CommandAccess::Free;
+    return settings.scale.reservesProgramming() ? CommandAccess::WeightSession : CommandAccess::Programming;
+}
 
 bool StateHandler::scaleWanted() const { return settings.scaleEnabled() && !state.updatingFirmware; }
 

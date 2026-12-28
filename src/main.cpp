@@ -62,8 +62,7 @@ void loop()
     }
     const auto startedAt = esp_timer_get_time();
     state.updatingFirmware = firmwareUpdate::loop(stateHandler.updateReadiness(), releaseService::directRestartAllowed());
-    const bool wasBlocked = state.settingsBlockedByOperation();
-    const bool wasProgramming = state.programming.busy();
+    const auto atStart = stateHandler.commandAccess();
 
     auto &scale = machineSettings.scale;
     if (state.updatingFirmware)
@@ -74,10 +73,8 @@ void loop()
     stateHandler.applyOutputs(stateActor);
     stateHandler.persist(preferenceHelper, firmwareUpdate::canWriteNewShotSlots());
 
-    // Operations ending in this pass still block edits until the next one.
-    const bool blocked = wasBlocked || state.settingsBlockedByOperation();
-    radios.processCommands(state, blocked, wasProgramming);
-    const bool idle = !blocked && !wasProgramming && !state.programming.busy();
+    radios.processCommands(atStart);
+    const bool idle = !editsBlocked(stateHandler.commandAccess(atStart));
     // Read again: this pass may have started a drink or finished a probe sample.
     releaseService::setMachineReady(idle ? stateHandler.updateReadiness() : UpdateReadiness::Blocked,
                                     firmwareUpdate::bootConfirmed());

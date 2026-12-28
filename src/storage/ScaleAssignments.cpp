@@ -5,6 +5,7 @@
 namespace
 {
 using Read = PreferenceHelper::Read;
+using WriteResult = PreferenceHelper::WriteResult;
 
 Read readPair(PreferenceHelper &preferences, ScaleAssignments::Pair &stored)
 {
@@ -36,24 +37,18 @@ bool ScaleAssignments::load(PreferenceHelper &preferences)
     return true;
 }
 
-CommandResult ScaleAssignments::edit(const Pair &next, bool blocked, PreferenceHelper &preferences)
+bool ScaleAssignments::save(const Pair &next, PreferenceHelper &preferences)
 {
-    if (ready() && next == pair)
-        return CommandResult::Ok;
-    if (blocked)
-        return CommandResult::Busy;
-    if (!ready())
-        return CommandResult::StorageError; // An edit cannot replace or remove an assignment we could not read.
-    bool attempted = false;
-    if (!(next.primary ? preferences.writeScaleIdentity(*next.primary, next.secondary, &attempted)
-                       : preferences.removeScaleIdentity(&attempted)))
+    const auto write = next.primary ? preferences.writeScaleIdentity(*next.primary, next.secondary)
+                                    : preferences.removeScaleIdentity();
+    if (write != WriteResult::Saved)
     {
         Pair stored;
-        if (attempted && (readPair(preferences, stored) == Read::Unavailable || !(stored == pair)))
+        if (write == WriteResult::Uncertain && (readPair(preferences, stored) == Read::Unavailable || !(stored == pair)))
             record.uncertain();
         diagnostics::journal.record(diagnostics::Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
-        return CommandResult::StorageError;
+        return false;
     }
     pair = next;
-    return CommandResult::Ok;
+    return true;
 }

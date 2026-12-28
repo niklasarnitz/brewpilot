@@ -1,6 +1,7 @@
 #include "state/State.h"
 
 #include "config/SelectedMachine.h"
+#include "domain/CommandAccess.h"
 #include <tuple>
 
 bool DoseIntent::operator!=(const DoseIntent &other) const
@@ -74,3 +75,7 @@ bool State::operationBusy() const
 }
 
 bool State::settingsBlockedByOperation() const { return updatingFirmware || operationBusy(); }
+
+bool editsBlocked(CommandAccess access) { return access != CommandAccess::Free; }
+bool teachingBlocked(CommandAccess access) { return access == CommandAccess::Programming || access == CommandAccess::Operation; }
+bool remoteDisarmBlocked(CommandAccess access) { return access == CommandAccess::Operation; }

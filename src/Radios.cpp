@@ -21,21 +21,13 @@ void Radios::start()
     startBle(mac);
 }
 
-void Radios::processCommands(const State &state, bool waterOperationBlocked, bool wasProgramming)
+void Radios::processCommands(CommandAccess atStart)
 {
-    using protocol::CommandAccess;
-    // Each queue can claim programming. Ask again before serving the next one.
-    const auto access = [&] {
-        if (waterOperationBlocked)
-            return CommandAccess::Operation;
-        if (!wasProgramming && !state.programming.busy())
-            return CommandAccess::Free;
-        return settings.scale.reservesProgramming() ? CommandAccess::WeightSession : CommandAccess::Programming;
-    };
     network::pause(firmwareUpdate::needsBleRadio());
-    network::processSettings(protocol::editsBlocked(access()));
-    network::setCommandBusy(waterOperationBlocked, protocol::editsBlocked(access()));
-    homeAssistant::processCommand(settings, machine, store, access());
+    const auto access = machine.commandAccess(atStart);
+    network::processSettings(editsBlocked(access));
+    network::setCommandAccess(access);
+    homeAssistant::processCommand(settings, machine, store, access);
 
     static protocol::Session bleSession;
     protocol::Request request;
@@ -43,9 +35,11 @@ void Radios::processCommands(const State &state, bool waterOperationBlocked, boo
     {
         if (bleSession.token != token)
             bleSession = {token, 0};
-        publishProtocolReply(protocol::execute({settings, machine, history, store, access()}, bleSession, request));
+        // Home Assistant may have claimed or released programming in this pass.
+        const protocol::Machine target{settings, machine, history, store, machine.commandAccess(atStart)};
+        publishProtocolReply(protocol::execute(target, bleSession, request));
     }
-    network::setCommandBusy(state.settingsBlockedByOperation(), state.programming.busy());
+    network::setCommandAccess(machine.commandAccess());
 }
 
 void Radios::publish(const telemetry::Snapshot &snapshot)

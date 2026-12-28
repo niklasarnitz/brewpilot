@@ -32,7 +32,8 @@ public:
     // it, record that and report Missing, or Unavailable if that fails. Unavailable data may be fine and is never
     // deleted. Only the network, diagnostics and shot readers report Unreadable. Their callers delete it.
     enum class Read { Missing, Loaded, Unreadable, Unavailable };
-    enum class DoseWrite { Saved, Failed, Uncertain };
+    // Failed left the old record in flash. Uncertain may have replaced it: read it back before relying on it.
+    enum class WriteResult { Saved, Failed, Uncertain };
 
 private:
     struct CheckedPreferences : Preferences
@@ -49,7 +50,7 @@ private:
         bool putDoseRecord(const DoseSettings &settings);
     } preferences;
 
-    bool writeBlob(const char *key, const void *data, size_t size, bool *attempted = nullptr);
+    WriteResult writeBlob(const char *key, const void *data, size_t size);
 
 public:
     // This start found the whole settings partition unusable, so the startup libraries erased it.
@@ -72,13 +73,11 @@ public:
     bool writeCleaning(const cleaning::Settings &settings);
 
     Read readDoseSettings(DoseSettings &settings);
-    DoseWrite writeDoseSettings(const DoseSettings &settings, const DoseSettings *previous = nullptr);
+    WriteResult writeDoseSettings(const DoseSettings &settings, const DoseSettings *previous = nullptr);
     bool writeDoseCorrection(const DoseSettings &settings);
     Read readScaleIdentity(scale::Identity &identity, std::optional<scale::Identity> &secondary);
-    // These writes set attempted once the store is open. Only then can a failed write have changed flash.
-    bool writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary = std::nullopt,
-                            bool *attempted = nullptr);
-    bool removeScaleIdentity(bool *attempted = nullptr);
+    WriteResult writeScaleIdentity(const scale::Identity &identity, std::optional<scale::Identity> secondary = std::nullopt);
+    WriteResult removeScaleIdentity();
 
     // Shot reads and boot reservation need an open handle; a slot write opens its own.
     Read readShot(unsigned slot, shots::Record &record);
@@ -90,11 +89,11 @@ public:
     Read reserveBoot(uint32_t &boot, uint32_t atLeast, uint32_t highestStored, bool hiddenSlots);
     Read loadHistoryNamespace(uint64_t &value, bool bootReserved, bool earlierShots, bool hiddenSlots);
 
-    bool setULong(PreferenceKey key, uint32_t value, bool *attempted = nullptr); // Like writeScaleIdentity.
+    WriteResult setULong(PreferenceKey key, uint32_t value);
 
     Read readULong(PreferenceKey key, uint32_t &value);
 
-    bool open(bool *opened = nullptr);
+    bool open();
 
     void close();
 };

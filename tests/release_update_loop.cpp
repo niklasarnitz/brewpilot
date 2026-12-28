@@ -387,7 +387,7 @@ int main(int argc, char **argv)
         assert(releaseService::checking() && !mayStartBluetooth(0));
         releaseService::skipCheck();
         assert(!releaseService::checking() && mayStartBluetooth(0));
-        releaseService::skipCheck(); // The network task repeats it on every pass.
+        releaseService::skipCheck();
         assert(!releaseService::checking());
         poll();
         assert(!task); // Bluetooth has the memory now.

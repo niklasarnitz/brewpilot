@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/CommandAccess.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -43,20 +44,6 @@ struct Session
     uint32_t token = 0;
     uint32_t last = 0;
 };
-
-// What the machine is doing, as far as commands from the app and Home Assistant are concerned.
-enum class CommandAccess : uint8_t
-{
-    Free,
-    WeightSession, // Program by Weight holds the programming reservation.
-    Programming,   // Something else holds it, or held it when this pass began.
-    Operation,     // Water, a firmware update, or the pass that ends either.
-};
-bool editsBlocked(CommandAccess access);
-// Open and Arm. The app may repeat them within its own session and may always cancel.
-bool teachingBlocked(CommandAccess access);
-// Home Assistant's cancel, which must never end a pour.
-bool remoteDisarmBlocked(CommandAccess access);
 
 struct Machine
 {

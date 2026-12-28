@@ -724,11 +724,11 @@ bool setDisplayName(std::string_view name)
 void disconnected() { transfer = {}; }
 void pause(bool value) { paused = value; }
 bool settingsUnreadable() { return configRetry.pending(); }
-void setCommandBusy(bool busy, bool programming)
+void setCommandAccess(CommandAccess access)
 {
-    if ((cancelEpoch.load() & 1) != busy)
+    if ((cancelEpoch.load() & 1) != remoteDisarmBlocked(access))
         ++cancelEpoch;
-    if ((settingEpoch.load() & 1) != (busy || programming))
+    if ((settingEpoch.load() & 1) != editsBlocked(access))
         ++settingEpoch;
 }
 
@@ -776,9 +776,16 @@ void processSettings(bool busy)
         return applyStored(stored, saved);
     bool missingSaved;
     if (!received.packet.decode(settings, &saved, &missingSaved))
+    {
         reply.store({received.id, missingSaved ? CommandResult::StorageError : CommandResult::Invalid});
+        applyStored(stored, saved); // A rejected edit can be the first successful read.
+    }
     else if (stored == Read::Unavailable || !PreferenceHelper::writeNetwork(encode(settings)))
+    {
+        if (configPending)
+            configRetry.start(); // The write may have replaced the startup snapshot.
         reply.store({received.id, CommandResult::StorageError});
+    }
     else
     {
         configPending = false; // The edit replaces the stored settings.
@@ -787,6 +794,5 @@ void processSettings(bool busy)
         xQueueOverwrite(configurations, &settings);
         reply.store({received.id, CommandResult::Ok});
     }
-    applyStored(stored, saved); // A rejected edit can be the first successful read.
 }
 } // namespace network

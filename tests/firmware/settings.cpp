@@ -15,7 +15,7 @@ void settingsKeyMapping()
     testStorage["T_M"] = 5050;
 
     PreferenceHelper preferences;
-    require(preferences.writeDoseSettings({DoseMode::Volumetric, values}) == PreferenceHelper::DoseWrite::Saved,
+    require(preferences.writeDoseSettings({DoseMode::Volumetric, values}) == PreferenceHelper::WriteResult::Saved,
             "seed the active dose snapshot");
     MachineSettings volumes{preferences};
     volumes.setup();
@@ -120,7 +120,8 @@ void settingsInvalidAndLoadFailure()
     uint32_t scalar = 77;
     require(preferences.readULong(PreferenceKey::INVALID, scalar) == Read::Unreadable && scalar == 77,
             "invalid key must leave the destination untouched");
-    require(!preferences.setULong(PreferenceKey::INVALID, 123), "invalid preference key must not save");
+    require(preferences.setULong(PreferenceKey::INVALID, 123) == PreferenceHelper::WriteResult::Failed,
+            "invalid preference key must not save");
     for (Event event : {Event::CONTINUOUS, Event::CONTINUOUS_HELD, Event::AUTO_BACKFLUSH, Event::NONE})
         require(volumes.dose.setTarget(Preset(event), DoseMode::Volumetric, 123, false) != CommandResult::Ok, "non-dose events must not save a dose");
     require(testStorage == startupStorage && testBlobs == startupBlobs,
@@ -128,7 +129,7 @@ void settingsInvalidAndLoadFailure()
 
     require(volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 71, false) == CommandResult::Ok, "seed active dose");
     require(volumes.tea.setDuration(8000, false) == CommandResult::Ok, "seed active tea");
-    require(preferences.writeDoseSettings({DoseMode::Volumetric, {99, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Saved,
+    require(preferences.writeDoseSettings({DoseMode::Volumetric, {99, 0, 0, 0}}) == PreferenceHelper::WriteResult::Saved,
             "change stored dose independently");
     testStorage["T_M"] = 9000;
     testFailOpen = true;
@@ -208,7 +209,7 @@ void persistencePowerCuts()
         interrupt([&newNetwork](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
         interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot); });
         constexpr auto key = PreferenceKey::TeaWaterMilliseconds;
-        require(store.setULong(key, 7), "seed scalar record");
+        require(store.setULong(key, 7) == PreferenceHelper::WriteResult::Saved, "seed scalar record");
         interrupt([](PreferenceHelper &p) { p.setULong(key, 3); });
         uint32_t value = 0;
         require(store.readULong(key, value) == Read::Loaded && value == (committed ? 3u : 7u),
@@ -245,7 +246,7 @@ void doseSnapshotValidation()
     DoseSettings taught{DoseMode::Volumetric, {2497, 71, 0, 0}};
     taught.weighed[0] = {2500, 420, 16000};
     taught.weighed[1] = {70, 180, 257143};
-    require(m.preferences.writeDoseSettings(taught) == PreferenceHelper::DoseWrite::Saved, "seed doses taught by weight");
+    require(m.preferences.writeDoseSettings(taught) == PreferenceHelper::WriteResult::Saved, "seed doses taught by weight");
     m.volumes.setup();
     require(m.volumes.dose.settings().sameEditable(taught), "taught weights survive a reboot");
     const auto current = testBlobs.at("DOSE_CFG");
@@ -279,7 +280,7 @@ void doseSnapshotValidation()
     require(m.volumes.dose.setMode(DoseMode::Timed, false) == CommandResult::Ok &&
                 m.volumes.dose.settings().weighed[1] == WeighedDose{}, "a new unit cannot reuse a flow per pulse");
 
-    require(m.preferences.writeDoseSettings({DoseMode::Volumetric, {63, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Saved,
+    require(m.preferences.writeDoseSettings({DoseMode::Volumetric, {63, 0, 0, 0}}) == PreferenceHelper::WriteResult::Saved,
             "seed valid settings to construct an obsolete-width snapshot");
     auto obsolete = testBlobs.at("DOSE_CFG").substr(0, 152);
     obsolete[0] = 1;
@@ -290,7 +291,7 @@ void doseSnapshotValidation()
 
     for (const auto &corrupt : {DoseSettings{DoseMode(3), {}}, DoseSettings{DoseMode::BrewByWeight, {1001, 0, 0, 0}}})
     {
-        require(m.preferences.writeDoseSettings(corrupt) == PreferenceHelper::DoseWrite::Saved,
+        require(m.preferences.writeDoseSettings(corrupt) == PreferenceHelper::WriteResult::Saved,
                 "inject a structurally complete but invalid snapshot");
         m.volumes.setup();
         require(m.volumes.dose.ready() && m.volumes.dose.settings().sameEditable(DoseSettings{}) && !testBlobs.count("DOSE_CFG"),
@@ -374,7 +375,7 @@ void doseRecovery()
     require(m.volumes.dose.ready() && m.volumes.dose.settings().sameEditable(DoseSettings{}) && !testStorage.count("DOSE_CFG"),
             "a damaged record gives way to unset doses");
     const DoseSettings replacement{DoseMode::BrewByWeight, {0, 183, 0, 349}, {{{'S', 'h', 'o', 'r', 't'}}}};
-    require(store.writeDoseSettings(replacement) == PreferenceHelper::DoseWrite::Saved, "seed named weight targets");
+    require(store.writeDoseSettings(replacement) == PreferenceHelper::WriteResult::Saved, "seed named weight targets");
     m.volumes.setup();
     const auto writes = testBlobWrites;
     require(m.volumes.dose.setTarget(Preset(4), DoseMode::BrewByWeight, 183, false) == CommandResult::Invalid, "a nonexistent dose slot cannot be set");
@@ -524,7 +525,8 @@ void corruptStorageIsIsolated()
     require(machine.volumes.tea.setDuration(3000, false) == CommandResult::Ok && store.writeCleaning({10000, 5000, 6, 100}),
             "seed independent settings");
     machine.volumes.setup();
-    require(store.setULong(PreferenceKey::TeaWaterMilliseconds, 9000), "seed temporarily unavailable tea record");
+    require(store.setULong(PreferenceKey::TeaWaterMilliseconds, 9000) == PreferenceHelper::WriteResult::Saved,
+            "seed temporarily unavailable tea record");
     testStorage["DOSE_CFG"] = 17; // Wrong NVS type.
     testFailWriteKey = "DOSE_CFG";
     testFailReadKey = "T_M";

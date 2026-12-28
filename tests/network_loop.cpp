@@ -50,7 +50,9 @@ static auto stored = network::encode({1883, "first", "password", "old", "u", "se
 static bool failRead;
 static bool unavailableRead;
 static bool failWrite;
+static bool loseWriteAck;
 static unsigned writes;
+static unsigned storageAccesses;
 static std::string savedName = "Saved Café";
 static bool failNameWrite;
 static auto nameRead = PreferenceHelper::Read::Loaded;
@@ -68,6 +70,7 @@ bool PreferenceHelper::writeMachineName(std::string_view name)
 }
 network::Packet PreferenceHelper::readNetwork(Read *read)
 {
+    ++storageAccesses;
     if (read)
     {
         *read = stored.length ? Read::Loaded : Read::Missing;
@@ -81,6 +84,7 @@ network::Packet PreferenceHelper::readNetwork(Read *read)
 static bool failDrop = false;
 PreferenceHelper::Read PreferenceHelper::dropNetwork()
 {
+    ++storageAccesses;
     if (failDrop)
         return Read::Unavailable;
     stored = {};
@@ -88,11 +92,12 @@ PreferenceHelper::Read PreferenceHelper::dropNetwork()
 }
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
 {
+    ++storageAccesses;
     if (failWrite)
         return false;
     ++writes;
     stored = packet;
-    return true;
+    return !loseWriteAck;
 }
 
 namespace
@@ -192,7 +197,7 @@ void testReconfiguration()
     sendSetting("cleaning_cycles", "9");
     beforeSend = nullptr;
     assert(writes == 1 && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Free);
     assert(!takeCommand(command));
     sendSetting("scale_mode", "Volumetric");
     sendSetting("cleaning_cycles", "8");
@@ -203,7 +208,7 @@ void testCommandBurst()
 {
     using namespace network;
     Command command;
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Free);
     broker.event(nullptr, nullptr, MQTT_EVENT_ANY, nullptr);
     sendCommandTopic("brewpilot/test/cleaning_cycles/set", "255", true);
     sendCommandTopic("brewpilot/test/cleaning_cycles/set", "255", false, true);
@@ -241,43 +246,43 @@ void testCommandBurst()
         sendSetting("cleaning_cycles", "9");
     sendSetting("cleaning_cycles", "10");
     assert(pending.size() == 4);
-    setCommandBusy(true, false);
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Operation);
+    setCommandAccess(CommandAccess::Free);
     assert(!takeCommand(command) && pending.empty());
     sendSetting("scale_mode", "Volumetric");
     sendSetting("cleaning_cycles", "7");
-    setCommandBusy(true, false);
+    setCommandAccess(CommandAccess::Operation);
     for (int i = 0; i < 8; ++i)
         sendSetting("cleaning_cycles", "6");
     assert(!takeCommand(command));
     sendSetting("scale_mode", "Volumetric");
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Free);
     assert(!takeCommand(command));
 
     // The MQTT task resumes an interrupted enqueue after STOP.
-    beforeSend = [] { setCommandBusy(true, false); setCommandBusy(false, false); };
+    beforeSend = [] { setCommandAccess(CommandAccess::Operation); setCommandAccess(CommandAccess::Free); };
     sendSetting("cleaning_cycles", "7");
     beforeSend = nullptr;
     assert(!takeCommand(command));
 
     sendSetting("scale_mode", "Volumetric");
-    setCommandBusy(false, true);
+    setCommandAccess(CommandAccess::Programming);
     sendSetting("cleaning_cycles", "8");
     assert(!takeCommand(command));
     sendSetting("cancel_arm", "PRESS");
     assert(takeCommand(command) && command.kind == Command::Kind::CancelArm);
     sendSetting("scale_mode", "Volumetric");
     sendSetting("clear_diagnostics", "PRESS");
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Free);
     assert(!takeCommand(command));
     sendSetting("reset_usage", "PRESS"); // The old un-ticketed payload is no longer a command.
     assert(!takeCommand(command));
     sendSetting("scale_mode", "Volumetric");
     assert(!takeCommand(command));
-    setCommandBusy(false, true);
+    setCommandAccess(CommandAccess::WeightSession);
     sendSetting("cancel_arm", "PRESS");
     assert(takeCommand(command) && command.kind == Command::Kind::CancelArm);
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Free);
 }
 
 void testBleSettings()
@@ -317,11 +322,10 @@ void testBleSettings()
     write({1, 73, 0x80, 0});
     write({1, 74, 0x80, 0});
     status(74, Result::Busy);
-    failRead = true;
+    const auto accesses = storageAccesses;
     network::processSettings(true);
-    failRead = false;
+    assert(storageAccesses == accesses);
     status(73, Result::Busy);
-    assert(config.read(connection) == expected); // A busy edit never deletes an unreadable record.
     write({1, 75, 0x80, 0});
     failWrite = true;
     network::processSettings(false);
@@ -573,9 +577,9 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(broker.configs - configsBefore == 14 + 12 * groupCount);
         assert(broker.details == 1 && broker.diagnostics == 1);
         const auto clear = actionPayload("clear_diagnostics");
-        network::setCommandBusy(false, true);
+        network::setCommandAccess(CommandAccess::Programming);
         sendSetting("clear_diagnostics", clear.c_str());
-        network::setCommandBusy(false, false);
+        network::setCommandAccess(CommandAccess::Free);
         sendSetting("clear_diagnostics", clear.c_str());
         assert(!network::takeCommand(command));
         homeAssistant::Details changed{};
@@ -878,6 +882,21 @@ int main()
         assert(!network::settingsUnreadable() && saved.port == (type ? 1883 : 0));
     }
     assert(applied == 3 && writes == 1 && saved.generation == 1);
+    // A forget can reach flash even when its acknowledgement is lost during startup recovery.
+    stored = enabled;
+    unavailableRead = true;
+    start(inactive);
+    unavailableRead = false;
+    const uint8_t forget[]{1, 61, 0x80, 0};
+    inactive.characteristics[0]->write(peer, forget, sizeof(forget));
+    loseWriteAck = true;
+    network::processSettings(false);
+    loseWriteAck = false;
+    assert(inactive.characteristics[0]->read(peer).at(2) == uint8_t(CommandResult::StorageError));
+    assert(applied == 3 && network::settingsUnreadable());
+    fake::now += 5000;
+    network::processSettings(false);
+    assert(applied == 4 && !saved.ssid[0] && !network::settingsUnreadable());
     writes = 0;
     stored = {};
     NimBLEService unconfigured;
