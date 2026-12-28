@@ -74,7 +74,7 @@ function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
   return (
     <Card className="gap-3">
       <Text variant="headline">Diagnostic history</Text>
-      <View className="flex-row gap-3">
+      <View className="flex-row flex-wrap gap-3">
         <Filter label="Severity" options={['All', 'Warnings', 'Errors']} value={severity} onChange={setSeverity} />
         <Filter label="Subsystem" options={['All', ...diagnosticSources]} value={source} onChange={setSource} />
       </View>

@@ -1,6 +1,7 @@
 import { View } from 'react-native';
 import { Host, Picker } from '@expo/ui';
 import { Text } from '@/components/ui/text';
+import { useLargeText } from '@/hooks/use-large-text';
 
 type ChoiceProps = Readonly<{
   label: string; options: readonly string[]; value: number; onChange: (value: number) => void; blocked?: boolean;
@@ -25,10 +26,11 @@ export function Choice(props: ChoiceProps) {
   );
 }
 
-// Narrows a list. Filters share a row in equal widths. The Android picker draws its own box.
+// Narrows a list. Filters share a wrapping row in equal widths, or take a line each with large text. The Android picker draws its own box.
 export function Filter(props: ChoiceProps) {
+  const largeText = useLargeText();
   return (
-    <View className="flex-1 gap-1">
+    <View className={largeText ? 'w-full gap-1' : 'flex-1 gap-1'}>
       <Text variant="detail" tone="muted">{props.label}</Text>
       <View className="min-h-12 justify-center rounded-xl ios:bg-page">
         <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>

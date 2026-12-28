@@ -85,7 +85,7 @@ function DoseEditor({ data, blocked: busy, run }: CommandForm<MachineSettings>) 
       <Card className="gap-3">
         <Choice label="Dose mode" options={doseModeLabels} value={nextMode} onChange={setNextMode} blocked={blocked} />
         <Text variant="detail" tone="muted">Current mode: {doseModeLabels[mode]}. Both groups share one set of targets. Continuous does not use a dose target.</Text>
-        <Action label="Change mode" off={blocked || nextMode === mode} run={changeMode} />
+        <Action destructive label="Change mode" off={blocked || nextMode === mode} run={changeMode} />
       </Card>
       <Card className="gap-3">
         <Text variant="headline">Shared dose targets</Text>

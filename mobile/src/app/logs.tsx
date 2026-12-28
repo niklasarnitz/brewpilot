@@ -60,7 +60,7 @@ export default function Console() {
       <TabHeader title="Logs" />
       <Card className="gap-3">
         <Field accessibilityLabel="Search logs" placeholder="Search logs" autoCorrect={false} onChangeText={setSearch} />
-        <View className="flex-row gap-3">
+        <View className="flex-row flex-wrap gap-3">
           <Filter label="Severity" options={logSeverities} value={severity} onChange={setSeverity} />
           <Filter label="Subsystem" options={['All', ...sources.slice(1)]} value={sourceIndex} onChange={(index) => setSource(sources[index])} />
         </View>
