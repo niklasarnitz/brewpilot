@@ -1,7 +1,7 @@
 import { MachineCommandRejected, type MachineRequest } from '@/lib/machine-commands';
 import { readLiveSamples, readShotSummaries } from '@/lib/shot-protocol';
 import { storedId, type createShotHistory } from '@/lib/shot-history';
-import { minimumShotMs, weightsOf, type FinishedShot, type Sample } from '@/lib/shots';
+import { minimumShotMs, type FinishedShot, type Sample } from '@/lib/shots';
 
 type Store = Pick<Awaited<ReturnType<typeof createShotHistory>>, 'merge' | 'discardCapture'>;
 type Window = {
@@ -106,9 +106,9 @@ export function shotSync(machineId: string, store: Store) {
     finished(): FinishedShot[] {
       return Array.from(windows).flatMap(([group, window]) => {
         const last = window.curve.at(-1);
-        if (window.active || window.start === undefined || !last || last.t < minimumShotMs || !weightsOf(window.curve).length) return [];
+        if (window.active || window.start === undefined || !last || last.t < minimumShotMs) return [];
         return [{
-          key: window.key, group, button: window.button ?? -1, seconds: last.t / 1000,
+          key: window.key, group, button: window.button ?? -1, start: window.start, seconds: last.t / 1000,
           curve: [...window.curve, ...settlingSamples(window)],
         }];
       });

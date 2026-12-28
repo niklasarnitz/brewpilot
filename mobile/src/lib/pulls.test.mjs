@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { trackPulls } from '@/lib/pulls';
+import { recordedSeconds, trackPulls } from '@/lib/pulls';
 
 const idle = { extracting: false, cycle: 0 };
 const pull = { extracting: true, cycle: 0 };
@@ -37,4 +37,13 @@ test('a pull whose start or end the app missed has no time', () => {
   assert.deepEqual(states([1000, pull], [1250, pull]), [undefined]);
   assert.deepEqual(states([1000, idle], [5000, pull], [5250, pull]), [undefined]);
   assert.deepEqual(states([1000, idle], [1250, pull], [9000, idle]), [undefined]);
+});
+
+test('an ended pull takes the duration of its own record only', () => {
+  const finished = [{ key: 'a', group: 1, start: 1600 }, { key: 'b', group: 2, start: 1000 }];
+  const shots = [{ key: 'a', duration: 257 }, { key: 'b', duration: 301, incomplete: true }];
+  assert.equal(recordedSeconds({ start: 1250 }, 1, finished, shots), 25.7);
+  assert.equal(recordedSeconds({ start: 1250 }, 1, finished, []), undefined); // Not arrived yet, or deleted.
+  assert.equal(recordedSeconds({ start: 1250 }, 2, finished, shots), undefined);
+  assert.equal(recordedSeconds({ start: 30_000 }, 1, finished, shots), undefined); // The app only has the shot before.
 });

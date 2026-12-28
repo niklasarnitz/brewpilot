@@ -144,7 +144,7 @@ export function useShotHistory(
     missing,
     readCurve,
     live: request ? selected?.live ?? [] : [],
-    finished: (selected?.finished ?? []).filter(({ key }) => !closed.includes(key)),
+    finished: (selected?.finished ?? []).map((shot) => ({ ...shot, closed: closed.includes(shot.key) })),
     closeFinished: (key: string) => setClosed((old) => [...old, key]),
     issue: selected?.issue ?? '',
     remove: machineId ? async (id: string) => (await openShotHistory()).remove(machineId, id) : undefined,

@@ -16,7 +16,9 @@ import { useLargeText } from '@/hooks/use-large-text';
 import { activitiesFor, programmingTarget } from '@/lib/activities';
 import { doseName } from '@/lib/doses';
 import { formatDuration } from '@/lib/format';
+import { recordedSeconds } from '@/lib/pulls';
 import { pulseCount } from '@/lib/shot-format';
+import { weightsOf } from '@/lib/shots';
 
 type Group = Snapshot['groups'][number];
 
@@ -66,6 +68,7 @@ export default function Dashboard() {
   ] as const;
   const status = reconnecting ? 'Reconnecting…' : activities.join(' · ') || 'Idle';
   const activityTone = activities.length ? 'live' : 'muted';
+  const lastShots = finishedShots.filter(({ closed, curve }) => !closed && weightsOf(curve).length > 0);
   const warnings = machineWarnings(state, twoGroups, settings?.doseState);
   return (
     <ScrollView
@@ -95,7 +98,7 @@ export default function Dashboard() {
         {groups.map((g, i) => {
           const running = g.extracting && !g.cycle;
           const pull = pulls[i] ?? (running ? live.find(({ group }) => group === i + 1) : undefined);
-          const showTime = !!pull && !(running && reconnecting);
+          const showTime = !!pull && (running ? !reconnecting : !lastShots.some(({ group }) => group === i + 1));
           return (
             g.enabled && (
               <Card key={i} className="flex-1 gap-1.5">
@@ -112,7 +115,10 @@ export default function Dashboard() {
                   <Text variant="detail" tone="muted" className="flex-1 pt-0.5">
                     {groupDetail(g, settings)}
                   </Text>
-                  {showTime && <PullTime key={pull.start} pull={pull} />}
+                  {showTime && (
+                    <PullTime key={pull.start} pull={pull}
+                      recorded={running ? undefined : recordedSeconds(pull, i + 1, finishedShots, shots)} />
+                  )}
                 </View>
                 {meters && g.extracting && !g.cycle && (
                   <>
@@ -137,9 +143,9 @@ export default function Dashboard() {
         <LiveShot key={shot.group} shot={shot} name={doseName(settings, shot.button)} twoGroups={twoGroups}
           targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} />
       ))}
-      {finishedShots.map((shot) => (
+      {lastShots.map((shot) => (
         <FinishedShot key={shot.key} shot={shot} record={shots.find(({ key }) => key === shot.key)}
-          name={doseName(settings, shot.button)} twoGroups={twoGroups} targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} close={closeFinishedShot} />
+          name={doseName(settings, shot.button)} twoGroups={twoGroups} targetWeight={targetWeights?.[shot.button] ?? 0} close={closeFinishedShot} />
       ))}
       {balance && <ScaleCard balance={balance} twoGroups={twoGroups} />}
       <Card className="py-0.5">

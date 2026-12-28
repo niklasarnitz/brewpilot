@@ -42,13 +42,16 @@ export type LiveShot = {
   curve: Sample[];
 };
 
-// The last weighed shot of a group. Its card stays until the user closes it or the next shot starts.
+// The last shot of a group that the app watched. start is Unix ms. If a scale weighed it, its card stays until
+// the user closes it or the next shot starts.
 export type FinishedShot = {
   key: string;
   group: number;
   button: number;
+  start: number;
   seconds: number;
   curve: Sample[];
+  closed?: boolean;
 };
 
 // The weight line in grams. Empty when no scale weighed the shot.
