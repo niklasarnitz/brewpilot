@@ -27,7 +27,7 @@ A power cut can lose whatever is still waiting for an idle moment.
 
 ## Shot IDs
 
-A shot ID is 64 bits: the boot number in the upper half, a running number in the lower half. The boot number is saved before the first ID of a boot is issued, so an ID never repeats. Diagnostic events carry the same boot number.
+A shot ID is 64 bits: the boot number in the upper half, a running number in the lower half. The firmware takes the greater of `SHOT_EPOCH` + 1 and the diagnostic journal's boot number and saves it before issuing the first ID. Diagnostic events carry the same boot number.
 
 If the boot number can't be read right now, shots wait in RAM without an ID and dispensing continues. If it is damaged, the firmware deletes the stored shots and starts a new history with a new random namespace, so the app never mixes up old and new shots.
 

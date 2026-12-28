@@ -197,10 +197,9 @@ void startupHistoryRecovery()
     shot.seq = 21;
     constexpr shots::Id previousId = 0x100000015;
     shot.id = previousId;
-    seedNumbering(1);
+    seedNumbering(3);
     require(m.preferences.writeShot(1, shots::encodeStored(shot)), "seed a previous boot's newest slot");
     shot.id = 0;
-    testStorage["BOOTS"] = 3;
     testFailOpen = true;
     m.history.load(m.preferences);
     require(log.size == 1 && log.events[0].code == Code::HistoryUnreadable && log.events[0].severity == Severity::Error &&
@@ -215,7 +214,7 @@ void startupHistoryRecovery()
     const auto &total = log.totals[unsigned(Code::HistoryUnreadable)];
     require(testStorage.at("SHOT_EPOCH") == 4 && log.boot == 4 && log.events[0].at.boot == 4 &&
                 total.first.boot == 4 && total.last.boot == 4,
-            "shots and journal share one boot number above both older counters, including for earlier events of this boot");
+            "shots and journal share one boot number above the stored counter, including for earlier events of this boot");
 
     ShotHistory history;
     testFailOpen = true;
@@ -246,7 +245,7 @@ void startupHistoryRecovery()
     history.save(m.preferences);
     history.save(m.preferences);
     require(shots::newest(history.entries()) == 24 && stored(23).weight == 362 && stored(24).weight == 250 && stored(24).outcome == uint8_t(shots::Outcome::Target) &&
-                testStorage.at("SHOT_EPOCH") == 5 && testStorage.at("BOOTS") == 3,
+                testStorage.at("SHOT_EPOCH") == 5,
             "recovery leaves the unsettled shot for the next commit");
 
     ShotHistory overlapping;
@@ -725,7 +724,7 @@ void shotHistoryRecords()
     m.volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 7, false);
     m.volumes.setup();
     history.load(m.preferences);
-    require(testStorage.at("SHOT_EPOCH") == 1 && !testStorage.count("BOOTS"), "the first power-on is boot 1");
+    require(testStorage.at("SHOT_EPOCH") == 1, "the first power-on is boot 1");
 
     // A dose that reaches its target after 6.04 s.
     const time_t before = time(nullptr);
