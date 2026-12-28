@@ -94,7 +94,7 @@ After 100 shots of at least five seconds, a group shows a cleaning reminder, in 
 | Boiler filling too long | The boiler has been filling for 120 seconds |
 | Backflush and brewing at the same time | One group cleans while the other brews |
 
-They never stop the water. They end by themselves. The **Machine** tab of the app lists them, together with a lost scale and other faults that are present now. New errors also open a popup. Past ones are under **Settings → Diagnostics**: the last 20 in the history, and how often each occurred under **Fault totals**. The live logs are there too.
+They never stop the water. They end by themselves. The **Machine** tab of the app lists them, together with a lost scale and other faults that are present now. New errors also open a popup. Past ones, except backflush during brewing, are under **Settings → Diagnostics**: the last 20 in the history, and how often each occurred under **Fault totals**. A failed Wi-Fi update is only in the history. The live logs are there too.
 
 ## Connect the app
 
