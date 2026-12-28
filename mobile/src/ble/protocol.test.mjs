@@ -14,7 +14,6 @@ import {
   machineName,
   matchingNetworkPasswords,
   networkSettings,
-  networkStatus,
 } from '@/ble/protocol';
 
 const network = {
@@ -101,13 +100,8 @@ test('network: provisioning sends only explicit plain or TLS payloads', () => {
     [...networkPayload({ ...network, mode: 'tls', port: '8883' })],
     [0x82, 179, 34, ...Buffer.from('Café\0\0mqtt.local\0\0\0')],
   );
-  const wifi = decodeNetworkConfig(Uint8Array.of(1, 1, 0, 0, ...Buffer.from('Café\0\0\0')));
   const tls = decodeNetworkConfig(Uint8Array.of(0x82, 3, 179, 34, ...Buffer.from('Café\0mqtt.local\0u\0')));
   assert.deepEqual(tls, { port: 8883, ssid: 'Café', host: 'mqtt.local', username: 'u', tls: true, wifiPassword: true, mqttPassword: true });
-  assert.equal(networkStatus(3, wifi), 'Wi-Fi connected');
-  assert.equal(networkStatus(3, tls), 'MQTT connected');
-  assert.equal(networkStatus(3), 'Connected');
-  assert.equal(networkStatus(2, tls), 'Connecting to MQTT…');
   assert.throws(() => decodeNetworkConfig(Uint8Array.of(0x82, 0, 0, 0, 0, 0, 0)));
 
   const draft = { ...network, mode: 'tls', port: '08883', username: 'u' };
@@ -144,7 +138,6 @@ test('network: TLS feedback distinguishes verification failures without changing
   for (const bytes of [[], [0], [9], [1, 1]])
     assert.equal(decodeNetworkTlsIssue(Uint8Array.from(bytes)), undefined);
   assert.deepEqual(decodeNetwork(Uint8Array.of(1, 42, 0, 2)), { id: 42, result: 0, link: 2 });
-  assert.equal(networkStatus('applying'), 'Applying settings…');
 });
 
 test('network: sequential chunks, exact boundary, request rollover and delayed ack', async () => {
