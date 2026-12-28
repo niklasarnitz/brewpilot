@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { buttons, type Snapshot } from '@/ble/protocol';
-import type { FinishedShot, LiveShot, Shot } from '@/lib/shots';
-import { applyShotChanges, missingShots, type StoredShot } from '@/lib/shot-history';
+import type { FinishedShot, LiveShot } from '@/lib/shots';
+import { applyShotChanges, listShots, type StoredShot } from '@/lib/shot-history';
 import { openShotHistory } from '@/lib/shot-store';
 import type { decodeScaleActivity } from '@/ble/machine-settings';
 import type { MachineRequest } from '@/lib/machine-commands';
@@ -134,8 +134,7 @@ export function useShotHistory(
 
   const selected = machineId !== undefined && state?.machineId === machineId ? state : undefined;
   const stored = selected?.stored;
-  const shots = useMemo(() => (stored ?? []).filter((shot): shot is Shot => !('deleted' in shot)), [stored]);
-  const missing = useMemo(() => missingShots(stored ?? []), [stored]);
+  const { shots, missing } = useMemo(() => listShots(stored ?? []), [stored]);
   const readCurve = useCallback(async (key: string) => (
     machineId ? (await openShotHistory()).curve(machineId, key) : undefined
   ), [machineId]);

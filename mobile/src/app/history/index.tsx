@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { doseName } from '@/lib/doses';
+import { shotTime } from '@/lib/shot-format';
 import type { Shot } from '@/lib/shots';
 
 const keyOf = (shot: Shot) => shot.key;
@@ -14,10 +15,11 @@ const keyOf = (shot: Shot) => shot.key;
 export default function History() {
   const { shots, missingShots, machineId, historyIssue, settings, snapshot } = use(MachineContext)!;
   const twoGroups = hasTwoGroups(snapshot);
+  const today = new Date().toDateString();
   const renderShot = useCallback<ListRenderItem<Shot>>(({ item }) => (
-    <ShotRow shot={item} name={doseName(settings, item.button)} twoGroups={twoGroups} machineId={machineId}
-      missing={missingShots.get(item.key) ?? 0} />
-  ), [settings, twoGroups, machineId, missingShots]);
+    <ShotRow shot={item} name={doseName(settings, item.button)} time={shotTime(item, twoGroups, new Date(today))}
+      machineId={machineId} missing={missingShots.get(item.key) ?? 0} />
+  ), [settings, twoGroups, today, machineId, missingShots]);
   return (
     <FlatList
       className="bg-page"

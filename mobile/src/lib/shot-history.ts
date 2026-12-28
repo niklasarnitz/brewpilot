@@ -26,7 +26,7 @@ function parseEntry(data?: string): Entry | Deletion | undefined {
   if (data === undefined) return undefined;
   try {
     const entry = JSON.parse(data) as Entry | Deletion;
-    if (!entry || isDeletion(entry) || !('curve' in entry) || Array.isArray(entry.curve)) return entry;
+    if (isDeletion(entry) || Array.isArray(entry.curve)) return entry;
     return 'outcome' in entry ? { ...entry, curve: undefined } : undefined;
   } catch {
     return undefined;
@@ -91,12 +91,11 @@ function storedShot(key: string, entry: Entry | Deletion): StoredShot | undefine
   return { ...shot, key };
 }
 
+const byNumber = (a: StoredShot, b: StoredShot) => (a.boot ?? 0) - (b.boot ?? 0) || (a.seq ?? 0) - (b.seq ?? 0);
+const newestNumberFirst = (a: StoredShot, b: StoredShot) => byNumber(b, a) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 const timeOf = (shot: StoredShot) => 'deleted' in shot ? -1 : shot.time ?? -1;
 
-function compareShots(a: StoredShot, b: StoredShot) {
-  return timeOf(b) - timeOf(a) || (b.boot ?? 0) - (a.boot ?? 0) ||
-    (b.seq ?? 0) - (a.seq ?? 0) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-}
+const compareShots = (a: StoredShot, b: StoredShot) => timeOf(b) - timeOf(a) || newestNumberFirst(a, b);
 
 export function applyShotChanges(shots: readonly StoredShot[], changes: Changes) {
   const updated = [...changes.values()].filter((shot) => shot !== undefined).sort(compareShots);
@@ -113,42 +112,68 @@ export function applyShotChanges(shots: readonly StoredShot[], changes: Changes)
 
 const idOf = ({ key }: StoredShot) => BigInt(key.slice(key.lastIndexOf(':') + 1));
 
-// How many shots are missing right before a listed one, by its key. The machine numbers its shots one by one,
-// so a jump between two listed shots shows how many never reached the app. Shots before the first one are
-// unknown, and so are those between two namespaces, because an erased machine starts again at 1.
-export function missingShots(shots: readonly StoredShot[]) {
-  const histories = new Map<string, StoredShot[]>();
-  for (const shot of shots) {
+// What the history shows, newest first, and how many shots are missing below a listed one, by its key.
+//
+// The machine numbers its shots one by one, so a jump between two listed shots shows how many never reached the
+// app. Shots before the first one are unknown, and so are those between two namespaces, because an erased machine
+// starts again at 1. The count is a minimum: a machine that lost power before saving a shot uses its number again
+// after the restart, and the app cannot tell how many numbers it used twice.
+export function listShots(stored: readonly StoredShot[]) {
+  const histories = new Map<string, { numbered: StoredShot[]; unnumbered: StoredShot[] }>();
+  for (const shot of stored) {
     const namespace = shot.key.slice(0, Math.max(0, shot.key.lastIndexOf(':')));
-    const history = histories.get(namespace);
-    if (history) history.push(shot);
-    else histories.set(namespace, [shot]);
+    const history = histories.get(namespace) ?? { numbered: [], unnumbered: [] };
+    histories.set(namespace, history);
+    (shot.seq === null ? history.unnumbered : history.numbered).push(shot);
   }
+
+  // Without a clock a shot has no time. It goes next to the shot numbered before it, or else after it.
+  const placed = new Map<string, number>();
+  for (const { numbered } of histories.values()) {
+    numbered.sort(byNumber);
+    let time = numbered.map(timeOf).find((known) => known >= 0) ?? -1;
+    for (const shot of numbered) {
+      if (timeOf(shot) >= 0) time = timeOf(shot);
+      else if (time >= 0 && !('deleted' in shot)) placed.set(shot.key, time);
+    }
+  }
+  const shots = stored.filter((shot): shot is Shot => !('deleted' in shot));
+  if (placed.size) {
+    const placeOf = (shot: Shot) => placed.get(shot.key) ?? timeOf(shot);
+    shots.sort((a, b) => placeOf(b) - placeOf(a) || newestNumberFirst(a, b));
+  }
+
   const missing = new Map<string, number>();
-  for (const history of histories.values()) {
-    // A machine that lost power before saving a shot uses its number again after the restart.
-    const numbered = history.filter(({ seq }) => seq !== null)
-      .sort((a, b) => (a.boot ?? 0) - (b.boot ?? 0) || (a.seq ?? 0) - (b.seq ?? 0));
+  const position = new Map(shots.map(({ key }, i) => [key, i]));
+  for (const { numbered, unnumbered } of histories.values()) {
     // The app watched these, but never got their numbers. Their IDs tell which jump they belong to.
-    const unnumbered = history.filter(({ seq }) => seq === null).map(idOf);
+    const ids = unnumbered.map(idOf);
     let previous: StoredShot | undefined;
-    let listed = false;
     let count = 0;
+    // The lowest listed shot since the last gap, which goes below it: shots of two groups that end together can be
+    // listed in another order than they are numbered.
+    let lowest: string | undefined;
+    let gap = 0;
     for (const shot of numbered) {
       const jump = previous ? (shot.seq ?? 0) - (previous.seq ?? 0) - 1 : 0;
       if (previous && jump > 0) {
         const from = idOf(previous);
         const to = idOf(shot);
-        count += Math.max(0, jump - unnumbered.filter((id) => id > from && id < to).length);
+        count += Math.max(0, jump - ids.filter((id) => id > from && id < to).length);
       }
       previous = shot;
       if ('deleted' in shot) continue;
-      if (listed && count) missing.set(shot.key, count);
-      listed = true;
+      if (lowest === undefined) lowest = shot.key;
+      else if (count) {
+        if (gap) missing.set(lowest, gap);
+        lowest = shot.key;
+        gap = count;
+      } else if (position.get(shot.key)! > position.get(lowest)!) lowest = shot.key;
       count = 0;
     }
+    if (lowest !== undefined && gap) missing.set(lowest, gap);
   }
-  return missing;
+  return { shots, missing };
 }
 
 export async function createShotHistory(database: Pick<
@@ -260,10 +285,12 @@ export async function createShotHistory(database: Pick<
       return serialize(async () => {
         let removed = 0;
         await database.withExclusiveTransactionAsync(async (tx) => {
-          const result = await tx.runAsync(`
-            DELETE FROM shot_history WHERE machine_id = ? AND shot_id = ?
-            AND json_type(data, '$.outcome') IS NULL AND json_type(data, '$.curve') IS NOT NULL
-          `, machineId, key);
+          const row = await tx.getFirstAsync<{ data: string }>(
+            'SELECT data FROM shot_history WHERE machine_id = ? AND shot_id = ?', machineId, key,
+          );
+          const saved = parseEntry(row?.data);
+          if (saved !== undefined && (isDeletion(saved) || 'outcome' in saved)) return;
+          const result = await tx.runAsync('DELETE FROM shot_history WHERE machine_id = ? AND shot_id = ?', machineId, key);
           removed = result.changes;
         });
         if (removed) publish(machineId, new Map([[key, undefined]]));

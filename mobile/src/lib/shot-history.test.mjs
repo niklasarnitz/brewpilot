@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { applyShotChanges, createShotHistory, missingShots } from '@/lib/shot-history';
+import { applyShotChanges, createShotHistory, listShots } from '@/lib/shot-history';
 import { MachineCommandRejected } from '@/lib/machine-commands';
 import { readLiveSamples, readShotSummaries } from '@/lib/shot-protocol';
 import { shotSync } from '@/lib/shot-sync';
@@ -477,8 +477,18 @@ test('a curve that is missing, unreadable or deleted is none, and unreadable sho
   save('2', JSON.stringify({ ...summary, id: '2', curve: 'x' }));
   save('3', JSON.stringify({ id: '3', curve: null }));
   save('4', JSON.stringify({ ...summary, id: '4' }));
+  save('6', '{"id":"6"}');
+  save('7', '5');
   assert.deepEqual((await store.load('hardware-a')).map(({ id }) => id), ['2', '4']);
-  for (const id of ['1', '2', '3', '4', '5']) assert.equal(await store.curve('hardware-a', keyFor(id)), undefined);
+  for (const id of ['1', '2', '3', '4', '5', '6', '7']) assert.equal(await store.curve('hardware-a', keyFor(id)), undefined);
+  for (const id of ['6', '7']) await store.merge('hardware-a', namespace, [{ id, curve }]);
+  assert.deepEqual(await store.curve('hardware-a', keyFor('6')), curve);
+  // A flush is dropped whatever its row holds, a shot with a summary never.
+  save('8', '{"curve":[{');
+  save('9', '{}');
+  for (const id of ['4', '6', '7', '8', '9']) await store.discardCapture('hardware-a', namespace, id);
+  assert.deepEqual(db.prepare('SELECT shot_id FROM shot_history ORDER BY shot_id').all().map((row) => row.shot_id),
+    ['1', '2', '3', '4'].map((id) => keyFor(id)));
   await store.merge('hardware-a', namespace, ['1', '2', '3'].map((id) => ({ ...summary, id, curve })));
   for (const id of ['1', '2', '3']) assert.deepEqual(await store.curve('hardware-a', keyFor(id)), curve);
   await store.remove('hardware-a', keyFor('2'));
@@ -514,7 +524,7 @@ const numbered = (ns, ...shots) => shots.map(([boot, seq, what], i) => ({
   ...(what === 'deleted' ? { deleted: true } : { time: i }),
 }));
 const gaps = (...shots) => {
-  const missing = missingShots(shots.toReversed());
+  const { missing } = listShots(shots.toReversed());
   return shots.flatMap(({ key, seq }) => missing.has(key) ? [[seq, missing.get(key)]] : []);
 };
 
@@ -545,4 +555,38 @@ test('numbers that start again or repeat never make a gap', () => {
   assert.deepEqual(gaps(...numbered(namespace, [4, 90], [4, 91]), ...erased), [[5, 1]]);
   // The machine lost power before it saved 20 and 21, and used the numbers again.
   assert.deepEqual(gaps(...numbered(namespace, [4, 19], [4, 20], [4, 21], [5, 20], [5, 21], [5, 24])), [[24, 2]]);
+});
+
+// The numbers as listed from top to bottom, with the gaps as text.
+const shown = (...stored) => {
+  const { shots, missing } = listShots(stored.toSorted((a, b) => (b.time ?? -1) - (a.time ?? -1) || b.boot - a.boot || b.seq - a.seq));
+  return shots.flatMap(({ key, seq }) => missing.has(key) ? [seq, `${missing.get(key)} missing`] : [seq]);
+};
+const timed = (times, ...shots) => numbered(namespace, ...shots).map((shot, i) => ({ ...shot, time: times[i] }));
+
+test('shots without a time are listed by their number, with the gap where it belongs', () => {
+  assert.deepEqual(shown(...timed([null, null, null], [1, 1], [2, 2], [2, 5])), [5, '2 missing', 2, 1]);
+  assert.deepEqual(shown(...timed([10, 20, null, null, 50], [1, 1], [1, 2], [2, 5], [2, 6], [3, 7])), [7, 6, 5, '2 missing', 2, 1]);
+  assert.deepEqual(shown(...timed([null, null, 30, 40], [1, 1], [1, 2], [2, 6], [2, 7])), [7, 6, '3 missing', 2, 1]);
+  // Another history keeps its place.
+  const older = numbered(nextNamespace, [9, 90]).map((shot) => ({ ...shot, time: 5 }));
+  assert.deepEqual(shown(...older, ...timed([10, null], [1, 1], [2, 2])), [2, 1, 90]);
+});
+
+test('a gap goes below all shots that came after it, also if two groups are listed in another order', () => {
+  assert.deepEqual(shown(...timed([10, 32, 31, 40], [1, 1], [1, 5], [1, 6], [1, 7])), [7, 5, 6, '3 missing', 1]);
+});
+
+test('loading reads the curve only of shots the machine has not sent yet', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  let rows = [];
+  const plain = adapter(db);
+  const store = await createShotHistory({
+    ...plain, async getAllAsync(...query) { rows = await plain.getAllAsync(...query); return rows; },
+  });
+  const curve = [{ t: 5500, index: '0', grams: 1, pulses: 0 }];
+  await store.merge('hardware-a', namespace, [{ ...summary, id: '1', curve }, { id: '2', curve }]);
+  assert.equal((await store.load('hardware-a')).length, 2);
+  assert.deepEqual(rows.map(({ key, data }) => [key, 'curve' in JSON.parse(data)]), [[keyFor('1'), false], [keyFor('2'), true]]);
 });

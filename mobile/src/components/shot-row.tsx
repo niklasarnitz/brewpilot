@@ -6,12 +6,13 @@ import { Card } from '@/components/ui/card';
 import { Chevron } from '@/components/ui/chevron';
 import { Text } from '@/components/ui/text';
 import { formatCount } from '@/lib/format';
-import { shotAmount, shotOutcome, shotTime, tenths } from '@/lib/shot-format';
+import { shotAmount, shotOutcome, tenths } from '@/lib/shot-format';
 import type { Shot } from '@/lib/shots';
 
 // One shot of the list, then how many are missing before it. Memoized, because the page renders with every status.
-export const ShotRow = memo(function ShotRow({ shot, name, twoGroups, machineId, missing }: Readonly<{
-  shot: Shot; name: string; twoGroups: boolean; machineId?: string; missing: number;
+// So everything that can change is a property, also the time: "Today" ends at midnight.
+export const ShotRow = memo(function ShotRow({ shot, name, time, machineId, missing }: Readonly<{
+  shot: Shot; name: string; time: string; machineId?: string; missing: number;
 }>) {
   const gap = `${formatCount(missing)} ${missing === 1 ? 'shot' : 'shots'} missing`;
   return (
@@ -20,7 +21,7 @@ export const ShotRow = memo(function ShotRow({ shot, name, twoGroups, machineId,
         <Pressable accessibilityRole="link" className="active:opacity-60">
           <Card className="flex-row items-center gap-3 py-3">
             <View className="flex-1 gap-0.5">
-              <Text variant="detail" tone="muted">{shotTime(shot, twoGroups)}</Text>
+              <Text variant="detail" tone="muted">{time}</Text>
               <DoseName button={shot.button} name={name} />
               <Text variant="detail" tone={shot.outcome === 2 ? 'error' : 'muted'}>{shotOutcome(shot)}</Text>
             </View>

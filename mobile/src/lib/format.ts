@@ -29,10 +29,9 @@ export function formatDuration(seconds: number) {
 }
 
 // Takes Unix ms: "Today 14:03", "27 Dec 14:03", or with the year if it is not the current one.
-export function formatDate(time: number) {
+export function formatDate(time: number, now = new Date()) {
   const date = new Date(time);
   const clock = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const now = new Date();
   if (date.toDateString() === now.toDateString()) return `Today ${clock}`;
   const year = date.getFullYear() === now.getFullYear() ? undefined : 'numeric';
   return `${date.toLocaleDateString([], { day: 'numeric', month: 'short', year })} ${clock}`;

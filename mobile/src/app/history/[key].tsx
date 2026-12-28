@@ -13,6 +13,8 @@ import { doseName } from '@/lib/doses';
 import { shotDetails, shotTime } from '@/lib/shot-format';
 import { weightsOf, type Sample, type Shot } from '@/lib/shots';
 
+type Read = { shot: Shot; curve?: Sample[]; status: 'loading' | 'loaded' | 'failed' };
+
 export default function ShotDetail() {
   const { key, machineId: routeMachineId } = useLocalSearchParams<{ key: string; machineId?: string }>();
   const { shots, machineId } = use(MachineContext)!;
@@ -26,31 +28,33 @@ export default function ShotDetail() {
 }
 
 // The list has no curves. A changed shot is a new object, so a curve that is still growing is read again.
+// Until then the shot stays as it was, because a new duration with the old curve would look like missing samples.
 function useCurve(shot: Shot) {
   const { readShotCurve } = use(MachineContext)!;
-  const [state, setState] = useState<{ curve?: Sample[]; status: 'loading' | 'loaded' | 'failed' }>({ status: 'loading' });
+  const [state, setState] = useState<Read>({ shot, status: 'loading' });
   useEffect(() => {
     let active = true;
     readShotCurve(shot.key).then(
-      (curve) => { if (active) setState({ curve, status: 'loaded' }); },
-      () => { if (active) setState((old) => ({ ...old, status: 'failed' })); },
+      (curve) => { if (active) setState({ shot, curve, status: 'loaded' }); },
+      () => { if (active) setState((old) => ({ ...(old.curve ? old : { shot }), status: 'failed' })); },
     );
     return () => { active = false; };
   }, [shot, readShotCurve]);
   return state;
 }
 
-function curveHint(shot: Shot, { curve, status }: ReturnType<typeof useCurve>) {
+function curveHint({ shot, curve, status }: Read) {
   if (status === 'failed') return 'Could not load the curve. Open the shot again to retry.';
   if (!shot.byWeight || (curve && weightsOf(curve).length)) return '';
   if (status === 'loading') return 'Loading curve…';
   return 'No weight curve. The app has to be connected during the shot to record one.';
 }
 
-function Details({ shot }: Readonly<{ shot: Shot }>) {
+function Details({ shot: latest }: Readonly<{ shot: Shot }>) {
   const { settings, snapshot, removeShot } = use(MachineContext)!;
-  const curve = useCurve(shot);
-  const hint = curveHint(shot, curve);
+  const read = useCurve(latest);
+  const { shot, curve, status } = read;
+  const hint = curveHint(read);
   const remove = useCallback(() => {
     confirmChange('Delete shot?', 'This removes the shot and its curve from this phone only.', 'Delete', () => {
       void removeShot?.(shot.key).then(
@@ -65,8 +69,8 @@ function Details({ shot }: Readonly<{ shot: Shot }>) {
       contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
     >
       <Stack.Screen options={{ title: shotTime(shot, hasTwoGroups(snapshot)) }} />
-      <ShotResult shot={shot} name={doseName(settings, shot.button)} curve={curve.curve}>
-        {!!hint && <Text variant="detail" tone={curve.status === 'failed' ? 'error' : 'muted'}>{hint}</Text>}
+      <ShotResult shot={shot} name={doseName(settings, shot.button)} curve={curve}>
+        {!!hint && <Text variant="detail" tone={status === 'failed' ? 'error' : 'muted'}>{hint}</Text>}
       </ShotResult>
       <Card className="py-2.5">
         <Rows>

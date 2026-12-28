@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chartAxis, flowOf, samplesMissing } from '@/lib/shots';
+import { chartAxis, flowOf, samplesMissing, wholeTenths } from '@/lib/shots';
 import { doseName, spokenDose, weighedTarget, weighedTenths } from '@/lib/doses';
 import { pulseCount, shotDetails, shotOutcome, shotTime } from '@/lib/shot-format';
 
@@ -26,6 +26,7 @@ test('a shot names its group next to the time, only on a machine with two', () =
   assert.doesNotMatch(shotTime(shot, false), /Group/);
   assert.match(shotTime({ ...shot, estimatedTime: true }, true), / \(estimated\) · Group 2$/);
   assert.equal(shotTime({ time: null, group: 1 }, true), 'Time unknown · Group 1');
+  assert.doesNotMatch(shotTime(shot, true, new Date(shot.time + 86_400_000)), /Today/); // The list stayed open.
   // A capture without a summary may not know its group.
   assert.equal(shotTime({ time: null, group: 0 }, true), 'Time unknown');
 });
@@ -87,4 +88,8 @@ test('a curve says if samples are missing at its start, in between or at its end
   assert.equal(samplesMissing(curve.slice(1), 0.5), true);
   assert.equal(samplesMissing([curve[0], curve[2]], 0.5), true);
   assert.equal(samplesMissing([], 10), false);
+});
+
+test('a time from the app is cut off to tenths like the one in the machine record', () => {
+  for (let ms = 5000; ms < 90_000; ms++) assert.equal(wholeTenths(ms / 1000), Math.floor(ms / 100));
 });

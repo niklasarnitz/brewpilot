@@ -59,6 +59,9 @@ export function weightsOf(curve: Sample[]) {
   return curve.flatMap(({ t, grams }) => grams === null ? [] : [{ t, v: grams }]);
 }
 
+// Seconds in whole tenths, cut off like the machine does, so that the time stays when its record arrives.
+export const wholeTenths = (seconds: number) => Math.floor(Math.round(seconds * 1000) / 100);
+
 // Whether samples are missing at the start, in between or at the end of a shot this long.
 export function samplesMissing(curve: Sample[], seconds: number) {
   const last = curve.at(-1);

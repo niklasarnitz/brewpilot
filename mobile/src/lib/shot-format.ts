@@ -3,8 +3,8 @@ import { formatCount, formatDate } from '@/lib/format';
 import type { Shot } from '@/lib/shots';
 
 // When a shot ended, and on which group if the machine has two.
-export function shotTime({ time, estimatedTime, group }: Pick<Shot, 'time' | 'estimatedTime' | 'group'>, twoGroups: boolean) {
-  const date = time === null ? 'Time unknown' : formatDate(time);
+export function shotTime({ time, estimatedTime, group }: Pick<Shot, 'time' | 'estimatedTime' | 'group'>, twoGroups: boolean, now?: Date) {
+  const date = time === null ? 'Time unknown' : formatDate(time, now);
   return `${date}${estimatedTime ? ' (estimated)' : ''}${twoGroups && group ? ` · Group ${group}` : ''}`;
 }
 
