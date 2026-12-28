@@ -36,8 +36,10 @@ export function currentFaults({ snapshot, settings, balance, active }: Readonly<
       faults.push(`${name}Scale signal lost. Water keeps running. Watch the cup and press STOP on the machine.`);
   });
   for (const code of lastingCodes) {
-    // The line above already says that the doses are unreadable.
-    const contexts = (active[code] ?? 0) & (code === 0 && dosesUnavailable ? ~1 : ~0);
+    let contexts = active[code] ?? 0;
+    if (code === 0 && dosesUnavailable) contexts &= ~1; // The line above already says it.
+    // A failed save of the cleaning settings stays set until other values are saved, so it may be long over.
+    if (code === 1) contexts &= ~(1 << 3);
     if (contexts) faults.push(`${faultTitle(code, contexts, twoGroups)}.`);
   }
   return faults;

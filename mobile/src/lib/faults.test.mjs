@@ -38,6 +38,13 @@ test('unreadable settings are one line, and doses are not named twice', () => {
   assert.equal(faults(state, { 0: 1 }, unavailable).length, 1);
 });
 
+test('a failed save of the cleaning settings does not stay in the list', () => {
+  const state = machine([group, single]);
+  assert.deepEqual(faults(state, { 1: 0b1000 }), []);
+  assert.deepEqual(faults(state, { 1: 0b1001 }), ['Settings save failed: Doses.']);
+  assert.deepEqual(faults(state, { 0: 0b1000 }), ['Unreadable settings: Cleaning.']);
+});
+
 test('a scale lost during a weighed shot warns that water keeps running', () => {
   const lost = { link: 4, phase: 'running', grams: null };
   const ready = { link: 3, phase: 'running', grams: 12 };
