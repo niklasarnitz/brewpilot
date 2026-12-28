@@ -1,17 +1,18 @@
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { buttons, doseModeLabels } from '@/ble/protocol';
 import { type MachineCommands, type MachineSettings, parseTarget, parseUnsigned, validDoseName } from '@/ble/machine-settings';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
-import { confirmChange } from '@/lib/confirm-change';
-import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Choice } from '@/components/ui/choice';
 import { NumberField, TextField } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { LinkRow } from '@/components/ui/row';
+import { Save } from '@/components/ui/save';
 import { Text } from '@/components/ui/text';
-import { reconcileDoseFields, weighedTarget, weighedTenths } from '@/lib/doses';
+import { WriteAction } from '@/components/ui/write-action';
+import { useEdits } from '@/hooks/use-edits';
+import { weighedTarget, weighedTenths } from '@/lib/doses';
 
 const unit = ['pulses', 'g', 'ms'];
 const labels = buttons.slice(0, 4);
@@ -26,119 +27,133 @@ export default function MachineDoses() {
   return <CommandPage load={loadSettings} content={DoseContent} />;
 }
 
+// A target belongs to its mode, so changing the mode drops unsaved targets.
+const targetKey = (mode: number, index: number) => `target:${mode}:${index}`;
+const nameKey = (index: number) => `name:${index}`;
+
+function doseFields({ mode, targets, names }: MachineSettings) {
+  return Object.fromEntries([
+    ...targets.map((value, i) => [targetKey(mode, i), targetDraft(value, mode)]),
+    ...names.map((name, i) => [nameKey(i), name]),
+  ]) as Record<string, string>;
+}
+
+function parseDose(key: string, text: string) {
+  const [field, mode] = key.split(':');
+  if (field === 'target') return parseTarget(text, Number(mode));
+  if (!validDoseName(text)) return undefined;
+  return text.trim() ? text : '';
+}
+
+const parseTea = (_: 'tea', text: string) => parseUnsigned(text, 1);
+
 function DoseContent(form: CommandForm<MachineSettings>) {
-  const { mode, teaMs } = form.data;
-  return (
-    <>
-      <DoseEditor key={mode} {...form} />
-      <TeaEditor key={teaMs} {...form} />
-      <Card className="py-0.5">
-        <LinkRow label="Scale assignment" href="/settings/scale-assignment" />
-      </Card>
-    </>
-  );
-}
+  const { data, saver: { saving } } = form;
+  const { mode, revision, teaMs } = data;
+  const unavailable = data.doseState === 'unavailable';
+  const doses = useEdits(doseFields(data), parseDose, unavailable);
+  const tea = useEdits({ tea: String(teaMs || '') }, parseTea);
+  const off = saving || unavailable;
 
-function doseFields(data: MachineSettings) {
-  return { names: data.names, targets: data.targets.map((value) => targetDraft(value, data.mode)) };
-}
-
-function DoseEditor({ data, blocked: busy, run }: CommandForm<MachineSettings>) {
-  const { revision, mode, doseState } = data;
-  const unavailable = doseState === 'unavailable';
-  const blocked = busy || unavailable;
-  const [nextMode, setNextMode] = useState(mode);
-  const [edit, setEdit] = useState(() => {
-    const fields = doseFields(data);
-    return { data, fields, ...fields };
-  });
-  if (edit.data !== data && !unavailable) {
-    const fields = doseFields(data);
-    setEdit({ data, fields, targets: reconcileDoseFields(edit.targets, edit.fields.targets, fields.targets),
-      names: reconcileDoseFields(edit.names, edit.fields.names, fields.names) });
-  }
-  const { names, targets: drafts, fields } = edit;
-  const targets = drafts.map((draft) => parseTarget(draft, mode));
-  const validTargets = targets.every((value) => value !== undefined);
-  const canSaveTargets = validTargets && targets.some((value, i) => value !== data.targets[i]);
-  // The weight each draft pours, from the last shot programmed by weight. Steps remount their field.
-  const weights = data.weighed.map((weighed, i) => mode === 1 ? undefined : weighedTenths(weighed, targets[i] ?? 0));
-  const [steps, setSteps] = useState([0, 0, 0, 0]);
-
-  function step(index: number, tenths: number) {
-    const target = String(weighedTarget(data.weighed[index], weights[index]! + tenths));
-    setEdit((old) => ({ ...old, targets: old.targets.map((item, i) => i === index ? target : item) }));
-    setSteps((old) => old.map((count, i) => i === index ? count + 1 : count));
+  // One write each. If one fails, the rest stays on the page as unsaved.
+  function save() {
+    return form.save(async (commands) => {
+      if (doses.changed.some((key) => key.startsWith('target')))
+        await commands.setTargets(revision, labels.map((_, i) => parseTarget(doses.text(targetKey(mode, i)), mode) ?? 0));
+      for (const i of labels.keys())
+        if (doses.changed.includes(nameKey(i))) await commands.setName(i, doses.text(nameKey(i)));
+      const next = parseTea('tea', tea.text('tea'));
+      if (tea.changed.length && next !== undefined) await commands.setTea(next);
+    });
   }
 
-  function changeMode() {
-    confirmChange(`Switch to ${doseModeLabels[nextMode]}?`,
-      'This clears all four dose targets and learned corrections. Dose names and counters stay unchanged.',
-      'Switch mode', () => run((commands) => commands.setMode(revision, nextMode)));
+  function discard() {
+    doses.discard();
+    tea.discard();
   }
 
   return (
     <>
       {unavailable && (
-        <Notice message="Dose settings are temporarily unavailable. Continuous still works. Wait for the machine to recover, then refresh." />
+        <Notice message="Dose settings are temporarily unavailable. Continuous still works. Wait for the machine to recover, then pull down to refresh." />
       )}
-      <Card className="gap-3">
-        <Choice label="Dose mode" options={doseModeLabels} value={nextMode} onChange={setNextMode} blocked={blocked} />
-        <Text variant="detail" tone="muted">Current mode: {doseModeLabels[mode]}. Both groups share one set of targets. Continuous does not use a dose target.</Text>
-        <Action destructive label="Change mode" off={blocked || nextMode === mode} run={changeMode} />
-      </Card>
-      <Card className="gap-3">
-        <Text variant="headline">Shared dose targets</Text>
-        <Text variant="detail" tone={validTargets ? 'muted' : 'error'}>
-          {mode === 1 ? 'Enter 1.0 to 100.0 g, with up to one decimal.' : `Enter a positive whole number of ${unit[mode]}.`} Leave blank to unset.
-        </Text>
-        {labels.map((label, i) => {
-          const name = fields.names[i].trim() || label;
-          const weight = weights[i];
-          return (
-            <Fragment key={label}>
-              <NumberField key={JSON.stringify([label, fields.targets[i], steps[i]])} label={`${name} (${unit[mode]})`}
-                defaultValue={drafts[i]} editable={!blocked} decimal={mode === 1}
-                onChangeText={(value) => setEdit((old) => ({ ...old, targets: old.targets.map((item, index) => index === i ? value : item) }))} />
-              {weight !== undefined && (
-                <View className="flex-row items-center justify-end">
-                  <Step sign="−" label={`${name}: 0.5 g less`} off={blocked || weight - 5 < 10} run={() => step(i, -5)} />
-                  <Text variant="detail" className="w-20 text-center">{`≈ ${(weight / 10).toFixed(1)} g`}</Text>
-                  <Step sign="+" label={`${name}: 0.5 g more`} off={blocked || weight + 5 > 1000} run={() => step(i, 5)} />
-                </View>
-              )}
-            </Fragment>
-          );
-        })}
-        {weights.some((weight) => weight !== undefined) && (
-          <Text variant="detail" tone="muted">Weights come from the last shot programmed by weight.</Text>
-        )}
-        <Action primary label="Save targets" off={blocked || !canSaveTargets}
-          run={() => { if (validTargets) run((commands) => commands.setTargets(revision, targets)); }} />
-      </Card>
+      <DoseMode key={mode} {...form} blocked={form.blocked || unavailable} />
+      <DoseTargets data={data} edits={doses} off={off} />
       <Card className="gap-3">
         <Text variant="headline">Dose names</Text>
-        <Text variant="detail" tone={names.every(validDoseName) ? 'muted' : 'error'}>Up to 32 UTF-8 bytes per name. Leave blank to use the button label.</Text>
-        {labels.map((label, index) => (
-          <DoseName key={JSON.stringify([label, fields.names[index]])} label={label} name={names[index]} blocked={blocked} onEdit={(value) =>
-            setEdit((old) => ({ ...old, names: old.names.map((item, i) => i === index ? value : item) }))}
-          onSave={data.names[index] === names[index] ? undefined :
-            () => run((commands) => commands.setName(index, names[index]))} />
+        <Text variant="detail" tone={labels.every((_, i) => validDoseName(doses.text(nameKey(i)))) ? 'muted' : 'error'}>
+          Up to 32 UTF-8 bytes per name. Leave blank to use the button label.
+        </Text>
+        {labels.map((label, i) => (
+          <TextField key={doses.id(nameKey(i))} label={label} accessibilityLabel={`${label} name`} {...doses.input(nameKey(i))} editable={!off} />
         ))}
       </Card>
+      <Card className="gap-3">
+        <Text variant="headline">Hot water</Text>
+        <NumberField key={tea.id('tea')} label="Tea duration (ms)" {...tea.input('tea')} editable={!saving} />
+        {!tea.valid && <Text variant="detail" tone="error">Enter a positive whole number of ms.</Text>}
+      </Card>
+      <Card className="py-0.5">
+        <LinkRow label="Scale assignment" href="/settings/scale-assignment" />
+      </Card>
+      <Save {...form.saver} changed={doses.changed.length + tea.changed.length > 0} save={save} discard={discard}
+        blocked={form.saver.blocked ?? (unavailable && doses.changed.length ? 'Dose settings are temporarily unavailable.' : undefined)}
+        invalid={doses.valid && tea.valid ? undefined : 'Some values are not valid. See the hints in red.'} />
     </>
   );
 }
 
-function TeaEditor({ data, blocked, run }: CommandForm<MachineSettings>) {
-  const [tea, setTea] = useState(String(data.teaMs || ''));
-  const teaMs = parseUnsigned(tea, 1);
+function DoseMode({ data: { mode, revision }, blocked, run }: CommandForm<MachineSettings>) {
+  const [nextMode, setNextMode] = useState(mode);
   return (
     <Card className="gap-3">
-      <Text variant="headline">Hot water</Text>
-      <NumberField label="Tea duration (ms)" defaultValue={tea} onChangeText={setTea} editable={!blocked} />
-      <Action label="Save duration" off={blocked || teaMs === undefined || teaMs === data.teaMs}
-        run={() => { if (teaMs !== undefined) run((commands) => commands.setTea(teaMs)); }} />
+      <Choice label="Dose mode" options={doseModeLabels} value={nextMode} onChange={setNextMode} blocked={blocked} />
+      <Text variant="detail" tone="muted">Current mode: {doseModeLabels[mode]}. Both groups share one set of targets. Continuous does not use a dose target.</Text>
+      <WriteAction destructive label="Change mode" waiting="Changing…" off={blocked || nextMode === mode}
+        confirm={{
+          title: `Switch to ${doseModeLabels[nextMode]}?`,
+          message: 'This clears all four dose targets and learned corrections. Dose names and counters stay unchanged.',
+          label: 'Switch mode',
+        }}
+        write={() => run((commands) => commands.setMode(revision, nextMode))} />
+    </Card>
+  );
+}
+
+function DoseTargets({ data: { mode, weighed }, edits, off }: Readonly<{
+  data: MachineSettings; edits: ReturnType<typeof useEdits<string>>; off: boolean;
+}>) {
+  const targets = labels.map((_, i) => parseTarget(edits.text(targetKey(mode, i)), mode));
+  const valid = targets.every((value) => value !== undefined);
+  // The weight each draft pours, from the last shot programmed by weight.
+  const weights = weighed.map((shot, i) => mode === 1 ? undefined : weighedTenths(shot, targets[i] ?? 0));
+  return (
+    <Card className="gap-3">
+      <Text variant="headline">Shared dose targets</Text>
+      <Text variant="detail" tone={valid ? 'muted' : 'error'}>
+        {mode === 1 ? 'Enter 1.0 to 100.0 g, with up to one decimal.' : `Enter a positive whole number of ${unit[mode]}.`} Leave blank to unset.
+      </Text>
+      {labels.map((label, i) => {
+        const key = targetKey(mode, i);
+        const name = edits.stored(nameKey(i)).trim() || label;
+        const weight = weights[i];
+        const step = (tenths: number) => edits.fill(key, String(weighedTarget(weighed[i], weight! + tenths)));
+        return (
+          <View key={label} className="gap-3">
+            <NumberField key={edits.id(key)} label={`${name} (${unit[mode]})`} {...edits.input(key)} editable={!off} decimal={mode === 1} />
+            {weight !== undefined && (
+              <View className="flex-row items-center justify-end">
+                <Step sign="−" label={`${name}: 0.5 g less`} off={off || weight - 5 < 10} run={() => step(-5)} />
+                <Text variant="detail" className="w-20 text-center">{`≈ ${(weight / 10).toFixed(1)} g`}</Text>
+                <Step sign="+" label={`${name}: 0.5 g more`} off={off || weight + 5 > 1000} run={() => step(5)} />
+              </View>
+            )}
+          </View>
+        );
+      })}
+      {weights.some((weight) => weight !== undefined) && (
+        <Text variant="detail" tone="muted">Weights come from the last shot programmed by weight.</Text>
+      )}
     </Card>
   );
 }
@@ -149,16 +164,5 @@ function Step({ sign, label, off, run }: Readonly<{ sign: string; label: string;
       onPress={run} hitSlop={6} className="px-4 py-1 active:opacity-60">
       <Text variant="headline" tone={off ? 'muted' : 'accent'}>{sign}</Text>
     </Pressable>
-  );
-}
-
-function DoseName({ label, name, blocked, onEdit, onSave }: Readonly<{
-  label: string; name: string; blocked: boolean; onEdit: (name: string) => void; onSave?: () => void;
-}>) {
-  return (
-    <>
-      <TextField label={label} accessibilityLabel={`${label} name`} defaultValue={name} editable={!blocked} onChangeText={onEdit} />
-      {onSave && <Action label={`Save ${label.toLowerCase()} name`} off={blocked || !validDoseName(name)} run={onSave} />}
-    </>
   );
 }

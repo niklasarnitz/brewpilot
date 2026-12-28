@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { type DiagnosticEvent, machineCommands, readEvents } from '@/ble/machine-settings';
 import { MachineContext, supportsCommands } from '@/context/machine';
 import { Text } from '@/components/ui/text';
+import { leaveGuard } from '@/hooks/use-leave-guard';
 import { eventTitle, newEvents, settingsFaults } from '@/lib/diagnostic-events';
 
 export function DiagnosticAlerts() {
@@ -35,7 +36,7 @@ export function DiagnosticAlerts() {
           Alert.alert(errors.length === 1 ? 'Machine error' : 'Machine errors',
             [...new Set(errors.map(eventTitle))].join('\n'), [
               { text: 'Dismiss', style: 'cancel' },
-              { text: 'Diagnostics', onPress: () => router.push('/settings/diagnostics', { withAnchor: true }) },
+              { text: 'Diagnostics', onPress: () => leaveGuard.leave(() => router.push('/settings/diagnostics', { withAnchor: true })) },
             ]);
         }
       } catch {

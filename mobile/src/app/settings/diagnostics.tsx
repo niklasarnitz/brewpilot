@@ -5,14 +5,13 @@ import {
   machineCommands, readEvents,
 } from '@/ble/machine-settings';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
-import { confirmChange } from '@/lib/confirm-change';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
-import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Choice, Filter } from '@/components/ui/choice';
 import { Notice } from '@/components/ui/notice';
 import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
+import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext } from '@/context/machine';
 import { eventKey, eventTitle, stampLabel } from '@/lib/diagnostic-events';
 
@@ -33,10 +32,13 @@ function DiagnosticContent({ data, blocked, run, readVersion }: CommandForm<Awai
       {data.health ? <Health health={data.health} /> : <Notice message="Machine health is unavailable." />}
       <Journal events={data.events} />
       <Totals readVersion={readVersion} />
-      <Action destructive label="Clear diagnostic history" off={blocked || !data.events}
-        run={() => confirmChange('Clear diagnostic history?',
-          'This clears stored events and counts. Current faults remain active; live logs are unchanged.',
-          'Clear history', () => run((commands) => commands.clearDiagnostics()))} />
+      <WriteAction destructive label="Clear diagnostic history" waiting="Clearing…" off={blocked || !data.events}
+        confirm={{
+          title: 'Clear diagnostic history?',
+          message: 'This clears stored events and counts. Current faults remain active; live logs are unchanged.',
+          label: 'Clear history',
+        }}
+        write={() => run((commands) => commands.clearDiagnostics())} />
     </>
   );
 }
@@ -125,7 +127,7 @@ function Totals({ readVersion }: Readonly<{ readVersion: number }>) {
           <Text>{total.count} occurrences{total.active ? ' · Active now' : ''}</Text>
           {!!total.count && <Text variant="detail" tone="muted">First: {stampLabel(total.first)}{`\n`}Last: {stampLabel(total.last)}</Text>}
         </>
-      ) : <Text variant="detail" tone="muted">{current ? 'Count unavailable. Refresh to retry.' : 'Reading count…'}</Text>}
+      ) : <Text variant="detail" tone="muted">{current ? 'Count unavailable. Pull down to try again.' : 'Reading count…'}</Text>}
     </Card>
   );
 }

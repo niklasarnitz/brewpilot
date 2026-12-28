@@ -1,14 +1,14 @@
-import { use } from 'react';
+import { type ComponentProps, use } from 'react';
 import { View } from 'react-native';
 import { formatScaleAddress, sameScale, scaleDrivers, type MachineCommands, type ScaleIdentity } from '@/ble/machine-settings';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
-import { confirmChange } from '@/lib/confirm-change';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
 import { LinkRow } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
+import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext } from '@/context/machine';
 import { useScaleSearch } from '@/hooks/use-scale-search';
 import { supportsWeightLearning } from '@/lib/program-progress';
@@ -20,6 +20,8 @@ async function loadAssignment(commands: MachineCommands) {
 
 type AssignmentForm = Pick<CommandForm<Awaited<ReturnType<typeof loadAssignment>>>, 'data' | 'commands' | 'blocked' | 'run'>;
 
+type Removal = Pick<ComponentProps<typeof WriteAction>, 'confirm' | 'write'>;
+
 export default function ScaleAssignment() {
   return <CommandPage load={loadAssignment} content={Assignment} />;
 }
@@ -29,16 +31,16 @@ function Assignment({ data, commands, blocked, run }: AssignmentForm) {
   const { primary, secondary } = data;
   const dual = snapshot?.model === 'La Cimbali M29 Select';
 
-  function removePrimary() {
-    confirmChange(secondary ? 'Remove both scales?' : 'Remove the scale?',
-      secondary ? 'The group 2 scale needs a primary scale, so both are removed.' : 'Dosing by weight needs a paired scale.',
-      secondary ? 'Remove both' : 'Remove scale', () => run((commands) => commands.removeScales()));
-  }
-
-  function removeSecondary() {
-    confirmChange('Remove the group 2 scale?', 'Both groups will share the primary scale.', 'Remove scale',
-      () => run((commands) => commands.setSecondaryScale(null)));
-  }
+  const removePrimary: Removal = {
+    confirm: secondary
+      ? { title: 'Remove both scales?', message: 'The group 2 scale needs a primary scale, so both are removed.', label: 'Remove both' }
+      : { title: 'Remove the scale?', message: 'Dosing by weight needs a paired scale.', label: 'Remove scale' },
+    write: () => run((commands) => commands.removeScales()),
+  };
+  const removeSecondary: Removal = {
+    confirm: { title: 'Remove the group 2 scale?', message: 'Both groups will share the primary scale.', label: 'Remove scale' },
+    write: () => run((commands) => commands.setSecondaryScale(null)),
+  };
 
   return (
     <>
@@ -64,14 +66,14 @@ function PairedScale({ title, scale, blocked, remove }: Readonly<{
   title: string;
   scale?: ScaleIdentity;
   blocked: boolean;
-  remove?: () => void;
+  remove?: Removal;
 }>) {
   return (
     <Card className="gap-1">
       <Text variant="headline">{title}</Text>
       <Text>{scale ? scaleDrivers[scale.driver] : 'Not paired'}</Text>
       {scale && <Text variant="detail" tone="muted">{formatScaleAddress(scale.address)}</Text>}
-      {remove && <Action destructive label={`Remove ${title.toLowerCase()}`} off={blocked} run={remove} />}
+      {remove && <WriteAction destructive label={`Remove ${title.toLowerCase()}`} waiting="Removing…" off={blocked} {...remove} />}
     </Card>
   );
 }
@@ -81,7 +83,7 @@ function ScaleSearch({ data: { primary, secondary }, dual, commands, blocked, ru
 
   function pair(write: (commands: MachineCommands) => Promise<void>) {
     stop();
-    run(write);
+    return run(write);
   }
 
   return (
@@ -98,11 +100,11 @@ function ScaleSearch({ data: { primary, secondary }, dual, commands, blocked, ru
               <Text variant="detail" tone="muted">{scaleDrivers[scale.driver]} · {address}</Text>
             </View>
             {paired ? <Text tone="muted">Paired</Text> : (
-              <Action label={dual && primary ? 'Pair as primary' : 'Pair'} off={blocked}
-                run={() => pair((machine) => machine.setScale(scale))} />
+              <WriteAction label={dual && primary ? 'Pair as primary' : 'Pair'} waiting="Pairing…" off={blocked}
+                write={() => pair((machine) => machine.setScale(scale))} />
             )}
             {!paired && dual && primary && (
-              <Action label="Pair for group 2" off={blocked} run={() => pair((machine) => machine.setSecondaryScale(scale))} />
+              <WriteAction label="Pair for group 2" waiting="Pairing…" off={blocked} write={() => pair((machine) => machine.setSecondaryScale(scale))} />
             )}
           </View>
         );

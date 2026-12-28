@@ -1,13 +1,12 @@
 import { use, useState } from 'react';
 import { type CounterReset, groupCounters, machineCounters, type MachineCommands } from '@/ble/machine-settings';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
-import { confirmChange } from '@/lib/confirm-change';
-import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Choice } from '@/components/ui/choice';
 import { Notice } from '@/components/ui/notice';
 import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
+import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext } from '@/context/machine';
 
 async function load(commands: MachineCommands) {
@@ -36,10 +35,12 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Main
   const options = labels.map((label, i) => `${i + 1}. ${label}`);
   const selected = options[counter];
 
-  function reset(target: CounterReset, label: string, impact: string) {
-    confirmChange(`Reset ${label}?`, `${impact} The reset saves when the machine is idle.`, 'Reset',
-      () => run((commands) => commands.reset(target)));
-  }
+  const reset = (target: CounterReset, label: string, impact: string) => ({
+    waiting: 'Resetting…',
+    off: blocked,
+    confirm: { title: `Reset ${label}?`, message: `${impact} The reset saves when the machine is idle.`, label: 'Reset' },
+    write: () => run((commands) => commands.reset(target)),
+  });
 
   return (
     <>
@@ -54,14 +55,14 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Main
           ))}
         </Rows>
         <Choice label="Counter to reset" options={options} value={counter} onChange={setCounter} blocked={blocked} />
-        <Action destructive label="Reset selected counter" off={blocked}
-          run={() => reset(group ? { scope: 'groupCounter', group, counter } : { scope: 'machineCounter', counter },
+        <WriteAction destructive label="Reset selected counter"
+          {...reset(group ? { scope: 'groupCounter', group, counter } : { scope: 'machineCounter', counter },
             `${areas[area]}: ${selected}`, 'No other counter changes.')} />
-        {!!group && <Action destructive label={`Reset group ${group} usage`} off={blocked}
-          run={() => reset({ scope: 'group', group }, `group ${group} usage`, 'The cleaning count, other group, and machine totals stay unchanged.')} />}
+        {!!group && <WriteAction destructive label={`Reset group ${group} usage`}
+          {...reset({ scope: 'group', group }, `group ${group} usage`, 'The cleaning count, other group, and machine totals stay unchanged.')} />}
       </Card>
-      <Action destructive label="Reset all usage" off={blocked}
-        run={() => reset({ scope: 'usage' }, 'all usage counters', 'This clears machine and group usage counters. Cleaning counts stay unchanged.')} />
+      <WriteAction destructive label="Reset all usage"
+        {...reset({ scope: 'usage' }, 'all usage counters', 'This clears machine and group usage counters. Cleaning counts stay unchanged.')} />
     </>
   );
 }

@@ -1,23 +1,28 @@
-import { type ComponentType, use, useCallback, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, type ComponentType, use, useCallback, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { machineCommands, type MachineCommands, MachineInputError } from '@/ble/machine-settings';
 import { Action } from '@/components/ui/action';
+import { BlockHint } from '@/components/ui/block-hint';
 import { Notice } from '@/components/ui/notice';
+import { Save } from '@/components/ui/save';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
-import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands } from '@/context/machine';
-import { isBusy } from '@/lib/activities';
+import { isBusy, writeBlock } from '@/lib/activities';
 import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-commands';
+
+type Write = (commands: MachineCommands) => Promise<void>;
 
 export type CommandForm<T> = Readonly<{
   data: T;
   commands: MachineCommands;
   blocked: boolean;
   readVersion: number;
-  run: (write: (commands: MachineCommands) => Promise<void>) => void;
+  // For actions that write at once. Both return true once the machine confirmed.
+  run: (write: Write) => Promise<boolean>;
+  // For input, together with the Save component.
+  save: (write: Write) => Promise<boolean>;
+  saver: Pick<ComponentProps<typeof Save>, 'blocked' | 'issue' | 'saving' | 'saved'>;
 }>;
-
-export const loadSettings = (commands: MachineCommands) => commands.settings();
 
 type PageProps<T> = Readonly<{
   load: (commands: MachineCommands) => Promise<T>;
@@ -47,13 +52,13 @@ function writeIssue(error: unknown) {
 
 function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
   const session = use(MachineContext)!;
-  const online = session.connected && !session.reconnecting;
-  const request = online && session.machineId && supportsCommands(session) ? session.request : undefined;
+  const online = supportsCommands(session) && !session.reconnecting;
+  const request = online && session.machineId ? session.request : undefined;
   const commands = useMemo(() => request && machineCommands(request), [request]);
   const [loaded, setLoaded] = useState<{ commands: MachineCommands; data: T; version: number }>();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
-  const [issue, setIssue] = useState('');
+  const [status, setStatus] = useState<'reading' | 'writing' | 'saving' | 'saved'>();
+  const [readFailed, setReadFailed] = useState(false);
+  const [issue, setIssue] = useState<{ message: string; saving: boolean }>();
   const writeVersion = useRef(0);
   const operation = useRef<{ commands: MachineCommands; busy: boolean; data?: T }>(null);
   const version = useRef(0);
@@ -63,74 +68,93 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
     setLoaded({ commands: owner.commands, data, version: ++version.current });
   }, []);
 
-  const refresh = useCallback(() => {
-    if (!commands) return;
+  const refresh = useCallback(async () => {
+    if (!commands || operation.current?.busy) return;
     const owner = { commands, busy: true };
     operation.current = owner;
-    setPending(true);
-    setError('');
-    void load(commands).then(
-      (data) => store(owner, data),
-      () => { if (operation.current === owner) { setLoaded(undefined); setError('Could not read the machine. Try refreshing.'); } },
-    ).finally(() => {
-      if (operation.current !== owner) return;
-      owner.busy = false;
-      setPending(false);
-    });
+    setStatus('reading');
+    setReadFailed(false);
+    try {
+      store(owner, await load(commands));
+    } catch {
+      if (operation.current === owner) setReadFailed(true);
+    }
+    if (operation.current !== owner) return;
+    owner.busy = false;
+    setStatus(undefined);
   }, [commands, load, store]);
   useFocusEffect(useCallback(() => {
-    refresh();
-    return () => { operation.current = null; };
+    void refresh();
+    return () => {
+      operation.current = null;
+      setStatus(undefined);
+    };
   }, [refresh]));
 
-  const busy = isBusy(session);
+  const reason = writeBlock({ online: !!commands, busy: isBusy(session), reading: status === 'reading' });
+  const pending = status === 'reading' || status === 'writing' || status === 'saving';
 
-  async function write(change: (commands: MachineCommands) => Promise<void>) {
+  // True once the machine confirmed the change and its values were read back.
+  async function write(change: Write, saving: boolean) {
     const owner = operation.current;
-    if (busy || !owner || owner.busy || commands !== owner.commands || owner.data !== loaded?.data) return;
+    if (reason || !owner || owner.busy || commands !== owner.commands || owner.data !== loaded?.data) return false;
     owner.busy = true;
     const attempt = ++writeVersion.current;
-    setPending(true);
-    setError('');
-    setIssue('');
-    let readBack = true;
+    setStatus(saving ? 'saving' : 'writing');
+    setIssue(undefined);
+    let confirmed = true;
     try {
       await change(commands);
     } catch (error) {
-      readBack = !(error instanceof MachineInputError);
+      confirmed = false;
       // Keep the warning for this machine even if reconnecting replaces the request function.
-      if (writeVersion.current === attempt) setIssue(writeIssue(error));
+      if (writeVersion.current === attempt) setIssue({ message: writeIssue(error), saving });
     }
-    if (operation.current !== owner) return;
+    if (operation.current !== owner) return false;
     // Never replay a write. A read may reconcile after a reconnect.
     try {
-      if (readBack) store(owner, await load(commands));
+      store(owner, await load(commands));
     } catch {
+      confirmed = false;
       if (operation.current === owner) {
         owner.data = undefined;
-        setLoaded(undefined);
-        setError('Could not confirm current values. Refresh before making another change.');
-      }
-    } finally {
-      if (operation.current === owner) {
-        owner.busy = false;
-        setPending(false);
+        setReadFailed(true);
       }
     }
+    if (operation.current !== owner) return false;
+    owner.busy = false;
+    setStatus(saving && confirmed ? 'saved' : undefined);
+    return confirmed;
   }
 
-  const ready = loaded && loaded.commands === commands;
+  const readIssue = loaded ? 'Could not confirm the current values.' : 'Could not read the machine.';
   return (
-    <SettingsScroll form>
-      <Notice message={issue} />
-      <Notice message={error} />
-      {commands ? (
+    <SettingsScroll form onRefresh={refresh}>
+      <Notice message={issue && !issue.saving ? issue.message : ''} />
+      {readFailed && !!commands && (
         <>
-          {ready && <Content data={loaded.data} commands={commands} readVersion={loaded.version} blocked={pending || busy} run={(change) => void write(change)} />}
-          {pending && <Text variant="detail" tone="muted" accessibilityLiveRegion="polite">Reading machine values…</Text>}
-          <Action label="Refresh" off={pending} run={refresh} />
+          <Notice message={readIssue} />
+          <Action label="Try again" off={pending} run={() => void refresh()} />
         </>
-      ) : <Text tone="muted">{online ? 'Machine commands are unavailable. Connect to a compatible machine.' : 'Waiting for the machine connection…'}</Text>}
+      )}
+      {/* Stays while reconnecting, so unsaved input is kept. */}
+      {loaded && (
+        <Content
+          data={loaded.data}
+          commands={loaded.commands}
+          readVersion={loaded.version}
+          blocked={pending || readFailed || !!reason}
+          run={(change) => write(change, false)}
+          saver={{
+            blocked: reason ?? (readFailed ? readIssue : undefined),
+            issue: issue?.saving ? issue.message : undefined,
+            saving: status === 'saving',
+            saved: status === 'saved',
+          }}
+          save={(change) => write(change, true)}
+        />
+      )}
+      <BlockHint reason={reason} />
     </SettingsScroll>
   );
 }

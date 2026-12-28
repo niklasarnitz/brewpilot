@@ -1,9 +1,8 @@
-import { type ComponentProps, use, useRef, useState } from 'react';
+import { type ComponentProps, use, useCallback, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
-import { confirmChange } from '@/lib/confirm-change';
 import { Host, Switch, type TextInputRef } from '@expo/ui';
-import { Stack } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import {
   defaultMqttPort,
   matchingNetworkPasswords,
@@ -14,14 +13,17 @@ import {
   type NetworkMode,
 } from '@/ble/protocol';
 import { Action } from '@/components/ui/action';
+import { BlockHint } from '@/components/ui/block-hint';
 import { Card } from '@/components/ui/card';
 import { NumberField, TextField } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { Row } from '@/components/ui/row';
+import { Save } from '@/components/ui/save';
 import { Text } from '@/components/ui/text';
+import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext, type Session } from '@/context/machine';
-import { useLeaveGuard } from '@/hooks/use-leave-guard';
-import { isBusy } from '@/lib/activities';
+import { useEdits } from '@/hooks/use-edits';
+import { isBusy, writeBlock } from '@/lib/activities';
 
 type Mqtt = NonNullable<Session['mqtt']>;
 const fields = [
@@ -32,8 +34,6 @@ const fields = [
   ['username', 'MQTT username', 'Optional'],
   ['mqttPassword', 'MQTT password', 'Optional'],
 ] as const;
-type Key = (typeof fields)[number][0];
-type Secret = 'wifiPassword' | 'mqttPassword';
 const plainHelp = 'Use a trusted local network. Plain MQTT sends credentials and data without encryption.';
 const modeHelp: Record<NetworkMode, string> = {
   wifi: 'Wi-Fi only. The machine will not connect to a broker.',
@@ -41,7 +41,27 @@ const modeHelp: Record<NetworkMode, string> = {
   plain: plainHelp,
 };
 
-// The form remounts when the machine reports its saved settings, so they prefill it.
+const secretKeys = ['wifiPassword', 'mqttPassword'] as const;
+// "Remove" next to a saved password. An empty password field alone keeps it.
+const removedKey = { wifiPassword: 'wifiPasswordRemoved', mqttPassword: 'mqttPasswordRemoved' } as const;
+const wifiKeys: readonly string[] = ['mode', 'ssid', 'wifiPassword', 'wifiPasswordRemoved'];
+// Passwords are never read back, so they start empty.
+function storedFields(config: Mqtt['config']) {
+  const brokerMode = config?.tls ? 'tls' : 'plain';
+  const mode: NetworkMode = config?.port ? brokerMode : 'wifi';
+  return {
+    mode: mode as string,
+    ssid: config?.ssid ?? '',
+    wifiPassword: '',
+    wifiPasswordRemoved: '',
+    host: config?.host ?? '',
+    port: config?.port ? mqttPortDraft(String(config.port), mode) : '',
+    username: config?.username ?? '',
+    mqttPassword: '',
+    mqttPasswordRemoved: '',
+  };
+}
+
 export default function NetworkSettings() {
   const { mqtt } = use(MachineContext)!;
   if (!mqtt) return (
@@ -49,103 +69,89 @@ export default function NetworkSettings() {
       <Text tone="muted">Connect over Bluetooth to view network settings.</Text>
     </ScrollView>
   );
-  const { config, configFailed } = mqtt;
-  const emptyKey = configFailed ? 'failed' : 'blank';
-  return <NetworkForm key={config ? JSON.stringify(config) : emptyKey} mqtt={mqtt} />;
+  return <NetworkForm mqtt={mqtt} />;
 }
 
 function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const session = use(MachineContext)!;
-  const { config, configFailed } = mqtt;
-  const busy = isBusy(session);
-  const needsBluetooth = !session.connected;
-  const brokerMode = config?.tls ? 'tls' : 'plain';
-  const initialMode = config?.port ? brokerMode : 'wifi';
-  const [mode, setMode] = useState<NetworkMode>(initialMode);
-  const [initial] = useState<Record<Key, string>>({
-    ssid: config?.ssid ?? '',
-    wifiPassword: '',
-    host: config?.host ?? '',
-    port: config?.port ? mqttPortDraft(String(config.port), initialMode) : '',
-    username: config?.username ?? '',
-    mqttPassword: '',
-  });
-  const [draft, setDraft] = useState(initial);
-  const [removed, setRemoved] = useState<Record<Secret, boolean>>({
-    wifiPassword: false,
-    mqttPassword: false,
-  });
-  const [retrying, setRetrying] = useState(false);
+  const { config, configFailed, reload } = mqtt;
+  const stored = storedFields(config);
+  // A blank port stands for the default one.
+  const edits = useEdits(stored,
+    (key, text) => key === 'port' ? text || defaultMqttPort(stored.mode as NetworkMode) : text, configFailed);
+  const mode = edits.text('mode') as NetworkMode;
   const [reveal, setReveal] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [status, setStatus] = useState<'reading' | 'writing' | 'saving' | 'saved'>();
+  const [issue, setIssue] = useState('');
   const inputs = useRef<(TextInputRef | null)[]>([]);
+  const saving = status === 'saving';
+  const locked = saving || status === 'writing';
+  const pending = locked || status === 'reading';
+  const reason = writeBlock({
+    online: session.connected && !session.reconnecting, busy: isBusy(session), reading: status === 'reading',
+  });
   const defaultPort = defaultMqttPort(mode);
-  const settings = { ...draft, mode, port: draft.port || defaultPort };
-  const matching = matchingNetworkPasswords(settings, config);
+  const draft = {
+    mode, ssid: edits.text('ssid'), wifiPassword: edits.text('wifiPassword'), host: edits.text('host'),
+    port: edits.text('port') || defaultPort, username: edits.text('username'), mqttPassword: edits.text('mqttPassword'),
+  };
+  const matching = matchingNetworkPasswords(draft, config);
   const kept = {
-    wifiPassword: matching.wifiPassword && !removed.wifiPassword,
-    mqttPassword: matching.mqttPassword && !removed.mqttPassword,
+    wifiPassword: matching.wifiPassword && !edits.text('wifiPasswordRemoved'),
+    mqttPassword: matching.mqttPassword && !edits.text('mqttPasswordRemoved'),
   };
   const visibleFields = mode === 'wifi' ? fields.slice(0, 2) : fields;
-  const dirty =
-    mode !== initialMode ||
-    Object.values(removed).some(Boolean) ||
-    visibleFields.some(([key]) => draft[key] !== initial[key]);
-  const leave = useLeaveGuard(dirty, saving);
+  // Without MQTT the broker fields are neither shown nor saved.
+  const changed = edits.changed.some((key) => mode !== 'wifi' || wifiKeys.includes(key));
+  const { payload, invalid } = checkedPayload(networkSettings(draft, kept));
+
+  useFocusEffect(useCallback(() => () => setStatus((old) => old === 'saved' ? undefined : old), []));
 
   function changeMode(next: NetworkMode) {
-    if (mode !== 'wifi') setDraft((old) => ({ ...old, port: mqttPortDraft(old.port, mode) }));
-    setMode(next);
+    if (mode !== 'wifi') edits.fill('port', mqttPortDraft(edits.text('port'), mode));
+    edits.fill('mode', next);
   }
 
-  async function retry() {
-    setRetrying(true);
-    await mqtt.reload().catch(() => {});
-    setRetrying(false);
-  }
-  async function send(settings: Parameters<typeof networkPayload>[0]) {
-    let payload;
-    try {
-      payload = networkPayload(settings);
-    } catch (e) {
-      return setError(e instanceof Error ? e.message : 'Check the settings.');
-    }
-    setError('');
-    setSaving(true);
-    const message = await mqtt.save(payload);
-    setSaving(false);
-    if (!message) return leave();
-    setError(message);
+  const read = useCallback(async () => {
+    if (pending) return;
+    setStatus('reading');
+    await reload().catch(() => {});
+    setStatus(undefined);
+  }, [pending, reload]);
+
+  async function write(bytes: Uint8Array, kind: 'saving' | 'writing') {
+    if (pending) return false;
+    setIssue('');
+    setStatus(kind);
+    const message = await mqtt.save(bytes);
+    setIssue(message);
+    setStatus(kind === 'saving' && !message ? 'saved' : undefined);
+    return !message;
   }
 
-  function forget() {
-    confirmChange('Forget network?',
-      'This turns off Wi-Fi and MQTT and erases the saved credentials from the machine.',
-      'Turn off & forget', () => void send(null));
+  async function forget() {
+    if (await write(networkPayload(null), 'writing')) edits.discard();
   }
 
   return (
-    <SettingsScroll form>
-      <Stack.Screen options={{ headerBackVisible: !saving, gestureEnabled: !saving }} />
+    <SettingsScroll form onRefresh={read}>
       <Card className="py-0.5">
         <Row label="Status" value={networkStatus(mqtt.link, config)} tone={mqtt.link === 3 ? 'live' : 'muted'} />
         {mqtt.tlsIssue && <View className="pb-3"><Notice message={mqtt.tlsIssue} /></View>}
       </Card>
-      {needsBluetooth && <Text tone="muted">Reconnect over Bluetooth to save network settings.</Text>}
       {configFailed ? (
         <Card className="gap-2">
           <Text accessibilityRole="alert" tone="error">
             Could not read saved settings
           </Text>
           <Text variant="detail" tone="muted">
-            Retry to edit the saved settings, or explicitly forget them to start over.
+            Try again to edit the saved settings, or explicitly forget them to start over.
           </Text>
           <Action
-            primary
-            label={retrying ? 'Reading…' : 'Retry'}
-            off={retrying || saving || needsBluetooth}
-            run={() => void retry()}
+            primary={!changed}
+            label={status === 'reading' ? 'Reading…' : 'Try again'}
+            off={pending || !session.connected}
+            run={() => void read()}
           />
         </Card>
       ) : (
@@ -155,7 +161,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
               <Switch
                 label="Use MQTT"
                 value={mode !== 'wifi'}
-                disabled={saving}
+                disabled={locked}
                 onValueChange={(on) => changeMode(on ? 'tls' : 'wifi')}
               />
             </Host>
@@ -164,7 +170,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
                 <Switch
                   label="Require TLS"
                   value={mode === 'tls'}
-                  disabled={saving}
+                  disabled={locked}
                   onValueChange={(on) => changeMode(on ? 'tls' : 'plain')}
                 />
               </Host>
@@ -175,36 +181,35 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
           </Card>
           <Card className="gap-3">
             {visibleFields.map(([key, label, placeholder], i) => {
-              const secret = key === 'wifiPassword' || key === 'mqttPassword';
-              const saved = secret && kept[key];
+              const secret = secretKeys.find((name) => name === key);
+              const saved = !!secret && kept[secret];
               let hint = key === 'port' ? defaultPort : placeholder;
               if (saved) hint = 'Saved · type to replace';
-              else if (secret && config?.[key] && !matching[key]) hint = 'Re-enter to use here';
+              else if (secret && config?.[secret] && !matching[secret]) hint = 'Re-enter to use here';
               const input: Omit<ComponentProps<typeof TextField>, 'children'> = {
                 ref: (value) => {
                   inputs.current[i] = value;
                 },
                 label,
                 placeholder: hint,
-                defaultValue: draft[key],
+                ...edits.input(key),
                 autoComplete: 'off',
                 autoCorrect: false,
                 autoCapitalize: 'none',
                 returnKeyType: i < visibleFields.length - 1 ? 'next' : 'done',
                 onSubmitEditing: () => inputs.current[i + 1]?.focus(),
-                editable: !saving,
-                onChangeText: (text) => setDraft((old) => ({ ...old, [key]: text })),
+                editable: !locked,
               };
               // The default port depends on the mode, so the field remounts with it.
-              if (key === 'port') return <NumberField key={mode} {...input} />;
+              if (key === 'port') return <NumberField key={`${mode}:${edits.id(key)}`} {...input} />;
               return (
-                <TextField key={key} {...input} secureTextEntry={secret && !reveal}>
-                  {saved && !draft[key] && (
+                <TextField key={edits.id(key)} {...input} secureTextEntry={!!secret && !reveal}>
+                  {saved && !draft[secret] && (
                     <Action
                       destructive
                       label="Remove"
-                      off={saving}
-                      run={() => setRemoved((old) => ({ ...old, [key]: true }))}
+                      off={pending}
+                      run={() => edits.fill(removedKey[secret], 'yes')}
                     />
                   )}
                 </TextField>
@@ -214,23 +219,29 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
               <Switch label="Show passwords" value={reveal} onValueChange={setReveal} />
             </Host>
           </Card>
-          <Action
-            primary
-            label={saving ? 'Saving…' : 'Save'}
-            off={saving || busy || needsBluetooth || !draft.ssid || !dirty}
-            run={() => void send(networkSettings(settings, kept))}
-          />
         </>
       )}
-      <Notice message={error} />
-      {busy && !saving && (
-        <Text variant="detail" tone="muted" className="text-center">
-          Saving is available when the machine is idle.
-        </Text>
-      )}
+      <Save changed={changed} invalid={invalid} blocked={reason ?? (configFailed ? 'Could not read saved settings.' : undefined)}
+        issue={issue} saving={saving} saved={status === 'saved'} discard={edits.discard}
+        save={async () => !!payload && write(payload, 'saving')} />
+      <BlockHint reason={reason} />
       {(configFailed || config?.ssid || mqtt.link !== 0) && (
-        <Action destructive label="Forget network…" off={saving || busy || needsBluetooth} run={forget} />
+        <WriteAction destructive label="Forget network…" waiting="Forgetting…" off={pending || !!reason}
+          confirm={{
+            title: 'Forget network?',
+            message: 'This turns off Wi-Fi and MQTT and erases the saved credentials from the machine.',
+            label: 'Turn off & forget',
+          }}
+          write={forget} />
       )}
     </SettingsScroll>
   );
+}
+
+function checkedPayload(settings: Parameters<typeof networkPayload>[0]) {
+  try {
+    return { payload: networkPayload(settings) };
+  } catch (e) {
+    return { invalid: e instanceof Error ? e.message : 'Check the settings.' };
+  }
 }

@@ -248,7 +248,7 @@ export function useMachine() {
           const retryDelay = installed ? 5000 : 1500;
           endAttempt(selection && retry ? retryDelay : undefined);
           setReady(false);
-          setHasLogs(false);
+          // hasLogs stays: hiding a tab remounts all of them and loses unsaved input.
           setMqtt((old) => old && { ...old, link: null, tlsIssue: undefined });
           setActivityFresh(false);
           setBoard((old) => old && { ...old, install: undefined });
