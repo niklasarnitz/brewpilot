@@ -24,8 +24,11 @@ Tests sit next to the code as `*.test.mjs`.
 - Wrap handlers in `useCallback` instead of passing inline functions.
 - For input use `TextField` or `NumberField` from `components/ui/field`. A bare `@expo/ui` input only reacts to taps on the text itself.
 - At most one `primary` action per page: the likely next step. Everything that deletes or resets is `destructive`.
-- To open another page use `LinkRow`, not a button.
-- While waiting, an action changes its label. Loading shows a line of text.
+- To open another page use `LinkRow`, not a button. It asks first if there is unsaved input.
+- Input is saved with one `Save` below the fields. Hold the fields in `useEdits`: it compares them with the stored values and keeps unsaved input when new ones are read.
+- Actions that are not input (reset, pair, change mode) use `WriteAction` and write at once.
+- Pages that read or write machine commands use `CommandPage`. It reads, writes, refreshes and shows why buttons are off (`BlockHint`).
+- While waiting, an action changes its label. Loading shows a line of text. Pull down refreshes, a button only appears after a failed read.
 - `ios/` and `android/` are generated. Never edit them. Configure native behavior in `app.json` and `plugins/`.
 - Add packages with `npx expo install <package>`, so the version fits the SDK. Prefer Expo modules over third-party libraries.
 - Expo changes with every SDK. Before using an Expo or React Native API, check the docs for the `expo` version in `package.json`, at `https://docs.expo.dev/versions/v<major>.0.0/`.

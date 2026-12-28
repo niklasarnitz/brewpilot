@@ -66,6 +66,8 @@ Allow independent, group and machine resets in app and HA. A single reset never 
 
 Remember multiple machines by immutable hardware ID. Reconnect to the last selection. Renaming changes display names, never identity or HA entity IDs. The app connects over BLE only. Preserve navigation and shot continuity. Reconcile uncertain writes before retrying them.
 
+Settings in the app save the same way on every page. Save appears only after a real change and confirms with "Saved" once the machine confirmed the values. Leaving a page with unsaved input asks: Save, Discard or Stay. Save leaves only if it succeeded, and is not offered while the machine is busy, disconnected or a value is invalid. Reading new values or reconnecting never replaces unsaved input. An unconfirmed write is reported and not repeated. While the machine is busy, input stays possible and blocked buttons are explained. Resets, pairing and mode changes are not input and apply at once.
+
 BLE pairing remains open without physical confirmation. Expose only identification and version before authorization. Any nearby phone can pair and gain full access. Never return stored passwords.
 
 Wi-Fi works without MQTT. Support optional MQTT TLS alongside trusted-network plain MQTT. HA supports status, named doses, settings, scale assignment, programming, cleaning, statistics, diagnostic history and resets. Keep Wi-Fi credentials and phone authorization in the app. No dedicated cloud service.
