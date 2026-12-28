@@ -27,7 +27,8 @@ void network::pause(bool) {}
 bool network::takeCommand(network::Command &) { return false; }
 bool network::detailsRequested() { return false; }
 void network::publishDetails(const homeAssistant::Details &) {}
-bool network::setDisplayName(std::string_view) { return true; }
+std::string_view network::displayedName() { return {}; }
+CommandResult network::setDisplayName(std::string_view, bool) { return CommandResult::Ok; }
 uint32_t takeProtocolRequest(protocol::Request &) { return 0; }
 void publishProtocolReply(const protocol::Reply &) {}
 void network::start(const char *) {}

@@ -2,6 +2,7 @@
 
 #include "Command.h"
 #include "domain/CommandAccess.h"
+#include "domain/CommandResult.h"
 #include <array>
 #include <stdint.h>
 #include <string_view>
@@ -16,8 +17,11 @@ void start(const char *name);
 std::array<NimBLECharacteristic *, 3> characteristics();
 bool detailsRequested();
 void publishDetails(const homeAssistant::Details &snapshot);
-// False when the name could not be saved.
-bool setDisplayName(std::string_view name);
+// The machine's name, or the factory name if it has none. Both functions: machine loop only.
+// Empty while the stored name can't be read.
+std::string_view displayedName();
+// Blank restores the factory name. An unchanged name is not written.
+CommandResult setDisplayName(std::string_view name, bool busy);
 void disconnected();
 void processSettings(bool busy);
 bool settingsUnreadable();

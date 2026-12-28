@@ -17,11 +17,11 @@ struct Label { const char *key; const char *name; };
 constexpr Label groupCounters[] = {
     {"left_single", "Left single"}, {"left_double", "Left double"},
     {"right_single", "Right single"}, {"right_double", "Right double"},
-    {"continuous", "Continuous"}, {"extractions", "Extractions"}, {"interrupted", "Interrupted extractions"},
+    {"continuous", "Continuous"}, {"shots", "Shots"}, {"interrupted", "Interrupted shots"},
     {"backflushes", "Completed backflushes"}, {"valve_ms", "Valve open time"}, {"pulses", "Flow pulses"},
 };
 constexpr Label machineCounters[] = {
-    {"tea", "Hot water pours"}, {"fills", "Boiler fills"}, {"fill_ms", "Boiler fill time"},
+    {"hot_water", "Hot water uses"}, {"fills", "Boiler fills"}, {"fill_ms", "Boiler fill time"},
     {"pump_ms", "Pump time"}, {"uptime_ms", "Operating time"},
 };
 static_assert(std::size(groupCounters) == size_t(usage::Group::Count));
@@ -32,7 +32,7 @@ constexpr Range cleaningControls[] = {
     {{"cleaning_pump_ms", "Backflush pump time"}, 1, UINT32_MAX, "ms"},
     {{"cleaning_pause_ms", "Backflush pause time"}, 0, UINT32_MAX, "ms"},
     {{"cleaning_cycles", "Backflush cycle count"}, 1, UINT8_MAX, "cycles"},
-    {{"cleaning_reminder_every", "Cleaning reminder interval (0 disables)"}, 0, UINT32_MAX, "pours"},
+    {{"cleaning_reminder_every", "Cleaning reminder interval (0 disables)"}, 0, UINT32_MAX, "shots"},
 };
 constexpr Label healthFields[] = {
     {"boot", "Diagnostic boot number"}, {"free_heap", "Free heap"}, {"min_heap", "Minimum free heap"},
@@ -281,7 +281,7 @@ bool discoverDetails(std::string_view id, std::string_view displayName, const Pu
     for (const auto &r : cleaningControls)
         if (!setting(r))
             return false;
-    if (!setting({{"tea_ms", "Hot water duration"}, 1, UINT32_MAX, "ms"}))
+    if (!setting({{"hot_water_ms", "Hot water duration"}, 1, UINT32_MAX, "ms"}))
         return false;
     for (const auto &counter : machineCounters)
     {
@@ -306,7 +306,7 @@ bool discoverDetails(std::string_view id, std::string_view displayName, const Pu
             if (!config("sensor", key, name, attributes) || !action(join({"reset_", key}), join({"Reset ", name})))
                 return false;
         }
-        if (!config("sensor", join({prefix, "_since_cleaning"}), join({title, " qualifying pours since cleaning"}), "") ||
+        if (!config("sensor", join({prefix, "_since_cleaning"}), join({title, " qualifying shots since cleaning"}), "") ||
             !config("binary_sensor", join({prefix, "_cleaning_due"}), join({title, " cleaning due"}), problem) ||
             !action(join({"reset_", prefix, "_cleaning"}), join({"Reset ", title, " cleaning count"})) ||
             !action(join({"reset_usage_", prefix}), join({"Reset ", title, " usage"})) ||
@@ -332,7 +332,7 @@ bool discoverDetails(std::string_view id, std::string_view displayName, const Pu
         if (!config("sensor", field.key, field.name, diagnostic))
             return false;
     if constexpr (groupCount == 2)
-        if (!config("text", "secondary_scale_assignment", "Group 2 scale (empty shares primary)",
+        if (!config("text", "secondary_scale", "Group 2 scale (empty shares primary)",
                     R"(,"entity_category":"config","min":0,"max":21)", true))
             return false;
     return config("binary_sensor", "cleaning_unreliable", "Usage and cleaning counts unreliable", problem) &&
@@ -341,7 +341,7 @@ bool discoverDetails(std::string_view id, std::string_view displayName, const Pu
            config("sensor", "dose_mode", "Active dose mode", "") &&
            config("text", "machine_name", "Machine display name (empty restores factory name)",
                   R"(,"entity_category":"config","min":0,"max":32)", true) &&
-           config("text", "scale_assignment", "Assigned scale (address/type/driver)",
+           config("text", "scale", "Scale (address/type/driver)",
                   R"(,"entity_category":"config","max":21)", true) &&
            config("sensor", "program_status", "Program by Weight status", "") &&
            config("button", "cancel_arm", "Cancel armed program",
@@ -376,15 +376,15 @@ network::Command detailsCommand(std::string_view key, std::string_view value)
         std::copy(value.begin(), value.end(), result.text.begin());
         return result;
     }
-    if (key == "scale_assignment")
+    if (key == "scale")
         return assignScale(value, 0);
-    if (key == "tea_ms")
+    if (key == "hot_water_ms")
     {
         const auto duration = number(value, 1, UINT32_MAX);
         return duration ? network::Command{Kind::TeaTime, 0, *duration} : network::Command{};
     }
     if constexpr (groupCount == 2)
-        if (key == "secondary_scale_assignment")
+        if (key == "secondary_scale")
             return value.empty() ? network::Command{Kind::AssignScale, 1} : assignScale(value, 1);
     for (uint8_t i = 0; i < std::size(cleaningControls); ++i)
     {
@@ -463,7 +463,7 @@ void detailsState(const Details &snapshot, std::string &json, std::string_view d
     json = '{';
     Json fields{json};
     fields.text("machine_name", displayName);
-    fields.available("tea_ms", snapshot.teaMs != 0, snapshot.teaMs);
+    fields.available("hot_water_ms", snapshot.teaMs != 0, snapshot.teaMs);
     const bool cleaningReady = snapshot.cleaningStorage == RecordState::Ready;
     for (size_t i = 0; i < std::size(cleaningControls); ++i)
         fields.available(cleaningControls[i].label.key, cleaningReady, snapshot.settings.*cleaning::fields[i]);
@@ -509,9 +509,9 @@ void detailsState(const Details &snapshot, std::string &json, std::string_view d
                  a[5], a[4], a[3], a[2], a[1], a[0], scale->addressType, unsigned(scale->driver));
         fields.text(key, identity);
     };
-    assignment("scale_assignment", snapshot.scale, "Unassigned");
+    assignment("scale", snapshot.scale, "Unassigned");
     if constexpr (groupCount == 2)
-        assignment("secondary_scale_assignment", snapshot.secondaryScale, "");
+        assignment("secondary_scale", snapshot.secondaryScale, "");
     for (size_t i = 0; i < snapshot.doses.names.size(); ++i)
     {
         const auto &dose = groupCounters[i];

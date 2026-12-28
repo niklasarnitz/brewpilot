@@ -13,7 +13,7 @@ StateActor::StateActor()
           {pins::RELAY_GROUP_TWO, "Group Two", machineConfig.relayConfig.groupTwoInverted},
 #endif
       },
-      teaWaterSolenoid(pins::RELAY_TEA, "Tea Water Cold Water", machineConfig.relayConfig.teaInverted) {}
+      teaWaterSolenoid(pins::RELAY_TEA, "Hot Water", machineConfig.relayConfig.teaInverted) {}
 
 void StateActor::setup()
 {

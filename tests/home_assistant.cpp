@@ -45,7 +45,7 @@ static std::string testState()
     shots::Record shot{21, 0, 1, 50, 2, 3, 0, 1, 287, 140, 0, 360, -35, 4};
     const auto state = homeAssistant::state(machine, mode, targets, activity, shot, UINT32_MAX);
     assert(state.size() < 1400);
-    for (auto expected : {R"("tea":"OFF")", R"("group1_taring":"ON")", R"("group2_extracting":"ON")",
+    for (auto expected : {R"("hot_water":"OFF")", R"("group1_taring":"ON")", R"("group2_extracting":"ON")",
                           R"("boiler_fill_warning":"ON")", R"("group1_no_flow":"OFF")", R"("group2_no_flow":"ON")",
                           R"("group1_button":"Right double")", R"("group2_cycle":10)", R"("group1_pulses":70000)",
                           R"("group1_target":4294967295)", R"("programming":"Group 2")", R"("scale_weight":-0.1)",
@@ -231,11 +231,11 @@ static void testDetails(const char *device)
     snapshot.diagnostics.totals[unsigned(Code::ScaleAborted)] = {25, {3, 21, 0}, {9, 32, 0}};
     std::string state;
     homeAssistant::detailsState(snapshot, state);
-    for (auto expected : {R"("usage_pump_ms":18446744073709551615)", R"("usage_group1_interrupted":19)",
-                          R"("usage_uptime_ms":60000)", R"("tea_ms":731)",
+    for (auto expected : {R"("usage_pump_ms":18446744073709551615)", R"("usage_group1_interrupted":19)", R"("usage_group1_shots":)", R"("usage_hot_water":)",
+                          R"("usage_uptime_ms":60000)", R"("hot_water_ms":731)",
                           R"("group1_since_cleaning":101)", R"("group1_cleaning_due":"ON")", R"("cleaning_concurrent":"ON")",
                           R"("cleaning_cycles":255)", R"("cleaning_pause_ms":0)", R"("wifi_rssi":-72)", R"("nvs_free":24)",
-                          R"("probe_raw":274)", R"("scale_assignment":"06:05:04:03:02:01/1/1")", R"("dose_mode":"Timed")",
+                          R"("probe_raw":274)", R"("scale":"06:05:04:03:02:01/1/1")", R"("dose_mode":"Timed")",
                           R"("timed_left_single":null)", R"("timed_left_double":23456)", R"("name_left_single":"Left single")",
                           R"("name_left_double":"Café \"Nord\"\\\u000a")"})
         assert(state.find(expected) != std::string::npos);
@@ -243,12 +243,12 @@ static void testDetails(const char *device)
     assert(state.find(R"("group1_scale_link":"Connected")") != std::string::npos);
     if constexpr (groupCount == 2)
     {
-        assert(state.find(R"("secondary_scale_assignment":"04:05:06:07:08:09/0/2")") != std::string::npos);
+        assert(state.find(R"("secondary_scale":"04:05:06:07:08:09/0/2")") != std::string::npos);
         assert(state.find(R"("group2_scale_link":"Signal lost")") != std::string::npos);
         assert(state.find(R"("group2_scale_weight":null)") != std::string::npos);
     }
     else
-        assert(state.find("group2_scale_") == std::string::npos && state.find("secondary_scale_assignment") == std::string::npos);
+        assert(state.find("group2_scale_") == std::string::npos && state.find("\"secondary_scale\"") == std::string::npos);
     puts(state.c_str());
     std::string history;
     size_t largestPart = 0;
@@ -294,7 +294,7 @@ static void testDetails(const char *device)
     for (auto expected : {R"("cleaning_cycles":null)", R"("cleaning_pause_ms":null)",
                           R"("cleaning_settings_unreliable":"ON")"})
         assert(state.find(expected) != std::string::npos);
-    assert(empty.find(R"("scale_assignment":"Unassigned")") != std::string::npos);
+    assert(empty.find(R"("scale":"Unassigned")") != std::string::npos);
     assert(empty.find(R"("wifi_rssi":null)") != std::string::npos && empty.find(R"("probe_raw":null)") != std::string::npos);
     puts(empty.c_str());
 
@@ -310,7 +310,7 @@ static void testDetails(const char *device)
     const auto original = discover("Before");
     const auto renamed = discover("Café \"Nord\"\\");
     const auto base = std::string("homeassistant/button/") + device;
-    assert(renamed.count(std::string("homeassistant/text/") + device + "/secondary_scale_assignment/config") == (groupCount == 2));
+    assert(renamed.count(std::string("homeassistant/text/") + device + "/secondary_scale/config") == (groupCount == 2));
     assert(renamed.count(std::string("homeassistant/sensor/") + device + "/group2_scale_weight/config") == (groupCount == 2));
     assert(renamed.at(base + "/confirm_mode_timed/config").find(R"("payload_press":"example-ticket:4294967295")") != std::string::npos);
     assert(renamed.at(base + "/reset_usage/config").find(R"("payload_press":"example-ticket:PRESS")") != std::string::npos);
@@ -363,7 +363,7 @@ int main()
     };
     assert(parse("backflush", "1").kind == Kind::None);
     assert(parse("scale_mode", "Brew by weight").kind == Kind::None);
-    assert(is(parse("tea_ms", "731"), Kind::TeaTime, 0, 731) && parse("tea_ms", "0").kind == Kind::None);
+    assert(is(parse("hot_water_ms", "731"), Kind::TeaTime, 0, 731) && parse("hot_water_ms", "0").kind == Kind::None);
     assert(is(parse("cancel_arm", "PRESS"), Kind::CancelArm, 0, 0));
     assert(is(parse("clear_target_right_single", "1234"), Kind::ClearTarget, 2, 1234));
     assert(parse("clear_target_right_single", "PRESS").kind == Kind::None);
@@ -396,21 +396,21 @@ int main()
     assert(is(parse("reset_group1_cleaning", "PRESS"), Kind::ResetCleaning, 1, 0));
     assert(is(parse("clear_diagnostics", "PRESS"), Kind::ClearDiagnostics, 0, 0));
     assert(parse("machine_name", "bad\nname").kind == Kind::None);
-    const auto assignment = parse("scale_assignment", "F6:05:04:03:02:01/3/2");
+    const auto assignment = parse("scale", "F6:05:04:03:02:01/3/2");
     assert(is(assignment, Kind::AssignScale, 0, 1) && uint8_t(assignment.text[5]) == 0xf6 && assignment.text[0] == 1 &&
            assignment.text[6] == 3 && assignment.text[7] == 2);
-    const auto secondary = parse("secondary_scale_assignment", "F6:05:04:03:02:01/3/2");
+    const auto secondary = parse("secondary_scale", "F6:05:04:03:02:01/3/2");
     if constexpr (groupCount == 2)
     {
         assert(is(secondary, Kind::AssignScale, 1, 1) && secondary.text == assignment.text);
-        assert(is(parse("secondary_scale_assignment", ""), Kind::AssignScale, 1, 0));
+        assert(is(parse("secondary_scale", ""), Kind::AssignScale, 1, 0));
     }
     else
-        assert(secondary.kind == Kind::None && parse("secondary_scale_assignment", "").kind == Kind::None);
+        assert(secondary.kind == Kind::None && parse("secondary_scale", "").kind == Kind::None);
     for (const auto *bad : {"01/0/0", "06:05:04:03:02:01-1/0", "06:05:04:03:02:01/1-0", "06:05:04:03:02:01/4/0",
                             "06:05:04:03:02:01/1/3", "00:00:00:00:00:00/1/0", "06:05:04:03:02-01/1/0", "06:0Z:04:03:02:01/1/0"})
-        assert(parse("scale_assignment", bad).kind == Kind::None);
-    for (const auto *key : {"tea", "start", "stop", "pump", "group1_backflush", "reset_usage_group10"})
+        assert(parse("scale", bad).kind == Kind::None);
+    for (const auto *key : {"hot_water", "start", "stop", "pump", "group1_backflush", "reset_usage_group10"})
         assert(parse(key, "PRESS").kind == Kind::None);
     for (const auto &[key, value] : {std::pair{"cleaning_pump_ms", "0"}, {"cleaning_cycles", "256"},
                                      {"program_weight", "100.1"}, {"reset_usage", "press"}, {"timed_right_single", "0"}})

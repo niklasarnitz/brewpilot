@@ -12,8 +12,8 @@ void bleTelemetry()
             "advertised name must preserve factory MAC order and leading zeros");
     const std::string info = telemetry::info(mac).data();
     require(info == (bool(GROUP_TWO_ACTIVE)
-                         ? R"({"protocol":5,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"
-                         : R"({"protocol":5,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"),
+                         ? R"({"protocol":6,"machine":"la-cimbali-m29-select","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"
+                         : R"({"protocol":6,"machine":"rancilio-s27","pcb":"9.8","firmware":"v7.6.5-test","id":"0001ABCDEF23"})"),
             "info exposes the factory ID and network modes without changing the model and update fields");
 
     using Frame = std::array<uint8_t, 20>;

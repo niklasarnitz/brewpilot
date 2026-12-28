@@ -4,7 +4,6 @@
 #include "network/HomeAssistantUpdate.h"
 #include "Log.h"
 #include "ble/NimBLE.h"
-#include "domain/CommandResult.h"
 #include "ota/ReleaseService.h"
 #include "protocol/Published.h"
 #include "storage/Diagnostics.h"
@@ -185,13 +184,34 @@ public:
 };
 
 std::string device;
-std::string displayName;
+std::string displayName; // Written only by the machine loop, which therefore reads it without the lock.
 std::mutex nameLock;
+RetryDelay nameRetry; // Machine loop only.
 std::atomic<bool> nameChanged{false};
 std::string commandPrefix;
 std::string availability;
 std::atomic<bool> sampleDetails{false};
 QueueHandle_t details;
+
+void loadName()
+{
+    std::string stored;
+    if (PreferenceHelper::readMachineName(stored) == Read::Unavailable)
+    {
+        appLog("Network", "Could not load saved display name");
+        nameRetry.start();
+        if (!displayName.empty())
+            return; // Keep the last known name.
+    }
+    else
+        nameRetry.clear();
+    const auto &resolved = stored.empty() ? device : stored;
+    if (displayName == resolved)
+        return;
+    std::lock_guard guard(nameLock);
+    displayName = resolved;
+    nameChanged = true;
+}
 
 auto actionTicket(uint32_t connection, uint32_t serial)
 {
@@ -666,10 +686,7 @@ struct Connection
 void start(const char *name)
 {
     device = name;
-    if (PreferenceHelper::readMachineName(displayName) == Read::Unavailable)
-        appLog("Network", "Could not load saved display name");
-    if (displayName.empty())
-        displayName = device;
+    loadName();
     configurations = xQueueCreate(1, sizeof(Settings));
     commands = xQueueCreate(commandDepth, sizeof(QueuedCommand));
     details = xQueueCreate(1, sizeof(homeAssistant::Details));
@@ -705,20 +722,24 @@ void publishDetails(const homeAssistant::Details &snapshot)
         xQueueOverwrite(details, &snapshot);
 }
 
-bool setDisplayName(std::string_view name)
+std::string_view displayedName() { return nameRetry.pending() ? std::string_view{} : displayName; }
+
+CommandResult setDisplayName(std::string_view name, bool busy)
 {
-    const std::string_view resolved = name.empty() ? std::string_view(device) : name;
-    {
-        std::lock_guard guard(nameLock);
-        if (displayName == resolved)
-            return true;
-    }
-    if (!PreferenceHelper::writeMachineName(name))
-        return false;
-    std::lock_guard guard(nameLock);
-    displayName = resolved;
-    nameChanged = true;
-    return true;
+    if (!DoseSettings::validName(name))
+        return CommandResult::Invalid;
+    if (busy)
+        return CommandResult::Busy;
+    if (nameRetry.pending())
+        return CommandResult::StorageError;
+    if (name.find_first_not_of(' ') == std::string_view::npos)
+        name = {};
+    const auto resolved = name.empty() ? std::string_view(device) : name;
+    if (displayName == resolved)
+        return CommandResult::Ok;
+    PreferenceHelper::writeMachineName(name);
+    loadName(); // A failed write may have replaced the record anyway.
+    return displayName == resolved ? CommandResult::Ok : CommandResult::StorageError;
 }
 
 void disconnected() { transfer = {}; }
@@ -755,6 +776,8 @@ bool takeCommand(Command &command)
 
 void processSettings(bool busy)
 {
+    if (!busy && nameRetry.due())
+        loadName();
     const auto queue = requests.load();
     if (!queue)
         return;

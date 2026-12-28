@@ -18,9 +18,9 @@ using Result = CommandResult;
 const char *commandName(Kind kind)
 {
     constexpr const char *names[]{
-        "None", "Weight target", "Pulse target", "Cleaning setting", "Reset all usage", "Reset group usage",
+        "None", "Weight target", "Pulse target", "Cleaning", "Reset all usage", "Reset group usage",
         "Reset group counter", "Reset machine counter", "Reset cleaning count", "Clear diagnostics", "Dose name",
-        "Timed target", "Program by weight", "Scale assignment", "Dose mode", "Machine name",
+        "Timed target", "Program by weight", "Scale", "Dose mode", "Machine name",
         "Hot water duration", "Clear target", "Cancel"};
     static_assert(std::size(names) == size_t(Kind::CancelArm) + 1);
     return size_t(kind) < std::size(names) ? names[size_t(kind)] : "Unknown command";
@@ -94,7 +94,7 @@ Result execute(const network::Command &command, MachineSettings &settings, State
     {
         const auto end = std::find(command.text.begin(), command.text.end(), '\0');
         const std::string_view name(command.text.data(), size_t(end - command.text.begin()));
-        return command.kind == Kind::MachineName ? saved(network::setDisplayName(name))
+        return command.kind == Kind::MachineName ? network::setDisplayName(name, false)
                                                  : dose.setName(preset, name, false);
     }
     case Kind::TeaTime:
