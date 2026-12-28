@@ -65,8 +65,8 @@ export function machineCheck({ commands, twoGroups, previous, awake, onEvents, o
     asked = false;
     if (awake()) {
       await checkEvents();
-      if (!stopped) await checkFaults();
       if (!stopped) await checkState();
+      if (!stopped) await checkFaults();
     }
     running = false;
     if (stopped) return;

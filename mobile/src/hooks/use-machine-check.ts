@@ -46,9 +46,10 @@ export function useMachineCheck(session: Session) {
         recent.current = { machineId, events };
         reportErrors(added, twoGroups);
       },
-      onState: (part) => setObserved((old) => (
-        { machineId, state: { ...(old?.machineId === machineId ? old.state : unknown), ...part } }
-      )),
+      onState: (part) => setObserved((old) => {
+        const state = old?.machineId === machineId ? old.state : unknown;
+        return { machineId, state: { ...state, ...part, faults: { ...state.faults, ...part.faults } } };
+      }),
     });
     running.current = check;
     return () => {
