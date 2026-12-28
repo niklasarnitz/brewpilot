@@ -301,22 +301,8 @@ export default function ProgramByWeight() {
   }, []);
 
   const finished = state === 'saved' || state === 'failed';
-  // Doses taught by weight, offered as targets while the user picks one. Opening again after a
-  // shot reads them again; a failed read offers none.
-  const choosing = state === 'open' || state === 'armed';
-  const [settings, setSettings] = useState<MachineSettings>();
-  useEffect(() => {
-    if (!choosing) return;
-    let active = true;
-    void machineCommands(session.request).settings().then(
-      (data) => { if (active) setSettings(data); },
-      () => { if (active) setSettings(undefined); },
-    );
-    return () => {
-      active = false;
-      setSettings(undefined);
-    };
-  }, [choosing, session.request]);
+  // Doses taught by weight, offered as targets while the user picks one.
+  const settings = session.settingsFresh ? session.settings : undefined;
   const remembered = settings?.doseState === 'loaded' ? settings.weighed.flatMap((weighed, i) => {
     const weight = Math.round(weighedTenths(weighed, settings.targets[i]) ?? 0);
     if (weight < 10 || weight > 1000) return [];

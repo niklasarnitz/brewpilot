@@ -1,7 +1,7 @@
 import { toByteArray } from 'base64-js';
 import type { BleManager, Characteristic, Device, State, Subscription } from 'react-native-ble-plx';
 import type { bleInstall } from '@/lib/ble-install';
-import type { machineCommands } from '@/lib/machine-commands';
+import type { createCommandRouter } from '@/lib/machine-commands';
 import { bleAdvertisedId, gattAuthorizationRejected, hardwareId, pairingRejected } from '@/lib/machine-identity';
 import { decodeInfo, verifyImage, type Board, type Release } from '@/ble/firmware';
 import { commandCharacteristic, openBleCommands } from '@/ble/machine-commands';
@@ -39,7 +39,7 @@ type ScaleActivity = ReturnType<typeof decodeScaleActivity>;
 type Options = {
   selection?: { id: string }; // Without one, only scan.
   platform: { android: boolean; allowed: () => Promise<boolean>; manager: () => BleManager };
-  router?: ReturnType<typeof machineCommands>;
+  router?: ReturnType<typeof createCommandRouter>;
   installation: ReturnType<typeof bleInstall>;
   knownName: (id: string) => string | undefined;
   on: {

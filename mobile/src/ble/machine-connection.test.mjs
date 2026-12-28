@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { bleInstall } from '@/lib/ble-install';
-import { machineCommands } from '@/lib/machine-commands';
+import { createCommandRouter } from '@/lib/machine-commands';
 import { MachineConnection } from '@/ble/machine-connection';
 import { commandCharacteristic } from '@/ble/machine-commands';
 import { firmwareControl, firmwareData } from '@/ble/ota';
@@ -60,7 +60,7 @@ function setup(t, { selection = { id }, allowed = true, board = info, values = {
     async stopDeviceScan() { calls.scansStopped++; },
     async cancelTransaction() {},
   };
-  const router = selection && machineCommands(selection.id);
+  const router = selection && createCommandRouter(selection.id);
   const installation = bleInstall((failure) => events.push(['install settled', failure]));
   t.after(installation.cancel);
   const on = Object.fromEntries(['scanning', 'seen', 'hasLogs', 'ready', 'updateOnly', 'status', 'activity',
