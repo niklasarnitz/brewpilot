@@ -170,6 +170,8 @@ CommandResult ScaleControl::program(scale::Program state, uint16_t weight)
     // A session shot comes first until its result is saved.
     if (anyActive() || session == Program::Saving)
         return CommandResult::Busy;
+    if (!assignments.ready())
+        return CommandResult::StorageError; // A reservation would prevent the idle readback.
     if (!reservesProgramming())
     {
         if (state == Program::Armed)
