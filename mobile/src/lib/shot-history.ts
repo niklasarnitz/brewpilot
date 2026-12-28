@@ -1,15 +1,37 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import type { Sample, Shot } from '@/lib/shots';
+import type { DeletedShot, Sample, Shot } from '@/lib/shots';
 
 // The transport supplies an opaque firmware ID for both the capture and the summary.
-export type IdentifiedShot = Omit<Shot, 'key'> & { id: string; start?: number };
+export type IdentifiedShot = Omit<Shot, 'key'> & { id: string; start?: number; curve?: Sample[] };
 export type ShotCapture = { id: string; curve: Sample[]; group?: number; button?: number; start?: number };
 type Entry = IdentifiedShot | ShotCapture;
-type Changes = ReadonlyMap<string, Shot | undefined>;
+// What stays of a deleted shot, so that a sync doesn't bring it back. Null until the machine has numbered the shot.
+type Deletion = Omit<DeletedShot, 'key'> | null;
+// Without the curve, which is read when its shot is opened.
+export type StoredShot = Shot | DeletedShot;
+type Changes = ReadonlyMap<string, StoredShot | undefined>;
 type Listener = (machineId: string, changes: Changes) => void;
 
 // Keep the same table so unnamespaced rows remain readable without ever matching a new reply.
 export const storedId = (namespace: bigint, id: string) => `${namespace}:${id}`;
+
+const isDeletion = (entry: Entry | Deletion): entry is Deletion => !entry || 'deleted' in entry;
+
+function deletionOf(entry?: Entry | Deletion): Deletion {
+  return entry && 'seq' in entry && entry.seq !== null ? { deleted: true, boot: entry.boot, seq: entry.seq } : null;
+}
+
+// Undefined for data that cannot be read. The next sync overwrites it.
+function parseEntry(data?: string): Entry | Deletion | undefined {
+  if (data === undefined) return undefined;
+  try {
+    const entry = JSON.parse(data) as Entry | Deletion;
+    if (!entry || isDeletion(entry) || !('curve' in entry) || Array.isArray(entry.curve)) return entry;
+    return 'outcome' in entry ? { ...entry, curve: undefined } : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function mergeCurve(saved?: Sample[], incoming?: Sample[]) {
   if (!incoming?.length) return saved;
@@ -59,23 +81,26 @@ function captureRow(key: string, capture: ShotCapture): Shot | undefined {
     group: capture.group ?? 0, button: capture.button ?? -1, outcome: null,
     duration: Math.floor(last.t / 100), pulses: last.pulses, weight: null,
     byWeight: false, programming: false, targetPulses: 0, targetWeight: 0, correction: 0,
-    curve: capture.curve,
   };
 }
 
-function visibleShot(key: string, entry: Entry | null) {
-  if (!entry) return undefined;
-  return 'outcome' in entry ? { ...entry, key } : captureRow(key, entry);
+function storedShot(key: string, entry: Entry | Deletion): StoredShot | undefined {
+  if (isDeletion(entry)) return { key, deleted: true, boot: entry?.boot ?? null, seq: entry?.seq ?? null };
+  if (!('outcome' in entry)) return captureRow(key, entry);
+  const { curve, ...shot } = entry;
+  return { ...shot, key };
 }
 
-function compareShots(a: Shot, b: Shot) {
-  return (b.time ?? -1) - (a.time ?? -1) || (b.boot ?? 0) - (a.boot ?? 0) ||
+const timeOf = (shot: StoredShot) => 'deleted' in shot ? -1 : shot.time ?? -1;
+
+function compareShots(a: StoredShot, b: StoredShot) {
+  return timeOf(b) - timeOf(a) || (b.boot ?? 0) - (a.boot ?? 0) ||
     (b.seq ?? 0) - (a.seq ?? 0) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 }
 
-export function applyShotChanges(shots: readonly Shot[], changes: Changes) {
+export function applyShotChanges(shots: readonly StoredShot[], changes: Changes) {
   const updated = [...changes.values()].filter((shot) => shot !== undefined).sort(compareShots);
-  const next: Shot[] = [];
+  const next: StoredShot[] = [];
   let index = 0;
   for (const shot of shots) {
     if (changes.has(shot.key)) continue;
@@ -84,6 +109,46 @@ export function applyShotChanges(shots: readonly Shot[], changes: Changes) {
   }
   while (index < updated.length) next.push(updated[index++]);
   return next;
+}
+
+const idOf = ({ key }: StoredShot) => BigInt(key.slice(key.lastIndexOf(':') + 1));
+
+// How many shots are missing right before a listed one, by its key. The machine numbers its shots one by one,
+// so a jump between two listed shots shows how many never reached the app. Shots before the first one are
+// unknown, and so are those between two namespaces, because an erased machine starts again at 1.
+export function missingShots(shots: readonly StoredShot[]) {
+  const histories = new Map<string, StoredShot[]>();
+  for (const shot of shots) {
+    const namespace = shot.key.slice(0, Math.max(0, shot.key.lastIndexOf(':')));
+    const history = histories.get(namespace);
+    if (history) history.push(shot);
+    else histories.set(namespace, [shot]);
+  }
+  const missing = new Map<string, number>();
+  for (const history of histories.values()) {
+    // A machine that lost power before saving a shot uses its number again after the restart.
+    const numbered = history.filter(({ seq }) => seq !== null)
+      .sort((a, b) => (a.boot ?? 0) - (b.boot ?? 0) || (a.seq ?? 0) - (b.seq ?? 0));
+    // The app watched these, but never got their numbers. Their IDs tell which jump they belong to.
+    const unnumbered = history.filter(({ seq }) => seq === null).map(idOf);
+    let previous: StoredShot | undefined;
+    let listed = false;
+    let count = 0;
+    for (const shot of numbered) {
+      const jump = previous ? (shot.seq ?? 0) - (previous.seq ?? 0) - 1 : 0;
+      if (previous && jump > 0) {
+        const from = idOf(previous);
+        const to = idOf(shot);
+        count += Math.max(0, jump - unnumbered.filter((id) => id > from && id < to).length);
+      }
+      previous = shot;
+      if ('deleted' in shot) continue;
+      if (listed && count) missing.set(shot.key, count);
+      listed = true;
+      count = 0;
+    }
+  }
+  return missing;
 }
 
 export async function createShotHistory(database: Pick<
@@ -121,11 +186,27 @@ export async function createShotHistory(database: Pick<
     load(machineId: string) {
       // A full read and subsequent notifications must follow the same commit order.
       return serialize(async () => {
-        const rows = await database.getAllAsync<{ key: string; data: string }>(
-          'SELECT shot_id AS key, data FROM shot_history WHERE machine_id = ?', machineId,
+        // Only a capture without a summary needs its curve here, for its duration.
+        const rows = await database.getAllAsync<{ key: string; data: string }>(`
+          SELECT shot_id AS key,
+            CASE WHEN json_type(data, '$.outcome') IS NULL THEN data ELSE json_remove(data, '$.curve') END AS data
+          FROM shot_history WHERE machine_id = ? AND json_valid(data)
+        `, machineId);
+        return rows.flatMap(({ key, data }) => {
+          const entry = parseEntry(data);
+          return entry === undefined ? [] : storedShot(key, entry) ?? [];
+        }).sort(compareShots);
+      });
+    },
+
+    // Undefined if the shot has no curve or is deleted.
+    curve(machineId: string, shotId: string) {
+      return serialize(async () => {
+        const [row] = await database.getAllAsync<{ data: string }>(
+          'SELECT data FROM shot_history WHERE machine_id = ? AND shot_id = ?', machineId, shotId,
         );
-        return rows.flatMap(({ key, data }) => visibleShot(key, JSON.parse(data) as Entry | null) ?? [])
-          .sort(compareShots);
+        const entry = parseEntry(row?.data);
+        return entry && !isDeletion(entry) ? entry.curve : undefined;
       });
     },
 
@@ -133,24 +214,24 @@ export async function createShotHistory(database: Pick<
     merge(machineId: string, namespace: bigint, incoming: readonly Entry[]) {
       if (!incoming.length) return Promise.resolve();
       return serialize(async () => {
-        const changes = new Map<string, Shot | undefined>();
+        const changes = new Map<string, StoredShot | undefined>();
         await database.withExclusiveTransactionAsync(async (tx) => {
           for (const shot of incoming) {
             const key = storedId(namespace, shot.id);
             const row = await tx.getFirstAsync<{ data: string }>(
               'SELECT data FROM shot_history WHERE machine_id = ? AND shot_id = ?', machineId, key,
             );
-            const saved = row ? JSON.parse(row.data) as Entry | null : undefined;
-            if (saved === null) continue; // A local deletion survives a rescan of the firmware ring.
-            const merged = mergeEntry(saved, shot);
+            const saved = parseEntry(row?.data);
+            // A local deletion survives a rescan of the firmware ring. It only takes over the shot's number.
+            const merged = saved !== undefined && isDeletion(saved) ? saved ?? deletionOf(shot) : mergeEntry(saved, shot);
             const data = JSON.stringify(merged);
             if (data === row?.data) continue;
             await tx.runAsync(`
               INSERT INTO shot_history (machine_id, shot_id, data) VALUES (?, ?, ?)
               ON CONFLICT (machine_id, shot_id) DO UPDATE SET data = excluded.data
             `, machineId, key, data);
-            const visible = visibleShot(key, JSON.parse(data) as Entry);
-            if (visible || (saved && visibleShot(key, saved))) changes.set(key, visible);
+            const stored = storedShot(key, JSON.parse(data) as Entry | Deletion);
+            if (stored || (saved && storedShot(key, saved))) changes.set(key, stored);
           }
         });
         publish(machineId, changes);
@@ -159,12 +240,18 @@ export async function createShotHistory(database: Pick<
 
     remove(machineId: string, shotId: string) {
       return serialize(async () => {
+        const changes = new Map<string, StoredShot | undefined>();
         await database.withExclusiveTransactionAsync(async (tx) => {
+          const row = await tx.getFirstAsync<{ data: string }>(
+            'SELECT data FROM shot_history WHERE machine_id = ? AND shot_id = ?', machineId, shotId,
+          );
+          const deletion = deletionOf(parseEntry(row?.data));
           await tx.runAsync(`
-            UPDATE shot_history SET data = 'null' WHERE machine_id = ? AND shot_id = ?
-          `, machineId, shotId);
+            UPDATE shot_history SET data = ? WHERE machine_id = ? AND shot_id = ?
+          `, JSON.stringify(deletion), machineId, shotId);
+          changes.set(shotId, storedShot(shotId, deletion));
         });
-        publish(machineId, new Map([[shotId, undefined]]));
+        publish(machineId, changes);
       });
     },
 
@@ -175,7 +262,7 @@ export async function createShotHistory(database: Pick<
         await database.withExclusiveTransactionAsync(async (tx) => {
           const result = await tx.runAsync(`
             DELETE FROM shot_history WHERE machine_id = ? AND shot_id = ?
-            AND data <> 'null' AND json_type(data, '$.outcome') IS NULL
+            AND json_type(data, '$.outcome') IS NULL AND json_type(data, '$.curve') IS NOT NULL
           `, machineId, key);
           removed = result.changes;
         });

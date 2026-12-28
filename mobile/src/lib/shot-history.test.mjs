@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { applyShotChanges, createShotHistory } from '@/lib/shot-history';
+import { applyShotChanges, createShotHistory, missingShots } from '@/lib/shot-history';
 import { MachineCommandRejected } from '@/lib/machine-commands';
 import { readLiveSamples, readShotSummaries } from '@/lib/shot-protocol';
 import { shotSync } from '@/lib/shot-sync';
@@ -39,6 +39,8 @@ const namespace = 0xfedcba9876543210n;
 const nextNamespace = namespace + 1n;
 const keyFor = (id, ns = namespace) => `${ns}:${id}`;
 const storeKey = (shot) => ({ ...shot, key: keyFor(shot.id) });
+const listed = (shots) => shots.filter((shot) => !shot.deleted);
+const deleted = (id, seq, ns = namespace) => ({ key: keyFor(id, ns), deleted: true, boot: seq === null ? null : 4, seq });
 
 test('overlapping history merges by opaque ID and never drops older rows or another machine’s shots', async (t) => {
   const db = new DatabaseSync(':memory:');
@@ -75,7 +77,8 @@ test('a capture survives both merge orders, overlapping samples and a database r
   ]) {
     await Promise.all([history.merge(machine, namespace, [first]), history.merge(machine, namespace, [second])]);
     await history.merge(machine, namespace, [{ ...capture, curve: [overlap, end] }]);
-    assert.deepEqual(await history.load(machine), [storeKey({ ...summary, time: 100, curve: [start, overlap, end] })]);
+    assert.deepEqual(await history.load(machine), [storeKey({ ...summary, time: 100 })]);
+    assert.deepEqual(await history.curve(machine, keyFor(summary.id)), [start, overlap, end]);
   }
   await history.merge('pending', namespace, [{ id: summary.id, curve: [start, overlap, end] }]);
   assert.deepEqual(await history.load('pending'), []);
@@ -85,12 +88,12 @@ test('a capture survives both merge orders, overlapping samples and a database r
   const restored = await createShotHistory(adapter(db));
   for (const machine of ['summary-first', 'capture-first']) {
     await restored.merge(machine, namespace, [{ ...summary, curve: [] }]);
-    assert.deepEqual(await restored.load(machine), [
-      storeKey({ ...summary, time: 100, curve: [start, overlap, end] }),
-    ]);
+    assert.deepEqual(await restored.load(machine), [storeKey({ ...summary, time: 100 })]);
+    assert.deepEqual(await restored.curve(machine, keyFor(summary.id)), [start, overlap, end]);
   }
   await restored.merge('pending', namespace, [summary]);
-  assert.deepEqual(await restored.load('pending'), [storeKey({ ...summary, curve: [start, overlap, end] })]);
+  assert.deepEqual(await restored.load('pending'), [storeKey(summary)]);
+  assert.deepEqual(await restored.curve('pending', keyFor(summary.id)), [start, overlap, end]);
 });
 
 test('opening an existing name-keyed database keeps its curves without assigning them to a hardware ID', async (t) => {
@@ -207,16 +210,17 @@ test('resume live pages through handover and rediscover only the group whose sho
   const shots = await store.load('hardware-a');
   assert.deepEqual(visible, shots);
   assert.equal(shots[0].time, 1765700000000);
-  assert.deepEqual(shots.find((shot) => shot.id === a.toString()).curve, [
+  assert.deepEqual(await store.curve('hardware-a', keyFor(a)), [
     { index: '9007199254740993', t: 5400, pulses: 1080, grams: -1.3 },
     { index: '9007199254740994', t: 5650, pulses: 1130, grams: null },
     { index: '9007199254740995', t: 5900, pulses: 1180, grams: -1.3 },
     { index: '9007199254740996', t: 6150, pulses: 1230, grams: null },
   ]);
-  assert.deepEqual(shots.find((shot) => shot.id === b.toString()).curve, [
+  assert.deepEqual(await store.curve('hardware-a', keyFor(b)), [
     { index: '0', t: 0, pulses: 0, grams: -1.3 }, { index: '1', t: 250, pulses: 50, grams: -1.3 },
   ]);
-  assert.equal(shots.find((shot) => shot.id === d.toString()).curve, undefined);
+  assert.equal(await store.curve('hardware-a', keyFor(d)), undefined);
+  assert.ok(shots.every((shot) => !('curve' in shot)));
   const beforeRepeat = visible;
   assert.deepEqual(await sync.history(history, signal), { fault: true });
   assert.equal(visible, beforeRepeat); // Identical summaries publish nothing.
@@ -225,7 +229,8 @@ test('resume live pages through handover and rediscover only the group whose sho
   await store.remove('hardware-a', keyFor(a));
   assert.deepEqual(await sync.history(history, signal), { fault: true });
   assert.deepEqual(visible, await store.load('hardware-a'));
-  assert.deepEqual(visible.map((shot) => shot.id), [d.toString(), b.toString()]);
+  assert.deepEqual(listed(visible).map((shot) => shot.id), [d.toString(), b.toString()]);
+  assert.deepEqual(visible.filter((shot) => shot.deleted), [deleted(a, 19)]);
 });
 
 test('a running shot keeps its start after the machine has overwritten it', async (t) => {
@@ -273,8 +278,9 @@ test('a weighed curve continues to the settled weight and stays until the next p
   await poll(7n, false, 3, []);
   const [saved] = await store.load('hardware-a');
   assert.equal(saved.key, shot.key);
-  assert.deepEqual(saved.curve, sync.finished()[0].curve);
-  assert.deepEqual(saved.curve.map(({ index }) => index), ['0', '1', '2', '3', '4', '5']);
+  const curve = await store.curve('hardware-a', saved.key);
+  assert.deepEqual(curve, sync.finished()[0].curve);
+  assert.deepEqual(curve.map(({ index }) => index), ['0', '1', '2', '3', '4', '5']);
   assert.equal(saved.duration, 57); // The settling time is not part of the pour.
 
   const next = [new MachineCommandRejected(4), livePage(8n, true, 0n, 1n, [0])];
@@ -362,11 +368,11 @@ test('erase with reused IDs restarts every cursor and isolates prior curves and 
   await sync.history(async () => summaries(20, [a, b], 0, nextNamespace), signal);
   assert.deepEqual(visible, await store.load('hardware-a'));
   rows = new Map(visible.map((row) => [row.key, row]));
-  assert.equal(rows.size, 3);
-  assert.deepEqual(rows.get(keyFor(a)).curve.map(({ t }) => t), [0, 5250]);
-  assert.deepEqual(rows.get(keyFor(a, nextNamespace)).curve.map(({ t }) => t), [0, 5500, 6000]);
+  assert.equal(listed(visible).length, 3);
+  assert.deepEqual((await store.curve('hardware-a', keyFor(a))).map(({ t }) => t), [0, 5250]);
+  assert.deepEqual((await store.curve('hardware-a', keyFor(a, nextNamespace))).map(({ t }) => t), [0, 5500, 6000]);
   assert.equal(rows.get(keyFor(b, nextNamespace)).outcome, 0);
-  assert.ok(!rows.has(keyFor(b)));
+  assert.deepEqual(rows.get(keyFor(b)), deleted(b, 20));
 });
 
 test('committed deltas from concurrent groups, a late summary and deletion agree with a full load', async (t) => {
@@ -395,11 +401,11 @@ test('committed deltas from concurrent groups, a late summary and deletion agree
     store.merge(machine, namespace, [{ ...summary, id: b.id, group: 2, time: 20000 }]),
   ]);
   assert.deepEqual(visible, await store.load(machine));
-  assert.deepEqual(visible.map(({ key }) => key), [keyFor(a.id)]);
+  assert.deepEqual(listed(visible).map(({ key }) => key), [keyFor(a.id)]);
   await store.merge(machine, nextNamespace, [b]);
   await store.discardCapture(machine, nextNamespace, b.id);
   assert.deepEqual(visible, await store.load(machine));
-  assert.deepEqual(visible.map(({ key }) => key), [keyFor(a.id)]);
+  assert.deepEqual(listed(visible).map(({ key }) => key), [keyFor(a.id)]);
 });
 
 test('a reopened capture merges a retained suffix, uses its observed time and can be deleted before settlement', async (t) => {
@@ -423,7 +429,7 @@ test('a reopened capture merges a retained suffix, uses its observed time and ca
   const capture = rows.find(({ key }) => key === keyFor(a));
   assert.equal(capture.incomplete, true);
   assert.equal(capture.time, start + 7400);
-  assert.deepEqual(capture.curve.map(({ index }) => index), ['8', '19', '20']);
+  assert.deepEqual((await store.curve('hardware-a', keyFor(a))).map(({ index }) => index), ['8', '19', '20']);
   await store.remove('hardware-a', keyFor(b));
 
   const page = summaries(20, [a, b]);
@@ -432,7 +438,8 @@ test('a reopened capture merges a retained suffix, uses its observed time and ca
   view.setUint16(28, 74, true);
   await sync.history(async () => page, signal);
   rows = await store.load('hardware-a');
-  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[1], deleted(b, 20)); // It was deleted before the machine had numbered it.
+  assert.equal(rows.length, 2);
   assert.equal(rows[0].time, start + 7400);
   assert.equal(rows[0].estimatedTime, true);
   assert.equal(rows[0].incomplete, undefined);
@@ -458,4 +465,84 @@ test('an aborted in-flight selection cannot write to either machine', async (t) 
   await assert.rejects(pending, { name: 'AbortError' });
   assert.deepEqual(await store.load('hardware-a'), []);
   assert.deepEqual((await store.load('hardware-b')).map(({ key }) => key), [keyFor(1n)]);
+});
+
+test('a curve that is missing, unreadable or deleted is none, and unreadable shots do not block the list or a sync', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = await createShotHistory(adapter(db));
+  const curve = [{ t: 0, index: '0', grams: 1, pulses: 0 }];
+  const save = (id, data) => db.prepare('INSERT INTO shot_history VALUES (?, ?, ?)').run('hardware-a', keyFor(id), data);
+  save('1', '{"outcome":0,"curve":[{');
+  save('2', JSON.stringify({ ...summary, id: '2', curve: 'x' }));
+  save('3', JSON.stringify({ id: '3', curve: null }));
+  save('4', JSON.stringify({ ...summary, id: '4' }));
+  assert.deepEqual((await store.load('hardware-a')).map(({ id }) => id), ['2', '4']);
+  for (const id of ['1', '2', '3', '4', '5']) assert.equal(await store.curve('hardware-a', keyFor(id)), undefined);
+  await store.merge('hardware-a', namespace, ['1', '2', '3'].map((id) => ({ ...summary, id, curve })));
+  for (const id of ['1', '2', '3']) assert.deepEqual(await store.curve('hardware-a', keyFor(id)), curve);
+  await store.remove('hardware-a', keyFor('2'));
+  assert.equal(await store.curve('hardware-a', keyFor('2')), undefined);
+  // A curve that arrives late neither brings the shot back nor drops its number.
+  await store.merge('hardware-a', namespace, [{ id: '2', curve }]);
+  await store.discardCapture('hardware-a', namespace, '2');
+  assert.deepEqual((await store.load('hardware-a')).filter((shot) => shot.deleted), [deleted('2', 19)]);
+});
+
+test('an open shot is a new object whenever its curve grows, and only then', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = await createShotHistory(adapter(db));
+  const sample = (i) => ({ t: 5000 + i * 250, index: String(i), grams: i, pulses: i });
+  await store.merge('hardware-a', namespace, [{ id: '1', curve: [sample(0)] }, { ...summary, id: '2', curve: [sample(0)] }]);
+  let visible = await store.load('hardware-a');
+  t.after(store.subscribe((_, changes) => { visible = applyShotChanges(visible, changes); }));
+  const find = (id) => visible.find(({ key }) => key === keyFor(id));
+  for (const id of ['1', '2']) {
+    const open = find(id);
+    const other = find(id === '1' ? '2' : '1');
+    await store.merge('hardware-a', namespace, [{ id, curve: [sample(1)] }]);
+    assert.notEqual(find(id), open);
+    assert.equal(find(id === '1' ? '2' : '1'), other);
+    assert.equal((await store.curve('hardware-a', keyFor(id))).length, 2);
+  }
+});
+
+// Lists shots as [boot, number, what]: 'deleted', 'watched' without a number, or nothing for a normal one.
+const numbered = (ns, ...shots) => shots.map(([boot, seq, what], i) => ({
+  key: keyFor((BigInt(boot) << 32n) + BigInt(i + 1), ns), boot, seq: what === 'watched' ? null : seq,
+  ...(what === 'deleted' ? { deleted: true } : { time: i }),
+}));
+const gaps = (...shots) => {
+  const missing = missingShots(shots.toReversed());
+  return shots.flatMap(({ key, seq }) => missing.has(key) ? [[seq, missing.get(key)]] : []);
+};
+
+test('a jump in the numbers is a gap before the newer shot, shots before the first one are not', () => {
+  assert.deepEqual(gaps(), []);
+  assert.deepEqual(gaps(...numbered(namespace, [4, 7])), []);
+  assert.deepEqual(gaps(...numbered(namespace, [4, 7], [4, 8], [5, 21], [5, 22], [5, 24])), [[21, 12], [24, 1]]);
+});
+
+test('two groups can finish in another order than they started', () => {
+  assert.deepEqual(gaps(...numbered(namespace, [4, 7], [4, 9], [4, 8], [4, 10])), []);
+});
+
+test('deleted shots are not missing, and a gap needs a listed shot on both sides', () => {
+  assert.deepEqual(gaps(...numbered(namespace, [4, 7], [4, 8, 'deleted'], [4, 9])), []);
+  assert.deepEqual(gaps(...numbered(namespace, [4, 7], [4, 10, 'deleted'], [4, 14])), [[14, 5]]);
+  assert.deepEqual(gaps(...numbered(namespace, [4, 7], [4, 8], [4, 12, 'deleted'])), []);
+  assert.deepEqual(gaps(...numbered(namespace, [4, 2, 'deleted'], [4, 7], [4, 8])), []);
+});
+
+test('a shot the app watched without getting its number is not missing', () => {
+  assert.deepEqual(gaps(...numbered(namespace, [4, 7], [4, 0, 'watched'], [5, 9])), []);
+  assert.deepEqual(gaps(...numbered(namespace, [4, 7], [4, 0, 'watched'], [5, 11], [5, 0, 'watched'])), [[11, 2]]);
+});
+
+test('numbers that start again or repeat never make a gap', () => {
+  const erased = numbered(nextNamespace, [1, 3], [1, 5]);
+  assert.deepEqual(gaps(...numbered(namespace, [4, 90], [4, 91]), ...erased), [[5, 1]]);
+  // The machine lost power before it saved 20 and 21, and used the numbers again.
+  assert.deepEqual(gaps(...numbered(namespace, [4, 19], [4, 20], [4, 21], [5, 20], [5, 21], [5, 24])), [[24, 2]]);
 });

@@ -26,8 +26,10 @@ export type Shot = {
   targetWeight: number;
   weight: number | null;
   correction: number;
-  curve?: Sample[];
 };
+
+// Keeps the number of a shot the user deleted, so that it doesn't count as missing.
+export type DeletedShot = Pick<Shot, 'key' | 'boot' | 'seq'> & { deleted: true };
 
 // A shot running right now as reported by the controller. start is Unix ms.
 export type LiveShot = {
@@ -52,6 +54,17 @@ export type FinishedShot = {
 // The weight line in grams. Empty when no scale weighed the shot.
 export function weightsOf(curve: Sample[]) {
   return curve.flatMap(({ t, grams }) => grams === null ? [] : [{ t, v: grams }]);
+}
+
+// Whether samples are missing at the start, in between or at the end of a shot this long.
+export function samplesMissing(curve: Sample[], seconds: number) {
+  const last = curve.at(-1);
+  return !!last && (seconds * 1000 - last.t > 1000 || curve.some((sample, i) => {
+    const previous = curve[i - 1];
+    if (!previous) return sample.index === undefined ? sample.t > 0 : sample.index !== '0';
+    if (sample.index === undefined || previous.index === undefined) return sample.t - previous.t > 1000;
+    return BigInt(sample.index) !== BigInt(previous.index) + 1n;
+  }));
 }
 
 // Round axis from zero with at most four steps. It covers the minimum even if the values stay below it.

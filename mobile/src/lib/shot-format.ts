@@ -16,7 +16,7 @@ export function pulseCount(pulses: number, target: number) {
   return `${amount} pulses`;
 }
 
-// Final weight against its target, else pulses against theirs.
+// For the list: final weight against its target, else pulses against theirs.
 export function shotAmount(shot: Shot) {
   if (shot.weight === null) return pulseCount(shot.pulses, shot.targetPulses);
   const weight = tenths(shot.weight);
@@ -28,6 +28,19 @@ export function shotOutcome(shot: Shot) {
   if (shot.incomplete) return 'Incomplete capture';
   const parts = [shot.outcome === null ? 'Watched in the app' : outcomes[shot.outcome]];
   if (shot.programming) parts.push('Programming');
-  if (shot.correction) parts.push(`Stopped ${tenths(shot.correction)} g early`);
+  // The machine closes the valve early by what it expects to drip in. After STOP it was the user.
+  if (shot.correction && shot.outcome === 0) parts.push(`Stopped ${tenths(shot.correction)} g early`);
   return parts.join(' · ');
+}
+
+// What a finished shot says below its time, weight and chart.
+export function shotDetails(shot: Shot): [string, string][] {
+  if (shot.incomplete) return [['Flow meter', pulseCount(shot.pulses, 0)], ['Record', 'No machine summary received']];
+  const pulseControl = shot.targetPulses ? 'Flow meter' : 'No pulse target';
+  return [
+    ['Flow meter', pulseCount(shot.pulses, shot.targetPulses)],
+    ['Control', shot.byWeight ? 'Weight' : pulseControl],
+    ['Result', shotOutcome(shot)],
+    ['Record', shot.seq === null ? 'Not on the machine yet' : `#${shot.seq} · power-on ${shot.boot}`],
+  ];
 }
