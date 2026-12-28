@@ -78,9 +78,10 @@ test('the details of a shot name its pulses and its early stop once', () => {
   assert.deepEqual(shotDetails({ ...shot, byWeight: false, targetPulses: 4200, weight: null, correction: 0 }).slice(0, 2), [
     ['Control', 'Flow meter'], ['Result', 'Finished'], // The pulses stand in place of the weight.
   ]);
-  assert.equal(shotTarget({ targetPulses: 4200, targetWeight: 0 }), 'Target 4200');
-  assert.equal(shotTarget({ targetPulses: 0, targetWeight: 360 }), 'Target 36.0 g');
-  assert.equal(shotTarget({ targetPulses: 0, targetWeight: 0 }), '');
+  assert.equal(shotTarget({ targetPulses: 4200, targetWeight: 0, weight: null }), 'Target 4200');
+  assert.equal(shotTarget({ targetPulses: 4200, targetWeight: 0, weight: 362 }), 'Target 4200 pulses');
+  assert.equal(shotTarget({ targetPulses: 0, targetWeight: 360, weight: 362 }), 'Target 36.0 g');
+  assert.equal(shotTarget({ targetPulses: 0, targetWeight: 0, weight: null }), '');
   assert.deepEqual(shotDetails({ ...shot, incomplete: true }), [['Record', 'No machine summary received']]);
 });
 

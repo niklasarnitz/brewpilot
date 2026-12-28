@@ -34,9 +34,9 @@ export function shotOutcome(shot: Shot) {
 }
 
 // The target of a finished shot, above its weight or pulses. Empty without one.
-export function shotTarget({ targetWeight, targetPulses }: Pick<Shot, 'targetWeight' | 'targetPulses'>) {
+export function shotTarget({ targetWeight, targetPulses, weight }: Pick<Shot, 'targetWeight' | 'targetPulses' | 'weight'>) {
   if (targetWeight) return `Target ${tenths(targetWeight)} g`;
-  return targetPulses ? `Target ${formatCount(targetPulses)}` : '';
+  return targetPulses ? `Target ${formatCount(targetPulses)}${weight === null ? '' : ' pulses'}` : '';
 }
 
 // What a finished shot says below its time, weight and chart. Without a weight its pulses stand there.
