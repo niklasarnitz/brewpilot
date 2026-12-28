@@ -45,7 +45,7 @@ static std::string testState()
     shots::Record shot{21, 0, 1, 50, 2, 3, 0, 1, 287, 140, 0, 360, -35, 4};
     const auto state = homeAssistant::state(machine, mode, targets, activity, shot, UINT32_MAX);
     assert(state.size() < 1400);
-    for (auto expected : {R"("hot_water":"OFF")", R"("group1_taring":"ON")", R"("group2_extracting":"ON")",
+    for (auto expected : {R"("hot_water":"OFF")", R"("group1_taring":"ON")", R"("group2_dispensing":"ON")",
                           R"("boiler_fill_warning":"ON")", R"("group1_no_flow":"OFF")", R"("group2_no_flow":"ON")",
                           R"("group1_button":"Right double")", R"("group2_cycle":10)", R"("group1_pulses":70000)",
                           R"("group1_target":4294967295)", R"("programming":"Group 2")", R"("scale_weight":-0.1)",
@@ -182,14 +182,16 @@ static void testDiscovery(const std::string &device, const std::string &state)
         retired.insert("homeassistant/sensor/" + device + "/" + key + "/config");
     for (auto key : {"calibrate_group1", "calibrate_group2"})
         retired.insert("homeassistant/button/" + device + "/" + key + "/config");
+    for (auto key : {"group1_extracting", "group2_extracting"})
+        retired.insert("homeassistant/binary_sensor/" + device + "/" + key + "/config");
     assert(cleared == retired);
-    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 10u}, {"sensor", 3u}})
+    for (const auto &[suffix, count] : {std::pair{"binary_sensor", 12u}, {"sensor", 3u}})
     {
         keys.clear();
         cleared.clear();
         attempts = 0;
         const auto topic = std::string("homeassistant/") + suffix + "/" + device +
-                           (count == 10 ? "/filling/config" : "/scale_mode/config");
+                           (count == 12 ? "/filling/config" : "/scale_mode/config");
         failTopic = topic.c_str();
         assert(!homeAssistant::discovery(device.c_str(), device.c_str(), publish));
         assert(attempts == count);
@@ -198,7 +200,7 @@ static void testDiscovery(const std::string &device, const std::string &state)
     attempts = 0;
     // The generic discovery API refuses an oversized document before publishing it.
     assert(!homeAssistant::discovery(std::string(1400, 'x').c_str(), device.c_str(), publish));
-    assert(attempts == 9); // Only the tombstones precede the first nonempty config.
+    assert(attempts == 11); // Only the tombstones precede the first nonempty config.
 }
 
 static void testDetails(const char *device)
