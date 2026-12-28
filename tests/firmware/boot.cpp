@@ -1539,6 +1539,17 @@ void checkIdleEditsAndOta(MachineSettings &reboot)
             "an open session uses the boot assignment, and the network resumes after OTA");
     teach(0);
     loop();
+    const auto teaTime = machineSettings.tea.duration();
+    networkCommand = {network::Command::Kind::ProgramWeight, 0, 180};
+    machineRequest = commandFrame(Operation::SetTea, {12, 3, 0, 0});
+    loop();
+    require(published().activity.teaching == scale::Program::Armed && commandResult() == Result::Busy,
+            "a session armed by Home Assistant blocks an app edit in the same pass");
+    networkCommand = {network::Command::Kind::CancelArm};
+    machineRequest = commandFrame(Operation::SetTea, {12, 3, 0, 0});
+    loop();
+    require(!state.programming.busy() && commandResult() == Result::Busy && machineSettings.tea.duration() == teaTime,
+            "a session canceled by Home Assistant still blocks app edits until the next pass");
     loop();
     require(!scaleWanted, "volumetric mode releases the scale after the session is canceled");
 }

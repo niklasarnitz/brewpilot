@@ -23,25 +23,27 @@ void Radios::start()
 
 void Radios::processCommands(const State &state, bool waterOperationBlocked, bool wasProgramming)
 {
-    // Each queue can claim programming. Recheck before serving the next one.
-    const auto programming = [&] { return wasProgramming || state.programming.busy(); };
-    network::pause(firmwareUpdate::needsBleRadio());
-    network::processSettings(waterOperationBlocked || programming());
-    network::setCommandBusy(waterOperationBlocked, programming());
-    homeAssistant::processCommand(settings, machine, store, waterOperationBlocked, !waterOperationBlocked && !programming());
-
+    using protocol::CommandAccess;
+    // Each queue can claim programming. Ask again before serving the next one.
     const auto access = [&] {
-        const bool reserved = programming();
-        return protocol::Machine{settings, machine, history, store, waterOperationBlocked || reserved,
-                                 waterOperationBlocked || (reserved && !settings.scale.reservesProgramming())};
+        if (waterOperationBlocked)
+            return CommandAccess::Operation;
+        if (!wasProgramming && !state.programming.busy())
+            return CommandAccess::Free;
+        return settings.scale.reservesProgramming() ? CommandAccess::WeightSession : CommandAccess::Programming;
     };
+    network::pause(firmwareUpdate::needsBleRadio());
+    network::processSettings(protocol::editsBlocked(access()));
+    network::setCommandBusy(waterOperationBlocked, protocol::editsBlocked(access()));
+    homeAssistant::processCommand(settings, machine, store, access());
+
     static protocol::Session bleSession;
     protocol::Request request;
     if (const auto token = takeProtocolRequest(request))
     {
         if (bleSession.token != token)
             bleSession = {token, 0};
-        publishProtocolReply(protocol::execute(access(), bleSession, request));
+        publishProtocolReply(protocol::execute({settings, machine, history, store, access()}, bleSession, request));
     }
     network::setCommandBusy(state.settingsBlockedByOperation(), state.programming.busy());
 }

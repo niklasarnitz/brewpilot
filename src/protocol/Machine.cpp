@@ -261,14 +261,14 @@ Result setTargets(const Machine &machine, const uint8_t *in, size_t size, uint32
     DoseValues values{};
     for (auto &value : values)
         value = bytes::get<uint32_t>(in);
-    return Result(dose.setTargets(dose.settings().mode, values, machine.busy));
+    return Result(dose.setTargets(dose.settings().mode, values, editsBlocked(machine.access)));
 }
 
 Result setScale(const Machine &machine, const uint8_t *data, size_t size)
 {
     auto &scale = machine.settings.scale;
     if (!size)
-        return Result(scale.clearScaleAssignments(machine.busy, machine.store));
+        return Result(scale.clearScaleAssignments(editsBlocked(machine.access), machine.store));
     constexpr auto extended = identitySize + 1;
     auto secondary = scale.secondaryIdentity();
     if (size == extended && data[identitySize] == 0)
@@ -277,7 +277,7 @@ Result setScale(const Machine &machine, const uint8_t *data, size_t size)
         secondary = getIdentity(data + extended);
     else if (size != identitySize)
         return Result::Invalid;
-    return Result(scale.setScaleAssignments(getIdentity(data), secondary, machine.busy, machine.store));
+    return Result(scale.setScaleAssignments(getIdentity(data), secondary, editsBlocked(machine.access), machine.store));
 }
 
 Result setSecondaryScale(const Machine &machine, const uint8_t *data, size_t size)
@@ -295,7 +295,7 @@ Result setSecondaryScale(const Machine &machine, const uint8_t *data, size_t siz
             secondary = getIdentity(data + 1);
         else if (size != 1 || data[0] != 0)
             return Result::Invalid;
-        return Result(scale.setScaleAssignments(*primary, secondary, machine.busy, machine.store));
+        return Result(scale.setScaleAssignments(*primary, secondary, editsBlocked(machine.access), machine.store));
     }
 }
 
@@ -303,7 +303,7 @@ Result setTea(const Machine &machine, const uint8_t *in, size_t size)
 {
     if (size != 4)
         return Result::Invalid;
-    return Result(machine.settings.tea.setDuration(bytes::get<uint32_t>(in), machine.busy));
+    return Result(machine.settings.tea.setDuration(bytes::get<uint32_t>(in), editsBlocked(machine.access)));
 }
 
 Result write(const Machine &machine, Operation operation, const uint8_t *data, size_t size, uint32_t revision)
@@ -317,7 +317,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
             return Result::Invalid;
         if (bytes::get<uint32_t>(in) != revision)
             return Result::Stale;
-        return Result(dose.setMode(DoseMode(data[4]), machine.busy));
+        return Result(dose.setMode(DoseMode(data[4]), editsBlocked(machine.access)));
     case Operation::SetTargets:
         return setTargets(machine, data, size, revision);
     case Operation::SetName:
@@ -325,7 +325,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         if (!size)
             return Result::Invalid;
         const std::string_view name(reinterpret_cast<const char *>(data + 1), size - 1);
-        return Result(dose.setName(Preset(data[0]), name, machine.busy));
+        return Result(dose.setName(Preset(data[0]), name, editsBlocked(machine.access)));
     }
     case Operation::SetCleaning:
     {
@@ -334,7 +334,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         ++in;
         const cleaning::Settings next{bytes::get<uint32_t>(in), bytes::get<uint32_t>(in),
                                       bytes::get<uint32_t>(in), bytes::get<uint32_t>(in)};
-        return Result(machine.settings.cleaning.edit(data[0], next, machine.busy));
+        return Result(machine.settings.cleaning.edit(data[0], next, editsBlocked(machine.access)));
     }
     case Operation::SetTea:
         return setTea(machine, data, size);
@@ -345,11 +345,11 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
     case Operation::ResetCounters:
         if (size != 4 || data[3] != 1)
             return Result::Invalid;
-        return machine.busy ? Result::Busy : reset(machine.state.usageCounters(), data[0], data[1], data[2]);
+        return editsBlocked(machine.access) ? Result::Busy : reset(machine.state.usageCounters(), data[0], data[1], data[2]);
     case Operation::ClearDiagnostics:
         if (size != 1 || data[0] != 1)
             return Result::Invalid;
-        if (machine.busy)
+        if (editsBlocked(machine.access))
             return Result::Busy;
         diagnostics::journal.clear();
         return Result::Ok;
@@ -368,7 +368,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
             return Result::Ok;
         }
         constexpr Program commands[]{Program::Idle, Program::Open, Program::Armed};
-        return Result(dose.teach(commands[data[0]], weight, machine.scaleStartBlocked));
+        return Result(dose.teach(commands[data[0]], weight, teachingBlocked(machine.access)));
     }
     default:
         return Result::Invalid;
@@ -378,7 +378,7 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
 Result searchScales(const Machine &machine, Writer out)
 {
     static_assert(replyHeader + 1 + sizeof(scale::SearchResults::scales) + std::tuple_size_v<decltype(scale::SearchResults::scales)> <= replyLimit);
-    if (const auto result = Result(machine.settings.scale.search(machine.busy)); result != Result::Ok)
+    if (const auto result = Result(machine.settings.scale.search(editsBlocked(machine.access))); result != Result::Ok)
         return result;
     const auto results = scale::searchResults();
     out.put(uint8_t(results.count));
@@ -440,6 +440,10 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
 }
 
 } // namespace
+
+bool editsBlocked(CommandAccess access) { return access != CommandAccess::Free; }
+bool teachingBlocked(CommandAccess access) { return access == CommandAccess::Programming || access == CommandAccess::Operation; }
+bool remoteDisarmBlocked(CommandAccess access) { return access == CommandAccess::Operation; }
 
 Reply execute(const Machine &machine, Session &session, const Request &request)
 {

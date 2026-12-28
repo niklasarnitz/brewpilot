@@ -53,17 +53,17 @@ Result assignScale(const network::Command &command, ScaleControl &control, Prefe
 }
 
 Result execute(const network::Command &command, MachineSettings &settings, StateHandler &state, PreferenceHelper &store,
-               bool waterOperationBlocked, bool externalEditAllowed)
+               protocol::CommandAccess access)
 {
     auto &control = settings.scale;
     if (command.kind == Kind::CancelArm)
     {
-        if (waterOperationBlocked)
+        if (protocol::remoteDisarmBlocked(access))
             return Result::Busy;
         control.disarmTeaching();
         return Result::Ok;
     }
-    if (!externalEditAllowed)
+    if (protocol::editsBlocked(access))
         return Result::Busy;
     auto &dose = settings.dose;
     auto &counters = state.usageCounters();
@@ -123,12 +123,12 @@ Result execute(const network::Command &command, MachineSettings &settings, State
 } // namespace
 
 void processCommand(MachineSettings &settings, StateHandler &state, PreferenceHelper &store,
-                    bool waterOperationBlocked, bool externalEditAllowed)
+                    protocol::CommandAccess access)
 {
     network::Command command;
     if (!network::takeCommand(command))
         return;
-    const auto result = execute(command, settings, state, store, waterOperationBlocked, externalEditAllowed);
+    const auto result = execute(command, settings, state, store, access);
     // Home Assistant shows the unchanged value again; only the log can say why.
     constexpr const char *reasons[]{"", "machine busy", "storage error", "not possible now", "confirmation outdated"};
     if (result != Result::Ok)
