@@ -249,7 +249,7 @@ function Panel({ title, state, issue = '', hint, children }: PropsWithChildren<R
   return (
     <Card className="gap-3">
       <View className="flex-row flex-wrap items-center gap-x-3">
-        <Text accessibilityRole="header" variant="headline" className="flex-1">{title}</Text>
+        <Text accessibilityRole="header" variant="headline" className="min-w-28 flex-1">{title}</Text>
         <Text tone={state === 'connected' ? 'live' : failed} accessibilityLiveRegion="polite"
           accessibilityLabel={`${title}: ${networkStateText[state]}`}>{networkStateText[state]}</Text>
       </View>
