@@ -470,6 +470,7 @@ int main()
     NimBLEDevice::nextClient.service.command.notifiable = false;
     connectScale("Renamed scale", acaiaService, acaiaWeight, acaiaCommand);
     assert(!client->service.command.notify);
+    assert((client->service.command.lastWrite == std::vector<uint8_t>{0xef, 0xdd, 0x0c, 9, 0, 1, 1, 2, 2, 5, 3, 4, 21, 6}));
     expectIgnored(weight);
     client->service.command.lastWrite.clear();
     pollClient(true, 101); // No valid reading yet.

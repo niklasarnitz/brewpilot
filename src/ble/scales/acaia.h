@@ -2,7 +2,6 @@
 #include "remote_scales.h"
 #include <NimBLEDevice.h>
 #include <vector>
-#include <memory>
 
 enum class AcaiaMessageType : uint8_t {
   SYSTEM = 0x00,
@@ -39,8 +38,7 @@ private:
   bool performConnectionHandshake();
   bool subscribeToNotifications();
 
-  bool sendMessage(AcaiaMessageType msgType, const uint8_t* payload, size_t length, bool waitResponse = false);
-  void sendEvent(const uint8_t* payload, size_t length);
+  template<size_t N> bool sendMessage(AcaiaMessageType msgType, const uint8_t (&payload)[N]);
   void sendHeartbeat();
   void sendNotificationRequest();
   void sendId();

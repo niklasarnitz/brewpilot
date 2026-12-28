@@ -65,7 +65,7 @@ void AcaiaScales::update() {
 
 bool AcaiaScales::tare() {
   if (!isConnected()) return false;
-  if (const uint8_t payload[] = { 0x00 }; !sendMessage(AcaiaMessageType::TARE, payload, sizeof(payload))) return false;
+  if (const uint8_t payload[] = { 0x00 }; !sendMessage(AcaiaMessageType::TARE, payload)) return false;
   ++tareGeneration;
   return true;
 };
@@ -206,23 +206,12 @@ bool AcaiaScales::performConnectionHandshake() {
 
 void AcaiaScales::sendId() {
   const uint8_t payload[] = { 0x2d,0x2d,0x2d,0x2d,0x2d,0x2d,0x2d,0x2d,0x2d,0x2d,0x2d,0x2d,0x2d,0x2d,0x2d };
-  sendMessage(AcaiaMessageType::IDENTIFY, payload, 15, false);
+  sendMessage(AcaiaMessageType::IDENTIFY, payload);
 }
 
 void AcaiaScales::sendNotificationRequest() {
-  uint8_t payload[] = { 0, 1, 1, 2, 2, 5, 3, 4 };
-  sendEvent(payload, 8);
-}
-
-void AcaiaScales::sendEvent(const uint8_t* payload, size_t length) {
-  auto bytes = std::make_unique<uint8_t[]>(length + 1);
-  bytes[0] = static_cast<uint8_t>(length + 1);
-
-  for (size_t i = 0; i < length; ++i) {
-    bytes[i + 1] = payload[i] & 0xFF;
-  }
-
-  sendMessage(AcaiaMessageType::EVENT, bytes.get(), length + 1);
+  const uint8_t payload[] = { 9, 0, 1, 1, 2, 2, 5, 3, 4 };
+  sendMessage(AcaiaMessageType::EVENT, payload);
 }
 
 void AcaiaScales::sendHeartbeat() {
@@ -236,10 +225,10 @@ void AcaiaScales::sendHeartbeat() {
   }
 
   uint8_t payload1[] = { 0x02,0x00 };
-  sendMessage(AcaiaMessageType::SYSTEM, payload1, 2);
+  sendMessage(AcaiaMessageType::SYSTEM, payload1);
   sendNotificationRequest();
   uint8_t payload2[] = { 0x00 };
-  sendMessage(AcaiaMessageType::HANDSHAKE, payload2, 1);
+  sendMessage(AcaiaMessageType::HANDSHAKE, payload2);
   lastHeartbeat = now;
 }
 
@@ -257,9 +246,10 @@ bool AcaiaScales::subscribeToNotifications() {
   return true;
 }
 
-bool AcaiaScales::sendMessage(AcaiaMessageType msgType, const uint8_t* payload, size_t length, bool waitResponse) {
-  size_t messageSize = HEADER_LENGTH + length + CHECKSUM_LENGTH;
-  auto bytes = std::make_unique<uint8_t[]>(messageSize);
+template<size_t N>
+bool AcaiaScales::sendMessage(AcaiaMessageType msgType, const uint8_t (&payload)[N]) {
+  static_assert(N <= 15);
+  uint8_t bytes[HEADER_LENGTH + N + CHECKSUM_LENGTH];
 
   // Header
   bytes[0] = static_cast<uint8_t>(AcaiaHeader::HEADER1);
@@ -267,14 +257,14 @@ bool AcaiaScales::sendMessage(AcaiaMessageType msgType, const uint8_t* payload, 
   bytes[2] = static_cast<uint8_t>(msgType);
 
   // Payload
-  memcpy(bytes.get() + HEADER_LENGTH, payload, length);
+  memcpy(bytes + HEADER_LENGTH, payload, N);
 
   // Checksum
-  const auto [even, odd] = calculateChecksum(payload, length);
-  bytes[length + 3] = even;
-  bytes[length + 4] = odd;
+  const auto [even, odd] = calculateChecksum(payload, N);
+  bytes[N + 3] = even;
+  bytes[N + 4] = odd;
 
-  return commandCharacteristic->writeValue(bytes.get(), messageSize, waitResponse);
+  return commandCharacteristic->writeValue(bytes, sizeof(bytes), false);
 };
 
 // Calculate the checksum for the payload of the message

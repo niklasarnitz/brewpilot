@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 baseline = {
     'src/ble/scales/acaia.cpp': [
         ('src/ble/scales/acaia.cpp:109:56', 'null-dereference'),
-        ('src/ble/scales/acaia.cpp:301:29', 'null-dereference'),
+        ('src/ble/scales/acaia.cpp:291:29', 'null-dereference'),
     ],
     'src/ble/scales/bookoo.cpp': [
         ('src/ble/scales/bookoo.cpp:122:9', 'use-of-uninitialized-value'),
