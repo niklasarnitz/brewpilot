@@ -47,7 +47,7 @@ const secretKeys = ['wifiPassword', 'mqttPassword'] as const;
 const removedKey = { wifiPassword: 'wifiPasswordRemoved', mqttPassword: 'mqttPasswordRemoved' } as const;
 const wifiKeys: readonly string[] = ['mode', 'ssid', 'wifiPassword', 'wifiPasswordRemoved'];
 // A typed password must not end up with another network or broker.
-const passwordOwners = { wifiPassword: ['ssid'], mqttPassword: ['host', 'port', 'username'] } as const;
+const passwordOwners = { wifiPassword: ['ssid'], mqttPassword: ['mode', 'host', 'port', 'username'] } as const;
 
 // Passwords are never read back, so they start empty.
 function storedFields(config: Mqtt['config']) {

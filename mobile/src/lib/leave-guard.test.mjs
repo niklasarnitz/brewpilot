@@ -138,3 +138,15 @@ test('the tabs learn when input becomes unsaved, saved or its page closes', () =
   guard.show('b', { ...clean, saving: true });
   assert.deepEqual(seen, [true, false]);
 });
+
+test('a question that never showed does not hold the page forever', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const { guard, questions, go } = setup();
+  guard.leave(go);
+  t.mock.timers.tick(999);
+  guard.leave(go);
+  assert.equal(questions.length, 1);
+  t.mock.timers.tick(1);
+  guard.leave(go);
+  assert.equal(questions.length, 2);
+});

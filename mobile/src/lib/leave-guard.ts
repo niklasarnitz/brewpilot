@@ -17,7 +17,7 @@ export function createLeaveGuard(ask: (question: Question) => void) {
   const pages = new Map<string, GuardedPage>();
   const listeners = new Set<() => void>();
   let next: (() => void) | undefined;
-  let asking = false;
+  let askedAt = -Infinity;
 
   const active = () => [...pages.values()].some(holdsBack);
 
@@ -66,9 +66,10 @@ export function createLeaveGuard(ask: (question: Question) => void) {
         next = go;
         return;
       }
-      if (asking) return;
-      asking = true;
-      const answered = () => { asking = false; };
+      // Quick repeated taps ask once. Not longer, a question asked while the app goes to the background may never show.
+      if (Date.now() - askedAt < 1000) return;
+      askedAt = Date.now();
+      const answered = () => { askedAt = -Infinity; };
       ask({
         blocked,
         stay: answered,
