@@ -11,6 +11,7 @@ import { bleRecovery } from '@/lib/ble-recovery';
 import { bleInstall } from '@/lib/ble-install';
 import { createCommandRouter, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
+import { advertisedName } from '@/lib/machine-identity';
 import { trackPulls, type Pulls } from '@/lib/pulls';
 import { useShotHistory } from '@/hooks/use-shot-history';
 
@@ -83,9 +84,12 @@ export function useMachine() {
     });
   }, []);
   // Other phones and Home Assistant can change the name too.
-  const nameRead = useCallback((name: string) => {
-    if (machineId && name !== savedMachines.current.get(machineId)?.name) rememberMachine(machineId, name);
-  }, [machineId, rememberMachine]);
+  const model = snapshot?.model;
+  const nameRead = useCallback((read: string) => {
+    if (!machineId || !model) return;
+    const name = read.trim() ? read : advertisedName(machineId, model);
+    if (name !== savedMachines.current.get(machineId)?.name) rememberMachine(machineId, name);
+  }, [machineId, model, rememberMachine]);
 
   useEffect(() => installation.cancel, [installation]);
 

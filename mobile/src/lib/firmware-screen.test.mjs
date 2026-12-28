@@ -123,6 +123,7 @@ test('the firmware result coexists with stale-state warnings and later log error
 test('Connect keeps the permission notice and Open settings alongside the firmware result', () => {
   const value = {
     installNotice, notice: 'Allow Bluetooth access in Settings, then try again.', restored: true,
+    nearby: [], remembered: [],
     dismissNotice: () => { value.notice = ''; },
     dismissInstallNotice: () => { value.installNotice = ''; },
   };
@@ -184,6 +185,11 @@ test('the start screen lists machines by name, with IDs only for equal names', (
   assert.match(show({ saved: twins[0], remembered: twins }), /0001ABCDEF23.*0001ABCDEF24/);
   assert.match(show({ connection: { scan: true }, nearby: twins }), /machine 0001ABCDEF23.*0001ABCDEF24/);
   assert.doesNotMatch(show({ connection: { scan: true }, nearby: machines }), /0001ABC/);
+  // One twin is out of range, or the app already connects to one.
+  const near = show({ connection: { scan: true }, nearby: twins.slice(0, 1), remembered: twins });
+  assert.match(near, /machine 0001ABCDEF23/);
+  assert.doesNotMatch(near, /0001ABCDEF24/);
+  assert.match(show({ connection: twins[1], remembered: twins }), /0001ABCDEF24/);
   assert.match(show({ connection: { scan: true } }), /Searching….*Stop search/);
   assert.match(show({}), /Search for machines/);
 });

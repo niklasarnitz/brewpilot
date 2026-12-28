@@ -19,12 +19,14 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
   const found = first ?? (connection && 'id' in connection ? connection : undefined);
   const last = !connection ? saved : undefined;
   const listed = scanning ? nearby : last ? remembered : [];
+  // Also those out of range, so that one of two machines with the same name never stands there without its ID.
+  const known = [...nearby, ...remembered];
   const others = listed.filter(({ id }) => id !== (first ?? last)?.id);
   const cards = others.map((machine) => (
     <Card key={machine.id} className="flex-row items-center gap-3">
       <View className="flex-1">
         <Text>{label(machine)}</Text>
-        <Id machine={machine} listed={listed} />
+        <Id machine={machine} known={known} />
       </View>
       <Action label="Connect" run={() => setRequest(machine)} />
     </Card>
@@ -64,13 +66,13 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
             disabled={!scanning}
             onPress={() => setRequest(found)}
             accessibilityRole="button"
-            accessibilityLabel={scanning ? `Connect to ${label(found)}${sharesLabel(found, listed) ? `, machine ${found.id}` : ''}` : undefined}
+            accessibilityLabel={scanning ? `Connect to ${label(found)}${sharesLabel(found, known) ? `, machine ${found.id}` : ''}` : undefined}
             className="size-56 items-center justify-center rounded-full active:opacity-70"
           >
             <Animated.View entering={ZoomIn.delay(280).duration(430)}>
               <View className="items-center gap-2">
                 <Text variant="display" className="text-center" numberOfLines={2}>{label(found)}</Text>
-                <Id machine={found} listed={listed} />
+                <Id machine={found} known={known} />
                 {scanning && (
                   <Animated.View entering={FadeIn.delay(540).duration(240)}>
                     <View className="mt-2 rounded-full border border-accent px-6 py-2">
@@ -97,7 +99,7 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
           {connectionStatus()}
         </Text>
         {last && <Text>{label(last)}</Text>}
-        {last && <Id machine={last} listed={listed} />}
+        {last && <Id machine={last} known={known} />}
       </View>
       <Notice message={notice} dismissLabel="Dismiss connection message" onDismiss={dismissNotice} />
       {notice.includes('Settings') && (
@@ -117,6 +119,6 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
 }
 
 // Only where the name does not tell the machines apart.
-function Id({ machine, listed }: Readonly<{ machine: Machine; listed: readonly Machine[] }>) {
-  return sharesLabel(machine, listed) && <Text selectable variant="caption" tone="muted">{machine.id}</Text>;
+function Id({ machine, known }: Readonly<{ machine: Machine; known: readonly Machine[] }>) {
+  return sharesLabel(machine, known) && <Text selectable variant="caption" tone="muted">{machine.id}</Text>;
 }

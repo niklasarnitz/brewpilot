@@ -10,8 +10,8 @@ import { useEdits } from '@/hooks/use-edits';
 import { ownName } from '@/lib/machine-identity';
 
 function parse(_: 'name', text: string) {
-  if (!validName(text)) return undefined;
-  return text.trim() ? ownName(text) : '';
+  const name = text.trim();
+  return validName(name) ? ownName(name) : undefined;
 }
 
 export default function MachineName() {
