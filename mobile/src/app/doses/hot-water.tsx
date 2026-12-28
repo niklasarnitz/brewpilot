@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import type { MachineSettings } from '@/ble/machine-settings';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
@@ -18,11 +19,9 @@ function HotWaterContent({ data: { teaMs }, save: write, saver }: CommandForm<Ma
   const edits = useEdits({ tea: teaMs ? secondsText(teaMs) : '' }, parse);
   const next = parse('tea', edits.text('tea'));
 
-  function save() {
-    return write(async (commands) => {
-      if (next !== undefined) await commands.setTea(next);
-    });
-  }
+  const save = useCallback(() => write(async (commands) => {
+    if (next !== undefined) await commands.setTea(next);
+  }), [next, write]);
 
   return (
     <>

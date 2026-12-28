@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { doseModeLabels } from '@/ble/protocol';
 import type { MachineSettings } from '@/ble/machine-settings';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
@@ -29,6 +29,7 @@ function ModeContent(form: CommandForm<MachineSettings>) {
 
 function ChangeMode({ data: { mode, revision }, blocked, run }: CommandForm<MachineSettings>) {
   const [nextMode, setNextMode] = useState(mode);
+  const write = useCallback(() => run((commands) => commands.setMode(revision, nextMode)), [nextMode, revision, run]);
   return (
     <Card className="gap-3">
       <Choice label="Dose mode" options={doseModeLabels} value={nextMode} onChange={setNextMode} blocked={blocked} />
@@ -39,7 +40,7 @@ function ChangeMode({ data: { mode, revision }, blocked, run }: CommandForm<Mach
           message: 'This clears all four dose targets and learned corrections. Dose names and counters stay unchanged.',
           label: 'Switch mode',
         }}
-        write={() => run((commands) => commands.setMode(revision, nextMode))} />
+        write={write} />
     </Card>
   );
 }

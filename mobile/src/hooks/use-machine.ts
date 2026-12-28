@@ -105,7 +105,7 @@ export function useMachine() {
     return () => { active = false; clearTimeout(timer); setSettingsFresh(false); };
   }, [commandsOnline, send]);
 
-  function setRequest(next?: Request) {
+  const setRequest = useCallback((next?: Request) => {
     commands.current?.router.close();
     commands.current = undefined;
     setConnected(false);
@@ -125,7 +125,10 @@ export function useMachine() {
     setPulls(undefined);
     setReconnecting(false);
     changeRequest(next);
-  }
+  }, [installation]);
+  const dismissNotice = useCallback(() => setNotice(''), []);
+  const dismissInstallNotice = useCallback(() => setInstallNotice(''), []);
+  const clear = useCallback(() => setLines([]), []);
 
   useEffect(() => {
     let active = true;
@@ -328,14 +331,14 @@ export function useMachine() {
     notice,
     installNotice,
     reconnecting,
-    dismissNotice: () => setNotice(''),
-    dismissInstallNotice: () => setInstallNotice(''),
+    dismissNotice,
+    dismissInstallNotice,
     lines,
     connection: request,
     // Mutations throw UncertainMachineWrite if the reply is lost;
     // consumers must read back the affected state before retrying.
     request: send,
     setRequest,
-    clear: () => setLines([]),
+    clear,
   };
 }

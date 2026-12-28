@@ -1,4 +1,4 @@
-import { type PropsWithChildren, use, useCallback, useState } from 'react';
+import { type ComponentProps, type PropsWithChildren, use, useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Host, Switch, type TextInputRef } from '@expo/ui';
@@ -52,7 +52,7 @@ function storedFields(config: Mqtt['config']) {
 function createFocus() {
   const inputs = new Map<Key, TextInputRef | null>();
   return {
-    attach: (key: Key) => (input: TextInputRef | null) => { inputs.set(key, input); },
+    attach: (key: Key, input: TextInputRef | null) => { inputs.set(key, input); },
     move: (key: Key) => inputs.get(key)?.focus(),
   };
 }
@@ -76,6 +76,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   // A blank port stands for the default one.
   const edits = useEdits(stored,
     (key, text) => key === 'port' ? text || defaultMqttPort(stored.mode as NetworkMode) : text, configFailed, passwordOwners);
+  const { text, fill, discard } = edits;
   const mode = edits.text('mode') as NetworkMode;
   const [reveal, setReveal] = useState(false);
   const [status, setStatus] = useState<'reading' | 'writing' | 'saving' | 'saved'>();
@@ -104,41 +105,19 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
 
   useFocusEffect(useCallback(() => () => setStatus((old) => old === 'saved' ? undefined : old), []));
 
-  function changeMode(next: NetworkMode) {
-    if (mode !== 'wifi') edits.fill('port', mqttPortDraft(edits.text('port'), mode));
-    edits.fill('mode', next);
-  }
+  const changeMode = useCallback((next: NetworkMode) => {
+    const old = text('mode') as NetworkMode;
+    if (old !== 'wifi') fill('port', mqttPortDraft(text('port'), old));
+    fill('mode', next);
+  }, [fill, text]);
 
   // Switching MQTT off and on again must not change the stored transport, which would drop the password.
-  function switchMqtt(on: boolean) {
-    const transport = stored.mode === 'plain' ? 'plain' : 'tls';
-    changeMode(on ? transport : 'wifi');
-  }
+  const transport = stored.mode === 'plain' ? 'plain' : 'tls';
+  const switchMqtt = useCallback((on: boolean) => changeMode(on ? transport : 'wifi'), [changeMode, transport]);
+  const switchTls = useCallback((on: boolean) => changeMode(on ? 'tls' : 'plain'), [changeMode]);
 
   function input(key: Key) {
-    const next = visible[visible.indexOf(key) + 1];
-    return {
-      ref: focus.attach(key),
-      ...edits.input(key),
-      autoComplete: 'off',
-      autoCorrect: false,
-      autoCapitalize: 'none',
-      returnKeyType: next ? 'next' : 'done',
-      onSubmitEditing: () => { if (next) focus.move(next); },
-      editable: !locked,
-    } as const;
-  }
-
-  // An empty field keeps the stored password. Notes below say when it can't.
-  function passwordField(key: 'wifiPassword' | 'mqttPassword', name: string, empty: string) {
-    return (
-      <View className="gap-1">
-        <TextField key={edits.id(key)} label="Password" accessibilityLabel={`${name} password`}
-          placeholder={kept[key] ? 'Saved · type to replace' : empty} {...input(key)} secureTextEntry={!reveal} />
-        <FieldNote error message={edits.dropped(key) ? `The saved ${name} settings changed, so the typed password was removed.` : undefined} />
-        <FieldNote message={lost[key]} />
-      </View>
-    );
+    return { name: key, next: visible[visible.indexOf(key) + 1], focus, ...edits.input(key), editable: !locked };
   }
 
   const read = useCallback(async () => {
@@ -149,21 +128,23 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
     setStatus(undefined);
   }, [pending, reload]);
 
-  async function write(bytes: Uint8Array, kind: 'saving' | 'writing') {
+  const { save: send } = mqtt;
+  const write = useCallback(async (bytes: Uint8Array, kind: 'saving' | 'writing') => {
     if (pending) return false;
     setIssue('');
     setStatus(kind);
-    const message = await mqtt.save(bytes);
+    const message = await send(bytes);
     setIssue(message);
     setStatus(kind === 'saving' && !message ? 'saved' : undefined);
     return !message;
-  }
+  }, [pending, send]);
 
-  async function forget() {
+  const save = useCallback(async () => !!payload && write(payload, 'saving'), [payload, write]);
+  const forget = useCallback(() => leaveGuard.run(async () => {
     const done = await write(networkPayload(null), 'writing');
-    if (done) edits.discard();
+    if (done) discard();
     return done;
-  }
+  }), [discard, write]);
 
   return (
     <SettingsScroll form onRefresh={read}>
@@ -179,7 +160,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
             primary={!changed}
             label={status === 'reading' ? 'Reading…' : 'Try again'}
             off={pending || !session.connected}
-            run={() => void read()}
+            run={read}
           />
         </Card>
       )}
@@ -187,8 +168,9 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
         hint="If this stays, check the network name and password. The network must use 2.4 GHz.">
         {!configFailed && (
           <>
-            <TextField key={edits.id('ssid')} label="Network name" {...input('ssid')} />
-            {passwordField('wifiPassword', 'Wi-Fi', 'Empty for an open network')}
+            <NetworkField key={edits.id('ssid')} label="Network name" {...input('ssid')} />
+            <PasswordField id={edits.id('wifiPassword')} {...input('wifiPassword')} owner="Wi-Fi" empty="Empty for an open network"
+              kept={kept.wifiPassword} dropped={edits.dropped('wifiPassword')} lost={lost.wifiPassword} reveal={reveal} />
           </>
         )}
       </Panel>
@@ -201,16 +183,18 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
             {mode !== 'wifi' && (
               <>
                 <Toggle label="Require TLS" value={mode === 'tls'} disabled={locked}
-                  onValueChange={(on) => changeMode(on ? 'tls' : 'plain')} />
+                  onValueChange={switchTls} />
                 <Text variant="detail" tone="muted">
                   {mode === 'tls' ? 'Needs a publicly trusted certificate that matches the broker name.'
                     : 'Only for a trusted local network. Login and data are sent without encryption.'}
                 </Text>
-                <TextField key={edits.id('host')} label="Broker" placeholder="Hostname or IPv4 address" {...input('host')} />
+                <NetworkField key={edits.id('host')} label="Broker" placeholder="Hostname or IPv4 address" {...input('host')} />
                 {/* The default port depends on the mode, so the field remounts with it. */}
-                <NumberField key={`${mode}:${edits.id('port')}`} label="Port" placeholder={defaultPort} {...input('port')} />
-                <TextField key={edits.id('username')} label="Username" placeholder="Optional" {...input('username')} />
-                {passwordField('mqttPassword', 'MQTT', lost.mqttPassword ? '' : 'Optional')}
+                <NetworkField as={NumberField} key={`${mode}:${edits.id('port')}`} label="Port" placeholder={defaultPort} {...input('port')} />
+                <NetworkField key={edits.id('username')} label="Username" placeholder="Optional" {...input('username')} />
+                <PasswordField id={edits.id('mqttPassword')} {...input('mqttPassword')} owner="MQTT"
+                  empty={lost.mqttPassword ? '' : 'Optional'}
+                  kept={kept.mqttPassword} dropped={edits.dropped('mqttPassword')} lost={lost.mqttPassword} reveal={reveal} />
               </>
             )}
           </>
@@ -222,8 +206,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
         </Card>
       )}
       <Save changed={changed} invalid={invalid} blocked={reason ?? (configFailed ? 'Could not read saved settings.' : undefined)}
-        issue={issue} saving={saving} holding={writing} saved={status === 'saved'} discard={edits.discard}
-        save={async () => !!payload && write(payload, 'saving')} />
+        issue={issue} saving={saving} holding={writing} saved={status === 'saved'} discard={discard} save={save} />
       <BlockHint reason={reason} />
       {(configFailed || !!config?.ssid) && (
         <Card className="gap-1">
@@ -233,11 +216,38 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
               message: 'This deletes the Wi-Fi and MQTT settings with their passwords from the machine and turns both off.',
               label: 'Forget both',
             }}
-            write={() => leaveGuard.run(forget)} />
+            write={forget} />
           <Text variant="detail" tone="muted" className="text-center">Deletes the Wi-Fi and MQTT settings</Text>
         </Card>
       )}
     </SettingsScroll>
+  );
+}
+
+type InputProps = Omit<ComponentProps<typeof TextField>, 'ref' | 'label'> & Readonly<{
+  name: Key; next?: Key; focus: ReturnType<typeof createFocus>;
+}>;
+
+function NetworkField({ as: Component = TextField, name, next, focus, ...props }: InputProps & Readonly<{ as?: typeof TextField; label: string }>) {
+  const attach = useCallback((input: TextInputRef | null) => focus.attach(name, input), [focus, name]);
+  const submit = useCallback(() => { if (next) focus.move(next); }, [focus, next]);
+  return (
+    <Component ref={attach} autoComplete="off" autoCorrect={false} autoCapitalize="none" returnKeyType={next ? 'next' : 'done'}
+      onSubmitEditing={submit} {...props} />
+  );
+}
+
+// An empty field keeps the stored password. Notes below say when it can't.
+function PasswordField({ id, owner, empty, kept, dropped, lost, reveal, ...input }: InputProps & Readonly<{
+  id: string; owner: string; empty: string; kept?: boolean; dropped: boolean; lost?: string; reveal: boolean;
+}>) {
+  return (
+    <View className="gap-1">
+      <NetworkField key={id} label="Password" accessibilityLabel={`${owner} password`}
+        placeholder={kept ? 'Saved · type to replace' : empty} {...input} secureTextEntry={!reveal} />
+      <FieldNote error message={dropped ? `The saved ${owner} settings changed, so the typed password was removed.` : undefined} />
+      <FieldNote message={lost} />
+    </View>
   );
 }
 

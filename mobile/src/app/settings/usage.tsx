@@ -1,5 +1,5 @@
-import { use, useState } from 'react';
-import { type CounterReset, groupCounters, machineCounters, timeCounters, type MachineCommands } from '@/ble/machine-settings';
+import { use, useCallback, useState } from 'react';
+import { groupCounters, machineCounters, timeCounters, type MachineCommands } from '@/ble/machine-settings';
 import { hasTwoGroups } from '@/ble/protocol';
 import { KeySymbol } from '@/components/dose-name';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
@@ -39,13 +39,6 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Usag
   // The question shows no key symbol, and two keys can have the same name.
   const names = ids.map((id, i) => labels[i] === id ? id : `${labels[i]} (${id})`);
 
-  const reset = (target: CounterReset, label: string, impact: string) => ({
-    waiting: 'Resetting…',
-    off: blocked,
-    confirm: { title: `Reset ${label}?`, message: `${impact} The reset saves when the machine is idle.`, label: 'Reset' },
-    write: () => run((commands) => commands.reset(target)),
-  });
-
   return (
     <>
       {!counts.reliable && <Notice message="Stored counters are unavailable or not yet saved. Displayed counts may be incomplete." />}
@@ -56,21 +49,46 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Usag
         <Text variant="detail" tone="muted">Tap a counter to reset it.</Text>
         <Rows>
           {ids.map((id, index) => (
-            <WriteRow key={`${group ?? 0}:${id}`} label={labels[index]}
-              icon={group && index < 5 ? <KeySymbol button={index} /> : undefined}
-              spoken={group && index < 5 ? spokenDose(labels[index], index) : undefined}
+            <Counter key={`${group ?? 0}:${id}`} group={group} index={index} label={labels[index]}
+              name={group && !twoGroups ? names[index] : `${areas[area]}: ${names[index]}`}
               value={timeCounters.includes(id) ? formatDuration(Number(values[index] / 1000n)) : formatCount(values[index])}
-              hint="Resets this counter after a confirmation"
-              {...reset(group ? { scope: 'groupCounter', group, counter: index } : { scope: 'machineCounter', counter: index },
-                group && !twoGroups ? names[index] : `${areas[area]}: ${names[index]}`, 'No other counter changes.')} />
+              blocked={blocked} run={run} />
           ))}
         </Rows>
-        {!!group && <WriteAction destructive label={`Reset ${areas[area].toLowerCase()} usage`}
-          {...reset({ scope: 'group', group }, `${areas[area].toLowerCase()} usage`,
-            `The cleaning count${twoGroups ? ', other group,' : ''} and machine totals stay unchanged.`)} />}
+        {!!group && (
+          <ResetUsage group={group} label={`Reset ${areas[area].toLowerCase()} usage`}
+            confirm={question(`${areas[area].toLowerCase()} usage`,
+              `The cleaning count${twoGroups ? ', other group,' : ''} and machine totals stay unchanged.`)}
+            blocked={blocked} run={run} />
+        )}
       </Card>
-      <WriteAction destructive label="Reset all usage"
-        {...reset({ scope: 'usage' }, 'all usage counters', 'This clears machine and group usage counters. Cleaning counts stay unchanged.')} />
+      <ResetUsage label="Reset all usage" blocked={blocked} run={run}
+        confirm={question('all usage counters', 'This clears machine and group usage counters. Cleaning counts stay unchanged.')} />
     </>
   );
+}
+
+const question = (label: string, impact: string) => ({
+  title: `Reset ${label}?`, message: `${impact} The reset saves when the machine is idle.`, label: 'Reset',
+});
+
+type ResetProps = Pick<CommandForm<UsageData>, 'blocked' | 'run'> & Readonly<{ group?: number; label: string }>;
+
+// Of a group, or of the machine without one.
+function Counter({ group, index, label, name, value, blocked, run }: ResetProps & Readonly<{ index: number; name: string; value: string }>) {
+  const reset = useCallback(() => run((commands) => commands.reset(
+    group ? { scope: 'groupCounter', group, counter: index } : { scope: 'machineCounter', counter: index },
+  )), [group, index, run]);
+  const key = !!group && index < 5;
+  return (
+    <WriteRow label={label} value={value} icon={key ? <KeySymbol button={index} /> : undefined}
+      spoken={key ? spokenDose(label, index) : undefined} hint="Resets this counter after a confirmation"
+      waiting="Resetting…" off={blocked} confirm={question(name, 'No other counter changes.')} write={reset} />
+  );
+}
+
+// Of a group, or everything without one.
+function ResetUsage({ group, label, confirm, blocked, run }: ResetProps & Readonly<{ confirm: ReturnType<typeof question> }>) {
+  const reset = useCallback(() => run((commands) => commands.reset(group ? { scope: 'group', group } : { scope: 'usage' })), [group, run]);
+  return <WriteAction destructive label={label} waiting="Resetting…" off={blocked} confirm={confirm} write={reset} />;
 }

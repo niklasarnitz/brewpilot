@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { type LayoutChangeEvent, View } from 'react-native';
 import { Canvas, Group, Rect, RoundedRect, rect, rrect, vec } from '@shopify/react-native-skia';
 import { TargetMark } from '@/components/ui/target-mark';
 import { progressParts } from '@/lib/progress';
@@ -16,6 +16,7 @@ export function ProgressBar({ amount, target, closed, label }: Readonly<{
   amount: number | null; target: number; closed?: number; label?: string;
 }>) {
   const [width, setWidth] = useState(0);
+  const measure = useCallback((e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width), []);
   const bar = progressParts(amount, target, closed);
   return (
     <View
@@ -23,7 +24,7 @@ export function ProgressBar({ amount, target, closed, label }: Readonly<{
       aria-hidden={!label}
       accessibilityLabel={label}
       className="h-4"
-      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      onLayout={measure}
     >
       {width > 0 && (
         <Canvas style={{ width, height }}>

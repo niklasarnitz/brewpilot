@@ -138,15 +138,19 @@ export function useShotHistory(
   const readCurve = useCallback(async (key: string) => (
     machineId ? (await openShotHistory()).curve(machineId, key) : undefined
   ), [machineId]);
+  const closeFinished = useCallback((key: string) => setClosed((old) => [...old, key]), []);
+  const remove = useMemo(() => (
+    machineId ? async (id: string) => (await openShotHistory()).remove(machineId, id) : undefined
+  ), [machineId]);
   return {
     shots,
     missing,
     readCurve,
     live: request ? selected?.live ?? [] : [],
     finished: (selected?.finished ?? []).map((shot) => ({ ...shot, closed: closed.includes(shot.key) })),
-    closeFinished: (key: string) => setClosed((old) => [...old, key]),
+    closeFinished,
     issue: selected?.issue ?? '',
-    remove: machineId ? async (id: string) => (await openShotHistory()).remove(machineId, id) : undefined,
+    remove,
   };
 }
 

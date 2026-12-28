@@ -21,7 +21,7 @@ Tests sit next to the code as `*.test.mjs`.
 - Run `npm run check` before you finish. It runs lint, typecheck and tests, like CI.
 - Style with Tailwind classes in `className`, not with `style` or `StyleSheet`. Only Skia, `@expo/ui` and Reanimated components keep a `style` prop.
 - Use the theme tokens in `tailwind.config.js`. Add a token instead of an arbitrary value.
-- Wrap handlers in `useCallback` instead of passing inline functions.
+- Never pass inline functions as props, also not in objects or spreads. Wrap handlers in `useCallback`. A row of a list that needs its own handler is its own component. ESLint finds most of these, not all.
 - For input use `TextField` or `NumberField` from `components/ui/field`. A bare `@expo/ui` input only reacts to taps on the text itself.
 - At most one `primary` action per page: the likely next step. Everything that deletes or resets is `destructive`.
 - To open another page use `LinkRow`, not a button. It asks first if there is unsaved input.

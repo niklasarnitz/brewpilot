@@ -1,4 +1,4 @@
-import { use, useState } from 'react';
+import { use, useCallback, useState } from 'react';
 import { View } from 'react-native';
 import {
   type DiagnosticEvent, type MachineCommands, type MachineHealth, diagnosticSources, readEvents,
@@ -44,6 +44,7 @@ function Links() {
 }
 
 function DiagnosticContent({ data, blocked, run }: CommandForm<Awaited<ReturnType<typeof load>>>) {
+  const clear = useCallback(() => run((commands) => commands.clearDiagnostics()), [run]);
   return (
     <>
       {data.health ? <Health health={data.health} /> : <Notice message="Machine health is unavailable." />}
@@ -56,7 +57,7 @@ function DiagnosticContent({ data, blocked, run }: CommandForm<Awaited<ReturnTyp
           message: 'This clears stored events and counts. Current faults remain active; live logs are unchanged.',
           label: 'Clear history',
         }}
-        write={() => run((commands) => commands.clearDiagnostics())} />
+        write={clear} />
     </>
   );
 }

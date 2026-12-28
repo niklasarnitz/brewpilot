@@ -1,4 +1,4 @@
-import { use, useEffect, useRef, useState } from 'react';
+import { use, useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Share } from 'react-native';
 import { machineCommands, readDiagnosticTotals, readEvents } from '@/ble/machine-settings';
 import { Action } from '@/components/ui/action';
@@ -13,7 +13,7 @@ export function ExportDiagnostics() {
   useEffect(() => { latest.current = session; }, [session]);
   useEffect(() => () => { active.current = undefined; }, [session.machineId]);
 
-  async function share() {
+  const share = useCallback(async () => {
     if (active.current) return;
     const owner = { machineId: session.machineId };
     active.current = owner;
@@ -40,8 +40,8 @@ export function ExportDiagnostics() {
       if (active.current === owner) active.current = undefined;
       setSharing((current) => current === owner ? undefined : current);
     }
-  }
+  }, [session]);
 
   const preparing = !!sharing && sharing.machineId === session.machineId;
-  return <Action label={preparing ? 'Preparing report…' : 'Export report'} off={preparing || session.reconnecting} run={() => void share()} />;
+  return <Action label={preparing ? 'Preparing report…' : 'Export report'} off={preparing || session.reconnecting} run={share} />;
 }

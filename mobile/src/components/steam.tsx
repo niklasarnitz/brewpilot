@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { View } from 'react-native';
+import { useCallback, useEffect } from 'react';
+import { type LayoutChangeEvent, View } from 'react-native';
 import {
   Canvas,
   Fill,
@@ -92,16 +92,11 @@ export function Steam({ active, found }: Readonly<{ active: boolean; found?: str
     bend: bend.get(),
     drop: drop.get(),
   }));
+  const measure = useCallback(({ nativeEvent: { layout: { width, height } } }: LayoutChangeEvent) => {
+    size.set({ width, height });
+  }, [size]);
   return (
-    <View
-      className="absolute inset-0"
-      pointerEvents="none"
-      onLayout={({
-        nativeEvent: {
-          layout: { width, height },
-        },
-      }) => size.set({ width, height })}
-    >
+    <View className="absolute inset-0" pointerEvents="none" onLayout={measure}>
       <Canvas style={{ flex: 1 }}>
         {image && (
           <Fill>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { checkReleases, Release } from '@/ble/firmware';
 import type { Session } from '@/context/machine';
 
@@ -32,14 +32,17 @@ export function useFirmware(board: Board) {
   }, [board, attempt]);
   const current = result?.board === board ? result : undefined;
   const installError = failure && failure.id === board?.id ? failure.message : '';
+  const id = board?.id;
+  const setError = useCallback((message: string) => setFailure({ id, message }), [id]);
+  const check = useCallback(() => {
+    setFailure(undefined);
+    setAttempt(attempt + 1);
+  }, [attempt]);
   return {
     release: current?.release,
     checking: !!board?.install && current?.attempt !== attempt,
     error: installError || (current?.attempt === attempt ? current.error : ''),
-    setError: (message: string) => setFailure({ id: board?.id, message }),
-    check: () => {
-      setFailure(undefined);
-      setAttempt(attempt + 1);
-    },
+    setError,
+    check,
   };
 }

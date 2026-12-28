@@ -26,11 +26,9 @@ function NameContent({ save: write, saver }: CommandForm<void>) {
   const edits = useEdits({ name: ownName(saved?.name) }, parse);
   const name = parse('name', edits.text('name'));
 
-  function save() {
-    return write(async (commands) => {
-      if (name !== undefined) await commands.setMachineName(name);
-    });
-  }
+  const save = useCallback(() => write(async (commands) => {
+    if (name !== undefined) await commands.setMachineName(name);
+  }), [name, write]);
 
   return (
     <>

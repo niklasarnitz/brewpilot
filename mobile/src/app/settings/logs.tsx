@@ -1,4 +1,4 @@
-import { use, useMemo, useRef, useState } from 'react';
+import { use, useCallback, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Platform,
@@ -56,33 +56,33 @@ export default function Logs() {
   // Newest first, because the list is inverted: it starts and stays at the newest line without scrolling.
   const shown = useMemo(() => filterLogs(buffer, sources[sourceIndex], search).reverse(), [buffer, sources, sourceIndex, search]);
 
-  function hold({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) {
+  const hold = useCallback(({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
     const atEnd = nativeEvent.contentOffset.y <= endSlack;
     setHeld((old) => atEnd ? undefined : old ?? buffer);
-  }
-  function jump() {
+  }, [buffer]);
+  const jump = useCallback(() => {
     setHeld(undefined);
     list.current?.scrollToOffset({ offset: 0, animated: false });
-  }
-  function togglePause() {
+  }, []);
+  const togglePause = useCallback(() => {
     setPaused(paused ? undefined : buffer);
     if (paused) jump();
-  }
-  function find(text: string) {
+  }, [buffer, jump, paused]);
+  const find = useCallback((text: string) => {
     setHeld(undefined);
     setSearch(text);
-  }
-  function choose(index: number) {
+  }, []);
+  const choose = useCallback((index: number) => {
     setHeld(undefined);
     setSource(sources[index]);
-  }
-  function confirmClear() {
+  }, [sources]);
+  const confirmClear = useCallback(() => {
     confirmChange('Clear logs?', 'This removes the lines shown in the app.', 'Clear', () => {
       setPaused(undefined);
       setHeld(undefined);
       clear();
     });
-  }
+  }, [clear]);
 
   return (
     <SafeAreaView edges={edges} className="flex-1 gap-3 bg-page px-4 pt-4 ios:px-5">

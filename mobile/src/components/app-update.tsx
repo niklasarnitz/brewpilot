@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, AppState, Linking, View } from 'react-native';
 import { checkAndroidUpdate } from '@/ble/firmware';
 import { Action } from '@/components/ui/action';
 import { Text } from '@/components/ui/text';
 import { expo } from '../../app.json';
 
+type Update = NonNullable<Awaited<ReturnType<typeof checkAndroidUpdate>>>;
+
 export function AppUpdate({ hidden }: Readonly<{ hidden: boolean }>) {
-  const [update, setUpdate] = useState<Awaited<ReturnType<typeof checkAndroidUpdate>>>();
+  const [update, setUpdate] = useState<Update>();
   const [dismissed, setDismissed] = useState<string>();
   useEffect(() => {
     let nextCheck = 0;
@@ -38,16 +40,21 @@ export function AppUpdate({ hidden }: Readonly<{ hidden: boolean }>) {
   }, []);
 
   if (hidden || !update || dismissed === update.version) return null;
+  return <Available update={update} dismiss={setDismissed} />;
+}
+
+function Available({ update: { version, url }, dismiss }: Readonly<{ update: Update; dismiss: (version: string) => void }>) {
+  const later = useCallback(() => dismiss(version), [dismiss, version]);
+  const download = useCallback(() => {
+    void Linking.openURL(url).catch(() =>
+      Alert.alert('Could not open GitHub', 'Open the BrewPilot release in your browser.'),
+    );
+  }, [url]);
   return (
     <View accessibilityLiveRegion="polite" className="flex-row items-center bg-card pl-4 pr-1">
-      <Text className="flex-1" variant="detail">BrewPilot {update.version} available</Text>
-      <Action label="Later" run={() => setDismissed(update.version)} />
-      <Action
-        label="Download APK"
-        run={() => void Linking.openURL(update.url).catch(() =>
-          Alert.alert('Could not open GitHub', 'Open the BrewPilot release in your browser.'),
-        )}
-      />
+      <Text className="flex-1" variant="detail">BrewPilot {version} available</Text>
+      <Action label="Later" run={later} />
+      <Action label="Download APK" run={download} />
     </View>
   );
 }

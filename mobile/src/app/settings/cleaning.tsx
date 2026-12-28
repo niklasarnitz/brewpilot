@@ -1,4 +1,4 @@
-import { use } from 'react';
+import { use, useCallback } from 'react';
 import { View } from 'react-native';
 import { type Cleaning as CleaningValues, type MachineCommands, parseUnsigned } from '@/ble/machine-settings';
 import { hasTwoGroups } from '@/ble/protocol';
@@ -37,7 +37,7 @@ const parse = (key: keyof CleaningValues, text: string) => parsers[key](text);
 
 function CleaningContent(form: CommandForm<CleaningData>) {
   const { cleaningState, cleaning } = form.data.settings;
-  const { saving } = form.saver;
+  const { save: write, saver: { saving } } = form;
   const twoGroups = hasTwoGroups(use(MachineContext)!.snapshot);
   const unavailable = cleaningState === 'unavailable';
   const edits = useEdits({
@@ -47,11 +47,12 @@ function CleaningContent(form: CommandForm<CleaningData>) {
     reminderEvery: String(cleaning.reminderEvery),
   }, parse, unavailable);
 
-  function save() {
+  const { changed, text } = edits;
+  const save = useCallback(() => {
     const edit: Partial<CleaningValues> = {};
-    for (const key of edits.changed) edit[key] = parse(key, edits.text(key));
-    return form.save((commands) => commands.setCleaning(edit));
-  }
+    for (const key of changed) edit[key] = parse(key, text(key));
+    return write((commands) => commands.setCleaning(edit));
+  }, [changed, text, write]);
 
   return (
     <>
@@ -76,7 +77,7 @@ function CleaningContent(form: CommandForm<CleaningData>) {
           <Text variant="detail" tone="muted">Only shots of 5 s or more count{twoGroups && ', separately for each group'}. 0 turns the reminder off.</Text>
         )}
       </Card>
-      <Save {...form.saver} changed={edits.changed.length > 0} save={save} discard={edits.discard}
+      <Save {...form.saver} changed={changed.length > 0} save={save} discard={edits.discard}
         blocked={form.saver.blocked ?? (unavailable ? 'Cleaning settings are temporarily unavailable.' : undefined)}
         invalid={edits.valid ? undefined : 'Enter a pump time above 0 and 1 to 255 cycles. Times allow up to three decimals, the rest whole numbers.'} />
     </>
@@ -104,13 +105,14 @@ function GroupCount({ group, single, count, due, blocked, run }: Readonly<{
   group: number; single: boolean; count: bigint; due: boolean;
 }> & Pick<CommandForm<CleaningData>, 'blocked' | 'run'>) {
   const target = single ? 'cleaning count' : `group ${group} cleaning count`;
+  const reset = useCallback(() => run((commands) => commands.reset({ scope: 'cleaning', group })), [group, run]);
   return (
     <View className="gap-1">
       <Row label={`${single ? 'Since last backflush' : `Group ${group}`}${due ? ' · Cleaning due' : ''}`}
         value={`${formatCount(count)} ${count === 1n ? 'shot' : 'shots'}`} tone={due ? 'error' : 'muted'} />
       <WriteAction destructive label={`Reset ${target}`} waiting="Resetting…" off={blocked}
         confirm={{ title: `Reset ${target}?`, message: 'Usage counters stay unchanged. The reset saves when the machine is idle.', label: 'Reset' }}
-        write={() => run((commands) => commands.reset({ scope: 'cleaning', group }))} />
+        write={reset} />
     </View>
   );
 }

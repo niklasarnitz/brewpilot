@@ -107,12 +107,14 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
   });
   const pending = status === 'reading' || status === 'writing' || status === 'saving';
 
+  const { recheck } = session.check;
+  const data = loaded?.data;
   // True once the machine confirmed the change and its values were read back.
-  async function write(change: Write, saving: boolean) {
+  const write = useCallback(async (change: Write, saving: boolean) => {
     const owner = operation.current;
     if (reason) return false;
     // The page can read again while a question is open. What it asked about may have changed since.
-    if (!owner || owner.busy || commands !== owner.commands || owner.data !== loaded?.data) {
+    if (!owner || owner.busy || commands !== owner.commands || owner.data !== data) {
       setIssue({ message: 'This change was not sent. Check the current values and try again.', saving });
       return false;
     }
@@ -123,7 +125,7 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
     let confirmed = true;
     try {
       await change(commands);
-      session.check.recheck();
+      recheck();
     } catch (error) {
       confirmed = false;
       // Keep the warning for this machine even if reconnecting replaces the request function.
@@ -144,7 +146,9 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
     owner.busy = false;
     setStatus(saving && confirmed ? 'saved' : undefined);
     return confirmed;
-  }
+  }, [commands, data, load, reason, recheck, store]);
+  const run = useCallback((change: Write) => write(change, false), [write]);
+  const save = useCallback((change: Write) => write(change, true), [write]);
 
   const readIssue = loaded ? 'Could not confirm the current values.' : 'Could not read the machine.';
   return (
@@ -153,7 +157,7 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
       {readFailed && !!commands && (
         <>
           <Notice message={readIssue} />
-          <Action label="Try again" off={pending} run={() => void refresh()} />
+          <Action label="Try again" off={pending} run={refresh} />
         </>
       )}
       {/* Stays while reconnecting, so unsaved input is kept. */}
@@ -162,14 +166,14 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
           data={loaded.data}
           commands={loaded.commands}
           blocked={pending || readFailed || !!reason}
-          run={(change) => write(change, false)}
+          run={run}
           saver={{
             blocked: reason ?? (readFailed ? readIssue : undefined),
             issue: issue?.saving ? issue.message : undefined,
             saving: status === 'saving',
             saved: status === 'saved',
           }}
-          save={(change) => write(change, true)}
+          save={save}
         />
       )}
       {!loaded && (!commands || !!session.updating) && offline}

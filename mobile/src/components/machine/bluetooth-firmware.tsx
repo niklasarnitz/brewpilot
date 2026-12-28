@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
@@ -14,7 +15,7 @@ export function BluetoothFirmware({ board, firmware, blocked }: Readonly<{
   const { release, checking, error, setError, check } = firmware;
   const checkLabel = error ? 'Retry' : 'Check for updates';
 
-  async function install() {
+  const install = useCallback(async () => {
     if (!board?.install || !release || blocked) return;
     setError('');
     try {
@@ -22,7 +23,7 @@ export function BluetoothFirmware({ board, firmware, blocked }: Readonly<{
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Update failed. Reconnect to try again.');
     }
-  }
+  }, [blocked, board, release, setError]);
 
   const development = board && !/^v\d+\.\d+\.\d+$/.test(board.firmware);
   return (
@@ -54,7 +55,7 @@ export function BluetoothFirmware({ board, firmware, blocked }: Readonly<{
         </Text>
       )}
       {release && (
-        <Action primary label={`Install ${release.version} over Bluetooth`} off={!!blocked} run={() => void install()} />
+        <Action primary label={`Install ${release.version} over Bluetooth`} off={!!blocked} run={install} />
       )}
       {board?.install && !release && (
         <Action

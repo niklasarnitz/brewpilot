@@ -29,6 +29,11 @@ module.exports = defineConfig([
     languageOptions: { globals: { Buffer: 'readonly' } },
   },
   {
+    // Every option defaults to not allowed. Also finds functions declared in the component without useCallback.
+    files: ['src/**/*.{ts,tsx}'],
+    rules: { 'react/jsx-no-bind': 'error', 'react-hooks/exhaustive-deps': 'error' },
+  },
+  {
     files: ['**/*.{ts,tsx}'],
     plugins: { 'better-tailwindcss': tailwind },
     settings: {
@@ -62,6 +67,11 @@ module.exports = defineConfig([
           // vars() sets theme variables, which only a style prop can do.
           selector: `JSXOpeningElement[name.name=/^(${styled})$/] > JSXAttribute[name.name=/(^s|S)tyle$/]:not(:has(CallExpression[callee.name='vars']))`,
           message: 'Style React Native views with className, not style.',
+        },
+        {
+          // What react/jsx-no-bind misses: functions in objects, arrays, conditions and type assertions.
+          selector: ':matches(JSXAttribute, JSXSpreadAttribute) Property > :function, JSXAttribute > JSXExpressionContainer :matches(LogicalExpression, ConditionalExpression, TSAsExpression, TSNonNullExpression, TSSatisfiesExpression, ArrayExpression) > :function',
+          message: 'Wrap the function in useCallback.',
         },
       ],
     },

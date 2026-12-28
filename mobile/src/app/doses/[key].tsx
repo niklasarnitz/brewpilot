@@ -1,4 +1,4 @@
-import { use } from 'react';
+import { use, useCallback } from 'react';
 import { Pressable, View } from 'react-native';
 import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
 import { buttons } from '@/ble/protocol';
@@ -56,19 +56,22 @@ function DoseContent({ data, save: write, saver }: CommandForm<MachineSettings>)
   // A target belongs to its mode, so changing the mode elsewhere drops an unsaved one.
   const targetField = `target:${mode}`;
   const edits = useEdits<string>({ name: data.names[button], [targetField]: targetDraft(data.targets[button], mode) }, parseDose, unavailable);
+  const { fill } = edits;
   const off = saver.saving || unavailable;
   const target = parseTarget(edits.text(targetField), mode);
   // The weight the draft pours, from the last shot programmed by weight.
   const weighed = data.weighed[button];
   const weight = mode === 1 ? undefined : weighedTenths(weighed, target ?? 0);
-  const step = (change: number) => edits.fill(targetField, targetDraft(weighedTarget(weighed, weight! + change), mode));
+  const step = useCallback((change: number) => {
+    fill(targetField, targetDraft(weighedTarget(weighed, weight! + change), mode));
+  }, [fill, mode, targetField, weighed, weight]);
 
-  function save() {
-    return write((commands) => saveDose(commands, data, button, {
-      target: edits.changed.includes(targetField) ? target : undefined,
-      name: edits.changed.includes('name') ? edits.text('name') : undefined,
-    }));
-  }
+  const newTarget = edits.changed.includes(targetField) ? target : undefined;
+  const newName = edits.changed.includes('name') ? edits.text('name') : undefined;
+  const save = useCallback(
+    () => write((commands) => saveDose(commands, data, button, { target: newTarget, name: newName })),
+    [button, data, newName, newTarget, write],
+  );
 
   return (
     <>
@@ -85,9 +88,9 @@ function DoseContent({ data, save: write, saver }: CommandForm<MachineSettings>)
         <NumberField key={edits.id(targetField)} label={`Amount (${unit[mode]})`} {...edits.input(targetField)} editable={!off} decimal={mode !== 0} />
         {weight !== undefined && (
           <View className="flex-row items-center justify-end">
-            <Step sign="−" label="0.5 g less" off={off || weight - 5 < 10} run={() => step(-5)} />
+            <Step sign="−" label="0.5 g less" change={-5} off={off || weight - 5 < 10} step={step} />
             <Text variant="detail" className="w-20 text-center">{`≈ ${tenths(weight)} g`}</Text>
-            <Step sign="+" label="0.5 g more" off={off || weight + 5 > 1000} run={() => step(5)} />
+            <Step sign="+" label="0.5 g more" change={5} off={off || weight + 5 > 1000} step={step} />
           </View>
         )}
         <Text variant="detail" tone={target === undefined ? 'error' : 'muted'}>{targetHint[mode]} Leave blank to unset.</Text>
@@ -102,10 +105,13 @@ function DoseContent({ data, save: write, saver }: CommandForm<MachineSettings>)
   );
 }
 
-function Step({ sign, label, off, run }: Readonly<{ sign: string; label: string; off: boolean; run: () => void }>) {
+function Step({ sign, label, change, off, step }: Readonly<{
+  sign: string; label: string; change: number; off: boolean; step: (change: number) => void;
+}>) {
+  const press = useCallback(() => step(change), [change, step]);
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off }} disabled={off}
-      onPress={run} hitSlop={6} className="px-4 py-1 active:opacity-60">
+      onPress={press} hitSlop={6} className="px-4 py-1 active:opacity-60">
       <Text variant="headline" tone={off ? 'muted' : 'accent'}>{sign}</Text>
     </Pressable>
   );

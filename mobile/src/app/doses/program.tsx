@@ -150,10 +150,24 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
   );
 }
 
+type Remembered = Readonly<{ button: number; name: string; weight: string }>;
+
+function RememberedDose({ button, name, weight, off, fill }: Remembered & Readonly<{ off: boolean; fill: (weight: string) => void }>) {
+  const press = useCallback(() => fill(weight), [fill, weight]);
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Use ${weight} g, ${spokenDose(name, button)}`}
+      accessibilityState={{ disabled: off }} disabled={off} onPress={press}
+      className="min-h-12 flex-row items-center justify-between gap-3 active:opacity-60">
+      <DoseName button={button} name={name} />
+      <Text tone={off ? 'muted' : 'accent'} className="shrink-0">{`Use\u00a0${weight}\u00a0g`}</Text>
+    </Pressable>
+  );
+}
+
 function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, connected, sending, arming, blocked, arm }: Readonly<{
   value: string;
   onChange: (value: string) => void;
-  remembered: { button: number; name: string; weight: string }[];
+  remembered: Remembered[];
   armed?: number;
   armedOnMachine: boolean;
   connected: boolean;
@@ -167,6 +181,11 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
   const ready = armedOnMachine && armed === target;
   // The field is uncontrolled, so a remembered weight remounts it.
   const [fills, setFills] = useState(0);
+  const fill = useCallback((weight: string) => {
+    onChange(weight);
+    setFills((count) => count + 1);
+  }, [onChange]);
+  const press = useCallback(() => arm(target), [arm, target]);
 
   // Editing the field never changes the target already armed on the machine.
   function hint() {
@@ -203,23 +222,17 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
         defaultValue={value}
         onChangeText={onChange}
       />
-      {remembered.map(({ button, name, weight }) => (
-        <Pressable key={button} accessibilityRole="button" accessibilityLabel={`Use ${weight} g, ${spokenDose(name, button)}`}
-          accessibilityState={{ disabled: sending }} disabled={sending}
-          onPress={() => { onChange(weight); setFills((count) => count + 1); }}
-          className="min-h-12 flex-row items-center justify-between gap-3 active:opacity-60">
-          <DoseName button={button} name={name} />
-          <Text tone={sending ? 'muted' : 'accent'} className="shrink-0">{`Use\u00a0${weight}\u00a0g`}</Text>
-        </Pressable>
-      ))}
+      {remembered.map((dose) => <RememberedDose key={dose.button} {...dose} off={sending} fill={fill} />)}
       <Text variant="detail" tone={invalid ? 'error' : 'muted'}>{hint()}</Text>
       {armedOnMachine && (
         <Text variant="detail" tone="muted">Disarms after two minutes without a dose key.</Text>
       )}
-      <Action primary label={label()} off={blocked || sending || invalid || ready} run={() => arm(target)} />
+      <Action primary label={label()} off={blocked || sending || invalid || ready} run={press} />
     </Card>
   );
 }
+
+const goBack = () => router.back();
 
 // One weighed shot teaches a dose key its pulses or valve-open time.
 export default function ProgramByWeight() {
@@ -256,7 +269,7 @@ export default function ProgramByWeight() {
     latest.current = { session, blocked, own: followed.own };
   });
 
-  async function send(command: Command, targetTenths = 0) {
+  const send = useCallback(async (command: Command, targetTenths = 0) => {
     const current = latest.current;
     const { balance, request, machineId } = current.session;
     const canceling = command === 'cancel';
@@ -295,7 +308,9 @@ export default function ProgramByWeight() {
       inFlight.current = undefined;
       setPending(undefined);
     }
-  }
+  }, []);
+  const arm = useCallback((target: number) => { void send('arm', target); }, [send]);
+  const cancel = useCallback(() => { void send('cancel'); }, [send]);
 
   useEffect(() => {
     mounted.current = true;
@@ -318,10 +333,10 @@ export default function ProgramByWeight() {
     return [{ button: i, name: doseName(settings, i), weight: tenths(weight) }];
   }) : [];
 
-  function programAnother() {
+  const programAnother = useCallback(() => {
     setError('');
     setRun((old) => startRun(old.seen));
-  }
+  }, []);
 
   function stepHint() {
     if (progress.step === 1) return 'Taring the scale…';
@@ -355,9 +370,9 @@ export default function ProgramByWeight() {
       {supported && (state === 'idle' || state === 'armed') && (
         <TargetWeight value={value} onChange={setValue} remembered={remembered} armed={armed} armedOnMachine={state === 'armed'}
           connected={connected} sending={sending} arming={pending === 'arm'} blocked={!canArmWeight(balance, blocked)}
-          arm={(target) => void send('arm', target)} />
+          arm={arm} />
       )}
-      {state === 'armed' && <Action label={cancelLabel} off={sending} run={() => void send('cancel')} />}
+      {state === 'armed' && <Action label={cancelLabel} off={sending} run={cancel} />}
 
       {shot && (
         <Card className="gap-3">
@@ -371,7 +386,7 @@ export default function ProgramByWeight() {
           <Text variant="detail" tone="muted">
             {stepHint()}
           </Text>
-          {state === 'running' && <Action label={cancelLabel} off={sending} run={() => void send('cancel')} />}
+          {state === 'running' && <Action label={cancelLabel} off={sending} run={cancel} />}
         </Card>
       )}
 
@@ -394,7 +409,7 @@ export default function ProgramByWeight() {
 
       {finished && (
         <>
-          <Action primary label="Done" run={() => router.back()} />
+          <Action primary label="Done" run={goBack} />
           <Action label="Program another dose" run={programAnother} />
         </>
       )}

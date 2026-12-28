@@ -1,5 +1,5 @@
 import '@/global.css';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { type ComponentProps, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import * as storage from 'expo-secure-store';
 import { Platform, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -49,14 +49,14 @@ function App() {
     );
   }, []);
 
-  async function acknowledge() {
+  const acknowledge = useCallback(async () => {
     try {
       await storage.setItemAsync(safetyKey, 'yes');
       setAccepted(true);
     } catch {
       setFailed(true);
     }
-  }
+  }, []);
 
   if (accepted) return <MachineApp />;
   return (
@@ -95,7 +95,7 @@ function App() {
             Mandatory statutory rights remain unaffected.
           </Text>
           <Notice message={failed ? 'Could not save your acknowledgement. Please try again.' : ''} />
-          <Action primary label="I understand" run={() => void acknowledge()} />
+          <Action primary label="I understand" run={acknowledge} />
         </ScrollView>
       )}
     </SafeAreaView>
@@ -151,20 +151,19 @@ function ConnectedMachine({ session, firmware }: Readonly<{ session: Session; fi
   );
 }
 
+// Unsaved input holds the tabs back. A tap on another one then only reports the press, and the guard asks.
+// A tap on the open tab again is never disabled, but must not close the page either.
+const askBeforeLeaving: ComponentProps<typeof NativeTabs>['screenListeners'] = ({ route, navigation }) => ({
+  tabPress: ({ data }) => {
+    if (data.isPrevented) leaveGuard.leave(() => navigation.navigate(route.name));
+  },
+});
+
 function Tabs({ programShot, updateReady }: Readonly<{ programShot: boolean; updateReady: boolean }>) {
   const { accent } = useColors();
-  // Unsaved input holds the tabs back. A tap on another one then only reports the press, and the guard asks.
-  // A tap on the open tab again is never disabled, but must not close the page either.
   const held = useSyncExternalStore(leaveGuard.subscribe, leaveGuard.active);
   return (
-    <NativeTabs
-      tintColor={accent}
-      screenListeners={({ route, navigation }) => ({
-        tabPress: ({ data }) => {
-          if (data.isPrevented) leaveGuard.leave(() => navigation.navigate(route.name));
-        },
-      })}
-    >
+    <NativeTabs tintColor={accent} screenListeners={askBeforeLeaving}>
       <NativeTabs.Trigger name="index" disabled={held}>
         <NativeTabs.Trigger.Icon sf="cup.and.saucer.fill" md="coffee" />
         <NativeTabs.Trigger.Label>Machine</NativeTabs.Trigger.Label>

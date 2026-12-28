@@ -22,7 +22,7 @@ export function SettingsScroll({ children, form = false, onRefresh }: PropsWithC
       keyboardDismissMode={form ? 'on-drag' : undefined}
       keyboardShouldPersistTaps={form ? 'handled' : undefined}
       refreshControl={onRefresh && (
-        <RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={colors.muted}
+        <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.muted}
           colors={[colors.accent]} progressBackgroundColor={colors.card} />
       )}
     >

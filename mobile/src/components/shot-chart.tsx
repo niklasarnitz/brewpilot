@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Platform, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { type LayoutChangeEvent, Platform, View } from 'react-native';
 import { Canvas, Line, matchFont, Path, Skia, Text as Label, vec } from '@shopify/react-native-skia';
 import { TargetMark } from '@/components/ui/target-mark';
 import { Text } from '@/components/ui/text';
@@ -28,6 +28,7 @@ function Plot({ points, axis, time, color, height, target, showTime }: Readonly<
   showTime?: boolean;
 }>) {
   const [width, setWidth] = useState(0);
+  const measure = useCallback((e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width), []);
   const right = width - inset.right;
   const bottom = inset.top + height;
   const x = (seconds: number) => inset.left + (seconds / time.top) * (right - inset.left);
@@ -39,7 +40,7 @@ function Plot({ points, axis, time, color, height, target, showTime }: Readonly<
     else path.moveTo(x(t / 1000), y(v));
   });
   return (
-    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    <View onLayout={measure}>
       <Canvas style={{ width, height: bottom + (showTime ? 20 : 6) }}>
         {ticks(axis).map((value) => (
           <Line key={`v${value}`} p1={vec(inset.left, y(value))} p2={vec(right, y(value))} color={gridColor} strokeWidth={1} />
