@@ -61,18 +61,18 @@ export function useShotActivity(
     for (const shot of live) {
       const props = propsOf(shot, meters, twoGroups);
       const entry = current.get(shot.group);
-      if (!entry) {
-        try {
-          current.set(shot.group, { activity: shotActivity.start(props, undefined, stale), props, sent: now });
-        } catch {
-          // Live Activities are turned off for the app.
-        }
-      } else {
+      if (entry) {
         entry.props = props;
         // The timer runs on its own; about one update per second keeps within iOS budgets.
         if (now - entry.sent >= 1000) {
           entry.sent = now;
           void entry.activity.update(props, stale).catch(() => {});
+        }
+      } else {
+        try {
+          current.set(shot.group, { activity: shotActivity.start(props, undefined, stale), props, sent: now });
+        } catch {
+          // Live Activities are turned off for the app.
         }
       }
     }

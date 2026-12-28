@@ -52,7 +52,7 @@ async function bounded<T>(operation: Promise<T>, signal?: AbortSignal): Promise<
     if (signal?.aborted) cancel();
     timer = setTimeout(
       () => reject(new Error('Bluetooth update timed out')),
-      signal ? 10000 : 1000,
+      signal ? 10_000 : 1000,
     );
   });
   try {
@@ -79,7 +79,7 @@ export function transferProgress(received: number, size: number, elapsedMs: numb
 
 // [3][u32 size][64-byte ECDSA signature of the image's SHA-256].
 export function updateRequest(size: number, signature: Uint8Array) {
-  if (!Number.isInteger(size) || size < 1 || size > 0xffffffff)
+  if (!Number.isInteger(size) || size < 1 || size > 0xFFFFFFFF)
     throw new Error('Invalid firmware image');
   if (signature?.length !== 64)
     throw new Error('Firmware signature is missing or invalid. Nothing was installed.');

@@ -34,7 +34,7 @@ export function bleInstall(settle: (failure: string) => void) {
     wait(attempt: Attempt) {
       cancel();
       pending = attempt;
-      timer = setTimeout(() => finish(attempt), 90000);
+      timer = setTimeout(() => finish(attempt), 90_000);
     },
     cancel,
     exhausted(id: string) {

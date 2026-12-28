@@ -14,13 +14,13 @@ test('command v2 emits little-endian envelopes and consumes an ID even on dispat
   const send = commandSession(hello, async (frame) => {
     count++;
     if (count === 1) {
-      assert.deepEqual(frame, bytes(2, 9, ...token, 1, 0, 0, 0, 2, 0xc3, 0xa9));
+      assert.deepEqual(frame, bytes(2, 9, ...token, 1, 0, 0, 0, 2, 0xC3, 0xA9));
       return reply(frame, 1);
     }
     assert.deepEqual(frame, bytes(2, 5, ...token, 2, 0, 0, 0, 17));
     return reply(frame, 0, 19, 0);
   });
-  await assert.rejects(send(9, bytes(2, 0xc3, 0xa9)), { name: 'MachineCommandRejected', result: 1 });
+  await assert.rejects(send(9, bytes(2, 0xC3, 0xA9)), { name: 'MachineCommandRejected', result: 1 });
   assert.deepEqual(await send(5, bytes(17)), bytes(19, 0));
 });
 

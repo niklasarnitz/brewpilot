@@ -109,7 +109,7 @@ export function useShotHistory(
           const issue = fault ? 'The machine could not read all of its saved shots.' : update.issue;
           setState((old) => {
             if (old?.machineId !== id) return old;
-            if (!live.length && !old.live.length && !finished.length && !old.finished.length && issue === old.issue) return old;
+            if (live.length === 0 && old.live.length === 0 && finished.length === 0 && old.finished.length === 0 && issue === old.issue) return old;
             return { ...old, live, finished, issue };
           });
         }
@@ -156,7 +156,7 @@ export function useShotHistory(
 }
 
 function liveShots(windows: ReturnType<typeof shotSync>['windows'], snapshot?: Snapshot): LiveShot[] {
-  return Array.from(windows).flatMap(([group, window]) => {
+  return [...windows].flatMap(([group, window]) => {
     const state = snapshot?.groups[group - 1];
     if (!window.active || window.start === undefined || !state?.extracting || state.cycle) return [];
     const last = window.curve.at(-1);

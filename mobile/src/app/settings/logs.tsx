@@ -94,7 +94,7 @@ export default function Logs() {
       </Card>
       <View className="flex-row flex-wrap items-center justify-between gap-2">
         <Action label={paused ? 'Resume' : 'Pause'} run={togglePause} />
-        <Action destructive label="Clear" off={!buffer.length && !lines.length} run={confirmClear} />
+        <Action destructive label="Clear" off={buffer.length === 0 && lines.length === 0} run={confirmClear} />
         <ExportDiagnostics />
       </View>
       <View className="mb-3 flex-1">
@@ -111,7 +111,7 @@ export default function Logs() {
           inverted
           keyboardShouldPersistTaps="handled"
           keyExtractor={lineKey}
-          ListEmptyComponent={<Text tone="muted">{buffer.length ? 'No matching logs.' : 'Waiting for machine logs…'}</Text>}
+          ListEmptyComponent={<Text tone="muted">{buffer.length > 0 ? 'No matching logs.' : 'Waiting for machine logs…'}</Text>}
           onScroll={hold}
           renderItem={renderLine}
         />

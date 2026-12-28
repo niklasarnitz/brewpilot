@@ -18,13 +18,13 @@ export function AppUpdate({ hidden }: Readonly<{ hidden: boolean }>) {
       nextCheck = Date.now() + 60 * 60 * 1000;
       controller = new AbortController();
       const { signal } = controller;
-      const timer = setTimeout(() => controller.abort(), 15000);
+      const timer = setTimeout(() => controller.abort(), 15_000);
       try {
         const available = await checkAndroidUpdate(expo.version, signal);
         if (!signal.aborted) setUpdate(available);
       } catch {
         // Offline use must not interrupt machine controls. Retry on a later foreground.
-        nextCheck = Date.now() + 60000;
+        nextCheck = Date.now() + 60_000;
       } finally {
         clearTimeout(timer);
       }

@@ -31,7 +31,7 @@ export function ExportDiagnostics() {
         title: 'BrewPilot diagnostic report',
         message: diagnosticReport({
           board, snapshot, balance, mqtt, settings, health, counters, events, totals,
-          lines: hasLogs || lines.length ? lines : undefined,
+          lines: hasLogs || lines.length > 0 ? lines : undefined,
         }),
       });
     } catch {

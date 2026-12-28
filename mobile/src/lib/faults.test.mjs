@@ -52,7 +52,7 @@ test('a scale lost during a weighed shot warns that water keeps running', () => 
   const ready = { link: 3, phase: 'running', grams: 12 };
   const idle = { link: 4, phase: 'idle', grams: null };
   const both = machine([pouring, pouring]);
-  assert.match(faults(both, {}, balance([ready, lost])).join(), /^Group 2: Scale signal lost\. Water keeps running/);
+  assert.match(faults(both, {}, balance([ready, lost])).join(','), /^Group 2: Scale signal lost\. Water keeps running/);
   assert.equal(faults(both, {}, balance([ready, { ...lost, link: 1 }])).length, 1); // Reconnecting to the scale.
   assert.deepEqual(faults(both, {}, balance([ready, idle])), []); // Continuous does not use it.
   assert.deepEqual(faults(both, {}, balance([ready, lost], { monitorLost: true })), []);
@@ -60,6 +60,6 @@ test('a scale lost during a weighed shot warns that water keeps running', () => 
 });
 
 test('the status of the machine itself carries the warnings', () => {
-  const state = decode(Buffer.from([2, 0x28, 0, 7, 0xa0, 0, 0, 1, ...Buffer.alloc(12)]));
+  const state = decode(Buffer.from([2, 0x28, 0, 7, 0xA0, 0, 0, 1, ...Buffer.alloc(12)]));
   assert.equal(faults(state).length, 2);
 });

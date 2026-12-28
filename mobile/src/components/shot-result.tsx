@@ -22,7 +22,7 @@ export function ShotResult({ shot, name, curve, lead, close, children }: Readonl
 }>) {
   const seconds = shot.duration / 10;
   // Without weights a curve would only show pulses climbing steadily.
-  const weighed = curve && weightsOf(curve).length ? curve : undefined;
+  const weighed = curve && weightsOf(curve).length > 0 ? curve : undefined;
   // The chart names the target weight in its legend.
   const target = weighed && shot.targetWeight ? '' : shotTarget(shot);
   return (

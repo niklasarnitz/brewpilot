@@ -13,7 +13,7 @@ const unknown: CheckedState = { faults: {} };
 
 function reportErrors(added: readonly DiagnosticEvent[], twoGroups: boolean) {
   const errors = added.filter((event) => event.severity === 1);
-  if (!errors.length) return;
+  if (errors.length === 0) return;
   Alert.alert(errors.length === 1 ? 'Machine error' : 'Machine errors',
     [...new Set(errors.map((event) => eventTitle(event, twoGroups)))].join('\n'), [
       { text: 'Dismiss', style: 'cancel' },
@@ -59,7 +59,7 @@ export function useMachineCheck(session: Session) {
       awake: () => AppState.currentState === 'active',
       onEvents(events, added) {
         recent.current = { machineId, events };
-        if (added.length) setAdditions((count) => count + 1);
+        if (added.length > 0) setAdditions((count) => count + 1);
         reportErrors(added, twoGroups);
       },
       onState: (part) => setObserved((old) => {

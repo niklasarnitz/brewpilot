@@ -40,11 +40,11 @@ function Plot({ points, axis, time, color, height, target, showTime }: Readonly<
   const x = (seconds: number) => inset.left + (seconds / time.top) * (right - inset.left);
   const y = (value: number) => bottom - (Math.min(axis.top, Math.max(0, value)) / axis.top) * height;
   const path = Skia.PathBuilder.Make();
-  points.forEach(({ t, v }, i) => {
+  for (const [i, { t, v }] of points.entries()) {
     // Lost samples leave a gap instead of an invented line.
     if (i && t - points[i - 1].t <= 1000) path.lineTo(x(t / 1000), y(v));
     else path.moveTo(x(t / 1000), y(v));
-  });
+  }
   return (
     <View onLayout={measure}>
       <Canvas style={{ width, height: bottom + (showTime ? 20 : 6) }}>

@@ -5,6 +5,7 @@ const tailwind = require('eslint-plugin-better-tailwindcss');
 const relativeImports = require('eslint-plugin-no-relative-import-paths');
 const perfectionist = require('eslint-plugin-perfectionist');
 const { defineConfig } = require('eslint/config');
+const unicorn = require('eslint-plugin-unicorn').default;
 const typescript = require('typescript-eslint');
 
 // Lint against NativeWind's native preset, which defines ios:, android: and native: variants.
@@ -42,6 +43,44 @@ module.exports = defineConfig([
       // Numbers in texts are fine.
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
     },
+  },
+  // Version 66 and later need ESLint 10.
+  unicorn.configs.recommended,
+  {
+    rules: {
+      // import { join } from 'node:path' is fine.
+      'unicorn/import-style': 'off',
+      // TypeScript checks what a passed function gets.
+      'unicorn/no-array-callback-reference': 'off',
+      // It demands toSorted, which Hermes lacks.
+      'unicorn/no-array-sort': 'off',
+      // (await read()).link is short and clear.
+      'unicorn/no-await-expression-member': 'off',
+      // React, SQLite and the decoded machine data use null.
+      'unicorn/no-null': 'off',
+      // undefined says that a value is missing. Without it, the type would be void.
+      'unicorn/no-useless-undefined': 'off',
+      // Hex numbers are bytes of the protocol, not grouped.
+      'unicorn/numeric-separators-style': ['error', { hexadecimal: { onlyIfContainsSeparator: true } }],
+      // A file may use what it also exports.
+      'unicorn/prefer-export-from': ['error', { checkUsedVariables: false }],
+      // [5, 8].some((code) => code === error.code) accepts an unknown code,
+      // includes needs ([5, 8] as unknown[]).includes(error.code).
+      'unicorn/prefer-includes': 'off',
+      // Shot IDs are bigint, which Math.max does not take.
+      'unicorn/prefer-math-min-max': 'off',
+      // Metro loads images with require, and the config files as CommonJS.
+      'unicorn/prefer-module': 'off',
+      // props, ref, params and the like are React's own names.
+      'unicorn/prevent-abbreviations': 'off',
+      // Braces only where a case declares something.
+      'unicorn/switch-case-braces': ['error', 'avoid'],
+    },
+  },
+  {
+    // reduce passes a state through a list of steps.
+    files: ['**/*.test.mjs'],
+    rules: { 'unicorn/no-array-reduce': 'off' },
   },
   {
     // Off because the order has a meaning:
@@ -114,6 +153,10 @@ module.exports = defineConfig([
           // vars() sets theme variables, which only a style prop can do.
           selector: `JSXOpeningElement[name.name=/^(${styled})$/] > JSXAttribute[name.name=/(^s|S)tyle$/]:not(:has(CallExpression[callee.name='vars']))`,
           message: 'Style React Native views with className, not style.',
+        },
+        {
+          selector: "MemberExpression:matches([property.name='toSorted'], [property.value='toSorted'])",
+          message: 'Hermes has no toSorted. Use [...items].sort(…).',
         },
         {
           // What react/jsx-no-bind misses: functions in objects, arrays, conditions and type assertions.

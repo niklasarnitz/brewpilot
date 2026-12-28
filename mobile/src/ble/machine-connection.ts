@@ -140,7 +140,7 @@ export class MachineConnection {
     clearTimeout(this.timer);
     clearTimeout(this.activityTimer);
     this.stopScan();
-    this.subscriptions.splice(0).forEach((sub) => sub.remove());
+    for (const sub of this.subscriptions.splice(0)) sub.remove();
     void this.connecting?.cancelConnection().catch(() => {});
     this.detachCommands?.();
   }
@@ -159,7 +159,7 @@ export class MachineConnection {
     if (!(await this.platform.allowed())) return this.fail('Allow Bluetooth access in Settings, then try again.');
     if (!this.active) return;
     const manager = this.manager = this.platform.manager();
-    this.deadline(20000, 'Bluetooth did not start. Check permissions and try again.', true);
+    this.deadline(20_000, 'Bluetooth did not start. Check permissions and try again.', true);
     this.subscriptions.push(manager.onStateChange((state) => this.adapterChanged(manager, state), true));
   }
 
@@ -202,7 +202,7 @@ export class MachineConnection {
   private async connect(device: Device, id: string, advertisedName: string) {
     this.stopScan();
     this.connecting = device;
-    this.deadline(15000, 'Connection timed out. Move closer and try again.', true);
+    this.deadline(15_000, 'Connection timed out. Move closer and try again.', true);
     try {
       await this.open(device, id, advertisedName);
     } catch (error) {
@@ -215,7 +215,7 @@ export class MachineConnection {
   }
 
   private async open(found: Device, id: string, advertisedName: string) {
-    await found.connect({ timeout: 10000 });
+    await found.connect({ timeout: 10_000 });
     if (!this.active) return;
     this.subscriptions.push(found.onDisconnected(() => this.disconnected()));
     const device = await found.discoverAllServicesAndCharacteristics();
@@ -398,7 +398,7 @@ export class MachineConnection {
     if (error || !data?.value)
       return this.on.notice('Log stream stopped. Reconnect to resume logging.');
     const batch = read(toByteArray(data.value));
-    if (!batch.length) return;
+    if (batch.length === 0) return;
     const time = new Date().toTimeString().slice(0, 8);
     this.on.lines(batch.map((line) => parseLogLine(time, line)));
   }
@@ -430,7 +430,7 @@ export class MachineConnection {
     const downloads = new AbortController();
     const stop = () => downloads.abort();
     this.signal.addEventListener('abort', stop);
-    const timeout = setTimeout(stop, 60000);
+    const timeout = setTimeout(stop, 60_000);
     try {
       const image = await download(release.url, downloads.signal);
       verifyImage(board, release, image);
@@ -445,7 +445,7 @@ export class MachineConnection {
       await uploadFirmware(connection, image, (progress) => this.uploadProgressed(progress, version, startedAt),
         this.signal, signature);
       this.installed = true;
-      if (this.active) this.deadline(30000, 'Firmware installed. Reconnect after the machine restarts.', true);
+      if (this.active) this.deadline(30_000, 'Firmware installed. Reconnect after the machine restarts.', true);
     } finally {
       clearTimeout(timeout);
       this.signal.removeEventListener('abort', stop);

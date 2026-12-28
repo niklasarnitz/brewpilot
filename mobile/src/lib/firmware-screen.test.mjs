@@ -25,7 +25,7 @@ function requireNative(name) {
     case 'react/jsx-runtime': return jsxRuntime;
     case 'react-native': return {
       View: childrenOnly, ScrollView: childrenOnly,
-      Pressable: ({ accessibilityLabel, onPress, children }) => button(accessibilityLabel ?? renderToStaticMarkup(children).replace(/<[^>]*>/g, ''), onPress, children),
+      Pressable: ({ accessibilityLabel, onPress, children }) => button(accessibilityLabel ?? renderToStaticMarkup(children).replaceAll(/<[^>]*>/g, ''), onPress, children),
       Linking: { openSettings: () => { settingsOpened++; } },
     };
     case 'react-native-reanimated': {

@@ -159,7 +159,7 @@ function RememberedDose({ button, name, weight, off, fill }: Readonly<{ fill: (w
       accessibilityState={{ disabled: off }} className="min-h-12 flex-row items-center justify-between gap-3 active:opacity-60"
       disabled={off} onPress={press}>
       <DoseName button={button} name={name} />
-      <Text className="shrink-0" tone={off ? 'muted' : 'accent'}>{`Use\u00a0${weight}\u00a0g`}</Text>
+      <Text className="shrink-0" tone={off ? 'muted' : 'accent'}>{`Use\u00A0${weight}\u00A0g`}</Text>
     </Pressable>
   );
 }

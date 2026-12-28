@@ -46,7 +46,7 @@ function useCurve(shot: Shot) {
 
 function curveHint({ shot, curve, status }: Read) {
   if (status === 'failed') return 'Could not load the curve. Open the shot again to retry.';
-  if (!shot.byWeight || (curve && weightsOf(curve).length)) return '';
+  if (!shot.byWeight || (curve && weightsOf(curve).length > 0)) return '';
   if (status === 'loading') return 'Loading curve…';
   return 'No weight curve. The app has to be connected during the shot to record one.';
 }

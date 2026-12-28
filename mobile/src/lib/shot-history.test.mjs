@@ -35,7 +35,7 @@ const summary = {
   outcome: 0, byWeight: true, programming: false, duration: 257, pulses: 134,
   targetPulses: 0, targetWeight: 360, weight: 364, correction: 7,
 };
-const namespace = 0xfedcba9876543210n;
+const namespace = 0xFEDCBA9876543210n;
 const nextNamespace = namespace + 1n;
 const keyFor = (id, ns = namespace) => `${ns}:${id}`;
 const storeKey = (shot) => ({ ...shot, key: keyFor(shot.id) });
@@ -123,7 +123,7 @@ function summaries(next, ids = [], fault = 0, ns = namespace) {
   for (const [i, id] of ids.entries()) {
     const at = 10 + i * 38;
     view.setUint32(at, 19 + i, true);
-    view.setUint32(at + 4, 1765700000, true);
+    view.setUint32(at + 4, 1_765_700_000, true);
     view.setUint16(at + 8, 4, true);
     view.setUint32(at + 10, 135, true);
     bytes.set([i % 2 + 1, 0, 0, 1], at + 14);
@@ -146,7 +146,7 @@ function livePage(id, active, first, end, times, ns = namespace) {
     const at = 33 + i * 14;
     view.setBigUint64(at, BigInt(time), true);
     view.setUint32(at + 8, time / 5, true);
-    view.setInt16(at + 12, i ? -32768 : -13, true);
+    view.setInt16(at + 12, i ? -32_768 : -13, true);
   }
   return bytes;
 }
@@ -164,7 +164,7 @@ test('resume live pages through handover and rediscover only the group whose sho
   }));
   const sync = shotSync('hardware-a', store);
   const { signal } = new AbortController();
-  const a = 0xfedcba9876543210n;
+  const a = 0xFEDCBA9876543210n;
   const b = a + 1n;
   const c = a + 2n;
   const d = a + 3n;
@@ -209,7 +209,7 @@ test('resume live pages through handover and rediscover only the group whose sho
   assert.deepEqual(await sync.history(history, signal), { fault: true });
   const shots = await store.load('hardware-a');
   assert.deepEqual(visible, shots);
-  assert.equal(shots[0].time, 1765700000000);
+  assert.equal(shots[0].time, 1_765_700_000_000);
   assert.deepEqual(await store.curve('hardware-a', keyFor(a)), [
     { index: '9007199254740993', t: 5400, pulses: 1080, grams: -1.3 },
     { index: '9007199254740994', t: 5650, pulses: 1130, grams: null },
@@ -318,7 +318,7 @@ test('uptime estimates use an anchor from the same boot only', async (t) => {
   await sync.history(async () => page, new AbortController().signal);
   const rows = await store.load('hardware-a');
   assert.deepEqual(rows.map(({ time, estimatedTime }) => [time, estimatedTime]), [
-    [1765700000000, undefined], [1765699940000, true], [null, undefined],
+    [1_765_700_000_000, undefined], [1_765_699_940_000, true], [null, undefined],
   ]);
 });
 
@@ -380,7 +380,7 @@ test('committed deltas from concurrent groups, a late summary and deletion agree
   t.after(() => db.close());
   const store = await createShotHistory(adapter(db));
   const machine = 'hardware-a';
-  const a = { id: '19', group: 1, start: 10000, curve: [{ t: 5500, pulses: 83, grams: null }] };
+  const a = { id: '19', group: 1, start: 10_000, curve: [{ t: 5500, pulses: 83, grams: null }] };
   const b = { id: '2', group: 2, start: 8000, curve: [{ t: 6500, pulses: 101, grams: 12.7 }] };
   await store.merge(machine, namespace, [a]);
   let visible = await store.load(machine);
@@ -391,14 +391,14 @@ test('committed deltas from concurrent groups, a late summary and deletion agree
   await Promise.all([
     store.merge(machine, namespace, [b]),
     store.merge(machine, namespace, [finalA]),
-    store.merge('hardware-b', namespace, [{ ...summary, id: a.id, time: 99999 }]),
+    store.merge('hardware-b', namespace, [{ ...summary, id: a.id, time: 99_999 }]),
   ]);
   assert.deepEqual(visible, await store.load(machine));
-  assert.deepEqual(visible.map(({ key, time }) => [key, time]), [[keyFor(b.id), 14500], [keyFor(a.id), 100]]);
+  assert.deepEqual(visible.map(({ key, time }) => [key, time]), [[keyFor(b.id), 14_500], [keyFor(a.id), 100]]);
   await Promise.all([
     store.discardCapture(machine, namespace, a.id), // A late capture cleanup cannot erase a summary.
     store.remove(machine, keyFor(b.id)),
-    store.merge(machine, namespace, [{ ...summary, id: b.id, group: 2, time: 20000 }]),
+    store.merge(machine, namespace, [{ ...summary, id: b.id, group: 2, time: 20_000 }]),
   ]);
   assert.deepEqual(visible, await store.load(machine));
   assert.deepEqual(listed(visible).map(({ key }) => key), [keyFor(a.id)]);
@@ -416,7 +416,7 @@ test('a reopened capture merges a retained suffix, uses its observed time and ca
   let store = await createShotHistory(adapter(db));
   const a = BigInt(summary.id);
   const b = a + 1n;
-  const start = 1765700001000;
+  const start = 1_765_700_001_000;
   const seed = { start, group: 1, curve: [{ t: 5500, index: '8', grams: 8.1, pulses: 30 }] };
   await store.merge('hardware-a', namespace, [{ ...seed, id: String(a) }, { ...seed, id: String(b) }]);
   db.close();
@@ -443,11 +443,11 @@ test('a reopened capture merges a retained suffix, uses its observed time and ca
   assert.equal(rows[0].time, start + 7400);
   assert.equal(rows[0].estimatedTime, true);
   assert.equal(rows[0].incomplete, undefined);
-  view.setUint32(14, 1765701234, true);
+  view.setUint32(14, 1_765_701_234, true);
   await sync.history(async () => page, signal);
   view.setUint32(14, 0, true);
   await sync.history(async () => page, signal);
-  assert.equal((await store.load('hardware-a'))[0].time, 1765701234000);
+  assert.equal((await store.load('hardware-a'))[0].time, 1_765_701_234_000);
 });
 
 test('an aborted in-flight selection cannot write to either machine', async (t) => {

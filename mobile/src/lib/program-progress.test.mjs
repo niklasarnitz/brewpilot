@@ -133,9 +133,9 @@ test('the result names the key whose target or weighed record changed, from full
   // Settings without a scale: targets at 6 + 4i, names at 22, weighed records at 48 + 10i.
   const reply = Buffer.alloc(88);
   reply[4] = 2;
-  reply.writeUInt32LE(10000, 27);
+  reply.writeUInt32LE(10_000, 27);
   reply.writeUInt32LE(5, 35);
-  reply.writeUInt32LE(12340, 14);
+  reply.writeUInt32LE(12_340, 14);
   const commands = machineCommands(async (op, payload) => {
     assert.equal(op, 1);
     assert.equal(payload.length, 0);
@@ -147,11 +147,11 @@ test('the result names the key whose target or weighed record changed, from full
     reply.writeUInt32LE(flow, 54 + 10 * key);
   };
   const timed = await commands.settings();
-  reply.writeUInt32LE(70031, 14);
-  weigh(2, 70031, 420, 600);
+  reply.writeUInt32LE(70_031, 14);
+  weigh(2, 70_031, 420, 600);
   assert.deepEqual(learnedDose(timed, await commands.settings()), {
     button: 2, title: 'Right single saved for 42.0 g', change: '70.031 s (before: 12.34)',
-    mode: 2, weighed: { amount: 70031, tenths: 420, flow: 600 },
+    mode: 2, weighed: { amount: 70_031, tenths: 420, flow: 600 },
   });
   assert.equal(learnedDose(await commands.settings(), await commands.settings()), undefined);
 
@@ -165,17 +165,17 @@ test('the result names the key whose target or weighed record changed, from full
   named.writeUInt32LE(2497, 6);
   named.writeUInt32LE(2497, 51);
   named.writeUInt16LE(420, 55);
-  named.writeUInt32LE(16000, 57);
+  named.writeUInt32LE(16_000, 57);
   assert.deepEqual(learnedDose(before, await volumetric.settings()), {
     button: 0, title: 'ABC saved for 42.0 g', change: '2497 pulses',
-    mode: 0, weighed: { amount: 2497, tenths: 420, flow: 16000 },
+    mode: 0, weighed: { amount: 2497, tenths: 420, flow: 16_000 },
   });
   // The same amount saved again still names the key through its weighed record.
   const again = await volumetric.settings();
   named.writeUInt16LE(421, 55);
   assert.deepEqual(learnedDose(again, await volumetric.settings()), {
     button: 0, title: 'ABC saved for 42.1 g', change: '2497 pulses (before: 2497)',
-    mode: 0, weighed: { amount: 2497, tenths: 421, flow: 16000 },
+    mode: 0, weighed: { amount: 2497, tenths: 421, flow: 16_000 },
   });
   for (const [mode, state] of [[0, 1], [0, 2], [2, 0]]) {
     named.set([mode, state], 4);
@@ -185,14 +185,14 @@ test('the result names the key whose target or weighed record changed, from full
 
 test('the correction compares the saved dose with what the shot itself used', () => {
   // 1.8 g over at 0.016 g per pulse.
-  const pulses = { mode: 0, weighed: { amount: 2497, tenths: 420, flow: 16000 } };
+  const pulses = { mode: 0, weighed: { amount: 2497, tenths: 420, flow: 16_000 } };
   assert.equal(shotCorrection(pulses, 438),
     'This shot ended at 43.8 g after 2610 pulses. The saved dose is 113 pulses less.');
   assert.equal(shotCorrection(pulses, 410),
     'This shot ended at 41.0 g after 2435 pulses. The saved dose is 62 pulses more.');
-  assert.equal(shotCorrection({ mode: 0, weighed: { amount: 50, tenths: 420, flow: 1000000 } }, 430),
+  assert.equal(shotCorrection({ mode: 0, weighed: { amount: 50, tenths: 420, flow: 1_000_000 } }, 430),
     'This shot ended at 43.0 g after 51 pulses. The saved dose is 1 pulse less.');
-  assert.equal(shotCorrection({ mode: 2, weighed: { amount: 28000, tenths: 420, flow: 1500 } }, 438),
+  assert.equal(shotCorrection({ mode: 2, weighed: { amount: 28_000, tenths: 420, flow: 1500 } }, 438),
     'This shot ended at 43.8 g after 29.2 s. The saved dose is 1.2 s less.');
   // Without a measured flow or a difference there is nothing to compare.
   assert.equal(shotCorrection({ mode: 0, weighed: { amount: 0, tenths: 0, flow: 0 } }, 438), undefined);

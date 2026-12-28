@@ -41,7 +41,7 @@ export function programScales(
   const other = groups.findIndex(({ link }) => link !== 3);
   return {
     readings: groups.map((observation, i) => ({ name: `Group ${i + 1}`, ...read(observation) })),
-    missing: !monitorLost && ready >= 0 && other >= 0
+    missing: !monitorLost && ready !== -1 && other !== -1
       ? `Group ${other + 1} has no scale connected. Only group ${ready + 1} can program a dose.` : undefined,
   };
 }

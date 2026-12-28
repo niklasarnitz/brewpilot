@@ -19,7 +19,7 @@ export function activeContexts(code: number, active: number) {
 // A fault that lasts, with the settings it affects. active has a bit for each.
 export function faultTitle(code: number, active: number) {
   const names = code > 1 ? [] : settings.filter((_, i) => (active & (1 << i)) !== 0);
-  return names.length ? `${diagnosticCodes[code]}: ${names.join(', ')}` : diagnosticCodes[code];
+  return names.length > 0 ? `${diagnosticCodes[code]}: ${names.join(', ')}` : diagnosticCodes[code];
 }
 
 export function eventTitle(event: DiagnosticEvent, twoGroups: boolean) {
@@ -32,7 +32,7 @@ export function eventTitle(event: DiagnosticEvent, twoGroups: boolean) {
     ? `Group ${event.context}: ${title}` : title;
 }
 
-const unbroken = (text: string) => text.replaceAll(' ', '\u00a0');
+const unbroken = (text: string) => text.replaceAll(' ', '\u00A0');
 
 export function stampLabel({ boot, uptimeSeconds, unixSeconds }: DiagnosticEvent['at']) {
   if (unixSeconds) return formatDate(unixSeconds * 1000);
@@ -61,7 +61,7 @@ export function occurredFaults(totals: readonly DiagnosticTotal[]) {
 export function occurrenceLabel({ active, count, first, last }: DiagnosticTotal) {
   // A date stays on one line. The time since a start is too long for that.
   const time = (at: DiagnosticTotal['first']) => at.unixSeconds ? unbroken(stampLabel(at)) : stampLabel(at);
-  const times = count > 1 ? [`First: ${time(first)}`, `Last: ${time(last)}`] : count ? [time(last)] : [];
+  const times = count > 1 ? [`First: ${time(first)}`, `Last: ${time(last)}`] : (count ? [time(last)] : []);
   return [...(active ? ['Active now'] : []), ...times].join(' · ');
 }
 
@@ -77,5 +77,5 @@ export function newEvents(previous: readonly DiagnosticEvent[], current: readonl
   for (let overlap = Math.min(before.length, after.length); overlap > 0; overlap--) {
     if (before.slice(-overlap).every((key, index) => key === after[index])) return current.slice(overlap);
   }
-  return current.slice();
+  return [...current];
 }

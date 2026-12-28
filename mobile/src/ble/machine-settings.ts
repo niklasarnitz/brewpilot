@@ -200,7 +200,7 @@ export type CounterReset =
   | { group: number; scope: 'cleaning' | 'group' }
   | { scope: 'usage' };
 
-export function parseUnsigned(text: string, min = 0, max = 0xffffffff) {
+export function parseUnsigned(text: string, min = 0, max = 0xFFFFFFFF) {
   const value = text.trim();
   const number = Number(value);
   return /^\d+$/.test(value) && number >= min && number <= max ? number : undefined;
@@ -230,7 +230,7 @@ export function validName(name: string) {
 }
 
 function word(value: number) {
-  if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new MachineInputError('Enter a valid whole number.');
+  if (!Number.isInteger(value) || value < 0 || value > 0xFFFFFFFF) throw new MachineInputError('Enter a valid whole number.');
   return [value & 255, (value >>> 8) & 255, (value >>> 16) & 255, value >>> 24];
 }
 
@@ -273,14 +273,14 @@ const cleaningFields = ['pumpMs', 'pauseMs', 'cycles', 'reminderEvery'] as const
 
 function cleaningWords(values: Partial<Cleaning>) {
   const { pumpMs, pauseMs, cycles, reminderEvery } = values;
-  return [...word(pumpMs === undefined ? 0 : ordinal(pumpMs, 1, 0xffffffff)), ...word(pauseMs ?? 0),
+  return [...word(pumpMs === undefined ? 0 : ordinal(pumpMs, 1, 0xFFFFFFFF)), ...word(pauseMs ?? 0),
     ...word(cycles === undefined ? 0 : ordinal(cycles, 1, 255)), ...word(reminderEvery ?? 0)];
 }
 
 export function machineCommands(request: MachineRequest) {
   const read = (op: number, bytes: number[] = []) => request(op, Uint8Array.from(bytes));
   const write = async (op: number, bytes: number[]) => {
-    if ((await read(op, bytes)).length !== 0) invalid();
+    if ((await read(op, bytes)).length > 0) invalid();
   };
   return {
     settings: async () => decodeSettings(await read(op.settings)),
@@ -319,7 +319,7 @@ export function machineCommands(request: MachineRequest) {
     // Without an own name, the one the machine advertises.
     machineName: async () => decodeName(await read(op.machineName)),
     setMachineName: (name: string) => write(op.setMachineName, [...nameBytes(name)]),
-    setTea: (teaMs: number) => write(op.setTea, word(ordinal(teaMs, 1, 0xffffffff))),
+    setTea: (teaMs: number) => write(op.setTea, word(ordinal(teaMs, 1, 0xFFFFFFFF))),
   };
 }
 

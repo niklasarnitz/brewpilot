@@ -73,7 +73,7 @@ export function decodeNetworkConfig(bytes: Uint8Array) {
   let offset = 4;
   for (let i = 0; i < 3; i++) {
     const end = bytes.indexOf(0, offset);
-    if (end < 0) throw new Error('Invalid network settings');
+    if (end === -1) throw new Error('Invalid network settings');
     fields.push(decoder.decode(bytes.subarray(offset, end)));
     offset = end + 1;
   }
@@ -131,7 +131,7 @@ export function networkPayload(settings: NetworkSettings | null) {
   if (!ssid) throw new Error('Enter the Wi-Fi network name.');
   if (mode !== 'wifi' && !validBrokerHost(host))
     throw new Error('Enter a broker hostname or IPv4 address without a scheme or port.');
-  if (mode !== 'wifi' && (!/^\d+$/.test(port) || +port < 1 || +port > 65535))
+  if (mode !== 'wifi' && (!/^\d+$/.test(port) || +port < 1 || +port > 65_535))
     throw new Error('Enter a port from 1 to 65535.');
   if (mqttPassword && !username) throw new Error('Enter a username for the MQTT password.');
 
@@ -148,7 +148,7 @@ export function networkPayload(settings: NetworkSettings | null) {
     ['MQTT password', mqttPassword, 128],
   ] as const) {
     if (value === null) {
-      bytes.push(0xff, 0);
+      bytes.push(0xFF, 0);
       continue;
     }
     const field = encoder.encode(value);
@@ -200,7 +200,7 @@ export function decodeShotRecord(view: DataView, at: number) {
     pulses: u16(20),
     targetPulses: u16(22),
     targetWeight: u16(24),
-    weight: weight === -32768 ? null : weight,
+    weight: weight === -32_768 ? null : weight,
     correction: view.getInt16(at + 28, true),
   };
 }
@@ -241,7 +241,7 @@ const targets = ['Off', 'Group 1', 'Group 2', 'Hot water'];
 export function decode(bytes: Uint8Array) {
   const [version, flags, first, second, targetAndWarnings] = bytes;
   const model = bytes[7];
-  const target = targetAndWarnings & 0x1f;
+  const target = targetAndWarnings & 0x1F;
   if (
     bytes.length !== 20 ||
     version !== 2 ||

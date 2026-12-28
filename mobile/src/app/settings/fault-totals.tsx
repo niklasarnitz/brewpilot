@@ -25,7 +25,7 @@ function Totals({ data: totals }: CommandForm<DiagnosticTotal[]>) {
   return (
     <>
       <Text tone="muted" variant="detail">
-        {faults.length ? 'Since the last clear. Faults that never occurred are not listed.' : 'No faults since the last clear.'}
+        {faults.length > 0 ? 'Since the last clear. Faults that never occurred are not listed.' : 'No faults since the last clear.'}
       </Text>
       {faults.length > 0 && (
         <Card className="py-1">

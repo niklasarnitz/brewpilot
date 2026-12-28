@@ -22,6 +22,8 @@ Tests sit next to the code as `*.test.mjs`.
 - Style with Tailwind classes in `className`, not with `style` or `StyleSheet`. Only Skia, `@expo/ui` and Reanimated components keep a `style` prop.
 - Use the theme tokens in `tailwind.config.js`. Add a token instead of an arbitrary value.
 - Never pass inline functions as props, also not in objects or spreads. Wrap handlers in `useCallback`. A row of a list that needs its own handler is its own component. ESLint finds most of these, not all.
+- ESLint finds what to sort and how to write it, `npm run lint -- --fix` corrects most of it. Check every automatic fix that touches bytes, bigint or shown order. Turn a rule off in `eslint.config.js` with a reason. Use `eslint-disable` only for a single exception, also with a reason.
+- Hermes has no `toSorted`, and no `toReversed` or `with` on typed arrays.
 - For input use `TextField` or `NumberField` from `components/ui/field`. A bare `@expo/ui` input only reacts to taps on the text itself.
 - At most one `primary` action per page: the likely next step. Everything that deletes or resets is `destructive`.
 - To open another page use `LinkRow`, not a button. It asks first if there is unsaved input.

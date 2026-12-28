@@ -16,7 +16,7 @@ export function useFirmware(board: Board) {
     if (!board?.install) return;
     let active = true;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const timer = setTimeout(() => controller.abort(), 15_000);
     function finish(error: string, release?: Release) {
       clearTimeout(timer);
       if (active) setResult({ board, attempt, release, error });

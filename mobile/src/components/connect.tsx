@@ -20,8 +20,8 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
   const scanning = connection && 'scan' in connection;
   const first = scanning ? nearby[0] : undefined;
   const found = first ?? (connection && 'id' in connection ? connection : undefined);
-  const last = !connection ? saved : undefined;
-  const listed = scanning ? nearby : last ? remembered : [];
+  const last = connection ? undefined : saved;
+  const listed = scanning ? nearby : (last ? remembered : []);
   // Also those out of range, so that one of two machines with the same name never stands there without its ID.
   const known = [...nearby, ...remembered];
   const others = listed.filter(({ id }) => id !== (first ?? last)?.id);
@@ -88,7 +88,7 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
         </Text>
         <Text
           accessibilityLiveRegion="polite"
-          className={!last ? 'min-h-12' : 'min-h-6'}
+          className={last ? 'min-h-6' : 'min-h-12'}
           tone={connection ? 'text' : 'muted'}
         >
           {connectionStatus()}

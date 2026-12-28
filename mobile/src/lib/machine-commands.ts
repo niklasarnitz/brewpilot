@@ -47,7 +47,7 @@ export function commandSession(hello: Uint8Array, exchange: (frame: Uint8Array) 
     throw new Error('Invalid machine session');
   let nextId = 1;
   return async (operation, payload) => {
-    if (nextId > 0xffffffff) throw new Error('Machine session expired');
+    if (nextId > 0xFFFFFFFF) throw new Error('Machine session expired');
     const id = nextId++;
     const frame = new Uint8Array(requestHeader + payload.length);
     frame[0] = version;

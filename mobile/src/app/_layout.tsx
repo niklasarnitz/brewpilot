@@ -127,13 +127,13 @@ function MachineApp() {
           <Animated.View key="monitor" entering={FadeIn.duration(260)} style={{ flex: 1 }}>
             <ConnectedMachine firmware={firmware} session={session} />
           </Animated.View>
-        ) : outdated ? (
+        ) : (outdated ? (
           <OutdatedFirmware firmware={firmware} session={session} />
         ) : (
           <Animated.View key="connect" exiting={FadeOutUp.duration(180)} style={{ flex: 1 }}>
             <Connect {...session} />
           </Animated.View>
-        )}
+        ))}
       </SafeAreaView>
     </ThemeProvider>
   );

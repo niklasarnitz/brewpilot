@@ -48,13 +48,13 @@ type Weighed = { amount: number; flow: number; tenths: number };
 // pulse or ms) for the difference. Undefined without a measured flow or target, or below 1.0 g.
 export function weighedTenths({ amount, tenths, flow }: Weighed, target: number) {
   if (!flow || !target) return undefined;
-  const current = tenths + ((target - amount) * flow) / 100000;
+  const current = tenths + ((target - amount) * flow) / 100_000;
   return current < 10 ? undefined : current;
 }
 
 // The target that pours a wanted weight in 0.1 g, given a measured flow.
 export function weighedTarget({ amount, tenths, flow }: Weighed, wanted: number) {
-  return Math.max(1, Math.round(amount + ((wanted - tenths) * 100000) / flow));
+  return Math.max(1, Math.round(amount + ((wanted - tenths) * 100_000) / flow));
 }
 
 export type DoseSettings = Pick<MachineSettings, 'doseState' | 'mode' | 'names' | 'targets' | 'weighed'>;

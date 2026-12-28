@@ -83,7 +83,7 @@ test('look beyond the first page and distinguish offline from no match', async (
 
 test('verify the ESP32 target field and GitHub digest', () => {
   const image = Buffer.alloc(400);
-  image[0] = 0xe9;
+  image[0] = 0xE9;
   image.write('BrewPilot image: machine=rancilio-s27 pcb=0.3', 0x120);
   const download = {
     ...asset,

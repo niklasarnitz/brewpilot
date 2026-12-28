@@ -4,7 +4,7 @@ import type { FoundScale, MachineCommands } from '@/ble/machine-settings';
 import { MachineCommandRejected } from '@/lib/machine-commands';
 
 // The paired scale stays disconnected while the machine searches, so never leave a search running.
-const searchMs = 30000;
+const searchMs = 30_000;
 const pollMs = 1000;
 
 function searchIssue(error: unknown) {

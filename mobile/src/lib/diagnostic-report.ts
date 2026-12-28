@@ -142,7 +142,7 @@ export function diagnosticReport(input: DiagnosticInput) {
     settings: settings ? {
       doseMode: settings.mode,
       doseState: settings.doseState,
-      targets: settings.doseState === 'loaded' ? Array.from(settings.targets) : undefined,
+      targets: settings.doseState === 'loaded' ? [...settings.targets] : undefined,
       cleaningState: settings.cleaningState,
       backflushCycles: cleaning?.cycles,
       pumpMs: cleaning?.pumpMs,
@@ -168,7 +168,7 @@ export function diagnosticReport(input: DiagnosticInput) {
       groups: counters.groups.map((group) => group.map(String)),
       machine: counters.machine.map(String),
       sinceCleaning: counters.sinceCleaning.map(String),
-      reminders: Array.from(counters.reminders),
+      reminders: [...counters.reminders],
       concurrent: counters.concurrent,
     },
     events: events?.map(({ at, measurement, code, context, source, severity, firmware }) => ({

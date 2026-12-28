@@ -13,7 +13,7 @@ export function formatCount(value: bigint | number) {
 
 function groupDigits(value: number) {
   const text = String(value);
-  return value < 10_000 ? text : text.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return value < 10_000 ? text : text.replaceAll(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
 // Weights and shot durations are stored in tenths of a gram or second.
@@ -26,7 +26,7 @@ export function formatDuration(seconds: number, units = 2) {
     [Math.floor(total / 86_400), 'd'], [Math.floor(total / 3600) % 24, 'h'], [Math.floor(total / 60) % 60, 'min'], [total % 60, 's'],
   ];
   const first = parts.findIndex(([value]) => value > 0);
-  if (first < 0) return '0 s';
+  if (first === -1) return '0 s';
   return parts.slice(first, first + units).filter(([value]) => value > 0)
     .map(([value, unit]) => `${formatCount(value)} ${unit}`).join(' ');
 }
@@ -49,5 +49,5 @@ export function parseSeconds(text: string, min = 0) {
   const match = /^(\d+)(?:[.,](\d{1,3}))?$/.exec(text.trim());
   if (!match) return undefined;
   const ms = Number(match[1]) * 1000 + Number((match[2] ?? '').padEnd(3, '0'));
-  return ms >= min && ms <= 0xffffffff ? ms : undefined;
+  return ms >= min && ms <= 0xFFFFFFFF ? ms : undefined;
 }

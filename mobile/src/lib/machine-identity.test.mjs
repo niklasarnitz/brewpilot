@@ -20,14 +20,14 @@ test('a machine without an own name is listed by its model', () => {
   assert.equal(ownName('Kitchen'), 'Kitchen');
   assert.equal(ownName(), '');
   assert.equal(ownName(' Kitchen '), 'Kitchen');
-  assert.equal(ownName('\u00a0 '), '');
+  assert.equal(ownName('\u00A0 '), '');
 });
 
 test('only machines listed under the same name need their ID', () => {
   const kitchen = { id: 'a', name: 'Kitchen' };
   assert.equal(sharesLabel(kitchen, [kitchen, { id: 'b', name: 'Bar' }]), false);
   assert.equal(sharesLabel(kitchen, [kitchen, { id: 'b', name: 'Kitchen' }]), true);
-  assert.equal(sharesLabel(kitchen, [kitchen, { id: 'b', name: 'Kitchen\u00a0' }]), true);
+  assert.equal(sharesLabel(kitchen, [kitchen, { id: 'b', name: 'Kitchen\u00A0' }]), true);
   assert.equal(sharesLabel({ id: '1', name: 'BrewPilot-S27-000000000001' },
     [{ id: '2', name: 'BrewPilot-S27-000000000002' }]), true);
 });

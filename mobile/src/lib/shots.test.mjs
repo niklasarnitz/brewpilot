@@ -33,7 +33,7 @@ test('a shot names its group next to the time, only on a machine with two', () =
 
 test('pulses show their target if there is one', () => {
   assert.equal(pulseCount(4212, 4200), '4212 / 4200 pulses');
-  assert.equal(pulseCount(65535, 0), '65,535 pulses');
+  assert.equal(pulseCount(65_535, 0), '65,535 pulses');
 });
 
 test('flow: grams per second over about a second, skipping unknown weights', () => {
@@ -52,19 +52,19 @@ test('chart axis: ordinary shots share one scale and larger ones extend it in ro
 });
 
 test('doses: a weighed shot and its flow give the weight of a target and the target of a weight', () => {
-  const weighed = { amount: 2500, tenths: 420, flow: 16000 }; // 2500 pulses poured 42.0 g, 0.016 g per pulse
+  const weighed = { amount: 2500, tenths: 420, flow: 16_000 }; // 2500 pulses poured 42.0 g, 0.016 g per pulse
   assert.equal(weighedTenths(weighed, 2500), 420);
   assert.equal(weighedTenths(weighed, 2750), 460); // 250 pulses × 0.016 g = 4.0 g more
   assert.equal(weighedTarget(weighed, 430), 2563); // 1.0 g / 0.016 g = 62.5 pulses more
   assert.equal(weighedTarget(weighed, 420), 2500);
   assert.equal(weighedTarget(weighed, 10), 1); // 2500 - 2562.5 would be negative
   // 1000 pulses poured 10.0 g at 0.02 g per pulse: 450 fewer pulses leave 1.0 g, one more fewer is too little.
-  assert.equal(weighedTenths({ amount: 1000, tenths: 100, flow: 20000 }, 550), 10);
-  assert.equal(weighedTenths({ amount: 1000, tenths: 100, flow: 20000 }, 549), undefined); // 0.98 g
+  assert.equal(weighedTenths({ amount: 1000, tenths: 100, flow: 20_000 }, 550), 10);
+  assert.equal(weighedTenths({ amount: 1000, tenths: 100, flow: 20_000 }, 549), undefined); // 0.98 g
   assert.equal(weighedTenths(weighed, 0), undefined);
   assert.equal(weighedTenths({ amount: 0, tenths: 0, flow: 0 }, 2500), undefined);
   // Timed: 30 s poured 36.0 g at 1.2 mg per ms, so one more second adds 1.2 g.
-  assert.equal(weighedTenths({ amount: 30000, tenths: 360, flow: 1200 }, 31000), 372);
+  assert.equal(weighedTenths({ amount: 30_000, tenths: 360, flow: 1200 }, 31_000), 372);
 });
 
 test('the details of a shot name its pulses and its early stop once', () => {

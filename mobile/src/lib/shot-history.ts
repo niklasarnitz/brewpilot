@@ -92,7 +92,7 @@ function storedShot(key: string, entry: Deletion | Entry): StoredShot | undefine
 }
 
 const byNumber = (a: StoredShot, b: StoredShot) => (a.boot ?? 0) - (b.boot ?? 0) || (a.seq ?? 0) - (b.seq ?? 0);
-const newestNumberFirst = (a: StoredShot, b: StoredShot) => byNumber(b, a) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+const newestNumberFirst = (a: StoredShot, b: StoredShot) => byNumber(b, a) || (a.key < b.key ? -1 : (a.key > b.key ? 1 : 0));
 const timeOf = (shot: StoredShot) => 'deleted' in shot ? -1 : shot.time ?? -1;
 
 const compareShots = (a: StoredShot, b: StoredShot) => timeOf(b) - timeOf(a) || newestNumberFirst(a, b);
@@ -138,7 +138,7 @@ export function listShots(stored: readonly StoredShot[]) {
     }
   }
   const shots = stored.filter((shot): shot is Shot => !('deleted' in shot));
-  if (placed.size) {
+  if (placed.size > 0) {
     const placeOf = (shot: Shot) => placed.get(shot.key) ?? timeOf(shot);
     shots.sort((a, b) => placeOf(b) - placeOf(a) || newestNumberFirst(a, b));
   }
@@ -192,7 +192,7 @@ export async function createShotHistory(database: Pick<
 
   const listeners = new Set<Listener>();
   function publish(machineId: string, changes: Changes) {
-    if (changes.size) for (const listen of listeners) listen(machineId, changes);
+    if (changes.size > 0) for (const listen of listeners) listen(machineId, changes);
   }
 
   let tail: Promise<unknown> = Promise.resolve();
@@ -237,7 +237,7 @@ export async function createShotHistory(database: Pick<
 
     // Merge a delta, never replace the local history with the controller's bounded window.
     merge(machineId: string, namespace: bigint, incoming: readonly Entry[]) {
-      if (!incoming.length) return Promise.resolve();
+      if (incoming.length === 0) return Promise.resolve();
       return serialize(async () => {
         const changes = new Map<string, StoredShot | undefined>();
         await database.withExclusiveTransactionAsync(async (tx) => {

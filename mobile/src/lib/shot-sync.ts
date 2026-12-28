@@ -61,11 +61,11 @@ export function shotSync(machineId: string, store: Store) {
     const more = page.next < page.end;
     // A completed or backlogged ring does not say when these samples were taken.
     const start = continuing?.start ??
-      (page.active && !more && delta.length ? Date.now() - elapsed : undefined);
+      (page.active && !more && delta.length > 0 ? Date.now() - elapsed : undefined);
     const closed = page.id !== 0n && !page.active && (!continuing || continuing.active);
-    if (page.id && !page.active && !more && elapsed < minimumShotMs && (closed || delta.length)) {
+    if (page.id && !page.active && !more && elapsed < minimumShotMs && (closed || delta.length > 0)) {
       await store.discardCapture(machineId, page.namespace, page.id.toString());
-    } else if (delta.length) {
+    } else if (delta.length > 0) {
       const id = page.id.toString();
       await store.merge(machineId, page.namespace, [{ id, group, button, start, curve: delta }]);
     }
@@ -96,15 +96,15 @@ export function shotSync(machineId: string, store: Store) {
     livePage,
     // Continue a curve with the scale's readings until the weight settles.
     settle(groups: readonly Observation[], now: number) {
-      groups.forEach(({ phase, grams }, i) => {
+      for (const [i, { phase, grams }] of groups.entries()) {
         const window = windows.get(i + 1);
         if (phase === 'settling' && grams !== null && window?.start !== undefined)
           window.settling.push({ t: now - window.start, grams });
-      });
+      }
     },
     // A shot this app watched, until the next one replaces its window.
     finished(): FinishedShot[] {
-      return Array.from(windows).flatMap(([group, window]) => {
+      return [...windows].flatMap(([group, window]) => {
         const last = window.curve.at(-1);
         if (window.active || window.start === undefined || !last || last.t < minimumShotMs) return [];
         return [{

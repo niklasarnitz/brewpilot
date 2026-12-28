@@ -24,7 +24,7 @@ export function createLeaveGuard(ask: (question: Question) => void) {
   function update(change: () => void) {
     const before = active();
     change();
-    if (active() !== before) listeners.forEach((listener) => listener());
+    if (active() !== before) for (const listener of listeners) listener();
   }
 
   // Leaves afterwards if that was asked for meanwhile, but only after a confirmed write.

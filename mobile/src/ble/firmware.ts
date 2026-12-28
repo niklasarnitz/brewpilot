@@ -115,7 +115,7 @@ export function verifyImage(board: Board, release: Release, image: Uint8Array) {
   const target = `BrewPilot image: machine=${board.machine} pcb=${board.pcb}`;
   if (
     image.length !== release.size ||
-    image[0] !== 0xe9 ||
+    image[0] !== 0xE9 ||
     new TextDecoder().decode(image.subarray(0x120, 0x160)) !== target.padEnd(64, '\0') ||
     `sha256:${bytesToHex(sha256(image))}` !== release.digest
   )

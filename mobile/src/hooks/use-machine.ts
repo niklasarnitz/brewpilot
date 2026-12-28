@@ -218,7 +218,7 @@ export function useMachine() {
       knownName: (id) => savedMachines.current.get(id)?.name,
       on: {
         scanning: publishNearby,
-        seen: (id, name) => registry.observe(id, name, performance.now() + 30000),
+        seen: (id, name) => registry.observe(id, name, performance.now() + 30_000),
         hasLogs: setHasLogs,
         ready(board) {
           setBoard(board);
@@ -266,7 +266,7 @@ export function useMachine() {
           if (connectedOnce) {
             setReconnecting(true);
             if (outageTimer === undefined)
-              outageTimer = setTimeout(() => retrySelection(message), installed ? 20000 : 12000);
+              outageTimer = setTimeout(() => retrySelection(message), installed ? 20_000 : 12_000);
           }
         },
       },
@@ -274,7 +274,7 @@ export function useMachine() {
 
     if (selection) {
       outageTimer = setTimeout(() => retrySelection(
-        bleError || 'Could not find the machine over Bluetooth. Check its power or move closer.'), 18000);
+        bleError || 'Could not find the machine over Bluetooth. Check its power or move closer.'), 18_000);
     }
     bluetooth.start();
     return () => {

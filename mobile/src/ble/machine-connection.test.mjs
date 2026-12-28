@@ -158,7 +158,7 @@ test('silence fails the attempt once and cleans up', async (t) => {
   m.notify(telemetry, status);
   m.notify(scaleActivity, activity);
   m.notify(logs, Buffer.from('late\n'));
-  t.mock.timers.tick(60000);
+  t.mock.timers.tick(60_000);
   assert.equal(m.events.length, count);
 });
 
@@ -220,13 +220,13 @@ test('older firmware is offered only the update, without a status limit', async 
   assert.equal(m.last('ready'), undefined);
   const { release } = firmware(t);
   await assert.rejects(board.install({ ...release, digest: 'sha256:0' }), /verification failed/);
-  t.mock.timers.tick(60000);
+  t.mock.timers.tick(60_000);
   assert.equal(m.last('failed'), undefined);
 });
 
 function firmware(t) {
   const image = new Uint8Array(0x160 + 100);
-  image[0] = 0xe9;
+  image[0] = 0xE9;
   image.set(Buffer.from('BrewPilot image: machine=rancilio-s27 pcb=0.3'), 0x120);
   const release = { version: 'v1.1.0', url: 'image', signatureUrl: 'signature', size: image.length,
     digest: `sha256:${createHash('sha256').update(image).digest('hex')}` };

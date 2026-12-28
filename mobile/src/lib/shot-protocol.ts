@@ -72,7 +72,7 @@ export async function readLiveSamples(request: MachineRequest, group: number, id
     const weight = view.getInt16(at + 12, true);
     return {
       t, index: (first + BigInt(i)).toString(),
-      pulses: view.getUint32(at + 8, true), grams: weight === -32768 ? null : weight / 10,
+      pulses: view.getUint32(at + 8, true), grams: weight === -32_768 ? null : weight / 10,
     };
   });
   return { namespace, id: shotId, active, first, next, end, samples };

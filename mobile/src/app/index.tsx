@@ -28,7 +28,7 @@ export default function Dashboard() {
   const activities = activitiesFor(snapshot);
   const twoGroups = hasTwoGroups(snapshot);
   const status = reconnecting ? 'Reconnecting…' : activities.join(' · ') || 'Idle';
-  const activityTone = activities.length ? 'live' : 'muted';
+  const activityTone = activities.length > 0 ? 'live' : 'muted';
   const lastShots = finishedShots.filter(({ closed, curve }) => !closed && weightsOf(curve).length > 0);
   const faults = reconnecting ? [] : currentFaults({ snapshot, settings, balance, active: check.faults });
   const due = cleaningDue(snapshot, check.counters);

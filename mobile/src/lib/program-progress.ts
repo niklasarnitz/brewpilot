@@ -124,7 +124,7 @@ const same = (a: MachineSettings['weighed'][number], b: MachineSettings['weighed
 export function learnedDose(before: DoseSettings, after: DoseSettings) {
   if (after.doseState !== 'loaded' || after.mode !== before.mode) return undefined;
   const key = after.targets.findIndex((target, i) => target !== before.targets[i] || !same(after.weighed[i], before.weighed[i]));
-  if (key < 0) return undefined;
+  if (key === -1) return undefined;
   const name = doseName(after, key);
   const grams = after.weighed[key].tenths;
   const amount = doseAmount(after.mode, after.targets[key]);

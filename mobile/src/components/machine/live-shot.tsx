@@ -12,7 +12,7 @@ export function LiveShot({ shot, name, twoGroups, targetWeight }: Readonly<{
   targetWeight?: number; // Grams.
   twoGroups: boolean;
 }>) {
-  if (!weightsOf(shot.curve).length) return null;
+  if (weightsOf(shot.curve).length === 0) return null;
   return (
     <Card className="gap-3">
       <View className="flex-row flex-wrap items-center gap-2">
