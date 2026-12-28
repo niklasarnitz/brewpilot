@@ -566,17 +566,16 @@ void corruptStorageIsIsolated()
     require(store.writeShot(9, shots::encodeStored(good)), "seed a history record");
     testStorage["SHOT_NAMESPACE"] = 8;
     testBlobs["SHOT_NAMESPACE"] = "namespac";
-    testStorage["BOOTS"] = 67;
-    testFailReadKey = "BOOTS";
+    testFailReadKey = "SHOT_EPOCH";
     ShotHistory history;
     history.load(store);
     testFailReadKey.clear();
     require(history.entries().records[9].seq == 9 && history.storageFault() && testStorage.at("SHOT_EPOCH") == 1,
-            "an inaccessible legacy boot counter delays the boot number while readable history remains usable");
+            "an inaccessible boot counter delays the boot number while readable history remains usable");
     testMillis += 5000;
     history.save(store);
-    require(history.startShot() == ((shots::Id(68) << 32) | 1) && testStorage.at("BOOTS") == 67,
-            "the boot number continues above the legacy counter without rewriting it");
+    require(history.startShot() == ((shots::Id(2) << 32) | 1) && testStorage.at("SHOT_EPOCH") == 2,
+            "the boot number continues above the stored counter once it can be read");
 
     PreferenceHelper::Read networkRead;
     testNetworkBytes.clear();

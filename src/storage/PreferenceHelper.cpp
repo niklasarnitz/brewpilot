@@ -490,11 +490,7 @@ PreferenceHelper::Read PreferenceHelper::reserveBoot(uint32_t &boot, uint32_t at
         return Read::Unavailable; // Decide once every slot has been read.
     if (status == Read::Unreadable || status == Read::Unavailable)
         return status;
-    // Older firmware numbered shot power-ons separately in 16 bits. Never fall behind it.
-    uint32_t legacy = 0;
-    if (preferences.readULong("BOOTS", legacy) == Read::Unavailable)
-        return Read::Unavailable;
-    const auto next = std::max({saved + 1, std::min<uint32_t>(legacy, UINT16_MAX) + 1, atLeast});
+    const auto next = std::max(saved + 1, atLeast);
     if (preferences.putULong(shotEpochKey, next) != sizeof(next))
         return Read::Unavailable;
     boot = next;

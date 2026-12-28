@@ -9,8 +9,7 @@
 class StoredRecord
 {
     diagnostics::Setting setting;
-    RecordState current = RecordState::Ready;
-    RetryDelay retry;
+    RetryDelay retry; // Pending while the record is unavailable.
 
 public:
     explicit StoredRecord(diagnostics::Setting setting);
