@@ -39,8 +39,11 @@ export function useMachineCheck(session: Session) {
 
   useEffect(() => {
     if (!machineId || !ready) return;
+    const commands = machineCommands(request);
+    // Settings and the name page read it again.
+    void commands.machineName().then(nameRead, () => {});
     const check = machineCheck({
-      commands: machineCommands(request),
+      commands,
       twoGroups,
       previous: recent.current?.machineId === machineId ? recent.current.events : undefined,
       awake: () => AppState.currentState === 'active',
@@ -49,7 +52,6 @@ export function useMachineCheck(session: Session) {
         if (added.length) setAdditions((count) => count + 1);
         reportErrors(added, twoGroups);
       },
-      onName: nameRead,
       onState: (part) => setObserved((old) => {
         const state = old?.machineId === machineId ? old.state : unknown;
         return { machineId, state: { ...state, ...part, faults: { ...state.faults, ...part.faults } } };

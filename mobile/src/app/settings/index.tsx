@@ -1,4 +1,6 @@
-import { use } from 'react';
+import { use, useCallback } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { machineCommands } from '@/ble/machine-settings';
 import { Disconnect } from '@/components/machine/disconnect';
 import { MachineCard } from '@/components/machine/machine-card';
 import { TabPage } from '@/components/machine/tab-header';
@@ -9,7 +11,12 @@ import { networkSummary } from '@/lib/network';
 
 export default function Settings() {
   const session = use(MachineContext)!;
-  const { board, updating, firmware, mqtt, setRequest } = session;
+  const { board, connected, updating, firmware, mqtt, nameRead, request, setRequest } = session;
+  const online = connected && !updating;
+  // Another phone or Home Assistant may have changed the name.
+  useFocusEffect(useCallback(() => {
+    if (online) void machineCommands(request).machineName().then(nameRead, () => {});
+  }, [online, request, nameRead]));
   const network = mqtt ? networkSummary(mqtt) : undefined;
   const nextFirmware = firmware.release?.version;
 
