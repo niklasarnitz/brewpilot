@@ -420,14 +420,14 @@ std::optional<int> takeInstallFailure()
     return result < 0 ? std::nullopt : std::optional(result);
 }
 
-void setMachineReady(bool safe, bool bootConfirmed, bool probeSettling)
+void setMachineReady(UpdateReadiness machine, bool bootConfirmed)
 {
     confirmedBoot = bootConfirmed;
-    safe = safe && bootConfirmed;
+    const bool safe = machine != UpdateReadiness::Blocked && bootConfirmed;
     const auto previous = readiness.load();
     const bool changed = bool(previous & busy) == safe;
     readiness = (previous & ~(busy | sampling)) + (changed ? epochStep : 0) +
-                (safe ? (probeSettling ? sampling : 0) : busy);
+                (safe ? (machine == UpdateReadiness::Sampling ? sampling : 0) : busy);
 }
 
 bool directRestartAllowed() { return !directRestartBlocked; }

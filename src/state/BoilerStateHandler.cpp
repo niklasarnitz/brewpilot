@@ -77,11 +77,12 @@ bool BoilerStateHandler::readBoilerProbe()
     return true;
 }
 
-bool BoilerStateHandler::confirmedFull(bool requireSettledProbe) const
+UpdateReadiness BoilerStateHandler::updateReadiness() const
 {
+    if (!lastReadingFull || internalState != BoilerState::IDLE)
+        return UpdateReadiness::Blocked;
     // OTA polls before the state handlers: don't accept against stale data on the conversion pass.
-    return lastReadingFull && internalState == BoilerState::IDLE &&
-           (!requireSettledProbe || !hasTurnedOnBoilerProbeVoltage);
+    return hasTurnedOnBoilerProbeVoltage ? UpdateReadiness::Sampling : UpdateReadiness::Ready;
 }
 
 bool BoilerStateHandler::fillingTooLong(uint32_t now) const

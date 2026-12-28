@@ -103,10 +103,12 @@ bool StateHandler::idle() const { return !state.settingsBlockedByOperation() && 
 
 bool StateHandler::scaleWanted() const { return settings.scaleEnabled() && !state.updatingFirmware; }
 
-bool StateHandler::readyForFirmwareUpdate(bool requireSettledProbe) const
+UpdateReadiness StateHandler::updateReadiness() const
 {
     // The same physical conditions must hold for admission and for reboot during OTA.
-    return boilerStateHandler.confirmedFull(requireSettledProbe) && !state.operationBusy() && !state.programming.busy();
+    if (state.operationBusy() || state.programming.busy())
+        return UpdateReadiness::Blocked;
+    return boilerStateHandler.updateReadiness();
 }
 
 telemetry::Snapshot StateHandler::snapshot() const

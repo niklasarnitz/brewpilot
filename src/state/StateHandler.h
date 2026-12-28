@@ -43,8 +43,8 @@ public:
     bool idle() const;
     // Something needs a connected scale, and no firmware update owns the radio.
     bool scaleWanted() const;
-    // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.
-    bool readyForFirmwareUpdate(bool requireSettledProbe = true) const;
+    // Current on every call: handleState() can change it within a pass.
+    UpdateReadiness updateReadiness() const;
 
     // Resolve the installed meter at setup, not in the ISR.
     FlowMeter &flowMeter(int group);

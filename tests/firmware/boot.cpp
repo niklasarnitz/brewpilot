@@ -94,10 +94,10 @@ static bool updatePolled = false;
 static bool updateReady = false;
 static bool shotSlotsWritable = true;
 static uint32_t updateWorkMs = 0;
-bool firmwareUpdate::loop(bool settled, bool, bool, bool)
+bool firmwareUpdate::loop(UpdateReadiness readiness, bool)
 {
     updatePolled = true;
-    updateReady = settled;
+    updateReady = readiness == UpdateReadiness::Ready;
     testMillis += updateWorkMs;
     return updating;
 }
@@ -106,7 +106,7 @@ bool firmwareUpdate::needsBleRadio() { return updating && bleUpdate; }
 bool firmwareUpdate::bootConfirmed() { return true; }
 #endif
 void network::processSettings(bool) {}
-void releaseService::setMachineReady(bool, bool, bool) {}
+void releaseService::setMachineReady(UpdateReadiness, bool) {}
 void releaseService::persist(bool, bool) {}
 void releaseService::begin() {}
 static std::optional<int> installFailure;

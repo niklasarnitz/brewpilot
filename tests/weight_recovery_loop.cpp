@@ -11,11 +11,11 @@
 // Only the peripheral BLE server, network and updater are out of scope here.
 void queueBleLog(LogLine &) {}
 void startBle(const uint8_t *) { scale::startClient(false); }
-bool firmwareUpdate::loop(bool, bool, bool, bool) { return false; }
+bool firmwareUpdate::loop(UpdateReadiness, bool) { return false; }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 bool firmwareUpdate::needsBleRadio() { return false; }
 bool firmwareUpdate::bootConfirmed() { return true; }
-void releaseService::setMachineReady(bool, bool, bool) {}
+void releaseService::setMachineReady(UpdateReadiness, bool) {}
 void releaseService::persist(bool, bool) {}
 void releaseService::begin() {}
 std::optional<int> releaseService::takeInstallFailure() { return {}; }
