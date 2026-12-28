@@ -97,7 +97,7 @@ export function GroupCard({ group, button, number, twoGroups, programming, learn
         <Text variant="detail" tone="muted" className="flex-1 pt-0.5">{groupDetail(group, button, programming, settings)}</Text>
         {pull && <PullTime key={pull.start} pull={pull} recorded={recorded} />}
       </View>
-      <Progress group={group} target={runningTarget({ target: group.target, button }, settings, learning)} scale={scale} meters={meters}
+      <Progress group={group} target={runningTarget({ ...group, button }, settings, learning)} scale={scale} meters={meters}
         pull={running ? pull : undefined} />
     </Card>
   );

@@ -11,6 +11,11 @@ test('the running dose ends at its pulses, weight or time', () => {
   assert.deepEqual(runningTarget(dose('Right single'), settings(2), false), { unit: 'time', amount: 28_000 });
 });
 
+test('the weight of the cup is no progress until the tare is done', () => {
+  assert.equal(runningTarget({ ...dose('Left single'), taring: true }, settings(1), false), undefined);
+  assert.equal(runningTarget({ ...dose('Left single'), taring: false }, settings(1), false)?.amount, 360);
+});
+
 test('without a target there is nothing to reach', () => {
   for (const mode of [0, 1, 2]) {
     for (const button of ['Continuous', 'Continuous held', 'Backflush', 'None', 'Left double'])

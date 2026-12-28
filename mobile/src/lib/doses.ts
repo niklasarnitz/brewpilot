@@ -13,15 +13,15 @@ export function spokenDose(name: string, button: number) {
   return !key || name.includes(key) ? name : `${name}, ${key}`;
 }
 
-// What ends the running dose of a group: pulses, 0.1 g or ms. Nothing for Continuous and while a dose is learned.
-// The machine reports only pulse targets itself.
+// What ends the running dose of a group: pulses, 0.1 g or ms. Nothing for Continuous, before the
+// tare is done and while a dose is learned. The machine reports only pulse targets itself.
 export function runningTarget(
-  { target, button }: Pick<Snapshot['groups'][number], 'target' | 'button'>,
+  { target, button, taring }: Pick<Snapshot['groups'][number], 'target' | 'button' | 'taring'>,
   settings: Pick<MachineSettings, 'mode' | 'doseState' | 'targets'> | undefined,
   learning: boolean,
 ) {
   if (target) return { unit: 'pulses' as const, amount: target };
-  if (learning || !settings?.mode || settings.doseState !== 'loaded') return undefined;
+  if (taring || learning || !settings?.mode || settings.doseState !== 'loaded') return undefined;
   const amount = settings.targets[buttons.indexOf(button)];
   return amount ? { unit: settings.mode === 1 ? 'grams' as const : 'time' as const, amount } : undefined;
 }
