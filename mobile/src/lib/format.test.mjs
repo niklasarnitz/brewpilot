@@ -22,10 +22,14 @@ test('durations show their two largest units without empty ones', () => {
   for (const [seconds, text] of cases) assert.equal(formatDuration(seconds), text);
 });
 
-test('dates name today and otherwise the day', () => {
+test('dates name today, otherwise the day, and the year if it is another one', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 5, 15, 12) });
   const now = new Date();
   assert.match(formatDate(now.getTime()), /^Today \d/);
-  assert.doesNotMatch(formatDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12).getTime()), /Today/);
+  assert.doesNotMatch(formatDate(new Date(2026, 5, 14, 12).getTime()), /Today|2026/);
+  assert.doesNotMatch(formatDate(new Date(2026, 0, 1).getTime()), /2026/);
+  assert.match(formatDate(new Date(2025, 11, 31, 23, 59).getTime()), /2025/);
+  assert.match(formatDate(new Date(2025, 5, 15, 12).getTime()), /2025/);
 });
 
 test('every stored time survives being shown and read back', () => {

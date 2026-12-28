@@ -28,12 +28,14 @@ export function formatDuration(seconds: number) {
     .map(([value, unit]) => `${formatCount(value)} ${unit}`).join(' ');
 }
 
-// Takes Unix ms: "Today 14:03" or "27 Dec 14:03".
+// Takes Unix ms: "Today 14:03", "27 Dec 14:03", or with the year if it is not the current one.
 export function formatDate(time: number) {
   const date = new Date(time);
   const clock = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  if (date.toDateString() === new Date().toDateString()) return `Today ${clock}`;
-  return `${date.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${clock}`;
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) return `Today ${clock}`;
+  const year = date.getFullYear() === now.getFullYear() ? undefined : 'numeric';
+  return `${date.toLocaleDateString([], { day: 'numeric', month: 'short', year })} ${clock}`;
 }
 
 // The machine stores times in ms. Up to three decimals show and accept every one of them exactly,
