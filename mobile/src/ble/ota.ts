@@ -42,8 +42,8 @@ function status(value: string | null, size: number, sent: number) {
 
 // Bound individual native calls too: a stalled write must not prevent cancellation.
 async function bounded<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  let cancel: () => void;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancel = () => {};
   const stop = new Promise<never>((_, reject) => {
     cancel = () => reject(new Error('Update cancelled'));
     signal?.addEventListener('abort', cancel);
@@ -56,8 +56,8 @@ async function bounded<T>(operation: Promise<T>, signal?: AbortSignal): Promise<
   try {
     return await Promise.race([operation, stop]);
   } finally {
-    clearTimeout(timer!);
-    signal?.removeEventListener('abort', cancel!);
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
 }
 

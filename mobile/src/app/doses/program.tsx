@@ -1,5 +1,5 @@
 import { router, Stack, useFocusEffect, usePreventRemove } from 'expo-router';
-import { use, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, View } from 'react-native';
 import { machineCommands, parseTarget } from '@/ble/machine-settings';
 import { errorText, hasTwoGroups } from '@/ble/protocol';
@@ -13,7 +13,7 @@ import { Notice } from '@/components/ui/notice';
 import { ProgressBar } from '@/components/ui/progress-bar';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
-import { MachineContext, type Session, supportsCommands } from '@/context/machine';
+import { type Session, supportsCommands, useSession } from '@/context/machine';
 import { armBlock } from '@/lib/activities';
 import { doseName, spokenDose, weighedTenths } from '@/lib/doses';
 import { tenths } from '@/lib/format';
@@ -64,7 +64,7 @@ function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: n
 }
 
 function SessionScale({ balance, starting }: Readonly<{ balance: Session['balance']; starting: boolean }>) {
-  const { snapshot, check } = use(MachineContext)!;
+  const { snapshot, check } = useSession();
   const { readings, missing } = programScales(balance, {
     twoGroups: hasTwoGroups(snapshot), separate: check.assignments && !!check.assignments.secondary, starting,
   });
@@ -236,7 +236,7 @@ const goBack = () => router.back();
 
 // One weighed shot teaches a dose key its pulses or valve-open time.
 export default function ProgramByWeight() {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const balance = session.balance;
   const machineState = balance?.programState ?? 'idle';
   const phase = balance?.phase;

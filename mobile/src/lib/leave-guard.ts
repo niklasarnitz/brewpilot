@@ -46,7 +46,7 @@ export function createLeaveGuard(ask: (question: Question) => void) {
 
   return {
     active,
-    subscribe(listener: () => void) {
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },

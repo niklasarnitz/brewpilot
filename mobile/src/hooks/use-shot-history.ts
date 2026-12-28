@@ -59,7 +59,8 @@ export function useShotHistory(
     async function pollMachineHistory(sync: ReturnType<typeof shotSync>, request?: MachineRequest, snapshot?: Snapshot) {
       if (!request) return { delay: 1000, issue: '', live: [] };
 
-      let { delay, issue } = await pollLivePages(sync, request, snapshot);
+      const pages = await pollLivePages(sync, request, snapshot);
+      let { issue } = pages;
       if (Date.now() >= scanAt) {
         try {
           const result = await sync.history(request, signal);
@@ -72,7 +73,7 @@ export function useShotHistory(
           issue = 'Could not sync shot history. The app will retry.';
         }
       }
-      return { delay, issue, live: liveShots(sync.windows, snapshot) };
+      return { delay: pages.delay, issue, live: liveShots(sync.windows, snapshot) };
     }
 
     async function poll() {

@@ -1,6 +1,6 @@
 import { Host, Switch, type TextInputRef } from '@expo/ui';
 import { useFocusEffect } from 'expo-router';
-import { type ComponentProps, type PropsWithChildren, use, useCallback, useState } from 'react';
+import { type ComponentProps, type PropsWithChildren, useCallback, useState } from 'react';
 import { View } from 'react-native';
 import {
   defaultMqttPort,
@@ -19,7 +19,7 @@ import { Save } from '@/components/ui/save';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
-import { MachineContext, type Session } from '@/context/machine';
+import { type Session, useSession } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
 import { leaveGuard } from '@/hooks/use-leave-guard';
 import { isBusy, isProgramActive, writeBlock } from '@/lib/activities';
@@ -58,7 +58,7 @@ function createFocus() {
 }
 
 export default function NetworkSettings() {
-  const { mqtt, connected } = use(MachineContext)!;
+  const { mqtt, connected } = useSession();
   const missing = mqtt === null
     ? 'Wi-Fi is not available on the machine right now. Restarting the machine may help.' : 'Reading network settings…';
   if (!mqtt) return (
@@ -70,7 +70,7 @@ export default function NetworkSettings() {
 }
 
 function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const { config, configFailed, reload } = mqtt;
   const stored = storedFields(config);
   // A blank port stands for the default one.

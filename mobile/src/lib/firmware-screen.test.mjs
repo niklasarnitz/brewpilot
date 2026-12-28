@@ -35,7 +35,7 @@ function requireNative(name) {
     case 'expo-router': return { router: { push: (href) => pushed.push(href) }, Stack: { Screen: ({ options }) => jsxRuntime.jsx('div', {
       'data-header': String(options.headerShown), 'data-gesture': String(options.gestureEnabled),
     }) } };
-    case '@/context/machine': return { MachineContext: context };
+    case '@/context/machine': return { useSession: () => React.use(context) };
     case '@/ble/protocol': return protocol;
     case '@/components/steam': return { Steam: () => null };
     case '@/components/machine/machine-card': return machineCard;

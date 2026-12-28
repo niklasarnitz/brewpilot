@@ -168,7 +168,7 @@ export function listShots(stored: readonly StoredShot[]) {
         if (gap) missing.set(lowest, gap);
         lowest = shot.key;
         gap = count;
-      } else if (position.get(shot.key)! > position.get(lowest)!) lowest = shot.key;
+      } else if ((position.get(shot.key) ?? 0) > (position.get(lowest) ?? 0)) lowest = shot.key;
       count = 0;
     }
     if (lowest !== undefined && gap) missing.set(lowest, gap);

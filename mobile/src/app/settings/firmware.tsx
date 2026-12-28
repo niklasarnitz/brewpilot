@@ -1,14 +1,13 @@
 import { Stack } from 'expo-router';
-import { use } from 'react';
 import { BluetoothFirmware } from '@/components/machine/bluetooth-firmware';
 import { MachineCard } from '@/components/machine/machine-card';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Installation } from '@/components/update-progress';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { isBusy, isProgramActive, writeBlock } from '@/lib/activities';
 
 export default function FirmwareSettings() {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const { snapshot, updating, firmware, board } = session;
   const starting = !snapshot || snapshot.uptime < 30;
   const blocked = writeBlock({

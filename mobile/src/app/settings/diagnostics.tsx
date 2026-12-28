@@ -1,4 +1,4 @@
-import { use, useCallback, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import {
   type DiagnosticEvent, diagnosticSources, type MachineCommands, type MachineHealth, readEvents,
@@ -12,7 +12,7 @@ import { Notice } from '@/components/ui/notice';
 import { LinkRow, Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { eventKey, eventTitle, flowLabel, stampLabel } from '@/lib/diagnostic-events';
 import { formatCount, formatDuration } from '@/lib/format';
 
@@ -25,7 +25,7 @@ async function load(commands: MachineCommands) {
 }
 
 export default function Diagnostics() {
-  const { check } = use(MachineContext)!;
+  const { check } = useSession();
   return (
     <CommandPage content={DiagnosticContent} load={load} offline={<><Links /><ExportDiagnostics /></>}
       reloadOn={check.additions} />
@@ -63,7 +63,7 @@ function DiagnosticContent({ data, blocked, run }: CommandForm<Awaited<ReturnTyp
 }
 
 function Health({ health }: Readonly<{ health: MachineHealth }>) {
-  const { snapshot } = use(MachineContext)!;
+  const { snapshot } = useSession();
   const { storage, probe, flow } = health;
   const twoGroups = hasTwoGroups(snapshot);
   const rows: [string, number | string][] = [
@@ -88,7 +88,7 @@ function Health({ health }: Readonly<{ health: MachineHealth }>) {
 }
 
 function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
-  const twoGroups = hasTwoGroups(use(MachineContext)!.snapshot);
+  const twoGroups = hasTwoGroups(useSession().snapshot);
   const [severity, setSeverity] = useState(0);
   const [source, setSource] = useState(0);
   const shown = events?.filter((event) => (!severity || severity - 1 === event.severity) && (!source || source - 1 === event.source));

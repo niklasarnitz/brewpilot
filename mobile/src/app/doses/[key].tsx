@@ -1,5 +1,5 @@
 import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
-import { use, useCallback } from 'react';
+import { useCallback } from 'react';
 import { Pressable, View } from 'react-native';
 import { type MachineSettings, parseTarget, validName } from '@/ble/machine-settings';
 import { buttons } from '@/ble/protocol';
@@ -10,7 +10,7 @@ import { NumberField, TextField } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { Save } from '@/components/ui/save';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
 import { doseKeys, doseName, dosesUnavailable, loadSettings, saveDose, weighedTarget, weighedTenths } from '@/lib/doses';
 import { secondsText, tenths } from '@/lib/format';
@@ -24,7 +24,7 @@ const targetHint = [
 const useButton = () => Number(useLocalSearchParams<{ key: string }>().key);
 
 export default function Dose() {
-  const { settings } = use(MachineContext)!;
+  const { settings } = useSession();
   const button = useButton();
   if (!doseKeys.includes(button)) return <Redirect href="/doses" />;
   return (
@@ -63,7 +63,7 @@ function DoseContent({ data, save: write, saver }: CommandForm<MachineSettings>)
   const weighed = data.weighed[button];
   const weight = mode === 1 ? undefined : weighedTenths(weighed, target ?? 0);
   const step = useCallback((change: number) => {
-    fill(targetField, targetDraft(weighedTarget(weighed, weight! + change), mode));
+    if (weight !== undefined) fill(targetField, targetDraft(weighedTarget(weighed, weight + change), mode));
   }, [fill, mode, targetField, weighed, weight]);
 
   const newTarget = edits.changed.includes(targetField) ? target : undefined;

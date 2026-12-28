@@ -13,7 +13,7 @@ export type Board = {
 };
 
 export function decodeInfo(bytes: Uint8Array): Board {
-  const info = JSON.parse(new TextDecoder().decode(bytes));
+  const info = JSON.parse(new TextDecoder().decode(bytes)) as Partial<Record<keyof Board, unknown>> | null;
   if (
     (info?.machine !== 'rancilio-s27' && info?.machine !== 'la-cimbali-m29-select') ||
     (info.id !== undefined && typeof info.id !== 'string') ||
@@ -23,10 +23,10 @@ export function decodeInfo(bytes: Uint8Array): Board {
     typeof info.firmware !== 'string' ||
     !/^[\w.+-]+$/.test(info.firmware) ||
     !Number.isInteger(info.protocol) ||
-    info.protocol < 1
+    Number(info.protocol) < 1
   )
     throw new Error('Invalid machine information');
-  return info;
+  return info as Board;
 }
 
 export type Release = {
@@ -105,7 +105,7 @@ async function githubReleases(signal: AbortSignal) {
       { signal },
     );
     if (!response.ok) throw new Error('Could not check GitHub releases.');
-    const batch: GithubRelease[] = await response.json();
+    const batch = await response.json() as GithubRelease[];
     releases.push(...batch);
     if (batch.length < 100) return releases;
   }

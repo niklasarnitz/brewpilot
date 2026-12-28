@@ -51,7 +51,7 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
           <Image
             className={found ? 'absolute inset-0 opacity-20' : 'absolute inset-0'}
             contentFit="contain"
-            source={require('../../assets/steam.webp')}
+            source={require('../../assets/steam.webp') as number}
           />
         ) : (
           <Steam active={!!connection} found={found?.id} />

@@ -223,7 +223,7 @@ export function formatScaleAddress(address: readonly number[]) {
 
 export function validName(name: string) {
   for (const character of name) {
-    const code = character.codePointAt(0)!;
+    const code = character.codePointAt(0) ?? 0;
     if (code < 32 || code === 127) return false;
   }
   return new TextEncoder().encode(name).length <= 32;

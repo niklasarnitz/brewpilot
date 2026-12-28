@@ -1,4 +1,4 @@
-import { use, useCallback, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { groupCounters, type MachineCommands, machineCounters, timeCounters } from '@/ble/machine-settings';
 import { hasTwoGroups } from '@/ble/protocol';
 import { KeySymbol } from '@/components/dose-name';
@@ -9,7 +9,7 @@ import { Notice } from '@/components/ui/notice';
 import { Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { WriteAction, WriteRow } from '@/components/ui/write-action';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { doseName, spokenDose } from '@/lib/doses';
 import { formatCount, formatDuration } from '@/lib/format';
 
@@ -26,7 +26,7 @@ export default function Usage() {
 }
 
 function Counters({ blocked, data: { counts, settings }, run }: CommandForm<UsageData>) {
-  const { snapshot } = use(MachineContext)!;
+  const { snapshot } = useSession();
   const active = snapshot?.groups.flatMap((group, i) => group.enabled ? [i + 1] : []) ?? [];
   const twoGroups = hasTwoGroups(snapshot);
   const areas = ['Machine', ...active.map((group) => twoGroups ? `Group ${group}` : 'Group')];

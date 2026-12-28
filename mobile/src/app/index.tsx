@@ -1,4 +1,3 @@
-import { use } from 'react';
 import { View } from 'react-native';
 import { buttons, hasTwoGroups } from '@/ble/protocol';
 import { FinishedShot } from '@/components/machine/finished-shot';
@@ -9,7 +8,7 @@ import { TabPage } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { LinkRow, Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { useLargeText } from '@/hooks/use-large-text';
 import { activitiesFor } from '@/lib/activities';
 import { cleaningDue } from '@/lib/cleaning';
@@ -20,19 +19,19 @@ import { placeScales, scaleReading } from '@/lib/scales';
 import { weightsOf } from '@/lib/shots';
 
 export default function Dashboard() {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const { snapshot, balance, check, reconnecting, pulls, live, finishedShots, closeFinishedShot, shots, settings } = session;
   const targetWeights = settings?.doseState === 'loaded' && settings.mode === 1 ? settings.targets : undefined;
   const largeText = useLargeText();
-  const state = snapshot!;
-  const { groups, tea, filling, meters } = state;
-  const activities = activitiesFor(state);
-  const twoGroups = hasTwoGroups(state);
+  if (!snapshot) return null;
+  const { groups, tea, filling, meters } = snapshot;
+  const activities = activitiesFor(snapshot);
+  const twoGroups = hasTwoGroups(snapshot);
   const status = reconnecting ? 'Reconnecting…' : activities.join(' · ') || 'Idle';
   const activityTone = activities.length ? 'live' : 'muted';
   const lastShots = finishedShots.filter(({ closed, curve }) => !closed && weightsOf(curve).length > 0);
-  const faults = reconnecting ? [] : currentFaults({ snapshot: state, settings, balance, active: check.faults });
-  const due = cleaningDue(state, check.counters);
+  const faults = reconnecting ? [] : currentFaults({ snapshot, settings, balance, active: check.faults });
+  const due = cleaningDue(snapshot, check.counters);
   const paired = !!settings?.scale;
   const scales = placeScales(balance?.groups ?? [], {
     mode: balance?.mode ?? 0, twoGroups, separate: paired ? check.assignments && !!check.assignments.secondary : false,
@@ -67,7 +66,7 @@ export default function Dashboard() {
           const shot = [...live, ...finishedShots].find(({ group }) => group === number);
           const pull = pulls[i] ?? (running ? live.find(({ group }) => group === number) : undefined);
           const showTime = !!pull && (running ? !reconnecting : !lastShots.some(({ group }) => group === number));
-          const programming = state.programming === `Group ${number}`;
+          const programming = snapshot.programming === `Group ${number}`;
           return (
             <GroupCard key={number} button={g.settling && g.button === 'None' ? buttons[shot?.button ?? -1] ?? 'None' : g.button}
               group={g}

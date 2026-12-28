@@ -1,11 +1,10 @@
-import { use } from 'react';
 import { View } from 'react-native';
 import { diagnosticCodes, type DiagnosticTotal, type MachineCommands } from '@/ble/machine-settings';
 import { type CommandForm, CommandPage } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
 import { Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { faultTitle, occurredFaults, occurrenceLabel } from '@/lib/diagnostic-events';
 import { formatCount } from '@/lib/format';
 
@@ -17,7 +16,7 @@ async function load(commands: MachineCommands) {
 }
 
 export default function FaultTotals() {
-  const { check } = use(MachineContext)!;
+  const { check } = useSession();
   return <CommandPage content={Totals} load={load} readOnly reloadOn={check.additions} />;
 }
 

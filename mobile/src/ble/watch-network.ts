@@ -32,7 +32,7 @@ export function watchNetwork(
   // Ends early on a disconnect.
   function pause(ms: number) {
     return new Promise<void>((resolve) => {
-      if (signal.aborted) return resolve();
+      if (signal.aborted) { resolve(); return; }
       const wait = setTimeout(resolve, ms);
       signal.addEventListener('abort', () => { clearTimeout(wait); resolve(); }, { once: true });
     });
@@ -80,7 +80,7 @@ export function watchNetwork(
       if (!writing())
         publish({ link, tlsIssue, config, configFailed, reload, save });
     }
-    timer = setTimeout(poll, 3000);
+    timer = setTimeout(() => void poll(), 3000);
   }
   // Use the same queue as commands, OTA and saves, so a reload can't overlap a save.
   const reload = () => enqueue(async () => {

@@ -1,4 +1,4 @@
-import { use, useCallback } from 'react';
+import { useCallback } from 'react';
 import { View } from 'react-native';
 import { type Cleaning as CleaningValues, type MachineCommands, parseUnsigned } from '@/ble/machine-settings';
 import { hasTwoGroups } from '@/ble/protocol';
@@ -10,7 +10,7 @@ import { Row } from '@/components/ui/row';
 import { Save } from '@/components/ui/save';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
 import { formatCount, parseSeconds, secondsText } from '@/lib/format';
 
@@ -38,7 +38,7 @@ const parse = (key: keyof CleaningValues, text: string) => parsers[key](text);
 function CleaningContent(form: CommandForm<CleaningData>) {
   const { cleaningState, cleaning } = form.data.settings;
   const { save: write, saver: { saving } } = form;
-  const twoGroups = hasTwoGroups(use(MachineContext)!.snapshot);
+  const twoGroups = hasTwoGroups(useSession().snapshot);
   const unavailable = cleaningState === 'unavailable';
   const edits = useEdits({
     pumpMs: secondsText(cleaning.pumpMs),
@@ -87,7 +87,7 @@ function CleaningContent(form: CommandForm<CleaningData>) {
 }
 
 function SinceBackflush({ data: { counts }, blocked, run }: CommandForm<CleaningData>) {
-  const { snapshot } = use(MachineContext)!;
+  const { snapshot } = useSession();
   const active = snapshot?.groups.flatMap((group, i) => group.enabled ? [i + 1] : []) ?? [];
   if (!counts) return <Notice message="Could not read the shots since the last backflush. Pull down to try again." />;
   const single = active.length === 1;

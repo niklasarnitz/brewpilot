@@ -69,7 +69,7 @@ function App() {
               <Image
                 className="absolute inset-0"
                 contentFit="contain"
-                source={require('../../assets/steam.webp')}
+                source={require('../../assets/steam.webp') as number}
               />
             ) : (
               <Steam active={false} />
@@ -153,7 +153,9 @@ function ConnectedMachine({ session, firmware }: Readonly<{ firmware: ReturnType
 
 // Unsaved input holds the tabs back. A tap on another one then only reports the press, and the guard asks.
 // A tap on the open tab again is never disabled, but must not close the page either.
-const askBeforeLeaving: ComponentProps<typeof NativeTabs>['screenListeners'] = ({ route, navigation }) => ({
+const askBeforeLeaving: ComponentProps<typeof NativeTabs>['screenListeners'] = ({ route, navigation }: {
+  navigation: { navigate: (name: string) => void }; route: { name: string };
+}) => ({
   tabPress: ({ data }) => {
     if (data.isPrevented) leaveGuard.leave(() => navigation.navigate(route.name));
   },

@@ -1,5 +1,5 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { use, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { hasTwoGroups } from '@/ble/protocol';
 import { ShotResult } from '@/components/shot-result';
@@ -8,7 +8,7 @@ import { Card } from '@/components/ui/card';
 import { Row, Rows } from '@/components/ui/row';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
 import { doseName } from '@/lib/doses';
 import { shotDetails, shotTime } from '@/lib/shot-format';
@@ -18,7 +18,7 @@ type Read = { curve?: Sample[]; shot: Shot; status: 'failed' | 'loaded' | 'loadi
 
 export default function ShotDetail() {
   const { key, machineId: routeMachineId } = useLocalSearchParams<{ key: string; machineId?: string }>();
-  const { shots, machineId } = use(MachineContext)!;
+  const { shots, machineId } = useSession();
   const shot = machineId && machineId === routeMachineId ? shots.find((s) => s.key === key) : undefined;
   if (shot) return <Details key={key} shot={shot} />;
   return (
@@ -31,7 +31,7 @@ export default function ShotDetail() {
 // The list has no curves. A changed shot is a new object, so a curve that is still growing is read again.
 // Until then the shot stays as it was, because a new duration with the old curve would look like missing samples.
 function useCurve(shot: Shot) {
-  const { readShotCurve } = use(MachineContext)!;
+  const { readShotCurve } = useSession();
   const [state, setState] = useState<Read>({ shot, status: 'loading' });
   useEffect(() => {
     let active = true;
@@ -52,7 +52,7 @@ function curveHint({ shot, curve, status }: Read) {
 }
 
 function Details({ shot: latest }: Readonly<{ shot: Shot }>) {
-  const { settings, snapshot, removeShot } = use(MachineContext)!;
+  const { settings, snapshot, removeShot } = useSession();
   const read = useCurve(latest);
   const { shot, curve, status } = read;
   const hint = curveHint(read);

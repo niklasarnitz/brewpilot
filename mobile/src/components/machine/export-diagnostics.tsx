@@ -1,12 +1,12 @@
-import { use, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Share } from 'react-native';
 import { machineCommands, readDiagnosticTotals, readEvents } from '@/ble/machine-settings';
 import { Action } from '@/components/ui/action';
-import { MachineContext, supportsCommands } from '@/context/machine';
+import { supportsCommands, useSession } from '@/context/machine';
 import { diagnosticReport } from '@/lib/diagnostic-report';
 
 export function ExportDiagnostics() {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const [sharing, setSharing] = useState<{ machineId: typeof session.machineId }>();
   const active = useRef<typeof sharing>(undefined);
   const latest = useRef(session);

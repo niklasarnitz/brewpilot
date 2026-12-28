@@ -137,7 +137,7 @@ export function useMachine() {
         const raw = await storage.getItemAsync(savedKey);
         if (!active) return;
         if (!raw) return;
-        const remembered: { lastSelectedId?: string; machines: Machine[] } = JSON.parse(raw);
+        const remembered = JSON.parse(raw) as { lastSelectedId?: string; machines: Machine[] };
         discovery.current = machineDiscovery(remembered.machines);
         savedMachines.current = new Map(remembered.machines.map((machine) => [machine.id, machine]));
         setRemembered([...savedMachines.current.values()]);

@@ -1,4 +1,3 @@
-import { use } from 'react';
 import { View } from 'react-native';
 import { doseModeLabels, hasTwoGroups } from '@/ble/protocol';
 import { KeySymbol } from '@/components/dose-name';
@@ -8,14 +7,14 @@ import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
 import { LinkRow, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { writeBlock } from '@/lib/activities';
 import { doseAmount, doseKeys, doseSummary, dosesUnavailable } from '@/lib/doses';
 import { notInBrewByWeight } from '@/lib/program-progress';
 
 // What each key does. The values are read all the time, so this page has no refresh.
 export default function Doses() {
-  const { settings, settingsFresh, snapshot } = use(MachineContext)!;
+  const { settings, settingsFresh, snapshot } = useSession();
   const loaded = settings?.doseState === 'loaded';
   return (
     <TabPage title="Doses">
@@ -47,7 +46,7 @@ export default function Doses() {
 }
 
 function ProgramByWeight() {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const { settings, balance } = session;
   const byWeight = settings?.mode === 1;
   const ready = !byWeight && !!settings?.scale;

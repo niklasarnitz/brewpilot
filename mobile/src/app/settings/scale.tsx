@@ -1,4 +1,4 @@
-import { use, useCallback } from 'react';
+import { useCallback } from 'react';
 import { View } from 'react-native';
 import {
   formatScaleAddress, type FoundScale, type MachineCommands, sameScale, scaleDrivers, type ScaleIdentity,
@@ -10,7 +10,7 @@ import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { useScaleSearch } from '@/hooks/use-scale-search';
 
 const loadAssignment = (commands: MachineCommands) => commands.scaleAssignments();
@@ -22,7 +22,7 @@ export default function Scale() {
 }
 
 function Assignment({ data, commands, blocked, run }: AssignmentForm) {
-  const { snapshot } = use(MachineContext)!;
+  const { snapshot } = useSession();
   const { primary, secondary } = data;
   const dual = hasTwoGroups(snapshot);
 

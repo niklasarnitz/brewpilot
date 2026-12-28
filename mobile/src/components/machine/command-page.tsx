@@ -1,12 +1,12 @@
 import { useFocusEffect } from 'expo-router';
-import { type ComponentProps, type ComponentType, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, type ComponentType, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { machineCommands, type MachineCommands, MachineInputError } from '@/ble/machine-settings';
 import { Action } from '@/components/ui/action';
 import { BlockHint } from '@/components/ui/block-hint';
 import { Notice } from '@/components/ui/notice';
 import { Save } from '@/components/ui/save';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
-import { MachineContext, supportsCommands } from '@/context/machine';
+import { supportsCommands, useSession } from '@/context/machine';
 import { isBusy, isProgramActive, writeBlock } from '@/lib/activities';
 import { PartlySaved } from '@/lib/doses';
 import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-commands';
@@ -36,7 +36,7 @@ type PageProps<T> = Readonly<{
 }>;
 
 export function CommandPage<T>(props: PageProps<T>) {
-  const { machineId } = use(MachineContext)!;
+  const { machineId } = useSession();
   return <SelectedMachinePage key={machineId} {...props} />;
 }
 
@@ -58,7 +58,7 @@ function writeIssue(error: unknown): string {
 }
 
 function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, readOnly }: PageProps<T>) {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const online = supportsCommands(session) && !session.reconnecting;
   const request = online && session.machineId ? session.request : undefined;
   const commands = useMemo(() => request && machineCommands(request), [request]);

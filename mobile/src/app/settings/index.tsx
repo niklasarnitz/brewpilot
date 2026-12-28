@@ -1,16 +1,16 @@
 import { useFocusEffect } from 'expo-router';
-import { use, useCallback } from 'react';
+import { useCallback } from 'react';
 import { machineCommands } from '@/ble/machine-settings';
 import { Disconnect } from '@/components/machine/disconnect';
 import { MachineCard } from '@/components/machine/machine-card';
 import { TabPage } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { LinkRow, Rows } from '@/components/ui/row';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { networkSummary } from '@/lib/network';
 
 export default function Settings() {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const { board, connected, updating, firmware, mqtt, nameRead, request, setRequest } = session;
   const online = connected && !updating;
   // Another phone or Home Assistant may have changed the name.

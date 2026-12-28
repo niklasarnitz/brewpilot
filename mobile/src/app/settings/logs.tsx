@@ -1,4 +1,4 @@
-import { use, useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   type ListRenderItem,
@@ -16,7 +16,7 @@ import { Card } from '@/components/ui/card';
 import { Filter } from '@/components/ui/choice';
 import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
 import { filterLogs } from '@/lib/log-filters';
 
@@ -40,7 +40,7 @@ const renderLine: ListRenderItem<LogLine> = ({ item }) => (
 );
 
 export default function Logs() {
-  const { lines, clear } = use(MachineContext)!;
+  const { lines, clear } = useSession();
   // The lines from when the user scrolled away from the newest one, so that reading older ones is not disturbed.
   const [held, setHeld] = useState<LogLine[]>();
   const [paused, setPaused] = useState<LogLine[]>();

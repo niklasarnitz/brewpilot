@@ -1,11 +1,11 @@
-import { use, useCallback } from 'react';
+import { useCallback } from 'react';
 import { FlatList, type ListRenderItem, View } from 'react-native';
 import { hasTwoGroups } from '@/ble/protocol';
 import { TabHeader } from '@/components/machine/tab-header';
 import { ShotRow } from '@/components/shot-row';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { doseName } from '@/lib/doses';
 import { shotTime } from '@/lib/shot-format';
 import type { Shot } from '@/lib/shots';
@@ -13,7 +13,7 @@ import type { Shot } from '@/lib/shots';
 const keyOf = (shot: Shot) => shot.key;
 
 export default function History() {
-  const { shots, missingShots, machineId, historyIssue, settings, snapshot } = use(MachineContext)!;
+  const { shots, missingShots, machineId, historyIssue, settings, snapshot } = useSession();
   const twoGroups = hasTwoGroups(snapshot);
   const today = new Date().toDateString();
   const renderShot = useCallback<ListRenderItem<Shot>>(({ item }) => (
