@@ -27,14 +27,22 @@ export function isBusy({ snapshot, updating, reconnecting }: Session) {
   );
 }
 
+// Program by weight reserves the machine from opening its page. Until a dose key is pressed the machine does nothing
+// else, but takes no changes either.
+export function isProgramOpen({ balance }: Session) {
+  if (balance?.monitorLost) return false;
+  return balance?.programState === 'open' || balance?.programState === 'armed';
+}
+
 const idleHint = 'Available when the machine is idle';
 
 // Why the machine takes no changes now. Every page shows it the same way.
-export function writeBlock({ online, busy, writing = false, reading = false }: {
-  online: boolean; busy: boolean; writing?: boolean; reading?: boolean;
+export function writeBlock({ online, busy, programOpen = false, writing = false, reading = false }: {
+  online: boolean; busy: boolean; programOpen?: boolean; writing?: boolean; reading?: boolean;
 }) {
   if (!online) return 'Waiting for the machine connection…';
   if (busy) return idleHint;
+  if (programOpen) return 'Available when Program by weight is closed';
   if (writing) return 'Wait for the current change to finish.';
   return reading ? 'Reading machine values…' : undefined;
 }

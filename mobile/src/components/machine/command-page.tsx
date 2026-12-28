@@ -7,7 +7,7 @@ import { Notice } from '@/components/ui/notice';
 import { Save } from '@/components/ui/save';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { MachineContext, supportsCommands } from '@/context/machine';
-import { isBusy, writeBlock } from '@/lib/activities';
+import { isBusy, isProgramOpen, writeBlock } from '@/lib/activities';
 import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-commands';
 
 type Write = (commands: MachineCommands) => Promise<void>;
@@ -34,7 +34,7 @@ export function CommandPage<T>(props: PageProps<T>) {
   return <SelectedMachinePage key={machineId} {...props} />;
 }
 
-function writeIssue(error: unknown) {
+function writeIssue(error: unknown): string {
   if (error instanceof MachineInputError) return error.message;
   if (error instanceof UncertainMachineWrite)
     return 'The machine may have applied the change. Review its current values before trying again.';
@@ -92,7 +92,8 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
   }, [refresh]));
 
   const reason = writeBlock({
-    online: !!commands, busy: isBusy(session), writing: status === 'writing', reading: status === 'reading',
+    online: !!commands, busy: isBusy(session), programOpen: isProgramOpen(session),
+    writing: status === 'writing', reading: status === 'reading',
   });
   const pending = status === 'reading' || status === 'writing' || status === 'saving';
 
