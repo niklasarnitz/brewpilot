@@ -4,7 +4,9 @@
 #include <array>
 #include <iostream>
 #include <optional>
+#include <source_location>
 #include <stdexcept>
+#include <string>
 #include "config/BoardPins.h"
 #include "config/SelectedMachine.h"
 #include "input/Preset.h"
@@ -23,10 +25,11 @@ inline constexpr auto activeGroups = [] {
     return groups;
 }();
 
-inline void require(bool condition, const char *message)
+inline void require(bool condition, const char *message,
+                    const std::source_location &where = std::source_location::current())
 {
     if (!condition)
-        throw std::runtime_error(message);
+        throw std::runtime_error(std::string(where.file_name()) + ":" + std::to_string(where.line()) + ": " + message);
 }
 
 inline uint32_t pulseTarget(const MachineSettings &volumes, Event key)
