@@ -128,7 +128,7 @@ for machine in RANCILIO_S27 LA_CIMBALI_M29_SELECT; do
     # shellcheck disable=SC2086 # $text_utils is a list.
     adapter network_loop -I "$project_dir/tests/network" -I "$project_dir/tests/ota" -I "$project_dir/tests/firmware" -idirafter "$project_dir/tests/ble" \
         "$project_dir/src/network/Network.cpp" "$project_dir/src/network/HomeAssistantDetails.cpp" "$project_dir/src/storage/DoseSettings.cpp" \
-        "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/storage/RetryDelay.cpp" "$project_dir/src/state/State.cpp" $text_utils
+        "$project_dir/src/network/HomeAssistantUpdate.cpp" "$project_dir/src/storage/RetryDelay.cpp" "$project_dir/src/storage/StoredRecord.cpp" "$project_dir/src/state/State.cpp" $text_utils
     # shellcheck disable=SC2086
     adapter release_update_loop -pthread -I "$project_dir/tests/release" -I "$project_dir/tests/ota" \
         -I "$project_dir/tests/firmware" -isystem "$cjson_include" \

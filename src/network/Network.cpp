@@ -9,6 +9,7 @@
 #include "storage/Diagnostics.h"
 #include "storage/PreferenceHelper.h"
 #include "storage/RetryDelay.h"
+#include "storage/StoredRecord.h"
 #include <atomic>
 #include <algorithm>
 #include <WiFi.h>
@@ -186,7 +187,7 @@ public:
 std::string device;
 std::string displayName; // Written only by the machine loop, which therefore reads it without the lock.
 std::mutex nameLock;
-RetryDelay nameRetry; // Machine loop only.
+StoredRecord nameRecord{diagnostics::Setting::MachineName}; // Machine loop only.
 std::atomic<bool> nameChanged{false};
 std::string commandPrefix;
 std::string availability;
@@ -196,15 +197,9 @@ QueueHandle_t details;
 void loadName()
 {
     std::string stored;
-    if (PreferenceHelper::readMachineName(stored) == Read::Unavailable)
-    {
-        appLog("Network", "Could not load saved display name");
-        nameRetry.start();
-        if (!displayName.empty())
-            return; // Keep the last known name.
-    }
-    else
-        nameRetry.clear();
+    nameRecord.loaded(PreferenceHelper::readMachineName(stored));
+    if (!nameRecord.ready() && !displayName.empty())
+        return; // Keep the last known name.
     const auto &resolved = stored.empty() ? device : stored;
     if (displayName == resolved)
         return;
@@ -722,7 +717,7 @@ void publishDetails(const homeAssistant::Details &snapshot)
         xQueueOverwrite(details, &snapshot);
 }
 
-std::string_view displayedName() { return nameRetry.pending() ? std::string_view{} : displayName; }
+std::string_view displayedName() { return nameRecord.ready() ? displayName : std::string_view{}; }
 
 CommandResult setDisplayName(std::string_view name, bool busy)
 {
@@ -730,7 +725,7 @@ CommandResult setDisplayName(std::string_view name, bool busy)
         return CommandResult::Invalid;
     if (busy)
         return CommandResult::Busy;
-    if (nameRetry.pending())
+    if (!nameRecord.ready())
         return CommandResult::StorageError;
     if (name.find_first_not_of(' ') == std::string_view::npos)
         name = {};
@@ -776,7 +771,7 @@ bool takeCommand(Command &command)
 
 void processSettings(bool busy)
 {
-    if (!busy && nameRetry.due())
+    if (!busy && nameRecord.readDue())
         loadName();
     const auto queue = requests.load();
     if (!queue)

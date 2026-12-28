@@ -20,6 +20,13 @@ static constexpr std::time_t syncedTime = 1767225600; // 2026-01-01 00:00:00 UTC
 static std::time_t wallClock = syncedTime;
 std::time_t diagnostics::synchronizedTime() { return wallClock; }
 static void clockSyncCallback(timeval *) {}
+diagnostics::Journal diagnostics::journal;
+static bool nameFault;
+void diagnostics::Journal::condition(Code code, uint8_t context, bool present, int32_t)
+{
+    assert(code == Code::SettingsUnreadable && context == uint8_t(Setting::MachineName));
+    nameFault = present;
+}
 
 static std::string_view tlsLog;
 void appLog(const char *, const char *format, ...)
@@ -830,7 +837,7 @@ static void checkRenaming(const char *name)
     loseNameWriteAck = true; // Saved, but not confirmed: the readback decides.
     assert(setDisplayName(std::string(32, 'a'), false) == CommandResult::Ok && displayedName() == std::string(32, 'a'));
     nameRead = PreferenceHelper::Read::Unavailable;
-    assert(setDisplayName("Unknown", false) == CommandResult::StorageError && displayedName().empty());
+    assert(setDisplayName("Unknown", false) == CommandResult::StorageError && displayedName().empty() && nameFault);
     loseNameWriteAck = false;
     assert(setDisplayName("Too early", false) == CommandResult::StorageError && savedName == "Unknown");
     fake::now += 5000;
@@ -838,10 +845,10 @@ static void checkRenaming(const char *name)
     network::processSettings(false); // Still unreadable, so the next retry waits again.
     nameRead = PreferenceHelper::Read::Loaded;
     network::processSettings(false);
-    assert(displayedName().empty());
+    assert(displayedName().empty() && nameFault);
     fake::now += 5000;
     network::processSettings(false);
-    assert(displayedName() == "Unknown");
+    assert(displayedName() == "Unknown" && !nameFault);
 
     nameWrites = 0;
     assert(setDisplayName("   ", false) == CommandResult::Ok && savedName.empty() && displayedName() == "test");
@@ -876,7 +883,7 @@ int main()
         failQueue = allocation;
         nameRead = PreferenceHelper::Read::Unavailable; // Also from the very first start.
         assertUnavailableNetwork();
-        assert(network::displayedName().empty());
+        assert(network::displayedName().empty() && nameFault);
     }
     failQueue = QueueAllocation::None;
     nameRead = PreferenceHelper::Read::Loaded;
