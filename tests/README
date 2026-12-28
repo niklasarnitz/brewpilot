@@ -117,9 +117,8 @@ selected build. It prints its exceptions instead of rewriting raw LLVM counts:
 - Only the selected panel driver is compiled. The S27 doesn't use the M29 settling loop.
 - The machine is selected at compile time; an invalid selection fails
   compilation. A configuration without flowmeters registers no ISR.
-- The boiler state, preference key and dose slot switches handle every enum
-  value; LLVM still counts an implicit default that no value reaches. Tests
-  exercise invalid keys and non-dose events through the public API.
+- The boiler state switch handles every enum value. LLVM still counts an
+  implicit default that no value reaches.
 - The machine-loop build omits the BLE radio task, OTA adapter and scale client.
   Separate host tests exercise the OTA adapter and scale client. The coverage
   gate requires UpdateSession.h, Shots.h and Telemetry.h just like

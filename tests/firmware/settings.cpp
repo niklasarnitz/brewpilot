@@ -117,11 +117,6 @@ void settingsInvalidAndLoadFailure()
     const auto startupBlobs = testBlobs;
     require(pulseTarget(volumes, Event::LEFT_SINGLE_ESPRESSO) == 0 &&
                 volumes.tea.duration() == 0, "missing keys must load default zero values");
-    uint32_t scalar = 77;
-    require(preferences.readULong(PreferenceKey::INVALID, scalar) == Read::Unreadable && scalar == 77,
-            "invalid key must leave the destination untouched");
-    require(preferences.setULong(PreferenceKey::INVALID, 123) == PreferenceHelper::WriteResult::Failed,
-            "invalid preference key must not save");
     for (Event event : {Event::CONTINUOUS, Event::CONTINUOUS_HELD, Event::AUTO_BACKFLUSH, Event::NONE})
         require(volumes.dose.setTarget(Preset(event), DoseMode::Volumetric, 123, false) != CommandResult::Ok, "non-dose events must not save a dose");
     require(testStorage == startupStorage && testBlobs == startupBlobs,
@@ -208,11 +203,10 @@ void persistencePowerCuts()
         interrupt([&reloaded](PreferenceHelper &) { reloaded.dose.setMode(DoseMode::BrewByWeight, false); });
         interrupt([&newNetwork](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
         interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot); });
-        constexpr auto key = PreferenceKey::TeaWaterMilliseconds;
-        require(store.setULong(key, 7) == PreferenceHelper::WriteResult::Saved, "seed scalar record");
-        interrupt([](PreferenceHelper &p) { p.setULong(key, 3); });
+        require(store.writeTeaDuration(7) == PreferenceHelper::WriteResult::Saved, "seed tea duration");
+        interrupt([](PreferenceHelper &p) { p.writeTeaDuration(3); });
         uint32_t value = 0;
-        require(store.readULong(key, value) == Read::Loaded && value == (committed ? 3u : 7u),
+        require(store.readTeaDuration(value) == Read::Loaded && value == (committed ? 3u : 7u),
                 "scalar read after restart returns the old or new complete value");
 
         PreferenceHelper reboot;
@@ -525,7 +519,7 @@ void corruptStorageIsIsolated()
     require(machine.volumes.tea.setDuration(3000, false) == CommandResult::Ok && store.writeCleaning({10000, 5000, 6, 100}),
             "seed independent settings");
     machine.volumes.setup();
-    require(store.setULong(PreferenceKey::TeaWaterMilliseconds, 9000) == PreferenceHelper::WriteResult::Saved,
+    require(store.writeTeaDuration(9000) == PreferenceHelper::WriteResult::Saved,
             "seed temporarily unavailable tea record");
     testStorage["DOSE_CFG"] = 17; // Wrong NVS type.
     testFailWriteKey = "DOSE_CFG";

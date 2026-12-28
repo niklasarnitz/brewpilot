@@ -10,7 +10,7 @@ TeaControl::TeaControl(PreferenceHelper &preferences) : preferences(preferences)
 void TeaControl::load()
 {
     uint32_t stored = 0;
-    record.loaded(preferences.readULong(PreferenceKey::TeaWaterMilliseconds, stored));
+    record.loaded(preferences.readTeaDuration(stored));
     if (record.ready())
     {
         savedMs = stored;
@@ -41,12 +41,12 @@ CommandResult TeaControl::setDuration(uint32_t milliseconds, bool busy)
         return CommandResult::Busy;
     if (!canProgram())
         return CommandResult::StorageError;
-    const auto write = preferences.setULong(PreferenceKey::TeaWaterMilliseconds, milliseconds);
+    const auto write = preferences.writeTeaDuration(milliseconds);
     if (write != WriteResult::Saved)
     {
         uint32_t stored = 0;
         if (write == WriteResult::Uncertain &&
-            (preferences.readULong(PreferenceKey::TeaWaterMilliseconds, stored) == Read::Unavailable || stored != savedMs))
+            (preferences.readTeaDuration(stored) == Read::Unavailable || stored != savedMs))
         {
             writeUncertain = true;
             record.uncertain();

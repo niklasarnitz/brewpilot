@@ -68,20 +68,14 @@ void failedStoragePreservesSettings()
     require(log.size == 5 && log.events[4].code == Code::SettingsWrite && log.events[4].context == uint8_t(Setting::Tea),
             "an unacknowledged write records a settings error even when the value reaches storage");
 
-    const struct { PreferenceKey key; const char *name; Setting setting; } scalars[] = {
-        {PreferenceKey::TeaWaterMilliseconds, "T_M", Setting::Tea},
-    };
-    for (const auto &[key, name, setting] : scalars)
-    {
-        require(machine.preferences.setULong(key, 37) == PreferenceHelper::WriteResult::Saved && testStorage.at(name) == 37, "seed the scalar NVS key");
-        const auto before = log.size;
-        testFailWriteKey = name;
-        const bool saved = machine.preferences.setULong(key, 92) == PreferenceHelper::WriteResult::Saved;
-        testFailWriteKey.clear();
-        require(!saved && testStorage.at(name) == 37, "a failed scalar write preserves the saved value");
-        require(log.size == before + 1 && log.events[before].code == Code::SettingsWrite &&
-                    log.events[before].context == uint8_t(setting), name);
-    }
+    require(machine.preferences.writeTeaDuration(37) == PreferenceHelper::WriteResult::Saved && testStorage.at("T_M") == 37, "seed the tea duration");
+    const auto before = log.size;
+    testFailWriteKey = "T_M";
+    const bool saved = machine.preferences.writeTeaDuration(92) == PreferenceHelper::WriteResult::Saved;
+    testFailWriteKey.clear();
+    require(!saved && testStorage.at("T_M") == 37, "a failed tea write preserves the saved value");
+    require(log.size == before + 1 && log.events[before].code == Code::SettingsWrite &&
+                log.events[before].context == uint8_t(Setting::Tea), "a failed tea write is recorded");
 }
 
 void programmingDoesNotCaptureOtherDrinks()
