@@ -1,6 +1,7 @@
 """Public CLI regressions for LLVM's two switch-default counter orientations."""
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -8,26 +9,42 @@ import unittest
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
-BOILER = ROOT / "src/state/BoilerStateHandler.cpp"
-SWITCH_LINE = BOILER.read_text().splitlines().index("        switch (internalState)") + 1
-OTHER_BRANCH_LINE = BOILER.read_text().splitlines().index("            if (lastReadingFull)") + 1
+GATE = Path(__file__).resolve().parents[1] / "tools/check-firmware-coverage.py"
+SWITCH_LINE, OTHER_BRANCH_LINE = 2, 5
+BOILER = """void update() {
+    switch (internalState)
+    {
+    case State::Reading:
+        if (lastReadingFull)
+            fill();
+    }
+}
+"""
+# The gate finds src/ next to its own directory, so a copy of it checks this tree.
+REPORTED = ("state/BoilerStateHandler.cpp", "state/GroupHeadStateHandler.cpp", "ble/Ble.cpp",
+            "input/matrix/LaCimbaliM29ButtonMatrixHandler.cpp", "utils/noop.cpp", "network/Settings.h", "main.cpp")
 
 
 class CoverageGateTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve() / "project"
+        for name in (*REPORTED, "state/GroupHeadStateHandler.h"):
+            path = self.root / "src" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(BOILER)
+        (self.root / "README.md").touch()
+        (self.root / "tools").mkdir()
+        shutil.copy(GATE, self.root / "tools")
+
     def report(self, counters):
-        group = BOILER.with_name("GroupHeadStateHandler.cpp")
-        main = ROOT / "src/main.cpp"
-        protocol = [ROOT / "src" / name for name in (
-            "ota/UpdateSession.h", "domain/Scale.h", "domain/Shots.h", "protocol/Telemetry.h", "utils/Bytes.h",
-            "network/HomeAssistant.h", "network/Settings.h", "ble/scales/remote_scales.h")]
-        headers = [BOILER, group, *sorted(set((ROOT / "src").rglob("*.cpp")) - {BOILER, group, main}), *protocol, main]
         files = [{
-            "filename": str(header),
+            "filename": str(self.root / "src" / name),
             "summary": {metric: {"count": 1, "covered": 1}
                         for metric in ("lines", "functions", "regions")},
             "branches": [],
-        } for header in headers]
+        } for name in REPORTED]
         for file in files:
             file["summary"]["branches"] = {"count": 0, "covered": 0}
         # Minimized from GitHub LLVM 18: [99, 21, 99, 34, 0, 162, 0, 0, 4].
@@ -38,7 +55,7 @@ class CoverageGateTests(unittest.TestCase):
 
     def check(self, report):
         return subprocess.run(
-            [sys.executable, str(ROOT / "tools/check-firmware-coverage.py"), "RANCILIO_S27"],
+            [sys.executable, str(self.root / "tools" / GATE.name), "RANCILIO_S27"],
             input=json.dumps(report), capture_output=True, text=True, check=False,
         )
 
@@ -52,10 +69,10 @@ class CoverageGateTests(unittest.TestCase):
     def test_accepts_reports_through_a_symlinked_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             link = Path(tmp) / "checkout"
-            link.symlink_to(ROOT, target_is_directory=True)
+            link.symlink_to(self.root, target_is_directory=True)
             report = self.report([0, 162])
             for file in report["data"][0]["files"]:
-                file["filename"] = str(link / Path(file["filename"]).relative_to(ROOT))
+                file["filename"] = str(link / Path(file["filename"]).relative_to(self.root))
             result = self.check(report)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"UNREACHABLE (not covered): state/BoilerStateHandler.cpp:{SWITCH_LINE}", result.stdout)
@@ -64,7 +81,7 @@ class CoverageGateTests(unittest.TestCase):
         for name in ('README.md', 'missing.cpp'):
             with self.subTest(name=name):
                 report = self.report([0, 162])
-                report['data'][0]['files'][0]['filename'] = str(ROOT / 'src' / '..' / name)
+                report['data'][0]['files'][0]['filename'] = str(self.root / 'src' / '..' / name)
                 result = self.check(report)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stderr.strip(), 'Unexpected source in coverage report')
@@ -106,7 +123,7 @@ class CoverageGateTests(unittest.TestCase):
     def test_rejects_executable_code_in_a_header(self):
         report = self.report([0, 162])
         report["data"][0]["files"].append({
-            "filename": str(ROOT / "src/state/GroupHeadStateHandler.h"),
+            "filename": str(self.root / "src/state/GroupHeadStateHandler.h"),
             "summary": {metric: {"count": 1, "covered": 1}
                         for metric in ("lines", "functions", "regions", "branches")},
             "branches": [],
