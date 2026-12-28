@@ -1,7 +1,6 @@
 import { use } from 'react';
 import { View } from 'react-native';
 import { diagnosticCodes, type DiagnosticTotal, type MachineCommands } from '@/ble/machine-settings';
-import { hasTwoGroups } from '@/ble/protocol';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
 import { Rows } from '@/components/ui/row';
@@ -23,7 +22,6 @@ export default function FaultTotals() {
 }
 
 function Totals({ data: totals }: CommandForm<DiagnosticTotal[]>) {
-  const twoGroups = hasTwoGroups(use(MachineContext)!.snapshot);
   const faults = occurredFaults(totals);
   return (
     <>
@@ -38,7 +36,7 @@ function Totals({ data: totals }: CommandForm<DiagnosticTotal[]>) {
               return (
                 <View key={fault.code} className="flex-row items-center gap-3 py-2">
                   <View className="flex-1">
-                    <Text tone={tone}>{faultTitle(fault.code, fault.active, twoGroups)}</Text>
+                    <Text tone={tone}>{faultTitle(fault.code, fault.active)}</Text>
                     <Text variant="detail" tone="muted">{occurrenceLabel(fault)}</Text>
                   </View>
                   {fault.count > 0 && (

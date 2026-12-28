@@ -39,7 +39,7 @@ export function currentFaults({ snapshot, settings, balance, active }: Readonly<
   for (const code of lastingCodes) {
     let contexts = activeContexts(code, active[code] ?? 0);
     if (code === 0 && unavailable) contexts &= ~1; // The line above already says it.
-    if (contexts) faults.push(`${faultTitle(code, contexts, twoGroups)}.`);
+    if (contexts) faults.push(`${faultTitle(code, contexts)}.`);
   }
   return faults;
 }
