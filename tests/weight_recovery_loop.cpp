@@ -312,12 +312,10 @@ int main() try
         ordinaryStops(group);
     }
     require(dose.setMode(DoseMode::Volumetric, false) == CommandResult::Ok, "switch to volumetric learning");
-    dose.teach(scale::Program::Open, 0, false);
-    dose.teach(scale::Program::Armed, 180, false);
+    dose.arm(180, false);
     disconnectBeforeOpening(0);
     require(control.teachingState() == scale::Program::Failed, "a late disconnect fails learning");
-    dose.teach(scale::Program::Open, 0, false);
-    dose.teach(scale::Program::Armed, 180, false);
+    dose.arm(180, false);
     loop();
     connect();
     lostLearningCup(activeGroups.front(), 0);

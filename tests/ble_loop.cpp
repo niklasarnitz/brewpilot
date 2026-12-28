@@ -180,7 +180,7 @@ void checkInitialConnection(NimBLEConnInfo &peer)
     NimBLEConnInfo guest{0x235, false};
     auto &publicInfo = characteristic("6E400005");
     const auto info = publicInfo.read(guest);
-    assert(std::string(info.begin(), info.end()) == std::string(R"({"protocol":6,"machine":")") + machineId +
+    assert(std::string(info.begin(), info.end()) == std::string(R"({"protocol":7,"machine":")") + machineId +
            R"(","pcb":")" BREWPILOT_PCB_REV R"(","firmware":")" BREWPILOT_FIRMWARE_VERSION
            R"(","id":"12A004BC00FE"})");
     NimBLEDevice::advertising.name = "Front counter";

@@ -124,8 +124,9 @@ void ScaleControl::poll(bool enabled)
 {
     if (searchedAt && uint32_t(millis() - *searchedAt) >= scale::searchLeaseMs)
         endSearch();
-    if ((session == scale::Program::Open || session == scale::Program::Armed) &&
-        uint32_t(millis() - sessionAt) >= scale::sessionTimeoutMs)
+    if (openedAt && uint32_t(millis() - *openedAt) >= scale::openLeaseMs)
+        close();
+    if (session == scale::Program::Armed && uint32_t(millis() - sessionAt) >= scale::sessionTimeoutMs)
         finishSession(false);
     const bool connect = enabled && scaleIdentity() && !selectionSince && !searchedAt;
     auto &primary = channels.front();
@@ -168,45 +169,45 @@ void ScaleControl::cancelCorrection()
 
 scale::Program ScaleControl::teachingState() const { return session; }
 
-void ScaleControl::disarmTeaching()
-{
-    if (session == scale::Program::Open || session == scale::Program::Armed)
-        program(scale::Program::Idle, 0);
-}
+void ScaleControl::open() { openedAt = millis(); }
+void ScaleControl::close() { openedAt.reset(); }
 
-CommandResult ScaleControl::program(scale::Program state, uint16_t weight)
+CommandResult ScaleControl::arm(uint16_t weight)
 {
     using scale::Program;
-    if (state == Program::Idle)
-    {
-        // A running shot aborts in progress(); a reached target is always saved.
-        if (session == Program::Saving)
-            return CommandResult::Busy;
-        reservation.release(ProgrammingTarget::SCALE);
-        session = session == Program::Running ? Program::Failed : Program::Idle;
-        return CommandResult::Ok;
-    }
     // A session shot comes first until its result is saved.
     if (anyActive() || session == Program::Saving)
         return CommandResult::Busy;
     if (!assignments.ready())
         return CommandResult::StorageError; // A reservation would prevent the idle readback.
-    if (!reservesProgramming())
-    {
-        if (state == Program::Armed)
-            return reservation.busy() ? CommandResult::Busy : CommandResult::Invalid;
-        if (!reservation.claim(ProgrammingTarget::SCALE))
-            return CommandResult::Busy;
-    }
-    session = state;
+    if (session != Program::Armed && !reservation.claim(ProgrammingTarget::SCALE))
+        return CommandResult::Busy;
+    session = Program::Armed;
     teachingTarget = weight;
     sessionAt = millis();
     return CommandResult::Ok;
 }
 
+CommandResult ScaleControl::cancel()
+{
+    using scale::Program;
+    // A running shot aborts in progress(); a reached target is always saved.
+    if (session == Program::Saving)
+        return CommandResult::Busy;
+    reservation.release(ProgrammingTarget::SCALE);
+    session = session == Program::Running ? Program::Failed : Program::Idle;
+    return CommandResult::Ok;
+}
+
+void ScaleControl::disarm()
+{
+    if (session == scale::Program::Armed)
+        cancel();
+}
+
 bool ScaleControl::enabled() const
 {
-    return session == scale::Program::Open || session == scale::Program::Armed ||
+    return openedAt || session == scale::Program::Armed ||
            std::any_of(channels.begin(), channels.end(), [](const auto &channel) { return channel.sessionShot; });
 }
 
@@ -260,7 +261,7 @@ scale::Phase ScaleControl::Channel::phase() const
 
 bool ScaleControl::reservesProgramming() const
 {
-    return session >= scale::Program::Open && session <= scale::Program::Saving;
+    return session >= scale::Program::Armed && session <= scale::Program::Saving;
 }
 
 bool ScaleControl::Channel::settled() const { return !learning && !saving(); }

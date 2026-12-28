@@ -494,7 +494,7 @@ void detailsState(const Details &snapshot, std::string &json, std::string_view d
     fields.binary("cleaning_unreliable", !snapshot.cleaning.countsReliable);
     fields.binary("cleaning_concurrent", snapshot.cleaning.concurrentBrewing);
     constexpr const char *modes[]{"Volumetric", "Brew by weight", "Timed"};
-    constexpr const char *program[]{"Idle", "Open", "Armed", "Running", "Saving", "Saved", "Failed"};
+    constexpr const char *program[]{"Idle", "Armed", "Running", "Saving", "Saved", "Failed"};
     fields.text("dose_mode", modes[unsigned(snapshot.doses.mode)]);
     fields.text("program_status", program[unsigned(snapshot.activity.teaching)]);
     const auto assignment = [&](std::string_view key, const std::optional<scale::Identity> &scale, std::string_view unassigned) {

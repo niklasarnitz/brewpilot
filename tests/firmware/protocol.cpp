@@ -216,23 +216,29 @@ void wireSettings(Client &client)
     client.f.volumes.scale.endSearch();
 
     client.call(Op::ScaleActivity, {0}, Result::Invalid);
-    for (const Bytes &invalid : {Bytes{1, 0}, Bytes{4, 0, 0}, Bytes{1, 181, 0}})
+    for (const Bytes &invalid : {Bytes{1, 0}, Bytes{5, 0, 0}, Bytes{1, 181, 0}})
         client.call(Op::Teach, invalid, Result::Invalid);
     client.call(Op(20), {1, 1}, Result::Invalid); // Flow meter calibration, up to protocol 4.
     for (const auto access : {CommandAccess::Programming, CommandAccess::Operation})
     {
         client.access = access;
-        client.call(Op::Teach, {1, 0, 0}, Result::Busy);
+        client.call(Op::Teach, {2, 181, 0}, Result::Busy);
+        client.call(Op::Teach, {1, 0, 0});
+        require(client.f.volumes.scaleEnabled() && !client.f.state.programming.busy(), "a busy machine still shows the scale");
+        client.call(Op::Teach, {4, 0, 0});
+        require(!client.f.volumes.scaleEnabled(), "close releases the scale");
     }
     client.access = CommandAccess::Free;
     require(client.call(Op::ScaleActivity).size() == 14, "workflow activity has a fixed shape");
-    client.call(Op::Teach, {1, 0, 0});
+    client.call(Op::Teach, {2, 181, 0});
     client.access = CommandAccess::WeightSession;
     client.call(Op::SetTea, words({3000}), Result::Busy);
-    client.call(Op::Teach, {1, 0, 0});
+    client.call(Op::Teach, {2, 200, 0});
+    client.call(Op::Teach, {4, 0, 0});
+    require(client.call(Op::ScaleActivity)[1] == 1, "the app can change its armed target, and close leaves the session armed");
     client.call(Op::Teach, {3, 0, 0});
-    require(client.call(Op::ScaleActivity)[1] == 0, "disarm releases an open teaching session");
-    client.call(Op::Teach, {1, 0, 0});
+    require(client.call(Op::ScaleActivity)[1] == 0, "disarm releases an armed teaching session");
+    client.call(Op::Teach, {2, 181, 0});
     client.access = CommandAccess::Operation;
     client.call(Op::Teach, {0, 0, 0});
     require(client.call(Op::ScaleActivity)[1] == 0, "the app can cancel its session while water runs");

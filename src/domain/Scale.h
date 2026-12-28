@@ -70,10 +70,13 @@ struct Sample
     bool interrupted = false;
 };
 
-// A one-time program-by-weight session started from the app. It is never saved.
-enum class Program : uint8_t { Idle, Open, Armed, Running, Saving, Saved, Failed };
-// An open or armed session ends unused after two minutes.
+// A one-time program-by-weight session. It is never saved.
+enum class Program : uint8_t { Idle, Armed, Running, Saving, Saved, Failed };
+// An armed session ends unused after two minutes.
 constexpr uint32_t sessionTimeoutMs = 120000;
+// The app's page repeats its request while it is open. The scale stays connected this long after the last one,
+// which outlasts a short Bluetooth dropout.
+constexpr uint32_t openLeaseMs = 10000;
 enum class Phase : uint8_t { Idle, Taring, Running, Settling };
 
 struct Observation

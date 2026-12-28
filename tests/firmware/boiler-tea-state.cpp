@@ -158,17 +158,18 @@ void firmwareUpdateNeedsSettledMachine()
     require(ready(), "an idle machine with a boiler read as full is settled");
 
     auto &scale = machine.volumes.scale;
-    machine.volumes.dose.teach(scale::Program::Open, 0, false);
-    machine.volumes.dose.teach(scale::Program::Armed, 180, false);
+    machine.volumes.dose.arm(180, false);
     require(scale.reservesProgramming() && !ready(), "an armed weight session blocks OTA");
-    machine.volumes.dose.teach(scale::Program::Idle, 0, false);
+    machine.volumes.scale.cancel();
     require(ready(), "canceling the program releases OTA admission");
-    machine.volumes.dose.teach(scale::Program::Open, 0, false);
-    require(!ready(), "an open program also blocks OTA");
+    scale.open();
+    require(ready() && machine.handler.scaleWanted(), "a scale connected only to show its weight does not block OTA");
+    machine.volumes.dose.arm(180, false);
     machine.state.updatingFirmware = true; // Force the interlock independently of admission.
     machine.tick();
     machine.state.updatingFirmware = false;
     require(ready() && !scale.reservesProgramming(), "an OTA abort cannot revive the program");
+    scale.close();
 
     testAdcFailure = AdcFailure::Read;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
@@ -321,8 +322,7 @@ void teaNormalOperation()
     {
         StateMachineFixture m;
         auto &scale = m.volumes.scale;
-        m.volumes.dose.teach(scale::Program::Open, 0, false);
-        m.volumes.dose.teach(scale::Program::Armed, 180, false);
+        m.volumes.dose.arm(180, false);
         m.tick(Event::NONE, Event::NONE, true);
         m.tick(Event::NONE, Event::NONE, false, 2000, true);
         require(scale.reservesProgramming() && m.state.programming.keypad() == ProgrammingTarget::NONE,
@@ -346,7 +346,7 @@ void teaNormalOperation()
     require(!machine.state.outputs().tea && machine.volumes.tea.duration() == 3000,
             "manual stop must not overwrite normal tea duration");
     machine.volumes.programming.claim(ProgrammingTarget::GROUP_ONE);
-    require(machine.volumes.dose.teach(scale::Program::Open, 0, false) == CommandResult::Busy, "the scale cannot claim a keypad reservation");
+    require(machine.volumes.dose.arm(180, false) == CommandResult::Busy, "the scale cannot claim a keypad reservation");
     machine.step();
     require(machine.state.programming.keypad() == ProgrammingTarget::GROUP_ONE &&
                 !machine.state.outputs().tea,

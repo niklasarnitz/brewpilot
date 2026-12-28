@@ -73,6 +73,7 @@ void confirmedDoseChanges();
 void weightSessionsAreGroupScoped();
 void weightDoses();
 void weightProgramming();
+void openProgramReservesNothing();
 void timedWeightProgramming();
 void timedWeightCancel();
 void timedWeightAmbiguousWrite();

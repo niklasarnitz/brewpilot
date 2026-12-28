@@ -38,8 +38,7 @@ void closureOrder()
         StateMachineFixture m;
         m.history.load(m.preferences);
         auto &s = m.volumes.scale;
-        m.volumes.dose.teach(scale::Program::Open, 0, false);
-        m.volumes.dose.teach(scale::Program::Armed, 181, false);
+        m.volumes.dose.arm(181, false);
         reportScale(s, {scale::Link::Ready, 50, millis()});
         const auto tick = [&](Event own, Event other) {
             m.tick(number == 1 ? own : other, number == 2 ? own : other, false, 0);
@@ -557,8 +556,7 @@ void repeatedClosuresDuringProgramming()
     StateMachineFixture m;
     m.history.load(m.preferences);
     auto &control = m.volumes.scale;
-    m.volumes.dose.teach(scale::Program::Open, 0, false);
-    m.volumes.dose.teach(scale::Program::Armed, 181, false);
+    m.volumes.dose.arm(181, false);
     reportScale(control, {scale::Link::Ready, 50, millis()});
     m.tick(Event::LEFT_SINGLE_ESPRESSO, Event::CONTINUOUS);
     const auto tare = control.forGroup(1).tareRequest();
@@ -598,8 +596,7 @@ void interruptedLearningTimeline()
         testMillis = 899; // Tare opens at 999 ms. The 5-second shot closes just before 6 s.
         auto &scale = m.volumes.scale;
         require(m.volumes.dose.setTargets(DoseMode::Volumetric, {0, 0, 50, 0}) == CommandResult::Ok, "set an independent pulse dose");
-        m.volumes.dose.teach(scale::Program::Open, 0, false);
-        m.volumes.dose.teach(scale::Program::Armed, 181, false);
+        m.volumes.dose.arm(181, false);
         const auto keys = [&](Event own, Event other = Event::NONE) {
             m.tick(group == 1 ? own : other, group == 2 ? own : other, false, 0);
         };

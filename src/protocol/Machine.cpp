@@ -356,20 +356,31 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         return Result::Ok;
     case Operation::Teach:
     {
-        using scale::Program;
-        if (size != 3 || data[0] > 3)
+        if (size != 3)
             return Result::Invalid;
         ++in;
         const auto weight = bytes::get<uint16_t>(in);
         if (data[0] != 2 && weight)
             return Result::Invalid;
-        if (data[0] == 3)
+        auto &scale = machine.settings.scale;
+        switch (data[0])
         {
-            machine.settings.scale.disarmTeaching();
+        case 0:
+            return Result(scale.cancel());
+        case 1:
+            scale.open();
             return Result::Ok;
+        case 2:
+            return Result(dose.arm(weight, teachingBlocked(machine.access)));
+        case 3:
+            scale.disarm();
+            return Result::Ok;
+        case 4:
+            scale.close();
+            return Result::Ok;
+        default:
+            return Result::Invalid;
         }
-        constexpr Program commands[]{Program::Idle, Program::Open, Program::Armed};
-        return Result(dose.teach(commands[data[0]], weight, teachingBlocked(machine.access)));
     }
     default:
         return Result::Invalid;

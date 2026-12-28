@@ -98,6 +98,7 @@ private:
     ScaleAssignments assignments;
     std::optional<uint32_t> selectionSince;
     std::optional<uint32_t> searchedAt;
+    std::optional<uint32_t> openedAt;
     bool editBlocked(bool busy) const;
     CommandResult saveSelection(const ScaleAssignments::Pair &next, bool busy, PreferenceHelper &preferences);
     std::array<Channel, groupCount> channels;
@@ -134,10 +135,16 @@ public:
     void cancelCorrection();
     bool reservesProgramming() const;
     bool anyActive() const;
-    // Idle cancels the session, Open or Armed starts one.
-    CommandResult program(scale::Program state, uint16_t weight);
+    // Connect the scale to show its weight, or keep it connected. Reserves nothing and ends by itself.
+    void open();
+    void close();
+    // Reserve programming for the next dose key, or change the target of the armed session.
+    CommandResult arm(uint16_t weight);
+    // Ends an armed or running session.
+    CommandResult cancel();
+    // Ends only a session that waits for its dose key.
+    void disarm();
     scale::Program teachingState() const;
-    void disarmTeaching();
     scale::Activity activity(bool enabled) const;
     bool enabled() const;
     bool startsArmedSession(GroupHeadButtonEvent dose) const;

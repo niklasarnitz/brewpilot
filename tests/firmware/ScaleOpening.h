@@ -8,8 +8,7 @@ inline uint32_t prepareScaleOpening(StateMachineFixture &m, int group, bool prog
 {
     auto &control = m.volumes.scale;
     if (program)
-        require(m.volumes.dose.teach(scale::Program::Open, 0, false) == CommandResult::Ok &&
-                    m.volumes.dose.teach(scale::Program::Armed, 181, false) == CommandResult::Ok, "arm program by weight");
+        require(m.volumes.dose.arm(181, false) == CommandResult::Ok, "arm program by weight");
     else
     {
         require(m.volumes.dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Ok, "enable weight dosing");
