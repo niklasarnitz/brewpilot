@@ -67,7 +67,7 @@ Result HttpsGet::request()
     client.reset(esp_http_client_init(&config));
     if (!client || esp_http_client_set_header(client.get(), "User-Agent", "BrewPilot") != ESP_OK)
         return Result::Disconnected;
-    const uint32_t deadline = startedAt + stallTimeoutMs;
+    const uint32_t deadline = startedAt + limitMs;
     for (;;)
     {
         const int32_t remaining = int32_t(deadline - millis());
@@ -88,13 +88,14 @@ Result HttpsGet::request()
 
 Result HttpsGet::open() { return open(millis()); }
 
-Result HttpsGet::open(uint32_t start)
+Result HttpsGet::open(uint32_t start, uint32_t limit)
 {
     startedAt = start;
+    limitMs = limit;
     for (unsigned redirects = 0;; ++redirects)
     {
         const auto result = request();
-        if (uint32_t(millis() - start) >= stallTimeoutMs)
+        if (uint32_t(millis() - start) >= limitMs)
             return Result::Timeout;
         if (result != Result::None)
             return result;
@@ -115,7 +116,7 @@ int HttpsGet::read(char *buffer, size_t size) { return read(buffer, size, millis
 int HttpsGet::read(char *buffer, size_t size, uint32_t progressedAt)
 {
     const int32_t remaining = int32_t(startedAt + downloadTimeoutMs - progressedAt);
-    const uint32_t deadline = progressedAt + std::min<int32_t>(stallTimeoutMs, remaining);
+    const uint32_t deadline = progressedAt + std::min<int32_t>(limitMs, remaining);
     readDeadline = &deadline;
     const int bytes = esp_http_client_read(client.get(), buffer, int(size));
     readDeadline = nullptr;
