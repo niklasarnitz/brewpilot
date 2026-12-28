@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readEvents } from '@/ble/machine-settings';
-import { newEvents } from '@/lib/diagnostic-events';
+import { newEvents, stampLabel } from '@/lib/diagnostic-events';
 
 const event = (uptimeSeconds) => ({
   at: { boot: 1, uptimeSeconds, unixSeconds: 0 }, measurement: 0, code: 9, context: 0, source: 2, severity: 1, firmware: '1',
+});
+
+test('an event without a clock time says how long the machine was on', () => {
+  assert.equal(stampLabel({ boot: 4, uptimeSeconds: 11100, unixSeconds: 0 }), 'Boot 4, 3 h 5 min after the start');
+  assert.equal(stampLabel({ boot: 0, uptimeSeconds: 0, unixSeconds: 0 }), 'Unknown boot, 0 s after the start');
+  assert.match(stampLabel({ boot: 4, uptimeSeconds: 30, unixSeconds: Date.now() / 1000 }), /^Today /);
 });
 
 test('a repeated error in the same second is new when it shifts a full journal', async () => {

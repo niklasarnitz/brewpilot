@@ -284,6 +284,8 @@ export function decode(bytes: Uint8Array) {
 
 export type Snapshot = ReturnType<typeof decode>;
 
+// Only then the app names the group.
+export const hasTwoGroups = (snapshot?: Pick<Snapshot, 'groups'>) => !!snapshot && snapshot.groups.every(({ enabled }) => enabled);
 
 // A notification may end inside a UTF-8 code point or contain several lines.
 export function logReader() {

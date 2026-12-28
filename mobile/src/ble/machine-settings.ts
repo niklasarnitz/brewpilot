@@ -1,13 +1,17 @@
 // Machine-command OK payloads only; the transport owns pairing, framing and request IDs.
+import { parseSeconds } from '@/lib/format';
 import { op, type MachineRequest } from '@/lib/machine-commands';
 
 export const groupCounters = [
   'Left single', 'Left double', 'Right single', 'Right double', 'Continuous',
-  'Extractions', 'Interrupted extractions', 'Completed backflushes', 'Valve open (ms)', 'Flow pulses',
+  'Shots', 'Interrupted shots', 'Completed backflushes', 'Valve open time', 'Flow pulses',
 ] as const;
 export const machineCounters = [
-  'Tea dispensations', 'Boiler fills', 'Boiler fill (ms)', 'Pump runtime (ms)', 'Cumulative uptime (ms)',
+  'Hot water uses', 'Boiler fills', 'Boiler fill time', 'Pump runtime', 'Cumulative uptime',
 ] as const;
+// Counted in ms, all others in pieces.
+export const timeCounters: readonly string[] = ['Valve open time', 'Boiler fill time', 'Pump runtime', 'Cumulative uptime'] satisfies
+  ((typeof groupCounters)[number] | (typeof machineCounters)[number])[];
 export const diagnosticCodes = [
   'Unreadable settings', 'Settings save failed', 'Unreadable shot history', 'Shot history save failed',
   'Unreadable diagnostic journal', 'Diagnostic journal save failed', 'Unexpected reset',
@@ -197,9 +201,11 @@ export function parseUnsigned(text: string, min = 0, max = 0xffffffff) {
   return /^\d+$/.test(value) && number >= min && number <= max ? number : undefined;
 }
 
+// Volumetric targets are entered in pulses, weights in g and times in seconds.
 export function parseTarget(text: string, mode: number) {
   const value = text.trim();
   if (!value) return 0;
+  if (mode === 2) return parseSeconds(value, 1);
   if (mode !== 1) return parseUnsigned(value, 1);
   if (!/^\d{1,3}(?:[.,]\d)?$/.test(value)) return undefined;
   const tenths = Math.round(Number(value.replace(',', '.')) * 10);

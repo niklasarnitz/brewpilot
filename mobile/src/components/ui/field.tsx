@@ -57,14 +57,16 @@ export function Field({
 
 // Text has its label above the field. Children sit next to the label.
 export function TextField({
+  icon,
   label,
   children,
   ...props
-}: FieldProps & Readonly<{ label: string; children?: ReactNode }>) {
+}: FieldProps & Readonly<{ icon?: ReactNode; label: string; children?: ReactNode }>) {
   return (
     <View className="gap-1">
-      <View className="flex-row items-center justify-between gap-2">
-        <Text variant="detail" tone="muted">
+      <View className="flex-row items-center gap-2">
+        {icon}
+        <Text variant="detail" tone="muted" className="flex-1">
           {label}
         </Text>
         {children}
@@ -76,12 +78,14 @@ export function TextField({
 
 // Numbers have their label on the left.
 export function NumberField({
+  icon,
   label,
   decimal = false,
   ...props
-}: FieldProps & Readonly<{ label: string; decimal?: boolean }>) {
+}: FieldProps & Readonly<{ icon?: ReactNode; label: string; decimal?: boolean }>) {
   return (
     <View className="flex-row items-center gap-3">
+      {icon}
       <Text className="flex-1">{label}</Text>
       <Field
         className="w-32"

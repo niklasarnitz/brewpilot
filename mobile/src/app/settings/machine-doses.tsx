@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { use, useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { buttons, doseModeLabels } from '@/ble/protocol';
-import { type MachineCommands, type MachineSettings, parseTarget, parseUnsigned, validDoseName } from '@/ble/machine-settings';
+import { buttons, doseModeLabels, hasTwoGroups } from '@/ble/protocol';
+import { type MachineCommands, type MachineSettings, parseTarget, validDoseName } from '@/ble/machine-settings';
+import { KeySymbol } from '@/components/dose-name';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
 import { Choice } from '@/components/ui/choice';
@@ -11,15 +12,23 @@ import { LinkRow } from '@/components/ui/row';
 import { Save } from '@/components/ui/save';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
+import { MachineContext } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
 import { weighedTarget, weighedTenths } from '@/lib/doses';
+import { parseSeconds, secondsText } from '@/lib/format';
 
-const unit = ['pulses', 'g', 'ms'];
+const unit = ['pulses', 'g', 's'];
+const targetHint = [
+  'Enter a positive whole number of pulses.',
+  'Enter 1.0 to 100.0 g, with up to one decimal.',
+  'Enter seconds above 0, with up to three decimals.',
+];
 const labels = buttons.slice(0, 4);
 const loadSettings = (commands: MachineCommands) => commands.settings();
 
 function targetDraft(value: number, mode: number) {
   if (!value) return '';
+  if (mode === 2) return secondsText(value);
   return String(mode === 1 ? value / 10 : value);
 }
 
@@ -45,14 +54,14 @@ function parseDose(key: string, text: string) {
   return text.trim() ? text : '';
 }
 
-const parseTea = (_: 'tea', text: string) => parseUnsigned(text, 1);
+const parseTea = (_: 'tea', text: string) => parseSeconds(text, 1);
 
 function DoseContent(form: CommandForm<MachineSettings>) {
   const { data, saver: { saving } } = form;
   const { mode, revision, teaMs } = data;
   const unavailable = data.doseState === 'unavailable';
   const doses = useEdits(doseFields(data), parseDose, unavailable);
-  const tea = useEdits({ tea: String(teaMs || '') }, parseTea);
+  const tea = useEdits({ tea: teaMs ? secondsText(teaMs) : '' }, parseTea);
   const off = saving || unavailable;
 
   // One write each. If one fails, the rest stays on the page as unsaved.
@@ -85,13 +94,13 @@ function DoseContent(form: CommandForm<MachineSettings>) {
           Up to 32 UTF-8 bytes per name. Leave blank to use the button label.
         </Text>
         {labels.map((label, i) => (
-          <TextField key={doses.id(nameKey(i))} label={label} accessibilityLabel={`${label} name`} {...doses.input(nameKey(i))} editable={!off} />
+          <TextField key={doses.id(nameKey(i))} icon={<KeySymbol button={i} />} label={label} accessibilityLabel={`${label} name`} {...doses.input(nameKey(i))} editable={!off} />
         ))}
       </Card>
       <Card className="gap-3">
         <Text variant="headline">Hot water</Text>
-        <NumberField key={tea.id('tea')} label="Tea duration (ms)" {...tea.input('tea')} editable={!saving} />
-        {!tea.valid && <Text variant="detail" tone="error">Enter a positive whole number of ms.</Text>}
+        <NumberField key={tea.id('tea')} label="Duration (s)" accessibilityLabel="Hot water duration in seconds" decimal {...tea.input('tea')} editable={!saving} />
+        {!tea.valid && <Text variant="detail" tone="error">{targetHint[2]}</Text>}
       </Card>
       <Card className="py-0.5">
         <LinkRow label="Scale" href="/settings/scale" />
@@ -105,10 +114,11 @@ function DoseContent(form: CommandForm<MachineSettings>) {
 
 function DoseMode({ data: { mode, revision }, blocked, run }: CommandForm<MachineSettings>) {
   const [nextMode, setNextMode] = useState(mode);
+  const twoGroups = hasTwoGroups(use(MachineContext)!.snapshot);
   return (
     <Card className="gap-3">
       <Choice label="Dose mode" options={doseModeLabels} value={nextMode} onChange={setNextMode} blocked={blocked} />
-      <Text variant="detail" tone="muted">Current mode: {doseModeLabels[mode]}. Both groups share one set of targets. Continuous does not use a dose target.</Text>
+      <Text variant="detail" tone="muted">Current mode: {doseModeLabels[mode]}. {twoGroups && 'Both groups share one set of targets. '}Continuous does not use a dose target.</Text>
       <WriteAction destructive label="Change mode" waiting="Changing…" off={blocked || nextMode === mode}
         confirm={{
           title: `Switch to ${doseModeLabels[nextMode]}?`,
@@ -129,18 +139,18 @@ function DoseTargets({ data: { mode, weighed }, edits, off }: Readonly<{
   const weights = weighed.map((shot, i) => mode === 1 ? undefined : weighedTenths(shot, targets[i] ?? 0));
   return (
     <Card className="gap-3">
-      <Text variant="headline">Shared dose targets</Text>
+      <Text variant="headline">Dose targets</Text>
       <Text variant="detail" tone={valid ? 'muted' : 'error'}>
-        {mode === 1 ? 'Enter 1.0 to 100.0 g, with up to one decimal.' : `Enter a positive whole number of ${unit[mode]}.`} Leave blank to unset.
+        {targetHint[mode]} Leave blank to unset.
       </Text>
       {labels.map((label, i) => {
         const key = targetKey(mode, i);
         const name = edits.stored(nameKey(i)).trim() || label;
         const weight = weights[i];
-        const step = (tenths: number) => edits.fill(key, String(weighedTarget(weighed[i], weight! + tenths)));
+        const step = (tenths: number) => edits.fill(key, targetDraft(weighedTarget(weighed[i], weight! + tenths), mode));
         return (
           <View key={label} className="gap-3">
-            <NumberField key={edits.id(key)} label={`${name} (${unit[mode]})`} {...edits.input(key)} editable={!off} decimal={mode === 1} />
+            <NumberField key={edits.id(key)} icon={<KeySymbol button={i} />} label={`${name} (${unit[mode]})`} {...edits.input(key)} editable={!off} decimal={mode !== 0} />
             {weight !== undefined && (
               <View className="flex-row items-center justify-end">
                 <Step sign="−" label={`${name}: 0.5 g less`} off={off || weight - 5 < 10} run={() => step(-5)} />
