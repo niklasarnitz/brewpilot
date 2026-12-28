@@ -98,7 +98,9 @@ They never stop the water. They end by themselves. The **Machine** tab of the ap
 
 ## Connect the app
 
-Scan for machines in the app and pick `BrewPilot-S27-…` or `BrewPilot-M29-…`. The app connects over Bluetooth only.
+Tap **Search for machines** in the app and pick yours. The app connects over Bluetooth only.
+
+Give the machine a name under **Settings → Rename**. Home Assistant shows and changes the same name. Phones that haven't connected yet show the model instead, because anyone nearby could read a name sent before pairing. If two machines have the same name, the start screen adds their ID.
 
 On the settings pages, **Save** appears after a change and works while the machine is idle. **Saved** means the machine confirmed it. Pull down to read the values again.
 
@@ -120,7 +122,8 @@ In Home Assistant, connect the MQTT integration to the same broker with discover
 
 - It shows the machine state, the last shot, usage and warnings, and can change settings, doses, names, scales and cleaning.
 - It cannot start water, stop a shot or start a backflush.
-- It still says "Extractions" for shots and sets times in milliseconds. The live logs call hot water "Tea".
+- It sets times in milliseconds.
+- Entities that an update renamed stay behind under their old name without new values. Delete them on the broker and in Home Assistant.
 - Reset buttons, the buttons that change the mode, and extra diagnostics are disabled by default. Enable them on the device page.
 - **Your own automations must never send commands with retain.** See the [MQTT rules](machine-protocol.md#mqtt).
 

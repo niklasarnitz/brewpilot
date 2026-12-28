@@ -19,7 +19,7 @@ All settings and history live in 20 KiB of NVS, shared with Wi-Fi and the Blueto
 | `USAGE` | Usage and cleaning counters | After ten shots or five minutes, while idle |
 | `DIAG` | Last 20 events and totals per code | At most once a minute, while idle. Failed writes back off up to five minutes |
 | Shot slots | Last 20 shot summaries | One slot per loop pass once all valves are closed |
-| Network settings, machine name | Connection settings and display name | On every idle edit |
+| Network settings, machine name | Connection settings and machine name | On every idle edit that changes them |
 | `OTA_ATTEMPT` | Requested version and outcome of an installation | During an installation |
 | `SHOT_EPOCH`, `SHOT_NAMESPACE` | Boot number and identity of the shot history | Once per boot, once per history |
 

@@ -118,7 +118,7 @@ Use the app from the **same release as the firmware**.
 
 To build the [app](mobile) from the matching checkout, run `npm ci` in `mobile/`, then `npm run ios -- --device --configuration Release` or `npm run android -- --device`. Bluetooth requires a physical phone and a native build. Expo Go won’t work.
 
-Enable Bluetooth, open BrewPilot and tap **Scan for machines**. Select your controller and accept the pairing prompt if one appears. Check that the dashboard shows your machine’s brew groups.
+Enable Bluetooth, open BrewPilot and tap **Search for machines**. Select your controller and accept the pairing prompt if one appears. Check that the dashboard shows your machine’s brew groups.
 
 ### 5. Program your first dose
 
