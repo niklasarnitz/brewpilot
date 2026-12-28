@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Platform, View } from 'react-native';
-import { Canvas, DashPathEffect, Line, matchFont, Path, Skia, Text as Label, vec } from '@shopify/react-native-skia';
+import { Canvas, Line, matchFont, Path, Skia, Text as Label, vec } from '@shopify/react-native-skia';
+import { TargetMark } from '@/components/ui/target-mark';
 import { Text } from '@/components/ui/text';
 import { chartAxis, flowOf, weightsOf, type Sample } from '@/lib/shots';
 
@@ -9,7 +10,6 @@ const weightColor = '#0A84FF';
 const flowColor = '#30D158';
 const gridColor = '#38383A';
 const labelColor = '#98989F';
-const targetColor = '#FFFFFF';
 const font = matchFont({ fontFamily: Platform.select({ ios: 'Helvetica', default: 'sans-serif' }), fontSize: 11 });
 
 type Axis = ReturnType<typeof chartAxis>;
@@ -57,11 +57,7 @@ function Plot({ points, axis, time, color, height, target, showTime }: Readonly<
           return <Label key={`s${value}`} font={font} text={text} color={labelColor}
             x={Math.min(x(value) - size / 2, width - size)} y={bottom + 16} />;
         })}
-        {!!target && (
-          <Line p1={vec(inset.left, y(target))} p2={vec(right, y(target))} color={targetColor} strokeWidth={1.5}>
-            <DashPathEffect intervals={[5, 4]} />
-          </Line>
-        )}
+        {!!target && <TargetMark from={vec(inset.left, y(target))} to={vec(right, y(target))} />}
         <Path path={path.detach()} color={color} style="stroke" strokeWidth={2.5} strokeJoin="round" />
       </Canvas>
     </View>

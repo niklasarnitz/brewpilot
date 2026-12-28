@@ -1,8 +1,8 @@
 import { type ComponentProps, use } from 'react';
 import { View } from 'react-native';
 import { formatScaleAddress, sameScale, scaleDrivers, type MachineCommands, type ScaleIdentity } from '@/ble/machine-settings';
+import { hasTwoGroups } from '@/ble/protocol';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
-import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
@@ -29,7 +29,7 @@ export default function Scale() {
 function Assignment({ data, commands, blocked, run }: AssignmentForm) {
   const { balance, snapshot } = use(MachineContext)!;
   const { primary, secondary } = data;
-  const dual = snapshot?.model === 'La Cimbali M29 Select';
+  const dual = hasTwoGroups(snapshot);
 
   const removePrimary: Removal = {
     confirm: secondary
@@ -44,7 +44,6 @@ function Assignment({ data, commands, blocked, run }: AssignmentForm) {
 
   return (
     <>
-      {balance && <ScaleStatus balance={balance} />}
       {dual && <Text variant="detail" tone="muted">With one scale, both groups share it. With two, the primary serves group 1 and the second serves group 2.</Text>}
       <PairedScale title={dual ? 'Primary scale' : 'Scale'} scale={primary} blocked={blocked}
         remove={primary ? removePrimary : undefined} />

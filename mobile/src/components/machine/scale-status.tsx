@@ -1,43 +1,17 @@
 import { View } from 'react-native';
-import { scaleLinks } from '@/ble/protocol';
-import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
-import type { Session } from '@/context/machine';
+import type { scaleReading } from '@/lib/scales';
 
-// The scale's link and weight on the screens that run a weighed session. last is the weight
-// to keep showing once the machine has let go of the scale after a session.
-export function ScaleStatus({
-  balance,
-  starting = false,
-  last,
-}: Readonly<{ balance: Session['balance']; starting?: boolean; last?: number | null }>) {
-  const unavailable = !balance || balance.monitorLost;
-  const disconnected = !unavailable && balance.link === 0 && last != null;
-  let label = 'Updates unavailable';
-  let grams: number | null = null;
-  if (!unavailable) {
-    label = starting ? 'Starting…' : scaleLinks[balance.link];
-    if (balance.link === 3) grams = balance.grams;
-  }
-  if (disconnected) {
-    label = 'Disconnected';
-    grams = last;
-  }
+// A scale's weight and connection, wherever one is shown. caption replaces the connection of a working scale.
+export function ScaleStatus({ grams, label, lost = false, live = true, caption }: Readonly<
+  Pick<ReturnType<typeof scaleReading>, 'grams' | 'label'> & { lost?: boolean; live?: boolean; caption?: string }
+>) {
   return (
-    <Card className="flex-row flex-wrap items-center gap-3">
-      <View className="flex-1 gap-1">
-        <Text variant="detail" tone={balance?.link === 4 ? 'error' : 'muted'}>
-          Scale
-        </Text>
-        <Text>
-          {label}
-        </Text>
-      </View>
-      {grams != null && (
-        <Text variant="title" className="font-semibold tabular-nums" tone={disconnected ? 'muted' : 'text'}>
-          {grams.toFixed(1)} g
-        </Text>
+    <View className="flex-row flex-wrap items-baseline justify-between gap-x-3">
+      {grams !== null && (
+        <Text variant="title" className="font-semibold tabular-nums" tone={live ? 'text' : 'muted'}>{grams.toFixed(1)} g</Text>
       )}
-    </Card>
+      <Text variant="detail" tone={lost ? 'error' : 'muted'}>{grams === null ? label : caption ?? label}</Text>
+    </View>
   );
 }

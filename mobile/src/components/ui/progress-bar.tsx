@@ -1,0 +1,43 @@
+import { useState } from 'react';
+import { View } from 'react-native';
+import { Canvas, Group, Rect, RoundedRect, rect, rrect, vec } from '@shopify/react-native-skia';
+import { TargetMark } from '@/components/ui/target-mark';
+import { progressParts } from '@/lib/progress';
+
+// Skia cannot draw platform colors. The fill matches the weight in the shot chart.
+const fillColor = '#0A84FF';
+const dripColor = '#8EC5FF';
+const trackColor = '#8E8E9340';
+const height = 16;
+
+// Pulses, weight or time towards a target. closed is where the drip starts. Without a label the text next to
+// the bar has to say the same.
+export function ProgressBar({ amount, target, closed, label }: Readonly<{
+  amount: number | null; target: number; closed?: number; label?: string;
+}>) {
+  const [width, setWidth] = useState(0);
+  const bar = progressParts(amount, target, closed);
+  return (
+    <View
+      accessible={!!label}
+      aria-hidden={!label}
+      accessibilityLabel={label}
+      className="h-4"
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+    >
+      {width > 0 && (
+        <Canvas style={{ width, height }}>
+          <RoundedRect x={0} y={4} width={width} height={8} r={4} color={trackColor} />
+          <Group clip={rrect(rect(0, 4, width, 8), 4, 4)}>
+            {/* A shape as long as the track, ending at the amount, rounds the end at any length. */}
+            <Group clip={rrect(rect((bar.fill + bar.drip - 1) * width, 4, width, 8), 4, 4)}>
+              <Rect x={0} y={4} width={bar.fill * width} height={8} color={fillColor} />
+              <Rect x={bar.fill * width} y={4} width={bar.drip * width} height={8} color={dripColor} />
+            </Group>
+          </Group>
+          <TargetMark from={vec(bar.target * width, 1)} to={vec(bar.target * width, height - 1)} />
+        </Canvas>
+      )}
+    </View>
+  );
+}
