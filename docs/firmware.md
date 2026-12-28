@@ -5,18 +5,18 @@
 
 For installation see [wiring](wiring.md), for building the firmware see [development](development.md).
 
-## Pour and stop
+## Start and stop a shot
 
-Operate the machine only while someone is watching it. Water starts and stops at the machine, with or without a phone, Wi-Fi or MQTT. After a restart the machine doesn't resume a pour. Release held keys first, then press again.
+Operate the machine only while someone is watching it. Water starts and stops at the machine, with or without a phone, Wi-Fi or MQTT. After a restart the machine doesn't resume a shot. Release held keys first, then press again.
 
 - **Dose keys** pour the saved dose. Both groups share the same four doses. A key without a dose doesn't open a valve.
 - **Continuous** pours without a time limit and without a scale.
-- **To stop, press Continuous (STOP) again on the same group**, whatever started the pour. The other dose keys don't stop it.
-- **Tea** runs for its saved time. Press it again to stop early.
+- **To stop, press Continuous (STOP) again on the same group**, whatever started the shot. The other dose keys don't stop it.
+- **Hot water** runs for its saved time. Press it again to stop early.
 
 **If the scale fails during a weight dose, the water keeps running without a limit.** Press Continuous (STOP) on that group. See [brewing by weight](#brew-by-weight).
 
-On the S27, the light of the selected key stays on during a pour. While programming, Continuous blinks once a second. During a backflush the light runs back and forth, also in the pauses.
+On the S27, the light of the selected key stays on during a shot. While programming, Continuous blinks once a second. During a backflush the light runs back and forth, also in the pauses.
 
 ## Dose modes
 
@@ -34,7 +34,7 @@ On the S27, the light of the selected key stays on during a pour. While programm
 
 This works in Volumetric and Timed.
 
-1. Hold **Continuous** on an idle group for about two seconds. The short pour stops, and the group waits for a dose key. The other group works normally.
+1. Hold **Continuous** on an idle group for about two seconds. The water stops, and the group waits for a dose key. The other group works normally.
 2. Release Continuous and press the dose key on the **same group**. Water runs and the old dose is ignored.
 3. Press **Continuous** on the same group to stop and save. The dose applies to both groups.
 
@@ -48,20 +48,22 @@ This teaches a volumetric or timed dose with a scale. In the app, open **Program
 2. The valve closes 5 % before the target, at most 2 g early. The drip brings the cup closer to the target.
 3. Leave the cup alone until the app confirms the dose. If the final weight is off, the machine corrects the saved amount.
 
-**Cancel** in the app or **Continuous (STOP)** ends the pour without changing the dose. Home Assistant can only cancel before the pour starts. The old dose also stays if the scale disconnects, the cup is removed, the pour takes 90 seconds, or the cup ends more than 10 g above the target.
+**Cancel** in the app or **Continuous (STOP)** ends the shot without changing the dose. Home Assistant can only cancel before the shot starts. The old dose also stays if the scale disconnects, the cup is removed, the shot takes 90 seconds, or the cup ends more than 10 g above the target.
 
 The app then shows the dose in grams and lets you change it in steps of 0.5 g. The conversion holds for the coffee and grind you taught it with.
 
 ### Hot water
 
-1. Hold **Tea** for about two seconds, then release it.
-2. Press Tea to start and again to stop and save the time.
+1. Hold the **hot water key** for about two seconds, then release it.
+2. Press it to start and again to stop and save the time.
 
-Only one programming session can be open at a time, across both groups, Tea and the scale. An invalid result never replaces a saved dose.
+Only one programming session can be open at a time, across both groups, hot water and the scale. An invalid result never replaces a saved dose.
+
+In the app, times are in seconds, with up to three decimals.
 
 ## Scales
 
-Acaia, Bookoo and Felicita scales are supported. Set the scale to grams and disconnect other devices from it. In the app, open **Scale assignment**, tap **Search for scales** and then **Pair**. The machine only ever connects to paired scales.
+Acaia, Bookoo and Felicita scales are supported. Set the scale to grams and disconnect other devices from it. In the app, open **Settings → Scale**, tap **Search for scales** and then **Pair**. The machine only ever connects to paired scales.
 
 The M29 can use one scale for both groups or one per group. With one scale, only one group at a time can brew by weight.
 
@@ -71,7 +73,7 @@ The M29 can use one scale for both groups or one per group. With one scale, only
 2. The machine tares the scale, then opens the valve. If the scale doesn't reach a stable zero within three seconds, the attempt ends.
 3. Leave the cup on the scale for about two seconds after the stop. The machine learns how much drips after the valve closes and stops earlier next time. Changing the target resets that.
 
-Removing the cup stops the water. **If the scale disconnects, the water keeps running** while the machine tries to reconnect. The first new reading counts, without a new tare. If the scale restarted in the meantime, its zero may be off and the pour may stop too early or too late. Don't wait for it: watch the cup and press Continuous (STOP).
+Removing the cup stops the water. **If the scale disconnects, the water keeps running** while the machine tries to reconnect. The first new reading counts, without a new tare. If the scale restarted in the meantime, its zero may be off and the shot may stop too early or too late. Don't wait for it: watch the cup and press Continuous (STOP).
 
 ## Backflush
 
@@ -80,17 +82,17 @@ Removing the cup stops the water. **If the scale disconnects, the water keeps ru
 | S27 | Hold **dose 1 or Continuous** and press the other within 150 ms |
 | M29 | Press **dose 1 and dose 4** of the same group |
 
-Press **Continuous** to cancel, also during a pause. The default is five cycles of 10 seconds pumping and 5 seconds pause. Change this under **Cleaning settings** or in Home Assistant.
+Press **Continuous** to cancel, also during a pause. The default is five cycles of 10 seconds pumping and 5 seconds pause. Change this under **Settings → Cleaning** or in Home Assistant.
 
-After 100 pours of at least five seconds, a group shows a cleaning reminder. Only a complete backflush or an explicit reset clears it. Interval 0 turns the reminder off.
+After 100 shots of at least five seconds, a group shows a cleaning reminder. Only a complete backflush or an explicit reset clears it. Interval 0 turns the reminder off.
 
 ## Warnings
 
 | Warning | Meaning |
 | --- | --- |
-| No flow | A pulse-based pour got no flow meter pulse for 15 seconds |
+| No flow | A pulse-based shot got no flow meter pulse for 15 seconds |
 | Boiler filling too long | The boiler has been filling for 120 seconds |
-| Backflush and brewing at the same time | One group cleans while the other pours |
+| Backflush and brewing at the same time | One group cleans while the other brews |
 
 They never stop the water. They end by themselves.
 
@@ -114,17 +116,18 @@ Wi-Fi is off until you set it up. Enter a 2.4 GHz network under **Wi-Fi & MQTT**
 In Home Assistant, connect the MQTT integration to the same broker with discovery on the default prefix `homeassistant`.
 
 - It shows the machine state, the last shot, usage and warnings, and can change settings, doses, names, scales and cleaning.
-- It cannot start water, stop a pour or start a backflush.
+- It cannot start water, stop a shot or start a backflush.
+- It still says "Extractions" for shots and sets times in milliseconds. The live logs call hot water "Tea".
 - Reset buttons, the buttons that change the mode, and extra diagnostics are disabled by default. Enable them on the device page.
 - **Your own automations must never send commands with retain.** See the [MQTT rules](machine-protocol.md#mqtt).
 
 ## Update the firmware
 
-**Don't open the steam tap during an update.** The machine must be idle with a full boiler and no programming open, in the app either. Doses, pours and tea are off until the update ends, but the boiler still refills if it runs dry.
+**Don't open the steam tap during an update.** The machine must be idle with a full boiler and no programming open, in the app either. Doses and hot water are off until the update ends, but the boiler still refills if it runs dry.
 
-- **App:** open **Settings → Firmware**, then **Check for updates over Bluetooth** and **Install … over Bluetooth**. The phone downloads the update, so the machine needs no internet. Stay in range and keep the app open.
+- **App:** open **Settings → Firmware**, then **Check for updates** and **Install … over Bluetooth**. The phone checks and downloads over its own internet connection, so the machine needs no internet. Stay in range and keep the app open.
 - **Home Assistant:** open **Firmware** on the BrewPilot device and install. The machine downloads the update itself. It restarts, stays without Bluetooth while it downloads, and restarts again. With a TLS broker, Home Assistant shows no progress in the meantime. The machine looks for updates once per start, so restart it to check again.
 
-**Leave the machine on for at least 30 seconds after an update and until the boiler is full.** Turning it off earlier brings back the old firmware. Shots pulled in that time are lost if it restarts.
+**Leave the machine on for at least 30 seconds after an update and until the boiler is full.** Turning it off earlier brings back the old firmware. Shots made in that time are lost if it restarts.
 
 Nothing installs by itself, and a failed update is not retried. The old firmware keeps running, and the reason is in the diagnostic history or in the app.

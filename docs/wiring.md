@@ -9,11 +9,11 @@
 
 | Wire | Function |
 | ---: | --- |
-| 1 | Common ground of boiler fill, tea and pump |
+| 1 | Common ground of boiler fill, hot water and pump |
 | 2 | Common ground of the groups |
 | 3 | Pump, switched |
 | 4 | Boiler fill, switched |
-| 5 | Tea, switched |
+| 5 | Hot water (`TEA` in the schematic), switched |
 | 6 | Group 2 (right), switched |
 | 7 | Group 1 (left), switched |
 
@@ -33,7 +33,7 @@ Check the wire colors on your machine before connecting. They come from one two-
 
 ## S27 keypad
 
-**J5.1 to J5.5 drive the key LEDs. Never connect them to GND.** Both key commons, group and tea, go to logic GND.
+**J5.1 to J5.5 drive the key LEDs. Never connect them to GND.** Both key commons, group and hot water, go to logic GND.
 
 The pins are counted as in the [photo in the S27 diary](https://niklasarnitz.com/rancilio-s27-owners-diary/#pinout-of-the-keypad): pin 1 is the dark green wire on the left. The colors repeat after six pins. Dose keys are numbered from left to right, seen from the front.
 
@@ -51,7 +51,7 @@ The pins are counted as in the [photo in the S27 diary](https://niklasarnitz.com
 | 10 | Green | Key dose 4 | J4.1 | 01 | 36 |
 | 11 | Black | Key Continuous | J4.2 | 02 | 12 |
 | 12 | Red | Common LED anode + | J13.2 (3.3 V) | – | – |
-| Tea, separate | – | Potential-free key | J5.6 ↔ GND (J13.1) | 12 | 23 |
+| Hot water, separate | – | Potential-free key | J5.6 ↔ GND (J13.1) | 12 | 23 |
 
 **\* Check pins 6 and 7 before connecting them.** Unplug the machine and disconnect the keypad from the controller. Hold dose 1 and measure pin 9 against 6 and 7. The pin that connects to 9 only while the key is pressed is the common and goes to GND. The other goes to J4.6. Pressing dose 3 must connect 6 and 7. If it doesn't, work out the pinout again before connecting anything.
 

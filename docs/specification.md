@@ -4,16 +4,16 @@ How BrewPilot is supposed to work on the S27 and M29 Select. The [decisions](dec
 
 ## The operator controls water locally
 
-BrewPilot assumes an attended machine with independent hardware safety devices. Café staff can operate and program volumetric or timed doses without a phone. The app and Home Assistant (HA) handle advanced settings, diagnostics and scale workflows. Neither can start water or stop ordinary dispensing. The app can cancel an active Program by Weight pour; HA can only disarm before it starts. Losing the phone, Wi-Fi or MQTT must not interrupt local operation.
+BrewPilot assumes an attended machine with independent hardware safety devices. Café staff can operate and program volumetric or timed doses without a phone. The app and Home Assistant (HA) handle advanced settings, diagnostics and scale workflows. Neither can start water or stop ordinary dispensing. The app can cancel an active Program by Weight shot; HA can only disarm before it starts. Losing the phone, Wi-Fi or MQTT must not interrupt local operation.
 
-- A fresh Continuous press manually stops a group shot. Consume that press until release. Ignore other dose presses during extraction. Groups, tea and boiler filling may operate concurrently. Never resume an interrupted operation on boot or treat a held key as a fresh press.
+- A fresh Continuous press manually stops a group shot. Consume that press until release. Ignore other dose presses during a shot. Groups, hot water and boiler filling may operate concurrently. Never resume an interrupted operation on boot or treat a held key as a fresh press.
 - Continuous starts manual water without a runtime limit, scale, tare or weight tracking. A long press in volumetric or timed mode flushes the line before entering programming, as below.
 - A boiler fill lasting 120 seconds or a pulse-dependent operation missing pulses for 15 seconds warns without stopping. Clear on fill completion or the next pulse/end of operation respectively. A no-flow warning alone does not invalidate a learned dose. No keypad warning patterns.
-- Tea stays time-based. An unprogrammed Tea key dispenses nothing in ordinary use. Retain physical hold-to-program, press to learn, press again to save, and early stop with Tea.
+- Hot water stays time-based. An unprogrammed hot water key dispenses nothing in ordinary use. Retain physical hold-to-program, press to learn, press again to save, and early stop with the same key.
 
 ## All groups use the same four doses
 
-One machine-wide mode selects volumetric (raw pulses), timed (milliseconds), or Brew by Weight (grams). Each physical dose position has one optional name and one active target shared across groups. Show names in the app, HA, history and statistics, falling back to the physical button label. A dose taught by weight also keeps that weight and its measured flow, so clients can show and edit it in grams.
+One machine-wide mode selects volumetric (raw pulses), timed (stored in milliseconds), or Brew by Weight (grams). Each physical dose position has one optional name and one active target shared across groups. Show names in the app, HA, history and statistics, falling back to the physical button label. A name belongs to the key, not to the shot: renaming a key also renames its old shots. The app shows which key it is next to every name. A dose taught by weight also keeps that weight and its measured flow, so clients can show and edit it in grams.
 
 Changing mode requires explicit confirmation in the app or a deliberate confirmed HA action. Clear all four targets and learned corrections atomically, retaining names and counters. Re-selecting the current mode clears nothing. An unset dose starts no water and reports a Notice. Do not silently convert or restore old targets.
 
@@ -23,11 +23,11 @@ Changing mode requires explicit confirmation in the app or a deliberate confirme
 | Timed | Same | Save elapsed dispensing time instead. |
 | Brew by Weight | Keep dispensing manually | Set weight targets through the app or HA only. |
 
-Wait indefinitely for selection. Continuous before selection cancels. Stop learning after one dose and leave programming. Reject zero or unrepresentable results without replacing a valid target. Reserve one programming session at a time. Other groups continue normal service. A saved change must not alter an extraction already underway.
+Wait indefinitely for selection. Continuous before selection cancels. Stop learning after one dose and leave programming. Reject zero or unrepresentable results without replacing a valid target. Reserve one programming session at a time. Other groups continue normal service. A saved change must not alter a shot already underway.
 
-Program by Weight is a one-shot learning session for volumetric or timed mode. Arm it in the app or HA, then start with a physical dose key. Learn pulses or elapsed time for the requested weight. Close the valve 5 % before the target, at most 2 g, then correct the amount to the target by the flow measured in the second half of the shot. Preserve the previous value on failure. Limit the pour to 90 seconds. A scale disconnect or pour timeout stops the operation, discards the result and reports an Error with an app popup.
+Program by Weight is a one-shot learning session for volumetric or timed mode. Arm it in the app or HA, then start with a physical dose key. Learn pulses or elapsed time for the requested weight. Close the valve 5 % before the target, at most 2 g, then correct the amount to the target by the flow measured in the second half of the shot. Preserve the previous value on failure. Limit the shot to 90 seconds. A scale disconnect or timeout stops the operation, discards the result and reports an Error with an app popup.
 
-While taring or pouring, app Cancel aborts only the addressed learning session, closes its valve if open and discards the result. Other pours continue. Once the target is reached and the valve closes, Cancel cannot discard the result while the machine settles and saves it.
+While taring or during the shot, app Cancel aborts only the addressed learning session, closes its valve if open and discards the result. Other shots continue. Once the target is reached and the valve closes, Cancel cannot discard the result while the machine settles and saves it.
 
 ## Scale recovery never re-tares a running shot
 
@@ -41,18 +41,18 @@ Select a scale explicitly on first use, remember it and allow reassignment in se
 
 ## Cleaning and usage survive reboot
 
-Groups can backflush simultaneously or alongside extraction on another group. Warn in app/HA during concurrent cleaning and brewing. Retain physical start combinations and Continuous cancellation, including pauses. Share configurable pump time, pause and cycle count across groups (defaults 10 s, 5 s, 5 cycles). Apply only validity and representation limits.
+Groups can backflush simultaneously or alongside a shot on another group. Warn in app/HA during concurrent cleaning and brewing. Retain physical start combinations and Continuous cancellation, including pauses. Share configurable pump time, pause and cycle count across groups (defaults 10 s, 5 s, 5 cycles). Apply only validity and representation limits.
 
 | Scope | Independent counters on the ESP32 |
 | --- | --- |
-| Each group | Each of four dose buttons, Continuous, total extractions, interrupted extractions, completed backflush programs, extractions since cleaning, extraction time, flowmeter pulses |
-| Machine | Tea dispensations, boiler fill count and time, pump runtime, cumulative uptime |
+| Each group | Each of four dose buttons, Continuous, total shots, interrupted shots, completed backflush programs, shots since cleaning, valve open time, flowmeter pulses |
+| Machine | Hot water uses, boiler fill count and time, pump runtime, cumulative uptime |
 
-Count actual dispensing, including short doses, manual stops and dose-learning pours. Exclude backflush and programming-entry flushes from beverage counts. Count physical use in wear metrics, counting shared pump time only once. Renaming or reprogramming never resets usage.
+Count actual dispensing, including short doses, manual stops and dose-learning shots. Exclude backflush and programming-entry flushes from beverage counts. Count physical use in wear metrics, counting shared pump time only once. Renaming or reprogramming never resets usage.
 
-Enable a per-group cleaning warning at 100 qualifying extractions by default. Count pours lasting at least five seconds. Allow changing or disabling the interval. Show the warning, count and interval in app/HA. Only a completed cleaning program or explicit cleaning reset clears that group’s count. No cleaning timestamp or diagnostic slot.
+Enable a per-group cleaning warning at 100 qualifying shots by default. Count shots lasting at least five seconds. Allow changing or disabling the interval. Show the warning, count and interval in app/HA. Only a completed cleaning program or explicit cleaning reset clears that group’s count. No cleaning timestamp or diagnostic slot.
 
-Allow independent, group and machine resets in app and HA. A single reset never adjusts a parent total. Disable HA reset buttons by default and reject retained reset commands. Batch usage writes after ten extractions or five minutes with changes, whichever comes first, at the next idle opportunity. Abrupt power loss can lose pending increments.
+Allow independent, group and machine resets in app and HA. A single reset never adjusts a parent total. Disable HA reset buttons by default and reject retained reset commands. Batch usage writes after ten shots or five minutes with changes, whichever comes first, at the next idle opportunity. Abrupt power loss can lose pending increments.
 
 ## Diagnostics explain failures without wearing out flash
 
@@ -60,11 +60,13 @@ Allow independent, group and machine resets in app and HA. A single reset never 
 - Keep the last 20 individual Warning/Error occurrences in a persistent ring. Count transitions into a condition, not repeated polls. Track per-code counts, first/last occurrence, source, severity, context, measurement, firmware version, boot number and uptime. Include NTP time when synchronized. Buffer writes until idle. Clear history and counts explicitly via app or HA without suppressing an active condition.
 - Record watchdog resets, brownouts and crashes, including previous firmware version when known. Exclude normal power cycles. Drop stored data that can't be read and carry on with defaults, without asking in the app. If storage is only temporarily unavailable, disable only the affected features, preserve manual operation and retry.
 - Expose build/hardware, heap, uptime, reset reason, radio quality, control-loop timing, storage, probe and flow diagnostics. Disable optional HA diagnostic entities by default. Support app log filtering by subsystem/severity, search, pause, clear and export. Keep live logs in RAM. Export a diagnostic report with settings, health, counters, events and available logs, excluding secrets.
-- Give each extraction a stable unique ID. Keep bounded live samples per group in RAM across reconnects. Retain 20 summaries on the ESP32 for shots of at least five seconds. Sync and deduplicate available records per machine on connection. Keep history and captured curves locally on the phone until deleted. A summary cannot reconstruct missed samples.
+- Give each shot a stable unique ID. Keep bounded live samples per group in RAM across reconnects. Retain 20 summaries on the ESP32 for shots of at least five seconds. Sync and deduplicate available records per machine on connection. Keep history and captured curves locally on the phone until deleted. A summary cannot reconstruct missed samples.
 
 ## One machine identity spans reconnects
 
 Remember multiple machines by immutable hardware ID. Reconnect to the last selection. Renaming changes display names, never identity or HA entity IDs. The app connects over BLE only. Preserve navigation and shot continuity. Reconcile uncertain writes before retrying them.
+
+The app enters times in seconds and accepts every millisecond the machine can store, so showing and saving a learned time never rounds it. It shortens large numbers and long durations for reading. The diagnostic report keeps the raw values. The app names a group only on machines with two groups.
 
 Settings in the app save the same way on every page. Save appears only after a real change and confirms with "Saved" once the machine confirmed the values. Leaving a page with unsaved input asks: Save, Discard or Stay. Save leaves only if it succeeded, and is not offered while the machine is busy, disconnected, another change is running or a value is invalid. Reading new values or reconnecting never replaces unsaved input, with two exceptions: changing the dose mode drops unsaved dose targets, and a typed password is dropped if its network or broker changed elsewhere. An unconfirmed write is reported and not repeated. While the machine is busy, input stays possible and blocked buttons are explained. Resets, pairing and mode changes are not input and apply at once.
 
