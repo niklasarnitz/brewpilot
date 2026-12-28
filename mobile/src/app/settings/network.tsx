@@ -210,7 +210,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
                 {/* The default port depends on the mode, so the field remounts with it. */}
                 <NumberField key={`${mode}:${edits.id('port')}`} label="Port" placeholder={defaultPort} {...input('port')} />
                 <TextField key={edits.id('username')} label="Username" placeholder="Optional" {...input('username')} />
-                {passwordField('mqttPassword', 'MQTT', 'Optional')}
+                {passwordField('mqttPassword', 'MQTT', lost.mqttPassword ? '' : 'Optional')}
               </>
             )}
           </>

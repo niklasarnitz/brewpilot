@@ -46,12 +46,12 @@ test('a stored password that saving would delete is announced', () => {
   assert.match(lost({ ssid: 'Cafe' }).wifiPassword, /only if the network is open/);
   assert.equal(lost({ ssid: 'Cafe' }).mqttPassword, undefined);
   for (const change of [{ host: 'other' }, { port: '8884' }, { username: 'v' }, { mode: 'plain' }])
-    assert.match(lost(change).mqttPassword, /enter it again/);
+    assert.match(lost(change).mqttPassword, /Enter it again if/);
   assert.match(lost({ username: '' }).mqttPassword, /Without a username/);
   // From plain to TLS the password stays, but not with another port.
   const plain = { ...both, tls: false, port: 1883 };
   assert.equal(lost({ port: '1883' }, plain).mqttPassword, undefined);
-  assert.match(lost({}, plain).mqttPassword, /enter it again/);
+  assert.match(lost({}, plain).mqttPassword, /Enter it again if/);
   // Nothing to warn about: replaced, never stored, or the whole broker goes.
   assert.deepEqual(lost({ ssid: 'Cafe', wifiPassword: 'x', host: 'other', mqttPassword: 'x' }),
     { wifiPassword: undefined, mqttPassword: undefined });

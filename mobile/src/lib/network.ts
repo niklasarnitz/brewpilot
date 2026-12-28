@@ -59,7 +59,7 @@ export function lostPasswords(draft: Draft, config?: Config) {
   const kept = matchingNetworkPasswords(draft, config);
   const lost = (key: 'wifiPassword' | 'mqttPassword') => !!config?.[key] && !kept[key] && !draft[key];
   const mqtt = draft.username
-    ? 'The MQTT connection changed. Saving deletes the old password, so enter it again.'
+    ? 'The MQTT connection changed. Saving deletes the old password. Enter it again if the broker needs one.'
     : 'Without a username, saving deletes the stored password.';
   return {
     wifiPassword: lost('wifiPassword')
