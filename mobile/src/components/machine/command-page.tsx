@@ -107,6 +107,7 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
     let confirmed = true;
     try {
       await change(commands);
+      session.check.recheck();
     } catch (error) {
       confirmed = false;
       // Keep the warning for this machine even if reconnecting replaces the request function.

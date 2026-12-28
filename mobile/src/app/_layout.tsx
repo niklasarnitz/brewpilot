@@ -138,7 +138,7 @@ function MachineApp() {
   );
 }
 
-// Mounted per connection, so the check starts over with each one.
+// Stays mounted while the app reconnects to the same machine, so the check keeps its last values.
 function ConnectedMachine({ session, firmware }: Readonly<{ session: Session; firmware: ReturnType<typeof useFirmware> }>) {
   const check = useMachineCheck(session);
   return (
