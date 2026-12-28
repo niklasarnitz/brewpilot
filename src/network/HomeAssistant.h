@@ -14,6 +14,10 @@
 
 namespace homeAssistant
 {
+// Entity keys of the weight and pulse targets, in dose order.
+inline constexpr const char *weightKeys[] = {"scale_left_single", "scale_left_double", "scale_right_single", "scale_right_double"};
+inline constexpr const char *pulseKeys[] = {"dose_left_single", "dose_left_double", "dose_right_single", "dose_right_double"};
+
 enum class EntityKind { Sensor, Binary, Problem, Weight, Duration, Uptime, Timestamp, Pulses, Target, Dose };
 
 inline const char *component(EntityKind kind)
@@ -92,15 +96,15 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"group2_pulses", "Group 2 pulses", Kind::Sensor},
         {"group2_target", "Group 2 target pulses", Kind::Sensor},
         {"scale_link", "Scale connection", Kind::Sensor},
-        {"scale_left_single", "Left single target", Kind::Target},
-        {"scale_left_double", "Left double target", Kind::Target},
-        {"scale_right_single", "Right single target", Kind::Target},
-        {"scale_right_double", "Right double target", Kind::Target},
+        {weightKeys[0], "Left single target", Kind::Target},
+        {weightKeys[1], "Left double target", Kind::Target},
+        {weightKeys[2], "Right single target", Kind::Target},
+        {weightKeys[3], "Right double target", Kind::Target},
         {"scale_weight", "Scale weight", Kind::Weight},
-        {"dose_left_single", "Left single dose", Kind::Dose},
-        {"dose_left_double", "Left double dose", Kind::Dose},
-        {"dose_right_single", "Right single dose", Kind::Dose},
-        {"dose_right_double", "Right double dose", Kind::Dose},
+        {pulseKeys[0], "Left single dose", Kind::Dose},
+        {pulseKeys[1], "Left double dose", Kind::Dose},
+        {pulseKeys[2], "Right single dose", Kind::Dose},
+        {pulseKeys[3], "Right double dose", Kind::Dose},
         {"shots", "Shots recorded", Kind::Sensor},
         {"last_shot_group", "Last shot group", Kind::Sensor},
         {"last_shot_button", "Last shot button", Kind::Sensor},
@@ -169,16 +173,15 @@ inline std::string topicKey(std::string_view topic, std::string_view prefix)
 inline network::Command command(std::string_view key, const char *data, size_t length)
 {
     using Kind = network::Command::Kind;
-    static constexpr const char *suffixes[] = {"left_single", "left_double", "right_single", "right_double"};
     const std::string_view value(data, length);
     for (uint8_t i = 0; i < 4; ++i)
     {
-        if (key == std::string("scale_") + suffixes[i])
+        if (key == weightKeys[i])
         {
             const auto tenths = number(value, minDoseWeightTenths, maxDoseWeightTenths, true);
             return tenths ? network::Command{Kind::Target, i, *tenths} : network::Command{};
         }
-        if (key == std::string("dose_") + suffixes[i])
+        if (key == pulseKeys[i])
         {
             const auto pulses = number(value, 1, UINT32_MAX);
             return pulses ? network::Command{Kind::Dose, i, *pulses} : network::Command{};
@@ -251,8 +254,6 @@ struct StateWriter
     void writeScale(DoseMode mode, const DoseValues &values, const scale::Activity &activity)
     {
         static constexpr const char *modes[] = {"Volumetric", "Brew by weight", "Timed"};
-        static constexpr const char *targets[] = {"scale_left_single", "scale_left_double",
-                                                  "scale_right_single", "scale_right_double"};
         label("scale_mode", modes, uint8_t(mode));
         auto group = activity.groups.begin();
         // Keep the existing scalar scale sensor; phases above remain group-specific.
@@ -264,13 +265,13 @@ struct StateWriter
                 group = &secondary;
         }
         label("scale_link", scaleLinks, uint8_t(group->link));
-        for (unsigned i = 0; i < std::size(targets); ++i)
+        for (unsigned i = 0; i < std::size(weightKeys); ++i)
         {
             // Home Assistant rejects numbers below the announced minimum and keeps the old value; null clears it.
             if (mode == DoseMode::BrewByWeight && values[i])
-                grams(targets[i], values[i]);
+                grams(weightKeys[i], values[i]);
             else
-                field(targets[i]) += "null";
+                field(weightKeys[i]) += "null";
         }
         if (group->link == scale::Link::Ready && group->tenths != INT32_MIN)
             grams("scale_weight", group->tenths);
@@ -280,10 +281,8 @@ struct StateWriter
 
     void writeDoses(DoseMode mode, const DoseValues &values)
     {
-        static constexpr const char *keys[] = {"dose_left_single", "dose_left_double",
-                                               "dose_right_single", "dose_right_double"};
-        for (unsigned i = 0; i < std::size(keys); ++i)
-            field(keys[i]) += mode == DoseMode::Volumetric && values[i] ? std::to_string(values[i]) : "null";
+        for (unsigned i = 0; i < std::size(pulseKeys); ++i)
+            field(pulseKeys[i]) += mode == DoseMode::Volumetric && values[i] ? std::to_string(values[i]) : "null";
     }
 
     void writeShots(const shots::Record &shot)

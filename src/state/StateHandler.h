@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/SelectedMachine.h"
+#include "domain/CommandAccess.h"
 #include "input/ButtonEvents.h"
 #include "state/BoilerStateHandler.h"
 #include "state/GroupHeadStateHandler.h"
@@ -41,10 +42,12 @@ public:
 
     // No operation, programming session or firmware update runs. Settings may change and be saved.
     bool idle() const;
+    // A STOP or a released reservation still blocks edits for the rest of this pass.
+    CommandAccess commandAccess(CommandAccess atStart = CommandAccess::Free) const;
     // Something needs a connected scale, and no firmware update owns the radio.
     bool scaleWanted() const;
-    // A firmware update may only start on a settled machine: boiler confirmed full, everything else off.
-    bool readyForFirmwareUpdate(bool requireSettledProbe = true) const;
+    // Current on every call: handleState() can change it within a pass.
+    UpdateReadiness updateReadiness() const;
 
     // Resolve the installed meter at setup, not in the ISR.
     FlowMeter &flowMeter(int group);

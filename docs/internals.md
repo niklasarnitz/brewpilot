@@ -8,7 +8,7 @@ All settings and history live in 20 KiB of NVS, shared with Wi-Fi and the Blueto
 
 - **A save replaces exactly one key.** After a power cut, NVS returns either the complete old or the complete new value. Never erase a valid record first, and never spread one change over two keys.
 - **"Missing", "unreadable" and "temporarily unavailable" are different.** Missing means defaults. Unreadable means the read worked but the content doesn't fit, for example after a format change. That record is deleted, see [stored data](machine-protocol.md#stored-data). Unavailable means the open or read failed, so the firmware retries every five seconds while idle and keeps the last good values.
-- If a write fails and the result is unknown, the firmware blocks preset doses and edits until it has read the record back while idle.
+- If a write fails and the result is unknown, only operations that depend on that record wait for an idle readback. An uncertain scale assignment blocks weight starts, not timed or volumetric pours. If the network is still waiting for its startup settings, it waits for readback rather than connecting with possibly replaced credentials.
 - Continuous works in every storage state.
 
 | Record | Content | Written |
@@ -19,7 +19,7 @@ All settings and history live in 20 KiB of NVS, shared with Wi-Fi and the Blueto
 | `USAGE` | Usage and cleaning counters | After ten extractions or five minutes, while idle |
 | `DIAG` | Last 20 events and totals per code | At most once a minute, while idle. Failed writes back off up to five minutes |
 | Shot slots | Last 20 shot summaries | One slot per loop pass once all valves are closed |
-| Network settings, machine name | Written by the network task | On every edit |
+| Network settings, machine name | Connection settings and display name | On every idle edit |
 | `OTA_ATTEMPT` | Requested version and outcome of an installation | During an installation |
 | `SHOT_EPOCH`, `SHOT_NAMESPACE` | Boot number and identity of the shot history | Once per boot, once per history |
 
@@ -82,7 +82,7 @@ The ESP32 allows three Bluetooth connections: one phone and two scales. Scanning
 
 | Task | Core | Job |
 | --- | --- | --- |
-| Arduino loop | 1 | Keypad, state, outputs and all storage except network settings |
+| Arduino loop | 1 | Keypad, state, outputs and settings writes, including network settings |
 | `ble`, `scale`, `network`, `release` | 0 | Radio work and the update download |
 
 The loop never waits for the other tasks. They hand over requests, and the loop answers "busy" while water runs, a programming session is open or an update is active. When a lock is held during a flash write, the loop skips that step for one pass.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/UpdateReadiness.h"
 #include "ota/UpdateSession.h"
 
 #include <optional>
@@ -13,8 +14,8 @@ inline constexpr size_t ticketSize = 32;
 // Call from setup(), before the tasks start. Takes over an install requested before the restart.
 void begin();
 
-// Machine loop only. Actual busy transitions invalidate preparation, probe settling doesn't.
-void setMachineReady(bool safe, bool bootConfirmed, bool probeSettling = false);
+// Machine loop only, after the state handlers. Changes to or from Blocked invalidate preparation, Sampling doesn't.
+void setMachineReady(UpdateReadiness machine, bool bootConfirmed);
 // Machine loop only, after applying outputs. A selected direct update can record
 // its outcome before reboot even though it still holds the machine in update mode.
 // Restarts an idle machine for an accepted install request, and after a failed install to get Bluetooth back.
@@ -35,7 +36,7 @@ void resetMqtt();
 void mqttInstall(std::string_view ticket);
 
 // Network task only. Poll before publishing online availability, including with no MQTT broker.
-void poll(bool wifi, bool clockSet, uint64_t seconds, ota::AttachTrust trust);
+void poll(bool wifi, bool clockSet, ota::AttachTrust trust);
 
 struct Publication
 {

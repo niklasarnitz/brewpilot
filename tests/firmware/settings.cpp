@@ -15,7 +15,7 @@ void settingsKeyMapping()
     testStorage["T_M"] = 5050;
 
     PreferenceHelper preferences;
-    require(preferences.writeDoseSettings({DoseMode::Volumetric, values}) == PreferenceHelper::DoseWrite::Saved,
+    require(preferences.writeDoseSettings({DoseMode::Volumetric, values}) == PreferenceHelper::WriteResult::Saved,
             "seed the active dose snapshot");
     MachineSettings volumes{preferences};
     volumes.setup();
@@ -120,7 +120,8 @@ void settingsInvalidAndLoadFailure()
     uint32_t scalar = 77;
     require(preferences.readULong(PreferenceKey::INVALID, scalar) == Read::Unreadable && scalar == 77,
             "invalid key must leave the destination untouched");
-    require(!preferences.setULong(PreferenceKey::INVALID, 123), "invalid preference key must not save");
+    require(preferences.setULong(PreferenceKey::INVALID, 123) == PreferenceHelper::WriteResult::Failed,
+            "invalid preference key must not save");
     for (Event event : {Event::CONTINUOUS, Event::CONTINUOUS_HELD, Event::AUTO_BACKFLUSH, Event::NONE})
         require(volumes.dose.setTarget(Preset(event), DoseMode::Volumetric, 123, false) != CommandResult::Ok, "non-dose events must not save a dose");
     require(testStorage == startupStorage && testBlobs == startupBlobs,
@@ -128,7 +129,7 @@ void settingsInvalidAndLoadFailure()
 
     require(volumes.dose.setTarget(Preset(Event::LEFT_SINGLE_ESPRESSO), DoseMode::Volumetric, 71, false) == CommandResult::Ok, "seed active dose");
     require(volumes.tea.setDuration(8000, false) == CommandResult::Ok, "seed active tea");
-    require(preferences.writeDoseSettings({DoseMode::Volumetric, {99, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Saved,
+    require(preferences.writeDoseSettings({DoseMode::Volumetric, {99, 0, 0, 0}}) == PreferenceHelper::WriteResult::Saved,
             "change stored dose independently");
     testStorage["T_M"] = 9000;
     testFailOpen = true;
@@ -208,7 +209,7 @@ void persistencePowerCuts()
         interrupt([&newNetwork](PreferenceHelper &) { PreferenceHelper::writeNetwork(newNetwork); });
         interrupt([&newShot](PreferenceHelper &p) { p.writeShot(9, newShot); });
         constexpr auto key = PreferenceKey::TeaWaterMilliseconds;
-        require(store.setULong(key, 7), "seed scalar record");
+        require(store.setULong(key, 7) == PreferenceHelper::WriteResult::Saved, "seed scalar record");
         interrupt([](PreferenceHelper &p) { p.setULong(key, 3); });
         uint32_t value = 0;
         require(store.readULong(key, value) == Read::Loaded && value == (committed ? 3u : 7u),
@@ -245,7 +246,7 @@ void doseSnapshotValidation()
     DoseSettings taught{DoseMode::Volumetric, {2497, 71, 0, 0}};
     taught.weighed[0] = {2500, 420, 16000};
     taught.weighed[1] = {70, 180, 257143};
-    require(m.preferences.writeDoseSettings(taught) == PreferenceHelper::DoseWrite::Saved, "seed doses taught by weight");
+    require(m.preferences.writeDoseSettings(taught) == PreferenceHelper::WriteResult::Saved, "seed doses taught by weight");
     m.volumes.setup();
     require(m.volumes.dose.settings().sameEditable(taught), "taught weights survive a reboot");
     const auto current = testBlobs.at("DOSE_CFG");
@@ -279,7 +280,7 @@ void doseSnapshotValidation()
     require(m.volumes.dose.setMode(DoseMode::Timed, false) == CommandResult::Ok &&
                 m.volumes.dose.settings().weighed[1] == WeighedDose{}, "a new unit cannot reuse a flow per pulse");
 
-    require(m.preferences.writeDoseSettings({DoseMode::Volumetric, {63, 0, 0, 0}}) == PreferenceHelper::DoseWrite::Saved,
+    require(m.preferences.writeDoseSettings({DoseMode::Volumetric, {63, 0, 0, 0}}) == PreferenceHelper::WriteResult::Saved,
             "seed valid settings to construct an obsolete-width snapshot");
     auto obsolete = testBlobs.at("DOSE_CFG").substr(0, 152);
     obsolete[0] = 1;
@@ -290,7 +291,7 @@ void doseSnapshotValidation()
 
     for (const auto &corrupt : {DoseSettings{DoseMode(3), {}}, DoseSettings{DoseMode::BrewByWeight, {1001, 0, 0, 0}}})
     {
-        require(m.preferences.writeDoseSettings(corrupt) == PreferenceHelper::DoseWrite::Saved,
+        require(m.preferences.writeDoseSettings(corrupt) == PreferenceHelper::WriteResult::Saved,
                 "inject a structurally complete but invalid snapshot");
         m.volumes.setup();
         require(m.volumes.dose.ready() && m.volumes.dose.settings().sameEditable(DoseSettings{}) && !testBlobs.count("DOSE_CFG"),
@@ -374,7 +375,7 @@ void doseRecovery()
     require(m.volumes.dose.ready() && m.volumes.dose.settings().sameEditable(DoseSettings{}) && !testStorage.count("DOSE_CFG"),
             "a damaged record gives way to unset doses");
     const DoseSettings replacement{DoseMode::BrewByWeight, {0, 183, 0, 349}, {{{'S', 'h', 'o', 'r', 't'}}}};
-    require(store.writeDoseSettings(replacement) == PreferenceHelper::DoseWrite::Saved, "seed named weight targets");
+    require(store.writeDoseSettings(replacement) == PreferenceHelper::WriteResult::Saved, "seed named weight targets");
     m.volumes.setup();
     const auto writes = testBlobWrites;
     require(m.volumes.dose.setTarget(Preset(4), DoseMode::BrewByWeight, 183, false) == CommandResult::Invalid, "a nonexistent dose slot cannot be set");
@@ -411,8 +412,66 @@ void doseRecovery()
             "recovery reconciles the new weight snapshot");
 }
 
+// Certain failures, which keep the old value usable, are covered by failedStoragePreservesSettings and the boot test.
+static void unconfirmedWrites(bool clear, bool durable)
+{
+    const scale::Identity first{{1, 2, 3, 4, 5, 6}, 1, scale::Driver::Bookoo};
+    const scale::Identity second{{1, 2, 3, 4, 5, 7}, 1, scale::Driver::Bookoo};
+    const auto pair = groupCount == 2 ? std::optional(first) : std::nullopt;
+    StateMachineFixture m;
+    auto &tea = m.volumes.tea;
+    auto &control = m.volumes.scale;
+    const auto assign = [&](const auto &primary, const auto &secondary) {
+        return control.setScaleAssignments(primary, secondary, false, m.preferences);
+    };
+    const auto change = [&] { return clear ? control.clearScaleAssignments(false, m.preferences) : assign(second, pair); };
+    control.poll(false); // An earlier scenario may have left the simulated radio polling.
+    m.enableWeight({360, 0, 0, 0});
+    require(tea.setDuration(3000, false) == CommandResult::Ok && assign(first, std::nullopt) == CommandResult::Ok, "seed both records");
+    reportScale(control, {scale::Link::Ready, 1200, millis()});
+
+    for (const char *key : {"T_M", "SCALE_ID"})
+    {
+        (durable ? testFailAckKey : testFailWriteKey) = key;
+        if (!durable)
+            testFailReadKey = key;
+        require((key[0] == 'T' ? tea.setDuration(8000, false) : change()) == CommandResult::StorageError, "report the failed write");
+        testFailAckKey.clear();
+        testFailWriteKey.clear();
+        testFailReadKey.clear();
+    }
+    require(tea.setDuration(3000, false) == CommandResult::StorageError && change() == CommandResult::StorageError &&
+                assign(first, std::nullopt) == CommandResult::StorageError,
+            "neither the old nor the new value is confirmed before the read");
+    m.tick(Event::LEFT_SINGLE_ESPRESSO, Event::NONE, true);
+    require(!control.anyActive() && !m.state.outputs().tea, "neither a weight dose nor tea starts on an uncertain setting");
+    m.tick(Event::NONE, Event::NONE, false, 50, true);
+    require(!m.state.programming.busy(), "holding Tea cannot reserve programming and prevent the idle read");
+    require(control.program(scale::Program::Open, 0) == CommandResult::StorageError && !m.state.programming.busy(),
+            "weight programming cannot reserve an unconfirmed scale");
+    m.tick(Event::CONTINUOUS);
+    require(m.state.groupOne.open(), "Continuous stays available");
+    m.tick(Event::NONE, Event::NONE, false, 5000);
+    require(!tea.duration() && control.scaleIdentity() == first, "live water postpones the read");
+    m.tick(Event::CONTINUOUS);
+    const auto expected = !durable ? std::optional(first) : clear ? std::nullopt : std::optional(second);
+    require(tea.duration() == (durable ? 8000u : 3000u) && control.scaleIdentity() == expected &&
+                control.secondaryIdentity() == (durable && !clear ? pair : std::nullopt),
+            "the idle read adopts what flash holds");
+    require((control.activity(true).groups[0].link == scale::Link::Off) == durable, "only a different scale is handed off");
+    require(control.program(scale::Program::Open, 0) == CommandResult::Ok, "readback restores weight programming");
+    control.disarmTeaching();
+    testFailWrite = durable;
+    require(change() == CommandResult::Ok, "edits work again, and repeating a recovered change writes nothing");
+    testFailWrite = false;
+    control.poll(false); // Hand the selection to the simulated radio.
+}
+
 void teaRecovery()
 {
+    for (const bool clear : {false, true})
+        for (const bool durable : {false, true})
+            unconfirmedWrites(clear, durable);
     for (const bool learnTea : {false, true})
     {
         StateMachineFixture m;
@@ -466,7 +525,8 @@ void corruptStorageIsIsolated()
     require(machine.volumes.tea.setDuration(3000, false) == CommandResult::Ok && store.writeCleaning({10000, 5000, 6, 100}),
             "seed independent settings");
     machine.volumes.setup();
-    require(store.setULong(PreferenceKey::TeaWaterMilliseconds, 9000), "seed temporarily unavailable tea record");
+    require(store.setULong(PreferenceKey::TeaWaterMilliseconds, 9000) == PreferenceHelper::WriteResult::Saved,
+            "seed temporarily unavailable tea record");
     testStorage["DOSE_CFG"] = 17; // Wrong NVS type.
     testFailWriteKey = "DOSE_CFG";
     testFailReadKey = "T_M";

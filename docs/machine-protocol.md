@@ -68,6 +68,8 @@ Strings carry a `u8` byte length unless stated otherwise. Names are at most 32 U
 
 Dose fault 2 means wait and re-read Settings after idle recovery. The opaque dose revision belongs to the session that read it. After reconnecting, fetch Settings again and ask for a new confirmation before submitting a stale edit. Name, cleaning, tea and scale assignment writes have no revision and use last-writer-wins semantics. Editing a name does not change the mode/target revision.
 
+After an uncertain tea or scale write, edits to that record return a storage error until idle readback. Tea reports zero while its duration is uncertain. A reported scale assignment can still be the previous one, but cannot start a weight dose until verified.
+
 Cleaning state `0` is reliable, including defaults for an absent or dropped `CLEANING` record. Op 10 requires this state. Its nonzero mask selects fields with bits 0–3 in payload order; unselected words are ignored. State `2` means storage is temporarily unavailable, including after an uncertain write. Op 10 cannot save then; wait for idle recovery and read Settings again. The read values are then runtime fallbacks, not confirmed stored values. Cycles are 1–255, pump time must be positive, and reminder interval 0 disables reminders.
 
 Diagnostics events (op 4 kind 0) are a mutable index scan. Insertion at capacity or a clear can shift the events between reads without changing the count. Treat each scan as best effort: rescan from index zero, merge by stamp and event contents, and do not infer completeness from an unchanged count. History (op 5) also scans a changing ring; rescan from slot zero and deduplicate by durable identity rather than slot.
@@ -210,7 +212,7 @@ The machine checks once per start, before Bluetooth and MQTT connect, and does n
 
 ### Home Assistant update entity
 
-The MQTT update entity adds `check_status` (`idle`, `complete`, `transport` or `format`) and `command_status` (`idle`, `accepted`, `busy`, or `stale`). The install command consumes its ticket once. Temporary machine activity does not change an unclaimed MQTT ticket, but the firmware rejects a press while the machine is busy.
+The MQTT update entity adds `check_status` (`idle`, `complete`, `transport` or `format`) and `command_status` (`idle`, `accepted`, `busy`, or `stale`). The install command consumes its ticket once. Temporary machine activity does not change an unclaimed MQTT ticket, but the firmware rejects a press while the machine is busy. The machine restarts as soon as the safety checks pass and the request is saved, so MQTT may not publish `accepted` before disconnecting.
 
 An accepted install restarts the machine with Bluetooth off. It checks again, installs only the accepted version once the boiler is confirmed full, and restarts. MQTT stays connected for progress unless the broker uses TLS. A failure is recorded as diagnostic code 18 with the update result as its measurement, or 0 if the install was interrupted or rolled back. Code 18 has no total. The machine then restarts once while idle if Bluetooth's memory was released.
 

@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include "Health.h"
+#include "domain/UpdateReadiness.h"
 
 struct State;
 
@@ -40,7 +41,6 @@ public:
     bool fillingTooLong(uint32_t now) const;
     diagnostics::Probe probe() const;
 
-    // The latest probe reading said full and no fill or overfill runs. Flash
-    // admission also requires that a new reading isn't already settling.
-    bool confirmedFull(bool requireSettledProbe = true) const;
+    // The boiler's share of StateHandler::updateReadiness(). Blocked during a fill or overfill.
+    UpdateReadiness updateReadiness() const;
 };

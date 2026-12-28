@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Command.h"
+#include "domain/CommandAccess.h"
 #include <array>
 #include <stdint.h>
 #include <string_view>
@@ -22,8 +23,8 @@ void processSettings(bool busy);
 bool settingsUnreadable();
 // While paused for BLE OTA, Wi-Fi and MQTT are off. Direct OTA does not pause them.
 void pause(bool paused);
-// Machine loop only: publish transitions before takeCommand. Programming alone permits cycles.
-void setCommandBusy(bool busy, bool programming);
+// Machine loop only: publish transitions before takeCommand. Programming alone permits disarming.
+void setCommandAccess(CommandAccess access);
 // A setting changed from Home Assistant since the last call.
 bool takeCommand(Command &command);
 }

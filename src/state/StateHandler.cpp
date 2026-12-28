@@ -53,13 +53,19 @@ void StateHandler::applyOutputs(StateActor &actor)
     StateActor::GroupFlow flows[groupCount];
     {
         const std::lock_guard lock(scale::openingMutex);
-        for (auto &group : groups)
-            group.checkOpening();
+        for (size_t i = 0; i < groupCount; ++i)
+            if (!actor.groupValveOpen(i))
+                groups[i].checkOpening();
         actor.apply(state, meters, flows);
     }
     for (size_t i = 0; i < groupCount; ++i)
-        if (flows[i].sample)
-            groups[i].outputsApplied(*flows[i].sample, flows[i].open);
+    {
+        const auto &flow = flows[i];
+        if (flow.phase == StateActor::GroupFlow::Opening)
+            groups[i].valveOpened(flow.sample);
+        else if (flow.phase != StateActor::GroupFlow::Idle)
+            groups[i].outputsApplied(flow.sample, flow.phase == StateActor::GroupFlow::Open);
+    }
     actor.showStatus(state);
     const auto frame = state.outputs();
     counters.sample(millis(), frame.fill, frame.tea, frame.pump());
@@ -93,14 +99,25 @@ void StateHandler::persist(PreferenceHelper &preferences, bool writeShotSlots)
     counters.persist(preferences, canMaintainSettings);
 }
 
-bool StateHandler::idle() const { return !state.settingsBlockedByOperation() && !state.programming.busy(); }
+bool StateHandler::idle() const { return !editsBlocked(commandAccess()); }
+
+CommandAccess StateHandler::commandAccess(CommandAccess atStart) const
+{
+    if (atStart == CommandAccess::Operation || state.settingsBlockedByOperation())
+        return CommandAccess::Operation;
+    if (atStart == CommandAccess::Free && !state.programming.busy())
+        return CommandAccess::Free;
+    return settings.scale.reservesProgramming() ? CommandAccess::WeightSession : CommandAccess::Programming;
+}
 
 bool StateHandler::scaleWanted() const { return settings.scaleEnabled() && !state.updatingFirmware; }
 
-bool StateHandler::readyForFirmwareUpdate(bool requireSettledProbe) const
+UpdateReadiness StateHandler::updateReadiness() const
 {
     // The same physical conditions must hold for admission and for reboot during OTA.
-    return boilerStateHandler.confirmedFull(requireSettledProbe) && !state.operationBusy() && !state.programming.busy();
+    if (state.operationBusy() || state.programming.busy())
+        return UpdateReadiness::Blocked;
+    return boilerStateHandler.updateReadiness();
 }
 
 telemetry::Snapshot StateHandler::snapshot() const

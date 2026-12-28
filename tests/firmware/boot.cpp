@@ -94,10 +94,10 @@ static bool updatePolled = false;
 static bool updateReady = false;
 static bool shotSlotsWritable = true;
 static uint32_t updateWorkMs = 0;
-bool firmwareUpdate::loop(bool settled, bool, bool, bool)
+bool firmwareUpdate::loop(UpdateReadiness readiness, bool)
 {
     updatePolled = true;
-    updateReady = settled;
+    updateReady = readiness == UpdateReadiness::Ready;
     testMillis += updateWorkMs;
     return updating;
 }
@@ -106,7 +106,7 @@ bool firmwareUpdate::needsBleRadio() { return updating && bleUpdate; }
 bool firmwareUpdate::bootConfirmed() { return true; }
 #endif
 void network::processSettings(bool) {}
-void releaseService::setMachineReady(bool, bool, bool) {}
+void releaseService::setMachineReady(UpdateReadiness, bool) {}
 void releaseService::persist(bool, bool) {}
 void releaseService::begin() {}
 static std::optional<int> installFailure;
@@ -117,10 +117,10 @@ bool network::settingsUnreadable() { return networkFault; }
 static bool commandsBusy;
 static bool dosesBusy;
 static bool busyAtDequeue;
-void network::setCommandBusy(bool busy, bool programming)
+void network::setCommandAccess(CommandAccess access)
 {
-    commandsBusy = busy;
-    dosesBusy = busy || programming;
+    commandsBusy = remoteDisarmBlocked(access);
+    dosesBusy = editsBlocked(access);
 }
 void network::pause(bool paused) { networkPaused = paused; }
 static bool sampleDetails;
@@ -1083,9 +1083,10 @@ void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const
         require(control.setScaleAssignments(left, right, false, store) == CommandResult::Invalid, "S27 cannot assign two scales");
         scale::Identity ignored{};
         std::optional<scale::Identity> second;
-        require(store.writeScaleIdentity(left, right) && store.readScaleIdentity(ignored, second) == PreferenceHelper::Read::Missing,
+        require(store.writeScaleIdentity(left, right) == PreferenceHelper::WriteResult::Saved &&
+                    store.readScaleIdentity(ignored, second) == PreferenceHelper::Read::Missing,
                 "S27 drops a dual record carried over from an M29");
-        require(store.writeScaleIdentity(right), "restore the original shared record");
+        require(store.writeScaleIdentity(right) == PreferenceHelper::WriteResult::Saved, "restore the original shared record");
         return;
     }
     assignDualScales(store, left, right);
@@ -1177,9 +1178,10 @@ void checkBootAndHardware(PreferenceHelper &bootStore, diagnostics::Journal &pre
         interrupt = {};
     testPinModes[16] = testPinModes[35] = -1;
 
-    require(bootStore.writeDoseSettings({DoseMode::Volumetric, {3, 4, 5, 6}}) == PreferenceHelper::DoseWrite::Saved,
+    require(bootStore.writeDoseSettings({DoseMode::Volumetric, {3, 4, 5, 6}}) == PreferenceHelper::WriteResult::Saved,
             "seed the stored presets for the next boot");
-    require(bootStore.writeScaleIdentity(bootScale), "seed an assignment saved by the previous boot");
+    require(bootStore.writeScaleIdentity(bootScale) == PreferenceHelper::WriteResult::Saved,
+            "seed an assignment saved by the previous boot");
     previous.begin(bootStore, ESP_RST_POWERON, "previous-image");
     previous.persist(bootStore, true);
     testResetReason = ESP_RST_BROWNOUT;
@@ -1539,6 +1541,17 @@ void checkIdleEditsAndOta(MachineSettings &reboot)
             "an open session uses the boot assignment, and the network resumes after OTA");
     teach(0);
     loop();
+    const auto teaTime = machineSettings.tea.duration();
+    networkCommand = {network::Command::Kind::ProgramWeight, 0, 180};
+    machineRequest = commandFrame(Operation::SetTea, {12, 3, 0, 0});
+    loop();
+    require(published().activity.teaching == scale::Program::Armed && commandResult() == Result::Busy,
+            "a session armed by Home Assistant blocks an app edit in the same pass");
+    networkCommand = {network::Command::Kind::CancelArm};
+    machineRequest = commandFrame(Operation::SetTea, {12, 3, 0, 0});
+    loop();
+    require(!state.programming.busy() && commandResult() == Result::Busy && machineSettings.tea.duration() == teaTime,
+            "a session canceled by Home Assistant still blocks app edits until the next pass");
     loop();
     require(!scaleWanted, "volumetric mode releases the scale after the session is canceled");
 }
@@ -2107,7 +2120,7 @@ void testIntegratedAcceptance()
     PreferenceHelper store;
     require(store.writeCleaning({10000, 5000, 3, 100}), "seed the current cleaning record");
     const auto originalCleaning = testBlobs.at("CLEANING");
-    require(store.writeDoseSettings({DoseMode::Volumetric, {7, 0, 0, 19}}) == PreferenceHelper::DoseWrite::Saved,
+    require(store.writeDoseSettings({DoseMode::Volumetric, {7, 0, 0, 19}}) == PreferenceHelper::WriteResult::Saved,
             "seed the current volumetric snapshot");
     const auto oldDoses = testBlobs.at("DOSE_CFG");
     constexpr char oldNetwork[] = "\1\x5b\7" "Cafe\0wifi-pass\0broker\0bar\0mqtt";
@@ -2179,7 +2192,7 @@ void testWeightUpgradeAcceptance()
     RestoreReadHook restore;
     testDigitalReadHook = readPanelPin;
     PreferenceHelper store;
-    require(store.writeDoseSettings({DoseMode::BrewByWeight, {360, 0, 0, 221}}) == PreferenceHelper::DoseWrite::Saved,
+    require(store.writeDoseSettings({DoseMode::BrewByWeight, {360, 0, 0, 221}}) == PreferenceHelper::WriteResult::Saved,
             "seed the current weight snapshot without assigning a scale");
     setup();
     scans(3);

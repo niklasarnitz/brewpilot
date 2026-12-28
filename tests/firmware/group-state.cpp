@@ -49,7 +49,9 @@ struct GroupFixture : StateMachineFixture
     void applyValve()
     {
         const bool wasOpen = std::exchange(valveOpen, observed.open());
-        if (valveOpen || wasOpen)
+        if (valveOpen && !wasOpen)
+            group.valveOpened(group.meter.sample());
+        else if (valveOpen || wasOpen)
             group.outputsApplied(group.meter.sample(), valveOpen);
     }
 

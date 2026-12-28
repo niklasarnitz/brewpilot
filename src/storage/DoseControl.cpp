@@ -10,7 +10,7 @@
 namespace
 {
 using Read = PreferenceHelper::Read;
-using DoseWrite = PreferenceHelper::DoseWrite;
+using WriteResult = PreferenceHelper::WriteResult;
 } // namespace
 
 DoseControl::DoseControl(PreferenceHelper &preferences, const Programming &reservation, ScaleControl &scale)
@@ -95,13 +95,13 @@ CommandResult DoseControl::commit(DoseSettings next)
         return CommandResult::Ok;
     next.keepCorrections(doses);
     const auto write = preferences.writeDoseSettings(next, &doses);
-    if (write == DoseWrite::Uncertain)
+    if (write == WriteResult::Uncertain)
     {
         // Keep the last readback but block presets and partial edits pending an idle reload.
         record.uncertain();
         scale.cancelCorrection();
     }
-    if (write != DoseWrite::Saved)
+    if (write != WriteResult::Saved)
         return CommandResult::StorageError;
     applySettings(next);
     record.loaded(Read::Loaded);

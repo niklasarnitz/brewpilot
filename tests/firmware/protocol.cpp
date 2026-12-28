@@ -18,11 +18,11 @@ struct Client
     StateMachineFixture f;
     Session session{0x12345678, 0};
     uint32_t id = 0;
-    bool busy = false;
+    CommandAccess access = CommandAccess::Free;
 
     Reply send(const Request &request)
     {
-        return execute({f.volumes, f.handler, f.history, f.preferences, busy}, session, request);
+        return execute({f.volumes, f.handler, f.history, f.preferences, access}, session, request);
     }
 
     Request packet(Op op, const Bytes &payload = {})
@@ -118,9 +118,9 @@ void wireSettings(Client &client)
     mode.insert(mode.end(), {1, 0});
     client.call(Op::SetMode, mode, Result::Invalid);
     mode.back() = 1;
-    client.busy = true;
+    client.access = CommandAccess::Operation;
     client.call(Op::SetMode, mode, Result::Busy);
-    client.busy = false;
+    client.access = CommandAccess::Free;
     client.call(Op::SetMode, mode);
     client.call(Op::SetMode, mode, Result::Stale);
     client.call(Op::SetTargets, words({client.revision(), 182, 0, 1001, 355}), Result::Invalid);
@@ -157,10 +157,10 @@ void wireSettings(Client &client)
     client.call(Op::SetName, {2});
     client.call(Op::SetTea, words({1313}));
     require(client.f.volumes.tea.duration() == 1313, "tea settings reach the machine");
-    client.busy = true;
+    client.access = CommandAccess::Operation;
     client.call(Op::SetTea, words({3000}), Result::Busy);
     client.call(Op::SetTargets, words({client.revision(), 2, 3, 4, 5}), Result::Busy);
-    client.busy = false;
+    client.access = CommandAccess::Free;
     client.call(Op::SetTea, words({0}), Result::Invalid);
     testFailWrite = true;
     client.call(Op::SetTea, words({3000}), Result::Storage);
@@ -184,13 +184,13 @@ void wireSettings(Client &client)
     require(client.call(Op::SearchScales) == Bytes{1, 6, 5, 4, 3, 2, 1, 1, uint8_t(scale::Driver::Bookoo), 3, 'B', 'O', 'O'},
             "a search lists identities that can be sent back as an assignment");
     client.call(Op::SearchScales, {1}, Result::Invalid);
-    client.busy = true;
+    client.access = CommandAccess::Operation;
     client.call(Op::SearchScales, {}, Result::Busy);
-    client.busy = false;
+    client.access = CommandAccess::Free;
     auto sessionless = client.packet(Op::SearchScales);
     std::fill_n(sessionless.bytes.begin() + 2, 4, uint8_t(0));
     protocol::Session none;
-    require(execute({client.f.volumes, client.f.handler, client.f.history, client.f.preferences, false}, none, sessionless)
+    require(execute({client.f.volumes, client.f.handler, client.f.history, client.f.preferences, CommandAccess::Free}, none, sessionless)
                     .bytes[headerSize] == uint8_t(Result::Stale),
             "a request without a session cannot start the radio");
     client.f.volumes.scale.endSearch();
@@ -199,13 +199,24 @@ void wireSettings(Client &client)
     for (const Bytes &invalid : {Bytes{1, 0}, Bytes{4, 0, 0}, Bytes{1, 181, 0}})
         client.call(Op::Teach, invalid, Result::Invalid);
     client.call(Op(20), {1, 1}, Result::Invalid); // Flow meter calibration, up to protocol 4.
-    client.busy = true;
-    client.call(Op::Teach, {1, 0, 0}, Result::Busy);
-    client.busy = false;
+    for (const auto access : {CommandAccess::Programming, CommandAccess::Operation})
+    {
+        client.access = access;
+        client.call(Op::Teach, {1, 0, 0}, Result::Busy);
+    }
+    client.access = CommandAccess::Free;
     require(client.call(Op::ScaleActivity).size() == 14, "workflow activity has a fixed shape");
+    client.call(Op::Teach, {1, 0, 0});
+    client.access = CommandAccess::WeightSession;
+    client.call(Op::SetTea, words({3000}), Result::Busy);
     client.call(Op::Teach, {1, 0, 0});
     client.call(Op::Teach, {3, 0, 0});
     require(client.call(Op::ScaleActivity)[1] == 0, "disarm releases an open teaching session");
+    client.call(Op::Teach, {1, 0, 0});
+    client.access = CommandAccess::Operation;
+    client.call(Op::Teach, {0, 0, 0});
+    require(client.call(Op::ScaleActivity)[1] == 0, "the app can cancel its session while water runs");
+    client.access = CommandAccess::Free;
 
     testFailOpen = true;
     dose.load();
@@ -278,11 +289,35 @@ void wireScaleAssignments(Client &client)
     client.call(Op::SetScale, duplicate, Result::Invalid);
     client.call(Op::SetSecondaryScale, {1}, Result::Invalid);
     client.call(Op::SetSecondaryScale, {1, 7}, Result::Invalid);
+    client.call(Op::SetScale);
+    testFailAckKey = "SCALE_ID";
+    client.call(Op::SetScale, primary, Result::Storage);
+    testFailAckKey.clear();
+    client.call(Op::SetScale, Bytes(8), Result::Invalid);
+    client.access = CommandAccess::Operation;
+    client.call(Op::SetScale, primary, Result::Busy);
+    client.access = CommandAccess::Free;
+    client.call(Op::SetScale, primary, Result::Storage);
+    if constexpr (groupCount == 2)
+    {
+        client.call(Op::SetSecondaryScale, secondaryEdit, Result::Storage);
+        client.call(Op::SetSecondaryScale, {0}, Result::Storage);
+    }
+    client.f.tick(Event::NONE, Event::NONE, false, 5000);
     if constexpr (groupCount == 2)
     {
         secondaryEdit[0] = 0;
         client.call(Op::SetSecondaryScale, secondaryEdit, Result::Invalid);
         secondaryEdit[0] = 1;
+        client.call(Op::SetSecondaryScale, secondaryEdit);
+
+        // The old secondary no longer conflicts with a primary-only edit after readback.
+        testFailAckKey = "SCALE_ID";
+        client.call(Op::SetSecondaryScale, {0}, Result::Storage);
+        testFailAckKey.clear();
+        client.call(Op::SetScale, secondary, Result::Storage);
+        client.f.tick(Event::NONE, Event::NONE, false, 5000);
+        client.call(Op::SetScale, secondary);
         client.call(Op::SetScale, dual);
         auto changedPrimary = primary;
         changedPrimary[2] = 123;
@@ -383,10 +418,10 @@ void wireQueries(Client &client)
                              Bytes{4, 0, 1, 1}})
         client.call(Op::ResetCounters, reset, Result::Invalid);
     client.call(Op::ResetCounters, {4, 0, 0, 0}, Result::Invalid);
-    client.busy = true;
+    client.access = CommandAccess::Operation;
     client.call(Op::ResetCounters, {4, 0, 0, 1}, Result::Busy);
     client.call(Op::ClearDiagnostics, {1}, Result::Busy);
-    client.busy = false;
+    client.access = CommandAccess::Free;
     client.f.save();
     testFailReadKey = "USAGE";
     client.f.handler.usageCounters().load(client.f.preferences);

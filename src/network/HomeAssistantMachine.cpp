@@ -37,33 +37,26 @@ Result editCleaning(const network::Command &command, CleaningControl &control)
 
 Result assignScale(const network::Command &command, ScaleControl &control, PreferenceHelper &store)
 {
-    scale::Identity primary{{}, uint8_t(command.text[6]), scale::Driver(command.text[7])};
-    std::copy_n(command.text.begin(), primary.address.size(), primary.address.begin());
-    auto secondary = control.secondaryIdentity();
+    scale::Identity identity{{}, uint8_t(command.text[6]), scale::Driver(command.text[7])};
+    std::copy_n(command.text.begin(), identity.address.size(), identity.address.begin());
     if constexpr (groupCount == 2)
-    {
-        if (command.index == 1)
-        {
-            secondary = command.value ? std::optional(primary) : std::nullopt;
-            // The shared setter rejects an empty primary before touching either assignment.
-            primary = control.scaleIdentity().value_or(scale::Identity{});
-        }
-    }
-    return Result(control.setScaleAssignments(primary, secondary, false, store));
+        if (!command.value)
+            return Result(control.setScaleSlot(scale::ClientSlot::Secondary, std::nullopt, false, store));
+    return Result(control.setScaleSlot(scale::ClientSlot(command.index), identity, false, store));
 }
 
 Result execute(const network::Command &command, MachineSettings &settings, StateHandler &state, PreferenceHelper &store,
-               bool waterOperationBlocked, bool externalEditAllowed)
+               CommandAccess access)
 {
     auto &control = settings.scale;
     if (command.kind == Kind::CancelArm)
     {
-        if (waterOperationBlocked)
+        if (remoteDisarmBlocked(access))
             return Result::Busy;
         control.disarmTeaching();
         return Result::Ok;
     }
-    if (!externalEditAllowed)
+    if (editsBlocked(access))
         return Result::Busy;
     auto &dose = settings.dose;
     auto &counters = state.usageCounters();
@@ -123,12 +116,12 @@ Result execute(const network::Command &command, MachineSettings &settings, State
 } // namespace
 
 void processCommand(MachineSettings &settings, StateHandler &state, PreferenceHelper &store,
-                    bool waterOperationBlocked, bool externalEditAllowed)
+                    CommandAccess access)
 {
     network::Command command;
     if (!network::takeCommand(command))
         return;
-    const auto result = execute(command, settings, state, store, waterOperationBlocked, externalEditAllowed);
+    const auto result = execute(command, settings, state, store, access);
     // Home Assistant shows the unchanged value again; only the log can say why.
     constexpr const char *reasons[]{"", "machine busy", "storage error", "not possible now", "confirmation outdated"};
     if (result != Result::Ok)

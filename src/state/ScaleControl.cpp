@@ -15,7 +15,6 @@ namespace
 using diagnostics::Code;
 using diagnostics::ScaleAbort;
 using diagnostics::journal;
-using Read = PreferenceHelper::Read;
 } // namespace
 
 ScaleControl::ScaleControl(Programming &reservation, CorrectionSink corrections)
@@ -29,19 +28,13 @@ ScaleControl::Channel::Channel(ScaleControl &control, scale::ClientSlot slot) : 
 
 void ScaleControl::loadSelection(PreferenceHelper &preferences)
 {
-    scale::Identity identity{};
-    const auto read = preferences.readScaleIdentity(identity, secondarySelection);
-    if (read == Read::Loaded)
-    {
-        selection = identity;
+    if (assignments.load(preferences))
         selectionSince = millis();
-    }
-    selectionRecord.loaded(read);
 }
 
 void ScaleControl::recover(PreferenceHelper &preferences)
 {
-    if (selectionRecord.readDue())
+    if (assignments.readDue())
         loadSelection(preferences);
 }
 
@@ -62,71 +55,64 @@ void ScaleControl::endSearch()
     scale::searchClient(false);
 }
 
+CommandResult ScaleControl::saveSelection(const ScaleAssignments::Pair &next, bool busy, PreferenceHelper &preferences)
+{
+    if (assignments.ready() && next == assignments.current())
+        return CommandResult::Ok;
+    if (editBlocked(busy))
+        return CommandResult::Busy;
+    // An edit cannot replace or remove an assignment we could not read.
+    if (!assignments.ready() || !assignments.save(next, preferences))
+        return CommandResult::StorageError;
+    endSearch();
+    selectionSince = millis();
+    return CommandResult::Ok;
+}
+
+CommandResult ScaleControl::setScaleSlot(scale::ClientSlot slot, std::optional<scale::Identity> identity,
+                                         bool busy, PreferenceHelper &preferences)
+{
+    if constexpr (groupCount == 2)
+    {
+        if (!assignments.ready())
+        {
+            if (identity && !scale::validIdentity(*identity))
+                return CommandResult::Invalid;
+            return editBlocked(busy) ? CommandResult::Busy : CommandResult::StorageError;
+        }
+        if (slot == scale::ClientSlot::Secondary)
+            return setScaleAssignments(scaleIdentity().value_or(scale::Identity{}), identity, busy, preferences);
+    }
+    return setScaleAssignments(identity.value_or(scale::Identity{}), secondaryIdentity(), busy, preferences);
+}
+
 CommandResult ScaleControl::setScaleAssignments(const scale::Identity &primary, std::optional<scale::Identity> secondary,
-                                          bool busy, PreferenceHelper &preferences)
+                                                bool busy, PreferenceHelper &preferences)
 {
     if (!scale::validIdentity(primary))
         return CommandResult::Invalid;
-    if (secondary)
+    if constexpr (groupCount == 1)
     {
-        if constexpr (groupCount == 1)
-            return CommandResult::Invalid;
-        else if (!scale::validIdentity(*secondary) || scale::samePeer(primary, *secondary))
+        if (secondary)
             return CommandResult::Invalid;
     }
-    if (selection == primary)
-    {
-        if constexpr (groupCount == 1)
-            return CommandResult::Ok;
-        else if (secondarySelection == secondary)
-            return CommandResult::Ok;
-    }
-    if (editBlocked(busy))
-        return CommandResult::Busy;
-    if (selectionRecord.state() == RecordState::Unavailable)
-        return CommandResult::StorageError; // A group-specific edit cannot replace an assignment we could not read.
-    if (!preferences.writeScaleIdentity(primary, secondary))
-    {
-        journal.record(Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
-        return CommandResult::StorageError;
-    }
-    endSearch();
-    selection = primary;
-    secondarySelection = secondary;
-    selectionSince = millis();
-    selectionRecord.loaded(Read::Loaded);
-    return CommandResult::Ok;
+    else if (secondary && (!scale::validIdentity(*secondary) || scale::samePeer(primary, *secondary)))
+        return CommandResult::Invalid;
+    return saveSelection({primary, secondary}, busy, preferences);
 }
 
 CommandResult ScaleControl::clearScaleAssignments(bool busy, PreferenceHelper &preferences)
 {
-    // An unavailable record has no selection yet, but may still be there.
-    if (!selection && selectionRecord.ready())
-        return CommandResult::Ok;
-    if (editBlocked(busy))
-        return CommandResult::Busy;
-    if (selectionRecord.state() == RecordState::Unavailable)
-        return CommandResult::StorageError; // The assignment would return with the next successful read.
-    if (!preferences.removeScaleIdentity())
-    {
-        journal.record(Code::SettingsWrite, uint8_t(diagnostics::Setting::Scale));
-        return CommandResult::StorageError;
-    }
-    endSearch();
-    selection.reset();
-    secondarySelection.reset();
-    selectionSince = millis();
-    selectionRecord.loaded(Read::Missing);
-    return CommandResult::Ok;
+    return saveSelection({}, busy, preferences);
 }
 
-const std::optional<scale::Identity> &ScaleControl::scaleIdentity() const { return selection; }
-const std::optional<scale::Identity> &ScaleControl::secondaryIdentity() const { return secondarySelection; }
+const std::optional<scale::Identity> &ScaleControl::scaleIdentity() const { return assignments.current().primary; }
+const std::optional<scale::Identity> &ScaleControl::secondaryIdentity() const { return assignments.current().secondary; }
 
 unsigned ScaleControl::channelIndex(int group) const
 {
     if constexpr (groupCount == 2)
-        return secondarySelection && group == 2 ? 1 : 0;
+        return secondaryIdentity() && group == 2 ? 1 : 0;
     else
         return 0;
 }
@@ -141,18 +127,18 @@ void ScaleControl::poll(bool enabled)
     if ((session == scale::Program::Open || session == scale::Program::Armed) &&
         uint32_t(millis() - sessionAt) >= scale::sessionTimeoutMs)
         finishSession(false);
-    const bool connect = enabled && selection && !selectionSince && !searchedAt;
+    const bool connect = enabled && scaleIdentity() && !selectionSince && !searchedAt;
     auto &primary = channels.front();
     primary.update(scale::pollClient(primary.slot, connect, primary.tareRequest()));
     if constexpr (groupCount == 2)
     {
         auto &secondary = channels.back();
-        secondary.update(scale::pollClient(secondary.slot, connect && secondarySelection.has_value(), secondary.tareRequest()));
+        secondary.update(scale::pollClient(secondary.slot, connect && secondaryIdentity().has_value(), secondary.tareRequest()));
     }
     // Keep polling disabled until the radio task has shut down the old peer and cleared its samples.
     if (selectionSince.has_value())
     {
-        if (scale::selectClientScales(selection, secondarySelection))
+        if (scale::selectClientScales(scaleIdentity(), secondaryIdentity()))
         {
             selectionSince.reset();
             journal.condition(Code::ScaleHandoffTimeout, 0, false);
@@ -203,6 +189,8 @@ CommandResult ScaleControl::program(scale::Program state, uint16_t weight)
     // A session shot comes first until its result is saved.
     if (anyActive() || session == Program::Saving)
         return CommandResult::Busy;
+    if (!assignments.ready())
+        return CommandResult::StorageError; // A reservation would prevent the idle readback.
     if (!reservesProgramming())
     {
         if (state == Program::Armed)
@@ -403,6 +391,9 @@ bool ScaleControl::begin(int group, GroupHeadButtonEvent button, uint32_t now, c
 
 bool ScaleControl::Channel::begin(int group, GroupHeadButtonEvent button, uint32_t now, const std::optional<WeightDose> &dose)
 {
+    // Until an uncertain assignment is read back, the connected scale may not be the saved one.
+    if (!control.assignments.ready())
+        return false;
     // A negative weight is tared away before any water flows.
     if (owner || saving() || link(now) != scale::Link::Ready || sample.interrupted)
         return false;

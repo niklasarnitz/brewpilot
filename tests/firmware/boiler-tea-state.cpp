@@ -72,7 +72,8 @@ void boilerSamplingAndOverfill()
     machine.sample(1001);
     require(machine.state.outputs().fill, "still-dry boiler must keep filling");
     machine.sample(1000);
-    require(machine.state.outputs().fill, "first full sample must enter intentional overfill");
+    require(machine.state.outputs().fill && machine.boiler.updateReadiness() == UpdateReadiness::Blocked,
+            "first full sample enters overfill and cannot authorize an update");
     machine.step(2000);
     require(machine.state.outputs().fill && testPins[pins::OUT_BOILER_VOLTAGE] == LOW,
             "overfill must still run at exactly 2000ms");
@@ -86,7 +87,7 @@ void boilerSamplingAndOverfill()
 
     testAdcFailure = AdcFailure::Read;
     machine.sample(0);
-    require(!machine.state.outputs().fill && !machine.boiler.confirmedFull(),
+    require(!machine.state.outputs().fill && machine.boiler.updateReadiness() == UpdateReadiness::Blocked,
             "failed conversion stops filling without confirming a full boiler");
     machine.step(2000);
     require(testPins[pins::OUT_BOILER_VOLTAGE] == LOW, "failed sample must not cause immediate retries");
@@ -96,11 +97,11 @@ void boilerSamplingAndOverfill()
     machine.sample(0);
     testAdcFailure = AdcFailure::Read;
     machine.sample(0);
-    require(!machine.state.outputs().fill && !machine.boiler.confirmedFull(),
+    require(!machine.state.outputs().fill && machine.boiler.updateReadiness() == UpdateReadiness::Blocked,
             "failed overfill sample must not retain the earlier wet reading");
     testAdcFailure = AdcFailure::None;
     machine.sample(0);
-    require(machine.boiler.confirmedFull(), "successful zero is a real wet reading");
+    require(machine.boiler.updateReadiness() == UpdateReadiness::Ready, "successful zero is a real wet reading");
 }
 
 void boilerFillingHasNoDeadline()
@@ -148,9 +149,9 @@ bool relayOn(uint8_t pin, bool inverted)
 void firmwareUpdateNeedsSettledMachine()
 {
     StateMachineFixture machine;
-    auto ready = [&] { return machine.handler.readyForFirmwareUpdate(); };
-    auto canPrepare = [&] { return machine.handler.readyForFirmwareUpdate(false); };
-    require(!ready() && !canPrepare(), "a boiler not yet measured is not confirmed full");
+    auto ready = [&] { return machine.handler.updateReadiness() == UpdateReadiness::Ready; };
+    auto blocked = [&] { return machine.handler.updateReadiness() == UpdateReadiness::Blocked; };
+    require(blocked(), "a boiler not yet measured is not confirmed full");
     machine.tick(); // Powers the probe; the fixture's probe reads full.
     require(!ready(), "a powered but unread probe is not confirmed full");
     machine.tick();
@@ -171,9 +172,9 @@ void firmwareUpdateNeedsSettledMachine()
 
     testAdcFailure = AdcFailure::Read;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
-    require(!ready() && canPrepare(), "a routine sample blocks flash admission without invalidating preparation");
+    require(!ready() && !blocked(), "a routine sample blocks flash admission without invalidating preparation");
     machine.tick();
-    require(!ready() && !canPrepare() && !machine.state.outputs().fill && testPins[pins::OUT_BOILER_VOLTAGE] == LOW,
+    require(blocked() && !machine.state.outputs().fill && testPins[pins::OUT_BOILER_VOLTAGE] == LOW,
             "an ADC error invalidates prior full confirmation and blocks preparation as well as flash admission");
     testAdcFailure = AdcFailure::None;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
@@ -196,7 +197,7 @@ void firmwareUpdateNeedsSettledMachine()
     testProbe = 1001;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
     machine.tick();
-    require(machine.state.outputs().fill && !ready() && !canPrepare(), "filling blocks preparation and flash admission");
+    require(machine.state.outputs().fill && blocked(), "filling blocks preparation and flash admission");
     testProbe = 0;
     machine.tick(Event::NONE, Event::NONE, false, 2001);
     machine.tick();
@@ -228,7 +229,7 @@ void firmwareUpdateKeepsBoilerFilled()
         const auto read = [&](int value) {
             testProbe = value;
             m.tick(Event::NONE, Event::NONE, false, 2001);
-            require(!m.handler.readyForFirmwareUpdate(), "a pending probe blocks the restart");
+            require(m.handler.updateReadiness() != UpdateReadiness::Ready, "a pending probe blocks the restart");
             m.tick();
         };
         read(2000);
@@ -237,17 +238,17 @@ void firmwareUpdateKeepsBoilerFilled()
         if (error) testAdcFailure = AdcFailure::Read;
         read(2000);
         testAdcFailure = AdcFailure::None;
-        require(!m.state.outputs().fill && !m.handler.readyForFirmwareUpdate(),
+        require(!m.state.outputs().fill && m.handler.updateReadiness() != UpdateReadiness::Ready,
                 "a dry or failed overfill reading cannot authorize restart");
         read(0);
-        require(m.handler.readyForFirmwareUpdate(), "wet retry authorizes restart while OTA stays active");
+        require(m.handler.updateReadiness() == UpdateReadiness::Ready, "wet retry authorizes restart while OTA stays active");
     }
     StateMachineFixture machine;
     const auto &relays = machineConfig.relayConfig;
     machine.volumes.tea.setDuration(60000, false);
     machine.tick();
     machine.tick();
-    require(machine.handler.readyForFirmwareUpdate(), "the update starts on a settled machine");
+    require(machine.handler.updateReadiness() == UpdateReadiness::Ready, "the update starts on a settled machine");
 
     machine.state.updatingFirmware = true;
     require(machine.state.settingsBlockedByOperation(), "settings changes over BLE are refused during the update");

@@ -370,13 +370,14 @@ ota::Result download(const char *url, uint32_t size,
 
 bool canWriteNewShotSlots() { return bootImage == BootImage::Confirmed; }
 
-bool loop(bool settled, bool boilerFilling, bool probeSettling, bool directRestartAllowed)
+bool loop(UpdateReadiness readiness, bool directRestartAllowed)
 {
+    const bool settled = readiness == UpdateReadiness::Ready;
     if (bootImage == BootImage::Unchecked)
         bootImage = readRunningImage();
     // A new image must run for 30 s with Bluetooth before an update may overwrite the previous one.
     static ota::Probation probation;
-    bootIsConfirmed = probation.poll(settled && !boilerFilling, bootImage == BootImage::Confirmed, reachable, millis(), confirmRunningImage);
+    bootIsConfirmed = probation.poll(settled, bootImage == BootImage::Confirmed, reachable, millis(), confirmRunningImage);
 
     // Never wait on flash writes or TLS I/O. Only the BLE task sends notifications.
     auto &update = shared();
@@ -385,8 +386,8 @@ bool loop(bool settled, bool boilerFilling, bool probeSettling, bool directResta
     // Read the clock under the lock, so it is never older than the latest write's progress time.
     const uint32_t now = millis();
     // An image still on probation must not be replaced; the next request is refused as busy.
-    const bool ready = settled && bootIsConfirmed && !boilerFilling;
-    const bool waitForProbe = probeSettling && bootIsConfirmed;
+    const bool ready = settled && bootIsConfirmed;
+    const bool waitForProbe = readiness == UpdateReadiness::Sampling && bootIsConfirmed;
     update.ready = ready || waitForProbe; // Direct HTTPS preflight cannot change flash.
     const bool direct = update.session.isDownload();
     const bool defer = waitForProbe && update.session.progress().phase == ota::Phase::Waiting;
@@ -395,7 +396,7 @@ bool loop(bool settled, bool boilerFilling, bool probeSettling, bool directResta
     updateMode = update.session.active();
     bleRadioNeeded = updateMode && !update.session.isDownload();
     // A dry overfill reading or ADC error can close the valve without confirming fullness.
-    const bool restart = update.session.restartDue(now) && settled && !boilerFilling && (!direct || directRestartAllowed);
+    const bool restart = update.session.restartDue(now) && settled && (!direct || directRestartAllowed);
     xSemaphoreGive(update.lock);
     if (restart)
         ESP.restart();

@@ -61,12 +61,8 @@ void loop()
         return;
     }
     const auto startedAt = esp_timer_get_time();
-    const bool settled = stateHandler.readyForFirmwareUpdate();
-    state.updatingFirmware = firmwareUpdate::loop(settled, state.outputs().fill,
-                                                  !settled && stateHandler.readyForFirmwareUpdate(false),
-                                                  releaseService::directRestartAllowed());
-    const bool wasBlocked = state.settingsBlockedByOperation();
-    const bool wasProgramming = state.programming.busy();
+    state.updatingFirmware = firmwareUpdate::loop(stateHandler.updateReadiness(), releaseService::directRestartAllowed());
+    const auto atStart = stateHandler.commandAccess();
 
     auto &scale = machineSettings.scale;
     if (state.updatingFirmware)
@@ -77,12 +73,11 @@ void loop()
     stateHandler.applyOutputs(stateActor);
     stateHandler.persist(preferenceHelper, firmwareUpdate::canWriteNewShotSlots());
 
-    // Operations ending in this pass still block edits until the next one.
-    const bool blocked = wasBlocked || state.settingsBlockedByOperation();
-    radios.processCommands(state, blocked, wasProgramming);
-    const bool idle = !blocked && !wasProgramming && !state.programming.busy();
-    releaseService::setMachineReady(idle && stateHandler.readyForFirmwareUpdate(false), firmwareUpdate::bootConfirmed(),
-                                    !stateHandler.readyForFirmwareUpdate());
+    radios.processCommands(atStart);
+    const bool idle = !editsBlocked(stateHandler.commandAccess(atStart));
+    // Read again: this pass may have started a drink or finished a probe sample.
+    releaseService::setMachineReady(idle ? stateHandler.updateReadiness() : UpdateReadiness::Blocked,
+                                    firmwareUpdate::bootConfirmed());
 
     const auto snapshot = stateHandler.snapshot();
     diagnostics::journalConditions(snapshot, stateHandler.probe().raw);

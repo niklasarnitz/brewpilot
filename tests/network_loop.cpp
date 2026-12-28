@@ -31,8 +31,9 @@ static unsigned releaseCommands;
 static bool checkRunning;
 static bool updateInstalling;
 static releaseService::Publication firmware{"{}", "{}", "ticket"};
-void releaseService::poll(bool, bool, uint64_t, ota::AttachTrust) {}
-void releaseService::skipCheck() {}
+void releaseService::poll(bool, bool, ota::AttachTrust) {}
+static bool skippedCheck;
+void releaseService::skipCheck() { skippedCheck = true; }
 bool releaseService::checking() { return checkRunning; }
 bool releaseService::installing() { return updateInstalling; }
 void releaseService::resetMqtt() {}
@@ -49,7 +50,9 @@ static auto stored = network::encode({1883, "first", "password", "old", "u", "se
 static bool failRead;
 static bool unavailableRead;
 static bool failWrite;
+static bool loseWriteAck;
 static unsigned writes;
+static unsigned storageAccesses;
 static std::string savedName = "Saved Café";
 static bool failNameWrite;
 static auto nameRead = PreferenceHelper::Read::Loaded;
@@ -67,6 +70,7 @@ bool PreferenceHelper::writeMachineName(std::string_view name)
 }
 network::Packet PreferenceHelper::readNetwork(Read *read)
 {
+    ++storageAccesses;
     if (read)
     {
         *read = stored.length ? Read::Loaded : Read::Missing;
@@ -80,6 +84,7 @@ network::Packet PreferenceHelper::readNetwork(Read *read)
 static bool failDrop = false;
 PreferenceHelper::Read PreferenceHelper::dropNetwork()
 {
+    ++storageAccesses;
     if (failDrop)
         return Read::Unavailable;
     stored = {};
@@ -87,17 +92,19 @@ PreferenceHelper::Read PreferenceHelper::dropNetwork()
 }
 bool PreferenceHelper::writeNetwork(const network::Packet &packet)
 {
+    ++storageAccesses;
     if (failWrite)
         return false;
     ++writes;
     stored = packet;
-    return true;
+    return !loseWriteAck;
 }
 
 namespace
 {
 struct Finished {};
 network::Settings saved;
+unsigned applied;
 NimBLEService service;
 
 void sendCommandTopic(std::string_view topic, std::string_view value, bool retained = false, bool fragmented = false)
@@ -176,6 +183,10 @@ void testReconfiguration()
     submitPacket(off, sizeof(off), storageError);
     assert(!writes && network::settingsUnreadable() && service.characteristics[1]->read(peer) == std::vector<uint8_t>{0});
     unavailableRead = false;
+    const auto before = applied;
+    fake::now += 5000;
+    processSettings(false);
+    assert(!settingsUnreadable() && applied == before); // The running connection already has these settings.
     submit(true, false, 3);
     submit(false, true, 3);
     assert(!writes && !strcmp(saved.ssid, "first") && !strcmp(saved.host, "old"));
@@ -186,7 +197,7 @@ void testReconfiguration()
     sendSetting("cleaning_cycles", "9");
     beforeSend = nullptr;
     assert(writes == 1 && !strcmp(saved.wifiPassword, "password") && !strcmp(saved.password, "secret"));
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Free);
     assert(!takeCommand(command));
     sendSetting("scale_mode", "Volumetric");
     sendSetting("cleaning_cycles", "8");
@@ -197,7 +208,7 @@ void testCommandBurst()
 {
     using namespace network;
     Command command;
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Free);
     broker.event(nullptr, nullptr, MQTT_EVENT_ANY, nullptr);
     sendCommandTopic("brewpilot/test/cleaning_cycles/set", "255", true);
     sendCommandTopic("brewpilot/test/cleaning_cycles/set", "255", false, true);
@@ -235,43 +246,43 @@ void testCommandBurst()
         sendSetting("cleaning_cycles", "9");
     sendSetting("cleaning_cycles", "10");
     assert(pending.size() == 4);
-    setCommandBusy(true, false);
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Operation);
+    setCommandAccess(CommandAccess::Free);
     assert(!takeCommand(command) && pending.empty());
     sendSetting("scale_mode", "Volumetric");
     sendSetting("cleaning_cycles", "7");
-    setCommandBusy(true, false);
+    setCommandAccess(CommandAccess::Operation);
     for (int i = 0; i < 8; ++i)
         sendSetting("cleaning_cycles", "6");
     assert(!takeCommand(command));
     sendSetting("scale_mode", "Volumetric");
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Free);
     assert(!takeCommand(command));
 
     // The MQTT task resumes an interrupted enqueue after STOP.
-    beforeSend = [] { setCommandBusy(true, false); setCommandBusy(false, false); };
+    beforeSend = [] { setCommandAccess(CommandAccess::Operation); setCommandAccess(CommandAccess::Free); };
     sendSetting("cleaning_cycles", "7");
     beforeSend = nullptr;
     assert(!takeCommand(command));
 
     sendSetting("scale_mode", "Volumetric");
-    setCommandBusy(false, true);
+    setCommandAccess(CommandAccess::Programming);
     sendSetting("cleaning_cycles", "8");
     assert(!takeCommand(command));
     sendSetting("cancel_arm", "PRESS");
     assert(takeCommand(command) && command.kind == Command::Kind::CancelArm);
     sendSetting("scale_mode", "Volumetric");
     sendSetting("clear_diagnostics", "PRESS");
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Free);
     assert(!takeCommand(command));
     sendSetting("reset_usage", "PRESS"); // The old un-ticketed payload is no longer a command.
     assert(!takeCommand(command));
     sendSetting("scale_mode", "Volumetric");
     assert(!takeCommand(command));
-    setCommandBusy(false, true);
+    setCommandAccess(CommandAccess::WeightSession);
     sendSetting("cancel_arm", "PRESS");
     assert(takeCommand(command) && command.kind == Command::Kind::CancelArm);
-    setCommandBusy(false, false);
+    setCommandAccess(CommandAccess::Free);
 }
 
 void testBleSettings()
@@ -311,7 +322,9 @@ void testBleSettings()
     write({1, 73, 0x80, 0});
     write({1, 74, 0x80, 0});
     status(74, Result::Busy);
+    const auto accesses = storageAccesses;
     network::processSettings(true);
+    assert(storageAccesses == accesses);
     status(73, Result::Busy);
     write({1, 75, 0x80, 0});
     failWrite = true;
@@ -341,6 +354,7 @@ void xQueueOverwrite(QueueHandle_t queue, const network::Settings *settings)
 {
     assert(*queue == sizeof(saved));
     saved = *settings;
+    ++applied;
 }
 
 uint8_t linkStatus()
@@ -375,7 +389,7 @@ void publishJournal(uint32_t events)
 bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t wait)
 {
     assert(*queue == sizeof(saved));
-    static unsigned step = 0;
+    static int step = -1;
     static unsigned plainClients = 0;
     static unsigned configsBefore = 0;
     network::Command command;
@@ -393,7 +407,10 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     }
     switch (step++)
     {
+    case -1:
+        return false; // No configuration received yet.
     case 0:
+        assert(!skippedCheck); // The initial read is pending, not confirmed disabled.
         assert(wait == 250 && !WiFi.isConnected());
         *settings = saved;
         return true;
@@ -560,9 +577,9 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(broker.configs - configsBefore == 14 + 12 * groupCount);
         assert(broker.details == 1 && broker.diagnostics == 1);
         const auto clear = actionPayload("clear_diagnostics");
-        network::setCommandBusy(false, true);
+        network::setCommandAccess(CommandAccess::Programming);
         sendSetting("clear_diagnostics", clear.c_str());
-        network::setCommandBusy(false, false);
+        network::setCommandAccess(CommandAccess::Free);
         sendSetting("clear_diagnostics", clear.c_str());
         assert(!network::takeCommand(command));
         homeAssistant::Details changed{};
@@ -838,14 +855,53 @@ int main()
     nameRead = PreferenceHelper::Read::Unavailable;
     start(inactive);
     assert(networkTask && inactive.characteristics.size() == 3 && !saved.port && network::settingsUnreadable());
-    unavailableRead = false;
     nameRead = PreferenceHelper::Read::Loaded;
     const auto enabled = stored;
+    fake::now += 5000;
+    network::processSettings(false); // Still unavailable, so the next retry waits again.
+    unavailableRead = false;
+    fake::now += 4999;
+    network::processSettings(false);
+    ++fake::now;
+    network::processSettings(true);
+    assert(network::settingsUnreadable() && !applied);
+    network::processSettings(false);
+    assert(!network::settingsUnreadable() && applied == 1 && !strcmp(saved.ssid, "first"));
+
+    // An edit can be the first successful read. Only a saved one replaces the recovered settings.
+    NimBLEConnInfo peer(1);
+    for (const uint8_t type : {2, 0})
+    {
+        saved = {};
+        unavailableRead = true;
+        start(inactive);
+        unavailableRead = false;
+        const uint8_t edit[]{1, 60, 0x80, type};
+        inactive.characteristics[0]->write(peer, edit, sizeof(edit));
+        network::processSettings(false);
+        assert(!network::settingsUnreadable() && saved.port == (type ? 1883 : 0));
+    }
+    assert(applied == 3 && writes == 1 && saved.generation == 1);
+    // A forget can reach flash even when its acknowledgement is lost during startup recovery.
+    stored = enabled;
+    unavailableRead = true;
+    start(inactive);
+    unavailableRead = false;
+    const uint8_t forget[]{1, 61, 0x80, 0};
+    inactive.characteristics[0]->write(peer, forget, sizeof(forget));
+    loseWriteAck = true;
+    network::processSettings(false);
+    loseWriteAck = false;
+    assert(inactive.characteristics[0]->read(peer).at(2) == uint8_t(CommandResult::StorageError));
+    assert(applied == 3 && network::settingsUnreadable());
+    fake::now += 5000;
+    network::processSettings(false);
+    assert(applied == 4 && !saved.ssid[0] && !network::settingsUnreadable());
+    writes = 0;
     stored = {};
     NimBLEService unconfigured;
     start(unconfigured);
     assert(!network::settingsUnreadable() && !saved.port);
-    NimBLEConnInfo peer(1);
     assert((unconfigured.characteristics[1]->read(peer) == std::vector<uint8_t>{1, 0, 0, 0, 0, 0, 0}));
     stored = {{99}, 1};
     NimBLEService corrupt;

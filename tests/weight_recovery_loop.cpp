@@ -11,18 +11,18 @@
 // Only the peripheral BLE server, network and updater are out of scope here.
 void queueBleLog(LogLine &) {}
 void startBle(const uint8_t *) { scale::startClient(false); }
-bool firmwareUpdate::loop(bool, bool, bool, bool) { return false; }
+bool firmwareUpdate::loop(UpdateReadiness, bool) { return false; }
 bool firmwareUpdate::canWriteNewShotSlots() { return true; }
 bool firmwareUpdate::needsBleRadio() { return false; }
 bool firmwareUpdate::bootConfirmed() { return true; }
-void releaseService::setMachineReady(bool, bool, bool) {}
+void releaseService::setMachineReady(UpdateReadiness, bool) {}
 void releaseService::persist(bool, bool) {}
 void releaseService::begin() {}
 std::optional<int> releaseService::takeInstallFailure() { return {}; }
 bool releaseService::directRestartAllowed() { return true; }
 void network::processSettings(bool) {}
 bool network::settingsUnreadable() { return false; }
-void network::setCommandBusy(bool, bool) {}
+void network::setCommandAccess(CommandAccess) {}
 void network::pause(bool) {}
 bool network::takeCommand(network::Command &) { return false; }
 bool network::detailsRequested() { return false; }
@@ -286,7 +286,8 @@ void lostLearningCup(int group, unsigned button)
 int main() try
 {
     testDigitalReadHook = readPanelPin;
-    require(preferenceHelper.writeScaleIdentity({assigned.bytes, assigned.type, scale::Driver::Bookoo}), "persist scale assignment");
+    require(preferenceHelper.writeScaleIdentity({assigned.bytes, assigned.type, scale::Driver::Bookoo}) == PreferenceHelper::WriteResult::Saved,
+            "persist scale assignment");
     setup();
     auto &control = machineSettings.scale;
     auto &dose = machineSettings.dose;

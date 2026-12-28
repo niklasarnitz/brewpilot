@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/CommandAccess.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -50,8 +51,7 @@ struct Machine
     StateHandler &state;
     ShotHistory &history;
     PreferenceHelper &store;
-    bool busy;
-    bool scaleStartBlocked = busy;
+    CommandAccess access;
 };
 
 uint32_t token(const Request &request);

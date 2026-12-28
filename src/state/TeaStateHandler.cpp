@@ -26,7 +26,8 @@ void TeaStateHandler::handleState(uint32_t now)
 
     // A Stop contact may still be debouncing at timeout. Neither it nor a contact
     // that predates a settings edit may start water or arm learning before release.
-    if (!stopOnly && buttons.tea == ButtonEventType::BUTTON_HELD && programming.claim(ProgrammingTarget::TEA))
+    if (!stopOnly && buttons.tea == ButtonEventType::BUTTON_HELD && machineSettings.tea.canProgram() &&
+        programming.claim(ProgrammingTarget::TEA))
     {
         isExtractingTeaWater = false;
         appLog("TEA", "Entered programming; press Tea to start learning");

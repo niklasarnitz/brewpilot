@@ -177,9 +177,9 @@ void testManifest()
         assert(!parse(malformed) && !newer);
 }
 
-void poll(bool online = true, uint64_t now = 1, bool clock = true) { releaseService::poll(online, clock, now, esp_crt_bundle_attach); }
+void poll(bool online = true, bool clock = true) { releaseService::poll(online, clock, esp_crt_bundle_attach); }
 
-void runWorker(bool online = true, uint64_t now = 1)
+void runWorker(bool online = true)
 {
     assert(task);
     unsigned passes = 0;
@@ -187,14 +187,14 @@ void runWorker(bool online = true, uint64_t now = 1)
         assert(++passes < 8);
         const auto writes = testBlobWrites;
         if (busyBeforePreparationWrite)
-            releaseService::setMachineReady(false, true);
+            releaseService::setMachineReady(UpdateReadiness::Blocked, true);
         releaseService::persist(false, false);
         assert(testBlobWrites == writes); // Neither a live pour nor a safety fill can write the record.
         if (samplingBeforePreparationWrite && passes == 1)
         {
             releaseService::persist(true, true);
             assert(testBlobWrites == writes); // Prepared also waits for a settled sample.
-            releaseService::setMachineReady(true, true);
+            releaseService::setMachineReady(UpdateReadiness::Ready, true);
         }
         if (downloads && result == ota::Result::Installed)
         {
@@ -207,7 +207,7 @@ void runWorker(bool online = true, uint64_t now = 1)
     std::exchange(task, nullptr)(argument);
     fake::onDelay = nullptr;
     assert(replies.empty());
-    poll(online, now);
+    poll(online);
 }
 
 // The next check reads this manifest.
@@ -317,7 +317,7 @@ int main(int argc, char **argv)
             releaseService::persist(true, true);
             assert(testBlobWrites == writes && haContains(R"("boot_outcome":"pending")"));
         }
-        releaseService::setMachineReady(true, true);
+        releaseService::setMachineReady(UpdateReadiness::Ready, true);
         if (recorded)
         {
             if (argv[1][0] <= '2')
@@ -387,7 +387,7 @@ int main(int argc, char **argv)
         assert(releaseService::checking() && !mayStartBluetooth(0));
         releaseService::skipCheck();
         assert(!releaseService::checking() && mayStartBluetooth(0));
-        releaseService::skipCheck(); // The network task repeats it on every pass.
+        releaseService::skipCheck();
         assert(!releaseService::checking());
         poll();
         assert(!task); // Bluetooth has the memory now.
@@ -396,16 +396,16 @@ int main(int argc, char **argv)
     if (scenario == "+slow-start")
     {
         releaseService::begin();
-        poll(false, 14);
-        poll(true, 14, false); // No clock, so no certificate check.
+        poll(false);
+        poll(true, false); // No clock, so no certificate check.
         readHeap(73, 50);
-        poll(true, 14);
+        poll();
         readHeap(100, 19);
-        poll(true, 14);
+        poll();
         readHeap(100, 50);
         assert(!task && !mayStartBluetooth(14));
         assert(mayStartBluetooth(15) && !releaseService::checking());
-        poll(true, 16);
+        poll();
         assert(!task && !statusContains("latest_version"));
         return 0;
     }
@@ -418,7 +418,7 @@ int main(int argc, char **argv)
         assert(!mayStartBluetooth(500)); // Never while a check holds the memory.
         poll();
         assert(mayStartBluetooth(2) && !task && haContains(R"("check_status":"transport")") && !statusContains("latest_version"));
-        poll(true, 100000);
+        poll();
         assert(!task && !takeInstallFailure()); // One check per start.
         return 0;
     }
@@ -485,7 +485,7 @@ int main(int argc, char **argv)
             assert(!releaseService::installing() && !mayStartBluetooth(1));
             if (const auto offered = releaseService::mqttStatus().ticket; !offered.empty())
             {
-                releaseService::setMachineReady(true, true);
+                releaseService::setMachineReady(UpdateReadiness::Ready, true);
                 assert(!install(offered) && haContains(R"("command_status":"busy")")); // The restart would drop it.
             }
             releaseService::persist(true, true);
@@ -522,11 +522,11 @@ int main(int argc, char **argv)
         assert(statusContains(R"("phase":"installing")") && statusContains(R"("update_percentage":0)"));
         assert(releaseService::mqttStatus().ticket.empty() && !task);
         releaseService::resetMqtt();
-        releaseService::setMachineReady(false, true); // The boiler fills first.
+        releaseService::setMachineReady(UpdateReadiness::Blocked, true); // The boiler fills first.
         poll();
-        releaseService::setMachineReady(true, false);
+        releaseService::setMachineReady(UpdateReadiness::Ready, false);
         poll();
-        releaseService::setMachineReady(true, true, true);
+        releaseService::setMachineReady(UpdateReadiness::Sampling, true);
         poll();
         assert(!task);
         if (kind == "never-ready")
@@ -535,7 +535,7 @@ int main(int argc, char **argv)
             failed(4);
             return 0;
         }
-        releaseService::setMachineReady(true, true);
+        releaseService::setMachineReady(UpdateReadiness::Ready, true);
         readHeap(95, 26);
         poll();
         assert(!task);
@@ -544,7 +544,7 @@ int main(int argc, char **argv)
         assert(task && !mayStartBluetooth(1000));
         if (kind == "busy")
         {
-            releaseService::setMachineReady(false, true);
+            releaseService::setMachineReady(UpdateReadiness::Blocked, true);
             runWorker();
             assert(!downloads);
             failed(1);
@@ -578,7 +578,7 @@ int main(int argc, char **argv)
                 {
                     std::thread contended([] { releaseService::persist(true, true); });
                     contended.join(); // A held service lock must never make the control loop wait.
-                    releaseService::setMachineReady(false, true);
+                    releaseService::setMachineReady(UpdateReadiness::Blocked, true);
                 }
             };
             runWorker();
@@ -588,7 +588,7 @@ int main(int argc, char **argv)
         }
         else if (kind == "timeout")
         {
-            releaseService::setMachineReady(true, true, true);
+            releaseService::setMachineReady(UpdateReadiness::Sampling, true);
             samplingBeforePreparationWrite = true;
             runWorker();
             assert(downloads == 1 && statusContains(R"("update_percentage":null)") && statusContains(R"("install_result":4)"));
@@ -616,7 +616,7 @@ int main(int argc, char **argv)
     assert(!releaseService::installing() && !mayStartBluetooth(1));
     poll(false);
     assert(!task && releaseService::mqttStatus().ticket.empty() && !statusContains("latest_version"));
-    releaseService::setMachineReady(false, false); // The check waits for no boiler and no boot confirmation.
+    releaseService::setMachineReady(UpdateReadiness::Blocked, false); // The check waits for no boiler and no boot confirmation.
     poll();
     assert(task && releaseService::checking() && !mayStartBluetooth(500) && statusContains(R"("phase":"checking")"));
     // The latest release dropped this PCB. The real check must offer the older asset and signature.
@@ -629,7 +629,7 @@ int main(int argc, char **argv)
     const auto notConfirmed = ticket();
     assert(notConfirmed == ticket() && !install(notConfirmed) && haContains(R"("command_status":"busy")"));
     assert(!install(notConfirmed) && haContains(R"("command_status":"stale")"));
-    releaseService::setMachineReady(true, true);
+    releaseService::setMachineReady(UpdateReadiness::Ready, true);
     assert(haContains(R"("ready":true)"));
     const auto old = ticket();
     releaseService::resetMqtt();
@@ -643,34 +643,26 @@ int main(int argc, char **argv)
         const auto offered = ticket();
         assert(install(offered) && !install(offered) && releaseService::mqttStatus().ticket.empty());
         assert(statusContains(R"("update_percentage":0)"));
-        poll(true, 10);
-        releaseService::persist(true, true);
-        poll(true, 11);
-        releaseService::persist(true, true);
-        assert(!testBlobs.count("OTA_ATTEMPT"));
-        poll(true, 12);
         if (drop == Drop::NoWrite)
             testFailWriteKey = "OTA_ATTEMPT";
         testFailOpen = drop == Drop::NoStore;
-        releaseService::setMachineReady(drop != Drop::Busy, true);
+        releaseService::setMachineReady(drop == Drop::Busy ? UpdateReadiness::Blocked : UpdateReadiness::Ready, true);
         releaseService::persist(drop != Drop::InUse, drop != Drop::WaterOn);
         testFailWriteKey.clear();
         testFailOpen = false;
-        releaseService::setMachineReady(true, true);
+        releaseService::setMachineReady(UpdateReadiness::Ready, true);
         assert(!fake::restarted && !testBlobs.count("OTA_ATTEMPT") && takeInstallFailure() == reason);
         assert(statusContains(std::string(R"("install_result":)") + std::to_string(reason)) && statusContains(R"("update_percentage":null)"));
-        poll(true, 20);
+        poll();
         releaseService::persist(true, true);
         assert(!fake::restarted);
     }
 
-    releaseService::setMachineReady(true, true, true); // The probe settles, the request waits for it.
+    releaseService::setMachineReady(UpdateReadiness::Sampling, true); // The probe settles, the request waits for it.
     assert(install(ticket()));
-    poll(true, 30);
-    poll(true, 32);
     releaseService::persist(true, true);
     assert(!fake::restarted);
-    releaseService::setMachineReady(true, true);
+    releaseService::setMachineReady(UpdateReadiness::Ready, true);
     releaseService::persist(true, true);
     assert(fake::restarted && testBlobs.at("OTA_ATTEMPT").substr(0, 7) == "\x06v1.1.0" && !downloads && !task);
 }
