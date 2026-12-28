@@ -1,10 +1,8 @@
 import { type ComponentType, use, useCallback, useMemo, useRef, useState } from 'react';
-import { View } from 'react-native';
-import { Host, Picker } from '@expo/ui';
 import { useFocusEffect } from 'expo-router';
 import { machineCommands, type MachineCommands, MachineInputError } from '@/ble/machine-settings';
 import { Action } from '@/components/ui/action';
-import { Field } from '@/components/ui/field';
+import { Notice } from '@/components/ui/notice';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands } from '@/context/machine';
@@ -124,8 +122,8 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
   const ready = loaded && loaded.commands === commands;
   return (
     <SettingsScroll form>
-      {!!issue && <Text accessibilityRole="alert" tone="error">{issue}</Text>}
-      {!!error && <Text accessibilityRole="alert" tone="error">{error}</Text>}
+      <Notice message={issue} />
+      <Notice message={error} />
       {commands ? (
         <>
           {ready && <Content data={loaded.data} commands={commands} readVersion={loaded.version} blocked={pending || busy} run={(change) => void write(change)} />}
@@ -134,35 +132,5 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
         </>
       ) : <Text tone="muted">{online ? 'Machine commands are unavailable. Connect to a compatible machine.' : 'Waiting for the machine connection…'}</Text>}
     </SettingsScroll>
-  );
-}
-
-export function Choice({ label, options, value, onChange, blocked }: Readonly<{
-  label: string; options: readonly string[]; value: number; onChange: (value: number) => void; blocked?: boolean;
-}>) {
-  return (
-    <View className="flex-row flex-wrap items-center justify-between gap-2">
-      <Text>{label}</Text>
-      <Host matchContents>
-        <Picker accessibilityLabel={label} selectedValue={value} enabled={!blocked} onValueChange={onChange}>
-          {options.map((name, index) => <Picker.Item key={name} label={name} value={index} />)}
-        </Picker>
-      </Host>
-    </View>
-  );
-}
-
-export function NumberField({ label, initial, onChange, blocked, decimal }: Readonly<{
-  label: string; initial: string; onChange: (value: string) => void; blocked: boolean; decimal?: boolean;
-}>) {
-  return (
-    <View className="flex-row items-center gap-3">
-      <Text className="flex-1">{label}</Text>
-      <Field
-        className="w-32" accessibilityLabel={label} textAlign="center" selectTextOnFocus
-        keyboardType={decimal ? 'decimal-pad' : 'number-pad'} defaultValue={initial}
-        onChangeText={onChange} editable={!blocked}
-      />
-    </View>
   );
 }

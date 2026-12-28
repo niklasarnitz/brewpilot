@@ -1,10 +1,12 @@
 import { use, useState } from 'react';
-import { View } from 'react-native';
 import { type CounterReset, groupCounters, machineCounters, type MachineCommands } from '@/ble/machine-settings';
-import { Choice, CommandPage, type CommandForm } from '@/components/machine/command-page';
+import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { confirmChange } from '@/lib/confirm-change';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { Choice } from '@/components/ui/choice';
+import { Notice } from '@/components/ui/notice';
+import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 
@@ -41,25 +43,24 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Main
 
   return (
     <>
-      {!counts.reliable && <Text accessibilityRole="alert" tone="error">Stored counters are unavailable or not yet saved. Displayed counts may be incomplete.</Text>}
-      {counts.concurrent && <Text accessibilityRole="alert" tone="error">Cleaning and brewing are active at the same time.</Text>}
+      {!counts.reliable && <Notice message="Stored counters are unavailable or not yet saved. Displayed counts may be incomplete." />}
+      {counts.concurrent && <Notice message="Cleaning and brewing are active at the same time." />}
       <Card className="gap-3">
         <Text variant="headline">Usage counters</Text>
         <Choice label="Show counters for" options={areas} value={area} onChange={(value) => { setArea(value); setCounter(0); }} />
-        {ids.map((id, index) => (
-          <View key={`${group ?? 0}:${id}`} className="flex-row items-start justify-between gap-3">
-            <Text className="flex-1" variant="detail" tone="muted">{labels[index]}</Text>
-            <Text variant="detail" selectable>{values[index].toString()}</Text>
-          </View>
-        ))}
+        <Rows>
+          {ids.map((id, index) => (
+            <Row key={`${group ?? 0}:${id}`} label={labels[index]} value={values[index].toString()} />
+          ))}
+        </Rows>
         <Choice label="Counter to reset" options={options} value={counter} onChange={setCounter} blocked={blocked} />
-        <Action label="Reset selected counter" off={blocked}
+        <Action destructive label="Reset selected counter" off={blocked}
           run={() => reset(group ? { scope: 'groupCounter', group, counter } : { scope: 'machineCounter', counter },
             `${areas[area]}: ${selected}`, 'No other counter changes.')} />
-        {!!group && <Action label={`Reset group ${group} usage`} off={blocked}
+        {!!group && <Action destructive label={`Reset group ${group} usage`} off={blocked}
           run={() => reset({ scope: 'group', group }, `group ${group} usage`, 'The cleaning count, other group, and machine totals stay unchanged.')} />}
       </Card>
-      <Action label="Reset all usage" off={blocked}
+      <Action destructive label="Reset all usage" off={blocked}
         run={() => reset({ scope: 'usage' }, 'all usage counters', 'This clears machine and group usage counters. Cleaning counts stay unchanged.')} />
     </>
   );

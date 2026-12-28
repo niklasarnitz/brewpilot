@@ -11,6 +11,5 @@ export function useColors() {
     accent: c.primary,
     line: c.outlineVariant,
     error: c.error,
-    live: c.tertiary,
   };
 }

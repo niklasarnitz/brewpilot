@@ -18,7 +18,8 @@ module.exports = {
         accent: color('systemBlue', 'accent'),
         line: color('opaqueSeparator', 'line'),
         error: color('systemRed', 'error'),
-        live: color('systemGreen', 'live'),
+        // Fixed, because Material You has no green of its own.
+        live: '#30D158',
         'chart-weight': '#0A84FF',
         'chart-flow': '#30D158',
       },

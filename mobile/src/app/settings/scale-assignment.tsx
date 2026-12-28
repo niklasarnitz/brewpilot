@@ -1,12 +1,13 @@
 import { use } from 'react';
 import { View } from 'react-native';
-import { router } from 'expo-router';
 import { formatScaleAddress, sameScale, scaleDrivers, type MachineCommands, type ScaleIdentity } from '@/ble/machine-settings';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { confirmChange } from '@/lib/confirm-change';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { Notice } from '@/components/ui/notice';
+import { LinkRow } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useScaleSearch } from '@/hooks/use-scale-search';
@@ -50,8 +51,10 @@ function Assignment({ data, commands, blocked, run }: AssignmentForm) {
       )}
       <ScaleSearch data={data} dual={dual} commands={commands} blocked={blocked} run={run} />
       {supportsWeightLearning(data.mode, !!balance?.program, true) && (
-        <Action label="Program by weight" off={blocked || data.doseState !== 'loaded' || !!balance?.monitorLost}
-          run={() => router.push('/settings/program')} />
+        <Card className="py-0.5">
+          <LinkRow label="Program by weight" href="/settings/program"
+            off={blocked || data.doseState !== 'loaded' || !!balance?.monitorLost} />
+        </Card>
       )}
     </>
   );
@@ -68,7 +71,7 @@ function PairedScale({ title, scale, blocked, remove }: Readonly<{
       <Text variant="headline">{title}</Text>
       <Text>{scale ? scaleDrivers[scale.driver] : 'Not paired'}</Text>
       {scale && <Text variant="detail" tone="muted">{formatScaleAddress(scale.address)}</Text>}
-      {remove && <Action label={`Remove ${title.toLowerCase()}`} off={blocked} run={remove} />}
+      {remove && <Action destructive label={`Remove ${title.toLowerCase()}`} off={blocked} run={remove} />}
     </Card>
   );
 }
@@ -84,7 +87,7 @@ function ScaleSearch({ data: { primary, secondary }, dual, commands, blocked, ru
   return (
     <Card className="gap-3">
       <Text variant="headline">Nearby scales</Text>
-      {!!issue && <Text accessibilityRole="alert" tone="error">{issue}</Text>}
+      <Notice message={issue} />
       {found?.map((scale) => {
         const address = formatScaleAddress(scale.address);
         const paired = sameScale(scale, primary) || sameScale(scale, secondary);

@@ -1,8 +1,10 @@
 import { use } from 'react';
-import { Alert, Pressable, ScrollView, View } from 'react-native';
+import { Alert, ScrollView, View } from 'react-native';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { ShotChart } from '@/components/shot-chart';
+import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
@@ -76,22 +78,12 @@ function Details({ shot, remove }: Readonly<{
         {incomplete ? <Text variant="detail" tone="muted">Some samples are missing from this curve.</Text> : null}
       </Card>
       <Card className="py-0.5">
-        {rows.map(([label, value], i) => (
-          <View
-            key={label}
-            className={`min-h-12 flex-row items-center gap-3 border-line py-2 ${i ? 'ios:border-t-hairline' : ''}`}
-          >
-            <Text className="flex-1">{label}</Text>
-            <Text tone="muted" className="shrink text-right">
-              {value}
-            </Text>
-          </View>
-        ))}
+        <Rows>
+          {rows.map(([label, value]) => <Row key={label} label={label} value={value} />)}
+        </Rows>
       </Card>
       {remove ? (
-        <Pressable accessibilityRole="button" onPress={() => confirmRemoval(shot.key)} className="self-start py-3 active:opacity-60">
-          <Text tone="error">Delete from this phone</Text>
-        </Pressable>
+        <Action destructive label="Delete from this phone" run={() => confirmRemoval(shot.key)} />
       ) : null}
     </ScrollView>
   );

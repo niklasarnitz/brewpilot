@@ -7,10 +7,11 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { confirmChange } from '@/lib/confirm-change';
-import { Choice } from '@/components/machine/command-page';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Action } from '@/components/ui/action';
+import { Card } from '@/components/ui/card';
+import { Filter } from '@/components/ui/choice';
 import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
@@ -57,14 +58,16 @@ export default function Console() {
   return (
     <View className="flex-1 gap-3 bg-page px-4 ios:px-5">
       <TabHeader title="Logs" />
-      <Field accessibilityLabel="Search logs" placeholder="Search logs" autoCorrect={false} onChangeText={setSearch} />
-      <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <Choice label="Subsystem" options={['All', ...sources.slice(1)]} value={sourceIndex} onChange={(index) => setSource(sources[index])} />
-        <Choice label="Severity" options={logSeverities} value={severity} onChange={setSeverity} />
-      </View>
+      <Card className="gap-3">
+        <Field accessibilityLabel="Search logs" placeholder="Search logs" autoCorrect={false} onChangeText={setSearch} />
+        <View className="flex-row gap-3">
+          <Filter label="Severity" options={logSeverities} value={severity} onChange={setSeverity} />
+          <Filter label="Subsystem" options={['All', ...sources.slice(1)]} value={sourceIndex} onChange={(index) => setSource(sources[index])} />
+        </View>
+      </Card>
       <View className="flex-row flex-wrap items-center justify-between gap-2">
         <Action label={paused ? 'Resume' : 'Pause'} run={() => { setPaused(paused ? undefined : lines); if (paused) jump(); }} />
-        <Action label="Clear" off={!buffer.length && !lines.length} run={confirmClear} />
+        <Action destructive label="Clear" off={!buffer.length && !lines.length} run={confirmClear} />
         <ExportDiagnostics />
       </View>
       <View className="mb-3 flex-1">

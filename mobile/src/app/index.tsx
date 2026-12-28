@@ -9,6 +9,7 @@ import { PullTime } from '@/components/machine/pull-time';
 import { ScaleCard } from '@/components/machine/scale-card';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
+import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { activitiesFor } from '@/lib/activities';
@@ -141,15 +142,11 @@ export default function Dashboard() {
       ))}
       {balance && <ScaleCard balance={balance} />}
       <Card className="py-0.5">
-        {rows.map(([label, value, on], i) => (
-          <View
-            key={label}
-            className={`min-h-14 flex-row items-center gap-3 border-line ios:min-h-12 ${i ? 'ios:border-t-hairline' : ''}`}
-          >
-            <Text className="flex-1">{label}</Text>
-            <Text tone={on ? 'accent' : 'muted'}>{value}</Text>
-          </View>
-        ))}
+        <Rows>
+          {rows.map(([label, value, on]) => (
+            <Row key={label} label={label} value={value} tone={on ? 'accent' : 'muted'} />
+          ))}
+        </Rows>
       </Card>
     </ScrollView>
   );

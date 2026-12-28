@@ -1,8 +1,9 @@
 import { useCallback } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 import { buttons } from '@/ble/protocol';
 import { ShotChart } from '@/components/shot-chart';
 import { Card } from '@/components/ui/card';
+import { CloseButton } from '@/components/ui/close-button';
 import { Text } from '@/components/ui/text';
 import { weightsOf, type FinishedShot as Finished, type Shot } from '@/lib/shots';
 
@@ -24,10 +25,7 @@ export function FinishedShot({ shot, record, doseName, targetWeight, close }: Re
         <Text variant="detail" tone="muted" className="flex-1">
           Last shot · Group {shot.group} · {doseName || buttons[shot.button] || 'Shot'}
         </Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close chart" onPress={onClose} hitSlop={12}
-          className="px-2 active:opacity-60">
-          <Text variant="headline" tone="muted">✕</Text>
-        </Pressable>
+        <CloseButton label="Close chart" onPress={onClose} />
       </View>
       <View className="flex-row flex-wrap items-end justify-between gap-3">
         <Text variant="display" className="tabular-nums">{shot.seconds.toFixed(1)} s</Text>
