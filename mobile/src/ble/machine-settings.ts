@@ -312,19 +312,25 @@ export function machineCommands(request: MachineRequest) {
 export type MachineCommands = ReturnType<typeof machineCommands>;
 
 export async function readEvents(commands: Pick<MachineCommands, 'event'>) {
+  const events = await scanEvents(commands) ?? await scanEvents(commands);
+  if (!events) throw new Error('Journal changed during both scans');
+  return events;
+}
+
+async function scanEvents(commands: Pick<MachineCommands, 'event'>) {
   const events: DiagnosticEvent[] = [];
   for (let index = 0; index < 20; index++) {
     const { count, event } = await commands.event(index);
-    if (!event && index > 0) throw new Error('Journal cleared during scan');
+    if (!event && index > 0) return undefined;
     if (event) events.push(event);
     if (index + 1 >= count) break;
   }
   if (events.length === 20) {
-    // A shift can leave the oldest event unchanged. Check the last copy in its run.
+    // A shift can skip a different event between identical ones. Verify the whole leading run.
     const oldest = JSON.stringify(events[0]);
-    let index = 0;
-    while (JSON.stringify(events[index + 1]) === oldest) index++;
-    if (JSON.stringify((await commands.event(index)).event) !== oldest) throw new Error('Journal shifted during scan');
+    for (let i = 0; i < events.length && JSON.stringify(events[i]) === oldest; i++) {
+      if (JSON.stringify((await commands.event(i)).event) !== oldest) return undefined;
+    }
   }
   return events;
 }

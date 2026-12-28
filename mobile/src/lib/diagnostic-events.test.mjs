@@ -13,9 +13,33 @@ test('a repeated error in the same second is new when it shifts a full journal',
   let journal = previous;
   const commands = { event: async (i) => ({ count: journal.length, event: journal[i] }) };
   assert.deepEqual(newEvents(previous, await readEvents(commands)), []);
-  await assert.rejects(readEvents({ event: (i) => {
+  const recovered = await readEvents({ event: (i) => {
     if (i === 3) journal = shifted;
     return commands.event(i);
-  } }), /shifted/);
-  assert.deepEqual(newEvents(previous, await readEvents(commands)), [event(19)]);
+  } });
+  assert.deepEqual(newEvents(previous, recovered), [event(19)]);
+});
+
+test('a shift between identical errors separated by another error does not replay the journal', async () => {
+  const previous = Array.from({ length: 20 }, (_, i) => event(Math.max(2, i)));
+  previous[1].code = 8;
+  const shifted = [...previous.slice(1), event(20)];
+  let journal = previous;
+  const recovered = await readEvents({ event: async (i) => {
+    if (i === 1) journal = shifted;
+    return { count: journal.length, event: journal[i] };
+  } });
+  assert.deepEqual(recovered, shifted);
+});
+
+test('a clear restarts the scan once, even if the journal keeps changing', async () => {
+  let reads = 0;
+  const commands = { event: async () => ++reads === 1 ? { count: 2, event: event(1) } : { count: 0 } };
+  assert.deepEqual(await readEvents(commands), []);
+  reads = 0;
+  await assert.rejects(readEvents({ event: async (i) => {
+    reads++;
+    return i === 0 && reads < 5 ? { count: 2, event: event(1) } : { count: 0 };
+  } }), /changed/);
+  assert.equal(reads, 4);
 });
