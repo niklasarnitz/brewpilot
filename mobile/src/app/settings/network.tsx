@@ -1,4 +1,4 @@
-import { type ComponentProps, use, useCallback, useRef, useState } from 'react';
+import { type ComponentProps, Fragment, use, useCallback, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Host, Switch, type TextInputRef } from '@expo/ui';
@@ -46,6 +46,9 @@ const secretKeys = ['wifiPassword', 'mqttPassword'] as const;
 // "Remove" next to a saved password. An empty password field alone keeps it.
 const removedKey = { wifiPassword: 'wifiPasswordRemoved', mqttPassword: 'mqttPasswordRemoved' } as const;
 const wifiKeys: readonly string[] = ['mode', 'ssid', 'wifiPassword', 'wifiPasswordRemoved'];
+// A typed password must not end up with another network or broker.
+const passwordOwners = { wifiPassword: ['ssid'], mqttPassword: ['host', 'port', 'username'] } as const;
+
 // Passwords are never read back, so they start empty.
 function storedFields(config: Mqtt['config']) {
   const brokerMode = config?.tls ? 'tls' : 'plain';
@@ -79,7 +82,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const stored = storedFields(config);
   // A blank port stands for the default one.
   const edits = useEdits(stored,
-    (key, text) => key === 'port' ? text || defaultMqttPort(stored.mode as NetworkMode) : text, configFailed);
+    (key, text) => key === 'port' ? text || defaultMqttPort(stored.mode as NetworkMode) : text, configFailed, passwordOwners);
   const mode = edits.text('mode') as NetworkMode;
   const [reveal, setReveal] = useState(false);
   const [status, setStatus] = useState<'reading' | 'writing' | 'saving' | 'saved'>();
@@ -208,16 +211,23 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
               // The default port depends on the mode, so the field remounts with it.
               if (key === 'port') return <NumberField key={`${mode}:${edits.id(key)}`} {...input} />;
               return (
-                <TextField key={edits.id(key)} {...input} secureTextEntry={!!secret && !reveal}>
-                  {saved && !draft[secret] && (
-                    <Action
-                      destructive
-                      label="Remove"
-                      off={pending}
-                      run={() => edits.fill(removedKey[secret], 'yes')}
-                    />
+                <Fragment key={edits.id(key)}>
+                  <TextField {...input} secureTextEntry={!!secret && !reveal}>
+                    {saved && !draft[secret] && (
+                      <Action
+                        destructive
+                        label="Remove"
+                        off={pending}
+                        run={() => edits.fill(removedKey[secret], 'yes')}
+                      />
+                    )}
+                  </TextField>
+                  {edits.dropped(key) && (
+                    <Text variant="detail" tone="error">
+                      {key === 'wifiPassword' ? 'The saved network' : 'The saved MQTT connection'} changed, so the typed password was removed.
+                    </Text>
                   )}
-                </TextField>
+                </Fragment>
               );
             })}
             <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>

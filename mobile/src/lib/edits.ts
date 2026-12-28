@@ -1,7 +1,9 @@
-type Field = Readonly<{ stored: string; draft: string; version: number }>;
+type Field = Readonly<{ stored: string; draft: string; version: number; dropped?: boolean }>;
 
 // The text of a page's fields next to what the machine stores.
 export type Edits<K extends string> = Readonly<Record<K, Field>>;
+// Fields whose typed text belongs to the values of others, like a password to its network.
+export type Owners<K extends string> = Readonly<Partial<Record<K, readonly K[]>>>;
 // The value a text stands for, or undefined if it is not valid.
 export type Parse<K extends string> = (key: K, text: string) => unknown;
 
@@ -29,14 +31,16 @@ export function fillField<K extends string>(edits: Edits<K>, key: K, draft: stri
 }
 
 export function typeField<K extends string>(edits: Edits<K>, key: K, draft: string): Edits<K> {
-  return { ...edits, [key]: { ...edits[key], draft } };
+  return { ...edits, [key]: { ...edits[key], draft, dropped: false } };
 }
 
 // Takes over newly read values. Unsaved input stays, even if the stored value changed as well.
-export function mergeStored<K extends string>(edits: Edits<K> | undefined, stored: Readonly<Record<K, string>>, parse: Parse<K>) {
+// It is dropped only if one of its owners now has another value.
+export function mergeStored<K extends string>(edits: Edits<K> | undefined, stored: Readonly<Record<K, string>>, parse: Parse<K>,
+  owners?: Owners<NoInfer<K>>) {
   const keys = keysOf(stored);
   if (edits && keys.every((key) => edits[key]?.stored === stored[key])) return edits;
-  return mapFields(keys, (key) => {
+  const merged = mapFields(keys, (key) => {
     const next = { stored: stored[key], draft: stored[key], version: 0 };
     const old = edits?.[key];
     if (!old) return next;
@@ -44,11 +48,18 @@ export function mergeStored<K extends string>(edits: Edits<K> | undefined, store
     if (unsaved || old.draft === next.draft) return { ...old, stored: next.stored };
     return { ...next, version: old.version + 1 };
   });
+  if (!edits) return merged;
+  return mapFields(keys, (key) => {
+    const field = merged[key];
+    const moved = owners?.[key]?.some((owner) => parse(owner, edits[owner].draft) !== parse(owner, merged[owner].draft));
+    if (!moved || !isChanged(key, field, parse)) return field;
+    return { stored: field.stored, draft: field.stored, version: field.version + 1, dropped: true };
+  });
 }
 
 export function discardEdits<K extends string>(edits: Edits<K>) {
   return mapFields(keysOf(edits), (key) => {
     const { stored, draft, version } = edits[key];
-    return draft === stored ? edits[key] : { stored, draft: stored, version: version + 1 };
+    return draft === stored ? { stored, draft, version } : { stored, draft: stored, version: version + 1 };
   });
 }

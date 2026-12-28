@@ -50,6 +50,23 @@ test('a field that no longer exists takes its unsaved input with it', () => {
   assert.deepEqual(drafts(merged), { 'target:1': '', name: 'Lungo' });
 });
 
+test('a typed password is dropped if its network changes elsewhere, not if the network was typed too', () => {
+  const text = (_, value) => value;
+  const owners = { password: ['ssid'] };
+  const read = (edits, ssid) => mergeStored(edits, { ssid, password: '' }, text, owners);
+  const typed = typeField(read(undefined, 'Home'), 'password', 'secret123');
+
+  const dropped = read(typed, 'Other');
+  assert.deepEqual([drafts(dropped), dropped.password.dropped], [{ ssid: 'Other', password: '' }, true]);
+  assert.equal(typeField(dropped, 'password', 'n').password.dropped, false);
+  assert.ok(!discardEdits(dropped).password.dropped);
+
+  const own = read(typeField(typed, 'ssid', 'Cafe'), 'Other');
+  assert.deepEqual([drafts(own), own.password.dropped], [{ ssid: 'Cafe', password: 'secret123' }, false]);
+  // Reading back the own save keeps it as well.
+  assert.equal(read(own, 'Cafe').password.draft, 'secret123');
+});
+
 test('filling and discarding remount a field, typing does not', () => {
   const typed = typeField(start(), 'pump', '6000');
   assert.equal(typed.pump.version, 0);
