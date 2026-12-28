@@ -3,7 +3,8 @@ import { ShotResult } from '@/components/shot-result';
 import { CloseButton } from '@/components/ui/close-button';
 import { weightsOf, type FinishedShot as Finished, type Shot } from '@/lib/shots';
 
-// The machine's record arrives once the weight has settled. Until then the app's own samples stand in.
+// The machine's record arrives once the weight has settled. Until then the app's own samples stand in. The scale's
+// last reading also stays if the record has no weight.
 export function FinishedShot({ shot, record, name, twoGroups, targetWeight, close }: Readonly<{
   shot: Finished;
   record?: Shot;
@@ -14,13 +15,11 @@ export function FinishedShot({ shot, record, name, twoGroups, targetWeight, clos
 }>) {
   const onClose = useCallback(() => close(shot.key), [close, shot.key]);
   const summary = record?.incomplete ? undefined : record;
-  const watched = {
-    button: shot.button, duration: Math.round(shot.seconds * 10), targetWeight,
-    weight: Math.round((weightsOf(shot.curve).at(-1)?.v ?? 0) * 10),
-  };
+  const watched = { button: shot.button, duration: Math.round(shot.seconds * 10), targetWeight };
+  const weight = summary?.weight ?? Math.round((weightsOf(shot.curve).at(-1)?.v ?? 0) * 10);
   return (
-    <ShotResult shot={summary ?? watched} record={summary} name={name} curve={shot.curve}
-      lead={twoGroups ? `Last shot · Group ${shot.group} ·` : 'Last shot ·'}
+    <ShotResult shot={{ ...(summary ?? watched), weight }} name={name} curve={shot.curve}
+      lead={twoGroups ? `Last shot · Group ${shot.group}` : 'Last shot'}
       close={<CloseButton label="Close last shot" onPress={onClose} />} />
   );
 }

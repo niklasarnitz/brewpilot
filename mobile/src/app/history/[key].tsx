@@ -4,11 +4,13 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { hasTwoGroups } from '@/ble/protocol';
 import { ShotResult } from '@/components/shot-result';
 import { Action } from '@/components/ui/action';
+import { Card } from '@/components/ui/card';
+import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
 import { doseName } from '@/lib/doses';
-import { shotTime } from '@/lib/shot-format';
+import { shotDetails, shotTime } from '@/lib/shot-format';
 import { weightsOf, type Sample, type Shot } from '@/lib/shots';
 
 export default function ShotDetail() {
@@ -63,9 +65,14 @@ function Details({ shot }: Readonly<{ shot: Shot }>) {
       contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
     >
       <Stack.Screen options={{ title: shotTime(shot, hasTwoGroups(snapshot)) }} />
-      <ShotResult shot={shot} record={shot} name={doseName(settings, shot.button)} curve={curve.curve}>
+      <ShotResult shot={shot} name={doseName(settings, shot.button)} curve={curve.curve}>
         {!!hint && <Text variant="detail" tone={curve.status === 'failed' ? 'error' : 'muted'}>{hint}</Text>}
       </ShotResult>
+      <Card className="py-2.5">
+        <Rows>
+          {shotDetails(shot).map(([label, value]) => <Row key={label} label={label} value={value} />)}
+        </Rows>
+      </Card>
       {removeShot ? <Action destructive label="Delete from this phone" run={remove} /> : null}
     </ScrollView>
   );
