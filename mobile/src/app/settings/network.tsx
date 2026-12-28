@@ -1,5 +1,5 @@
 import { type PropsWithChildren, use, useCallback, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Host, Switch, type TextInputRef } from '@expo/ui';
 import { useFocusEffect } from 'expo-router';
@@ -62,9 +62,9 @@ export default function NetworkSettings() {
   const missing = mqtt === null
     ? 'Wi-Fi is not available on the machine right now. Restarting the machine may help.' : 'Reading network settings…';
   if (!mqtt) return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="px-4 py-4 ios:px-5">
+    <SettingsScroll>
       <Text tone="muted">{connected ? missing : 'Waiting for the machine connection…'}</Text>
-    </ScrollView>
+    </SettingsScroll>
   );
   return <NetworkForm mqtt={mqtt} />;
 }

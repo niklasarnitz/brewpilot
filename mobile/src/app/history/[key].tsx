@@ -1,11 +1,12 @@
 import { use, useCallback, useEffect, useState } from 'react';
-import { Alert, ScrollView, View } from 'react-native';
+import { Alert, View } from 'react-native';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { hasTwoGroups } from '@/ble/protocol';
 import { ShotResult } from '@/components/shot-result';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Row, Rows } from '@/components/ui/row';
+import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
@@ -64,10 +65,7 @@ function Details({ shot: latest }: Readonly<{ shot: Shot }>) {
     });
   }, [removeShot, shot.key]);
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-4 px-4 py-4 ios:px-5"
-    >
+    <SettingsScroll>
       <Stack.Screen options={{ title: shotTime(shot, hasTwoGroups(snapshot)) }} />
       <ShotResult shot={shot} name={doseName(settings, shot.button)} curve={curve}>
         {!!hint && <Text variant="detail" tone={status === 'failed' ? 'error' : 'muted'}>{hint}</Text>}
@@ -78,6 +76,6 @@ function Details({ shot: latest }: Readonly<{ shot: Shot }>) {
         </Rows>
       </Card>
       {removeShot ? <Action destructive label="Delete from this phone" run={remove} /> : null}
-    </ScrollView>
+    </SettingsScroll>
   );
 }

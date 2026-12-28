@@ -1,11 +1,11 @@
 import { use } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { buttons, hasTwoGroups } from '@/ble/protocol';
 import { FinishedShot } from '@/components/machine/finished-shot';
 import { GroupCard } from '@/components/machine/group-card';
 import { LiveShot } from '@/components/machine/live-shot';
 import { ScaleStatus } from '@/components/machine/scale-status';
-import { TabHeader } from '@/components/machine/tab-header';
+import { TabPage } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { LinkRow, Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
@@ -40,12 +40,7 @@ export default function Dashboard() {
   const reading = (scale?: (typeof scales)['shared']) => scale && scaleReading({ ...scale, monitorLost: balance?.monitorLost }, paired);
   const sharedScale = reading(scales.shared);
   return (
-    <ScrollView
-      className="bg-page"
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-4 px-4 pb-5 ios:px-5"
-    >
-      <TabHeader title="Machine" />
+    <TabPage title="Machine">
       <Text accessibilityLiveRegion="polite" className="font-medium">
         <Text tone={reconnecting ? 'error' : activityTone}>● </Text>
         {status}
@@ -98,6 +93,6 @@ export default function Dashboard() {
         <FinishedShot key={shot.key} shot={shot} record={shots.find(({ key }) => key === shot.key)}
           name={doseName(settings, shot.button)} twoGroups={twoGroups} targetWeight={targetWeights?.[shot.button] ?? 0} close={closeFinishedShot} />
       ))}
-    </ScrollView>
+    </TabPage>
   );
 }

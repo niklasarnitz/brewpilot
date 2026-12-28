@@ -1,8 +1,8 @@
 import { use } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { doseModeLabels, hasTwoGroups } from '@/ble/protocol';
 import { KeySymbol } from '@/components/dose-name';
-import { TabHeader } from '@/components/machine/tab-header';
+import { TabPage } from '@/components/machine/tab-header';
 import { BlockHint } from '@/components/ui/block-hint';
 import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
@@ -18,12 +18,7 @@ export default function Doses() {
   const { settings, settingsFresh, snapshot } = use(MachineContext)!;
   const loaded = settings?.doseState === 'loaded';
   return (
-    <ScrollView
-      className="bg-page"
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-4 px-4 pb-5 ios:px-5"
-    >
-      <TabHeader title="Doses" />
+    <TabPage title="Doses">
       {!settings && <Text variant="detail" tone="muted">Reading the doses…</Text>}
       {settings && !loaded && <Notice message={`${dosesUnavailable}.`} />}
       {hasTwoGroups(snapshot) && <Text variant="detail" tone="muted">Applies to both groups.</Text>}
@@ -46,7 +41,7 @@ export default function Doses() {
       <Card className="py-0.5">
         <LinkRow label="Dose mode" value={loaded ? doseModeLabels[settings.mode] : ''} href="/doses/mode" />
       </Card>
-    </ScrollView>
+    </TabPage>
   );
 }
 
