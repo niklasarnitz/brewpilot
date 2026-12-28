@@ -173,10 +173,11 @@ test('the machine card names the model only once and opens the name page', () =>
 
 const machines = [{ id: '0001ABCDEF23', name: 'Kitchen' }, { id: '0001ABCDEF24', name: 'Bar' }];
 
+const show = (props) => renderToStaticMarkup(React.createElement(Connect, {
+  notice: '', installNotice: '', restored: true, nearby: [], remembered: [], ...props,
+}));
+
 test('the start screen lists machines by name, with IDs only for equal names', () => {
-  const show = (props) => renderToStaticMarkup(React.createElement(Connect, {
-    notice: '', installNotice: '', restored: true, nearby: [], remembered: [], ...props,
-  }));
   const idle = { saved: machines[0], remembered: machines };
   assert.match(show(idle), /Kitchen.*Reconnect.*Search for other machines.*Bar/);
   assert.doesNotMatch(show(idle), /0001ABC/);

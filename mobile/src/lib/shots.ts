@@ -76,7 +76,7 @@ export function samplesMissing(curve: Sample[], seconds: number) {
 // Round axis from zero with at most four steps. It covers the minimum even if the values stay below it.
 export function chartAxis(value: number, minimum: number, steps: readonly number[]) {
   const needed = Math.max(value, minimum);
-  const step = steps.find((size) => needed / size <= 4) ?? steps[steps.length - 1];
+  const step = steps.find((size) => needed / size <= 4) ?? steps.at(-1) ?? needed;
   return { step, top: Math.ceil(needed / step) * step };
 }
 

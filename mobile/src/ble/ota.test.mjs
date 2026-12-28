@@ -109,7 +109,7 @@ test('rejects board failures, malformed status and unrelated sessions before sen
 });
 
 test('bounds retries without acknowledged progress', async () => {
-  const m = machine(...Array(10).fill(status(2)));
+  const m = machine(...Array.from({ length: 10 }, () => status(2)));
   m.device.mtu = 23;
   await assert.rejects(m.run(), /stalled/);
   assert.deepEqual(m.reads, [0, 48, 96, 144, 192, 240, 288]);

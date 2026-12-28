@@ -18,6 +18,12 @@ type Point = { t: number; v: number };
 const inset = { left: 28, right: 12, top: 6 };
 const ticks = ({ step, top }: Axis) => Array.from({ length: top / step + 1 }, (_, i) => i * step);
 
+function highest(points: readonly Point[]) {
+  let max = 0;
+  for (const { v } of points) max = Math.max(max, v);
+  return max;
+}
+
 function Plot({ points, axis, time, color, height, target, showTime }: Readonly<{
   axis: Axis;
   color: string;
@@ -75,8 +81,8 @@ export function ShotChart({ curve, seconds, target, weightShown }: Readonly<{
 }>) {
   const weights = weightsOf(curve);
   const flow = flowOf(curve);
-  const heaviest = weights.reduce((max, point) => Math.max(max, point.v), 0);
-  const fastest = flow.reduce((max, point) => Math.max(max, point.v), 0);
+  const heaviest = highest(weights);
+  const fastest = highest(flow);
   const time = chartAxis(Math.max(seconds, (curve.at(-1)?.t ?? 0) / 1000), 30, [10, 20, 30, 60, 120, 300, 600]);
   const weightLegend = weightShown ? 'Weight' : `Weight · max ${heaviest.toFixed(1)} g`;
   const targetLegend = target ? `Target ${target.toFixed(1)} g` : '';

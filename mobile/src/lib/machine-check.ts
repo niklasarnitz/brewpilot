@@ -40,7 +40,9 @@ export function machineCheck({ commands, twoGroups, previous, awake, onEvents, o
   }
 
   async function checkFaults() {
-    for (const code of [...codes]) {
+    // Only these: more can be added while it reads.
+    const pending = [...codes];
+    for (const code of pending) {
       const total = await commands.total(code).catch(() => undefined);
       if (stopped) return;
       if (!total) continue;

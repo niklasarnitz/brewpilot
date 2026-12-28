@@ -54,7 +54,7 @@ export default function Logs() {
   }, [buffer]);
   const sourceIndex = Math.max(0, sources.indexOf(source));
   // Newest first, because the list is inverted: it starts and stays at the newest line without scrolling.
-  const shown = useMemo(() => filterLogs(buffer, sources[sourceIndex], search).reverse(), [buffer, sources, sourceIndex, search]);
+  const shown = useMemo(() => filterLogs(buffer, sources[sourceIndex], search).toReversed(), [buffer, sources, sourceIndex, search]);
 
   const hold = useCallback(({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
     const atEnd = nativeEvent.contentOffset.y <= endSlack;

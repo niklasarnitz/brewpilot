@@ -105,7 +105,7 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
     online: !!commands, updating: !!session.updating, busy: !readOnly && isBusy(session), programActive: !readOnly && isProgramActive(session),
     writing: status === 'writing', reading: status === 'reading',
   });
-  const pending = status === 'reading' || status === 'writing' || status === 'saving';
+  const pending = !!status && status !== 'saved';
 
   const { recheck } = session.check;
   const data = loaded?.data;

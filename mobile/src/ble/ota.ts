@@ -40,10 +40,12 @@ function status(value: string | null, size: number, sent: number) {
   return { phase, received };
 }
 
+const noop = () => {};
+
 // Bound individual native calls too: a stalled write must not prevent cancellation.
 async function bounded<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let cancel = () => {};
+  let cancel = noop;
   const stop = new Promise<never>((_, reject) => {
     cancel = () => reject(new Error('Update cancelled'));
     signal?.addEventListener('abort', cancel);

@@ -7,6 +7,8 @@ export const commandCharacteristic = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
 const interval = 125;
 let transaction = 0;
 
+const noop = () => {};
+
 function bleExchange(manager: BleManager, signal: AbortSignal) {
   return async function run<T>(job: (id: string, check: () => void) => Promise<T>) {
     const id = `machine-command-${++transaction}`;
@@ -15,7 +17,7 @@ function bleExchange(manager: BleManager, signal: AbortSignal) {
       if (ended || signal.aborted) throw new Error('BLE command connection ended');
     }
     check();
-    let stop = () => {};
+    let stop = noop;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const abort = new Promise<never>((_, reject) => {
       stop = () => {

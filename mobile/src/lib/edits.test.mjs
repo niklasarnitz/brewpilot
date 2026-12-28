@@ -3,7 +3,8 @@ import test from 'node:test';
 import { changedFields, discardEdits, fillField, mergeStored, typeField } from '@/lib/edits';
 
 const parse = (key, text) => key === 'name' ? text : /^\d+$/.test(text) ? Number(text) : undefined;
-const start = (stored = { pump: '5000', name: 'Lungo' }) => mergeStored(undefined, stored, parse);
+const lungo = { pump: '5000', name: 'Lungo' };
+const start = (stored = lungo) => mergeStored(undefined, stored, parse);
 const drafts = (edits) => Object.fromEntries(Object.entries(edits).map(([key, { draft }]) => [key, draft]));
 
 test('only a real change counts, and changing it back undoes it', () => {
@@ -50,10 +51,11 @@ test('a field that no longer exists takes its unsaved input with it', () => {
   assert.deepEqual(drafts(merged), { 'target:1': '', name: 'Lungo' });
 });
 
+const anyText = (_, value) => value;
+
 test('a typed password is dropped if its network changes elsewhere, not if the network was typed too', () => {
-  const text = (_, value) => value;
   const owners = { password: ['ssid'] };
-  const read = (edits, ssid) => mergeStored(edits, { ssid, password: '' }, text, owners);
+  const read = (edits, ssid) => mergeStored(edits, { ssid, password: '' }, anyText, owners);
   const typed = typeField(read(undefined, 'Home'), 'password', 'secret123');
 
   const dropped = read(typed, 'Other');

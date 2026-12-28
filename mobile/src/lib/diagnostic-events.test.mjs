@@ -21,8 +21,9 @@ test('a flow meter says how long ago its last pulse was', () => {
   assert.equal(flowLabel({ pulses: 3, sampleMs: 0x100000000n + 2000n, lastEdgeMs: 0xffffffff }), '3 pulses · 2\u00a0s\u00a0ago');
 });
 
+const at = (boot, uptimeSeconds) => ({ boot, uptimeSeconds, unixSeconds: 0 });
+
 test('fault totals list what occurred, active faults first and then the latest', () => {
-  const at = (boot, uptimeSeconds) => ({ boot, uptimeSeconds, unixSeconds: 0 });
   const never = { count: 0, active: 0, first: at(0, 0), last: at(0, 0) };
   const old = { count: 7, active: 0, first: at(1, 5), last: at(2, 900) };
   const recent = { count: 1, active: 0, first: at(3, 10), last: at(3, 10) };

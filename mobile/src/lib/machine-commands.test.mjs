@@ -29,7 +29,7 @@ test('command v2 refuses a foreign session, wrong operation, pending reply and m
     () => bytes(2, 1, 0, ...token.slice(1), 1, 0, 0, 0, 0),
     () => bytes(2, 2, ...token, 1, 0, 0, 0, 0),
     (frame) => reply(frame, 6),
-    (frame) => reply(frame, 0, ...new Array(234).fill(0)),
+    (frame) => reply(frame, 0, ...Array.from({ length: 234 }, () => 0)),
   ];
   for (const exchange of cases)
     await assert.rejects(commandSession(hello, async (frame) => exchange(frame))(1, bytes()));

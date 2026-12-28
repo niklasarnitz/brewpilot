@@ -26,8 +26,11 @@ export function activitiesFor(snapshot: Snapshot) {
 export function groupsInUse(groups: Pick<Snapshot['groups'][number], 'cycle' | 'extracting'>[] = [],
   balance?: Pick<NonNullable<Session['balance']>, 'groups' | 'monitorLost'>) {
   const phases = balance && !balance.monitorLost ? balance.groups : [];
-  return groups.reduce((bits, { extracting, cycle }, i) =>
-    extracting || cycle || (phases[i] && phases[i].phase !== 'idle') ? bits | (1 << i) : bits, 0);
+  let bits = 0;
+  for (const [i, { extracting, cycle }] of groups.entries()) {
+    if (extracting || cycle || (phases[i] && phases[i].phase !== 'idle')) bits |= 1 << i;
+  }
+  return bits;
 }
 
 // Settings change only while the machine is live and doing nothing.

@@ -64,9 +64,10 @@ export function followRun(run: ProgramRun, { state, phase, grams }: { grams: num
   }
   if (state !== run.seen) {
     // The machine can report the session before it confirms the page's Arm, which then calls armRun.
-    if (state === 'armed' && !run.own) next = startRun(state);
+    const notArmedHere = state === 'armed' && !run.own;
     // A result that was there on the first reading belongs to an earlier visit.
-    else next = { ...next, seen: state, own: state === 'armed', result: !!run.seen && (state === 'saved' || state === 'failed') };
+    const result = !!run.seen && (state === 'saved' || state === 'failed');
+    next = notArmedHere ? startRun(state) : { ...next, seen: state, own: state === 'armed', result };
   }
   if (!isProgramShot(state)) return next;
   // While the result waits to be saved, the scale is free again and shows something else.

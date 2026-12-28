@@ -164,7 +164,7 @@ test('health respects signed sensor values, omitted probes and unsigned 64-bit f
     storage: { used: 3, free: 5, total: 8 }, probe: { status: -2, raw: -157 },
     flow: [{ sampleMs: 9007199254740993n, pulses: 30, lastEdgeMs: 60 }, { sampleMs: 2n, pulses: 5, lastEdgeMs: 6 }],
   });
-  assert.equal(decodeHealth(health.with(health.length - 41, 0)).probe, undefined);
+  assert.equal(decodeHealth(health.with(-41, 0)).probe, undefined);
   assert.throws(() => decodeHealth(health.subarray(0, -1)));
 });
 
@@ -205,7 +205,7 @@ test('the machine name is read with its length', async () => {
   const commands = (reply) => machineCommands(async (op) => { assert.equal(op, 23); return reply; });
   assert.equal(await commands(hex('05436166c3a9')).machineName(), 'Café');
   await assert.rejects(commands(hex('05436166')).machineName());
-  await assert.rejects(commands(Uint8Array.of(33, ...Array(33).fill(65))).machineName());
+  await assert.rejects(commands(Uint8Array.of(33, ...Array.from({ length: 33 }, () => 65))).machineName());
 });
 
 test('writes include revision, exact confirmation bytes and independent reset scopes', async () => {

@@ -98,7 +98,7 @@ export function createCommandRouter(machineId: string) {
     request(operation: number, payload: Uint8Array) {
       if (!Number.isInteger(operation) || operation < 1 || operation > 255 || payload.length > requestLimit - requestHeader)
         return Promise.reject(new Error('Invalid machine command'));
-      const bytes = payload.slice();
+      const bytes = new Uint8Array(payload);
       const readOnly = reads.has(operation);
       const run = tail.then(async () => {
         const current = link;

@@ -45,12 +45,13 @@ test('a failed save of the cleaning settings does not stay in the list', () => {
   assert.deepEqual(faults(state, { 0: 0b1000 }), ['Unreadable settings: Cleaning.']);
 });
 
+const balance = (groups, more) => ({ balance: { mode: 1, monitorLost: false, groups, ...more } });
+
 test('a scale lost during a weighed shot warns that water keeps running', () => {
   const lost = { link: 4, phase: 'running', grams: null };
   const ready = { link: 3, phase: 'running', grams: 12 };
   const idle = { link: 4, phase: 'idle', grams: null };
   const both = machine([pouring, pouring]);
-  const balance = (groups, more) => ({ balance: { mode: 1, monitorLost: false, groups, ...more } });
   assert.match(faults(both, {}, balance([ready, lost])).join(), /^Group 2: Scale signal lost\. Water keeps running/);
   assert.equal(faults(both, {}, balance([ready, { ...lost, link: 1 }])).length, 1); // Reconnecting to the scale.
   assert.deepEqual(faults(both, {}, balance([ready, idle])), []); // Continuous does not use it.

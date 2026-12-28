@@ -344,7 +344,7 @@ test('erase with reused IDs restarts every cursor and isolates prior curves and 
   await sync.livePage(live(namespace, a, [0, 5250]), 1, signal);
   await sync.livePage(live(namespace, b, [0, 5400]), 2, signal);
   assert.deepEqual(visible, await store.load('hardware-a'));
-  assert.deepEqual(visible.map(({ group }) => group).sort(), [1, 2]);
+  assert.deepEqual(visible.map(({ group }) => group).toSorted(), [1, 2]);
   await sync.history(async () => summaries(20, [a, b]), signal);
   await store.remove('hardware-a', keyFor(b));
 
@@ -499,11 +499,12 @@ test('a curve that is missing, unreadable or deleted is none, and unreadable sho
   assert.deepEqual((await store.load('hardware-a')).filter((shot) => shot.deleted), [deleted('2', 19)]);
 });
 
+const sample = (i) => ({ t: 5000 + i * 250, index: String(i), grams: i, pulses: i });
+
 test('an open shot is a new object whenever its curve grows, and only then', async (t) => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const store = await createShotHistory(adapter(db));
-  const sample = (i) => ({ t: 5000 + i * 250, index: String(i), grams: i, pulses: i });
   await store.merge('hardware-a', namespace, [{ id: '1', curve: [sample(0)] }, { ...summary, id: '2', curve: [sample(0)] }]);
   let visible = await store.load('hardware-a');
   t.after(store.subscribe((_, changes) => { visible = applyShotChanges(visible, changes); }));

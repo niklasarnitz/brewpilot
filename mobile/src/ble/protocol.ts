@@ -239,7 +239,8 @@ export const buttons = [
 const targets = ['Off', 'Group 1', 'Group 2', 'Hot water'];
 
 export function decode(bytes: Uint8Array) {
-  const [version, flags, first, second, targetAndWarnings, , , model] = bytes;
+  const [version, flags, first, second, targetAndWarnings] = bytes;
+  const model = bytes[7];
   const target = targetAndWarnings & 0x1f;
   if (
     bytes.length !== 20 ||

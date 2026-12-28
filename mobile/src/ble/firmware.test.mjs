@@ -48,8 +48,9 @@ test('pick the highest compatible stable version and its own changelog', () => {
     assert.equal(availableRelease({ ...board, firmware }, releases), undefined);
 });
 
+const apk = (version) => ({ ...asset, name: `brewpilot-${version}-ef90c3d.apk` });
+
 test('Android updates use the newest published APK version, independent of firmware versions', async (t) => {
-  const apk = (version) => ({ ...asset, name: `brewpilot-${version}-ef90c3d.apk` });
   const releases = [
     release('9.0.0'),
     { ...release('8.0.0'), assets: [apk('2.0.0')], draft: true },
@@ -73,7 +74,7 @@ test('look beyond the first page and distinguish offline from no match', async (
   const fetch = t.mock.method(globalThis, 'fetch', async (url) => ({
     ok: true,
     json: async () =>
-      url.endsWith('page=1') ? Array(100).fill({ tag_name: 'v0.3' }) : [release('2.0.0')],
+      url.endsWith('page=1') ? Array.from({ length: 100 }, () => ({ tag_name: 'v0.3' })) : [release('2.0.0')],
   }));
   assert.equal((await checkReleases(board, signal)).version, 'v2.0.0');
   fetch.mock.mockImplementation(async () => ({ ok: false }));

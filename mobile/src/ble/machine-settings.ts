@@ -218,7 +218,7 @@ export function parseTarget(text: string, mode: number) {
 }
 
 export function formatScaleAddress(address: readonly number[]) {
-  return Array.from(address).reverse().map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(':');
+  return [...address].toReversed().map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(':');
 }
 
 export function validName(name: string) {

@@ -20,8 +20,8 @@ export function BluetoothFirmware({ board, firmware, blocked }: Readonly<{
     setError('');
     try {
       await board.install(release);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Update failed. Reconnect to try again.');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Update failed. Reconnect to try again.');
     }
   }, [blocked, board, release, setError]);
 

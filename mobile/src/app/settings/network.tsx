@@ -287,7 +287,7 @@ function FieldNote({ message, error = false }: Readonly<{ error?: boolean; messa
 function checkedPayload(settings: Parameters<typeof networkPayload>[0]) {
   try {
     return { payload: networkPayload(settings) };
-  } catch (e) {
-    return { invalid: e instanceof Error ? e.message : 'Check the settings.' };
+  } catch (error) {
+    return { invalid: error instanceof Error ? error.message : 'Check the settings.' };
   }
 }

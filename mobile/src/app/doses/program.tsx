@@ -297,13 +297,13 @@ export default function ProgramByWeight() {
       if (settings) sent = (unsure) => setRun((old) => armRun(old, targetTenths, { settings, request }, unsure));
       await balance.program(command, targetTenths);
       if (sameConnection()) sent?.();
-    } catch (e) {
+    } catch (error) {
       // The machine may have armed without its reply getting through.
-      if (e instanceof UncertainMachineWrite) sent?.(true);
-      const refused = e instanceof MachineCommandRejected && e.result === 1;
+      if (error instanceof UncertainMachineWrite) sent?.(true);
+      const refused = error instanceof MachineCommandRejected && error.result === 1;
       if (canceling) setError(cancelWarning);
       else setError(refused ? 'Not armed: the machine is busy or its keypad is being programmed. Try again when that is finished.'
-        : errorText(e, 'Not confirmed. Check your connection to the machine.'));
+        : errorText(error, 'Not confirmed. Check your connection to the machine.'));
     } finally {
       inFlight.current = undefined;
       setPending(undefined);

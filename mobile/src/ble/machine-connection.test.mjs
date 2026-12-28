@@ -231,7 +231,7 @@ function firmware(t) {
   const release = { version: 'v1.1.0', url: 'image', signatureUrl: 'signature', size: image.length,
     digest: `sha256:${createHash('sha256').update(image).digest('hex')}` };
   t.mock.method(globalThis, 'fetch', async (url) => ({ ok: true,
-    arrayBuffer: async () => (url === 'image' ? image : new Uint8Array(64)).slice().buffer }));
+    arrayBuffer: async () => new Uint8Array(url === 'image' ? image : 64).buffer }));
   return { image, release };
 }
 
