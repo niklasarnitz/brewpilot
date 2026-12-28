@@ -22,7 +22,7 @@ function reportErrors(added: readonly DiagnosticEvent[], twoGroups: boolean) {
 
 // Keeps the last values while reconnecting. A new error in the diagnostic history also opens a popup.
 export function useMachineCheck(session: Session) {
-  const { request, machineId, reconnecting, updating, snapshot } = session;
+  const { request, machineId, reconnecting, updating, snapshot, nameRead } = session;
   const recent = useRef<{ machineId: string; events: DiagnosticEvent[] }>(null);
   const running = useRef<ReturnType<typeof machineCheck>>(undefined);
   const [observed, setObserved] = useState<{ machineId: string; state: CheckedState }>();
@@ -49,6 +49,7 @@ export function useMachineCheck(session: Session) {
         if (added.length) setAdditions((count) => count + 1);
         reportErrors(added, twoGroups);
       },
+      onName: nameRead,
       onState: (part) => setObserved((old) => {
         const state = old?.machineId === machineId ? old.state : unknown;
         return { machineId, state: { ...state, ...part, faults: { ...state.faults, ...part.faults } } };
@@ -59,6 +60,6 @@ export function useMachineCheck(session: Session) {
       check.stop();
       running.current = undefined;
     };
-  }, [request, machineId, ready, twoGroups]);
+  }, [request, machineId, ready, twoGroups, nameRead]);
   return { ...(observed && observed.machineId === machineId ? observed.state : unknown), additions, recheck };
 }

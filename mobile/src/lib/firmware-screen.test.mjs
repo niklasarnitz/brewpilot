@@ -6,12 +6,14 @@ import * as jsxRuntime from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import * as protocol from '@/ble/protocol';
+import * as identity from '@/lib/machine-identity';
 
 // Render the actual components without loading native navigation, BLE or Skia in Node.
 const context = React.createContext(null);
 const childrenOnly = ({ children }) => children;
 const actions = new Map();
 let settingsOpened = 0;
+const pushed = [];
 function button(label, run, children) {
   actions.set(label, run);
   return jsxRuntime.jsx('button', { 'aria-label': label, children });
@@ -23,16 +25,23 @@ function requireNative(name) {
     case 'react/jsx-runtime': return jsxRuntime;
     case 'react-native': return {
       View: childrenOnly, ScrollView: childrenOnly,
-      Pressable: ({ accessibilityLabel, onPress, children }) => button(accessibilityLabel, onPress, children),
+      Pressable: ({ accessibilityLabel, onPress, children }) => button(accessibilityLabel ?? renderToStaticMarkup(children).replace(/<[^>]*>/g, ''), onPress, children),
       Linking: { openSettings: () => { settingsOpened++; } },
     };
-    case 'react-native-reanimated': return { useReducedMotion: () => false };
-    case 'expo-router': return { Stack: { Screen: ({ options }) => jsxRuntime.jsx('div', {
+    case 'react-native-reanimated': {
+      const entering = { delay: () => entering, duration: () => entering };
+      return { __esModule: true, default: { View: childrenOnly }, useReducedMotion: () => false, FadeIn: entering, ZoomIn: entering };
+    }
+    case 'expo-router': return { router: { push: (href) => pushed.push(href) }, Stack: { Screen: ({ options }) => jsxRuntime.jsx('div', {
       'data-header': String(options.headerShown), 'data-gesture': String(options.gestureEnabled),
     }) } };
     case '@/context/machine': return { MachineContext: context };
     case '@/ble/protocol': return protocol;
     case '@/components/steam': return { Steam: () => null };
+    case '@/components/machine/machine-card': return machineCard;
+    case '@/components/machine/disconnect': return disconnect;
+    case '@/hooks/use-leave-guard': return { leaveGuard: { leave: (run) => run() } };
+    case '@/lib/machine-identity': return identity;
     case '@/components/ui/card': return { Card: 'section' };
     case '@/components/ui/close-button': return closeButton;
     case '@/components/ui/image': return { Image: () => null };
@@ -60,6 +69,8 @@ function loadComponent(path) {
 
 const closeButton = loadComponent('../components/ui/close-button.tsx');
 const { Notice } = loadComponent('../components/ui/notice.tsx');
+const machineCard = loadComponent('../components/machine/machine-card.tsx');
+const disconnect = loadComponent('../components/machine/disconnect.tsx');
 const bluetoothFirmware = loadComponent('../components/machine/bluetooth-firmware.tsx');
 const firmware = loadComponent('../app/settings/firmware.tsx').default;
 const { Banner } = loadComponent('../components/machine/banner.tsx');
@@ -133,16 +144,53 @@ test('outdated firmware offers the Bluetooth update and shows its result and pro
   const release = { version: 'v0.2.2', notes: 'Notes' };
   const session = {
     board: { name: 'BrewPilot', firmware: 'v0.1.5', pcb: '0.3', updateOnly: true, install: async (item) => { installs.push(item); } },
-    notice: '', installNotice, reconnecting: false,
+    notice: '', installNotice, reconnecting: false, saved: { id: '0001ABCDEF23', name: 'Kitchen' },
   };
   const outdated = () => renderToStaticMarkup(React.createElement(OutdatedFirmware, {
     session, firmware: { release, error: '', setError: () => {} },
   }));
   const offer = outdated();
-  assert.match(offer, /Installed v0\.1\.5/);
+  assert.match(offer, /Kitchen.*PCB 0\.3.*Machine ID · 0001ABCDEF23.*Firmware v0\.1\.5 · App test/);
   assert.ok(offer.includes(installNotice));
   await actions.get('Install v0.2.2 over Bluetooth')();
   assert.deepEqual(installs, [release]);
   session.updating = { phase: 'download', version: 'v0.2.2' };
   assert.equal(outdated(), 'v0.2.2: download');
+});
+
+test('the machine card names the model only once and opens the name page', () => {
+  const { MachineCard } = machineCard;
+  const card = (name, onlyUpdate) => renderToStaticMarkup(React.createElement(MachineCard, { onlyUpdate, session: {
+    saved: { id: '0001ABCDEF23', name }, snapshot: { model: 'Rancilio S27' }, board: { pcb: '1.0', firmware: 'v0.2.8' },
+  } }));
+  assert.match(card('Kitchen'), /Kitchen.*Rancilio S27 · PCB 1\.0/);
+  assert.equal(card('BrewPilot-S27-0001ABCDEF23').match(/Rancilio S27/g).length, 1);
+  assert.doesNotMatch(card('Kitchen', true), /Rename/);
+  card('Kitchen');
+  actions.get('Rename')();
+  assert.deepEqual(pushed, ['/settings/name']);
+});
+
+const machines = [{ id: '0001ABCDEF23', name: 'Kitchen' }, { id: '0001ABCDEF24', name: 'Bar' }];
+
+test('the start screen lists machines by name, with IDs only for equal names', () => {
+  const show = (props) => renderToStaticMarkup(React.createElement(Connect, {
+    notice: '', installNotice: '', restored: true, nearby: [], remembered: [], ...props,
+  }));
+  const idle = { saved: machines[0], remembered: machines };
+  assert.match(show(idle), /Kitchen.*Reconnect.*Search for other machines.*Bar/);
+  assert.doesNotMatch(show(idle), /0001ABC/);
+  const twins = [machines[0], { ...machines[1], name: 'Kitchen' }];
+  assert.match(show({ saved: twins[0], remembered: twins }), /0001ABCDEF23.*0001ABCDEF24/);
+  assert.match(show({ connection: { scan: true }, nearby: twins }), /machine 0001ABCDEF23.*0001ABCDEF24/);
+  assert.doesNotMatch(show({ connection: { scan: true }, nearby: machines }), /0001ABC/);
+  assert.match(show({ connection: { scan: true } }), /Searching….*Stop search/);
+  assert.match(show({}), /Search for machines/);
+});
+
+test('Disconnect never asks', () => {
+  const requests = [];
+  renderToStaticMarkup(React.createElement(disconnect.Disconnect, { setRequest: (...args) => requests.push(args) }));
+  actions.get('Disconnect')();
+  assert.deepEqual(requests, [[]]);
 });

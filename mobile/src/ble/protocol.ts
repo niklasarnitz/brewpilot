@@ -1,3 +1,5 @@
+import { models } from '@/lib/machine-identity';
+
 export const service = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 export const logs = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 export const telemetry = '6e400012-b5a3-f393-e0a9-e50e24dcca9e';
@@ -8,7 +10,7 @@ export const scaleActivity = '6e40000e-b5a3-f393-e0a9-e50e24dcca9e';
 export const machineCommands = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkTlsIssue = '6e400011-b5a3-f393-e0a9-e50e24dcca9e';
 
-export const newestProtocol = 5;
+export const newestProtocol = 6;
 // First protocol with the update request in ota.ts. Raise it when that request or the transfer changes:
 // older firmware then needs USB.
 export const oldestUpdatableProtocol = 2;
@@ -223,7 +225,6 @@ export async function waitForCommit<T extends { id: number; result: number }>(
 export function errorText(e: unknown, fallback: string) {
   return e instanceof Error && !('errorCode' in e) ? e.message : fallback;
 }
-export const machineName = /^BrewPilot-(S27|M29)-[0-9A-F]{12}$/;
 
 export const buttons = [
   'Left single',
@@ -252,7 +253,7 @@ export function decode(bytes: Uint8Array) {
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   return {
-    model: model === 1 ? 'Rancilio S27' : 'La Cimbali M29 Select',
+    model: model === 1 ? models.S27 : models.M29,
     filling: !!(flags & 1),
     boilerFillWarning: !!(targetAndWarnings & 0x80),
     pump: !!(flags & 2),

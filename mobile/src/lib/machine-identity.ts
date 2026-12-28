@@ -2,9 +2,28 @@ export function hardwareId(identity?: string | null) {
   return /^[0-9a-f]{12}$/i.test(identity ?? '') ? identity?.toUpperCase() : undefined;
 }
 
-// Firmware advertises this fixed locator before the app can read BLE Info.
+export const models = { S27: 'Rancilio S27', M29: 'La Cimbali M29 Select' } as const;
+
+// Firmware advertises this fixed locator before the app can read BLE Info. It is also the name of a machine without an own one.
+const locator = /^BrewPilot-(S27|M29)-([0-9a-f]{12})$/i;
+
 export function bleAdvertisedId(localName?: string | null) {
-  return /^BrewPilot-(?:S27|M29)-([0-9a-f]{12})$/i.exec(localName ?? '')?.[1].toUpperCase();
+  return locator.exec(localName ?? '')?.[2].toUpperCase();
+}
+
+type Machine = Readonly<{ id: string; name?: string }>;
+
+// Empty for a machine that was never named.
+export const ownName = (name = '') => locator.test(name) ? '' : name;
+
+export function machineLabel({ name = '' }: Pick<Machine, 'name'>) {
+  const model = locator.exec(name)?.[1].toUpperCase();
+  return model ? models[model as keyof typeof models] : name || 'BrewPilot';
+}
+
+// Only the ID tells machines with the same name apart.
+export function sharesLabel(machine: Machine, listed: readonly Machine[]) {
+  return listed.some((other) => other.id !== machine.id && machineLabel(other) === machineLabel(machine));
 }
 
 export function gattAuthorizationRejected(error: unknown) {

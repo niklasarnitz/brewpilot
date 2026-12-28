@@ -1,13 +1,11 @@
 import { use } from 'react';
 import { Stack } from 'expo-router';
 import { BluetoothFirmware } from '@/components/machine/bluetooth-firmware';
-import { Card } from '@/components/ui/card';
+import { MachineCard } from '@/components/machine/machine-card';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
-import { Text } from '@/components/ui/text';
 import { Installation } from '@/components/update-progress';
 import { MachineContext } from '@/context/machine';
 import { isBusy, isProgramOpen, writeBlock } from '@/lib/activities';
-import { appBuild } from '@/lib/app-build';
 
 export default function FirmwareSettings() {
   const session = use(MachineContext)!;
@@ -26,13 +24,7 @@ export default function FirmwareSettings() {
   return (
     <SettingsScroll>
       <Stack.Screen options={{ headerShown: true, gestureEnabled: true }} />
-      <Card className="gap-1">
-        <Text variant="headline">{snapshot?.model}</Text>
-        {board ? <Text selectable variant="detail" tone="muted">Installed {board.firmware}</Text>
-          : <Text variant="detail" tone="muted">Reading the firmware version…</Text>}
-        {board && <Text variant="detail" tone="muted">PCB {board.pcb}</Text>}
-        <Text selectable variant="detail" tone="muted">App {appBuild}</Text>
-      </Card>
+      <MachineCard session={session} />
       <BluetoothFirmware board={board} firmware={firmware} blocked={blocked} />
     </SettingsScroll>
   );

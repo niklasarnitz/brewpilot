@@ -114,6 +114,11 @@ export function decodeSettings(bytes: Uint8Array) {
   return r.end({ revision, mode, doseState, targets, names, cleaningState, cleaning, teaMs, scale, weighed });
 }
 
+function decodeName(bytes: Uint8Array) {
+  const r = new Reader(bytes);
+  return r.end(r.text(32));
+}
+
 export function decodeHealth(bytes: Uint8Array) {
   const r = new Reader(bytes);
   const firmware = r.text(), board = r.text(), model = r.text();
@@ -215,7 +220,7 @@ export function formatScaleAddress(address: readonly number[]) {
   return Array.from(address).reverse().map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(':');
 }
 
-export function validDoseName(name: string) {
+export function validName(name: string) {
   for (const character of name) {
     const code = character.codePointAt(0)!;
     if (code < 32 || code === 127) return false;
@@ -234,7 +239,7 @@ function modeByte(mode: number) {
 }
 
 function nameBytes(name: string) {
-  if (!validDoseName(name)) throw new MachineInputError('Dose names allow up to 32 UTF-8 bytes and no control characters.');
+  if (!validName(name)) throw new MachineInputError('Names allow up to 32 UTF-8 bytes and no control characters.');
   return new TextEncoder().encode(name.trim() ? name : '');
 }
 
@@ -310,6 +315,9 @@ export function machineCommands(request: MachineRequest) {
       write(op.setSecondaryScale, secondary ? [1, ...identityBytes(secondary)] : [0]),
     reset: (reset: CounterReset) => write(op.reset, resetBytes(reset)),
     clearDiagnostics: () => write(op.clearDiagnostics, [1]),
+    // Without an own name, the one the machine advertises.
+    machineName: async () => decodeName(await read(op.machineName)),
+    setMachineName: (name: string) => write(op.setMachineName, [...nameBytes(name)]),
     setTea: (teaMs: number) => write(op.setTea, word(ordinal(teaMs, 1, 0xffffffff))),
   };
 }

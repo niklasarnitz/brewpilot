@@ -66,7 +66,7 @@ function Health({ health }: Readonly<{ health: MachineHealth }>) {
   const { storage, probe, flow } = health;
   const twoGroups = hasTwoGroups(snapshot);
   const rows: [string, string | number][] = [
-    ['Firmware', health.firmware], ['PCB', health.board], ['Uptime', formatDuration(health.uptimeSeconds)],
+    ['Uptime', formatDuration(health.uptimeSeconds)],
     ['Pump', snapshot?.pump ? 'Running' : 'Off'], ['Boot', health.boot], ['Reset reason', health.resetReason],
     ['Free / minimum heap', `${kilobytes(health.freeHeap)} / ${kilobytes(health.minimumHeap)} KB`],
     ['Loop / max work', `${formatCount(health.loopUs)} / ${formatCount(health.maxLoopUs)} µs`],

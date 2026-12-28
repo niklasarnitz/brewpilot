@@ -11,13 +11,14 @@ export type CheckedState = {
 const checkMs = 8000;
 
 // Repeats reading what the status does not carry, one run at a time: new diagnostic events, lasting faults, the
-// shots since cleaning and, with two groups, the scales. Failed reads change nothing.
-export function machineCheck({ commands, twoGroups, previous, awake, onEvents, onState }: {
-  commands: Pick<MachineCommands, 'event' | 'total' | 'counters' | 'scaleAssignments'>;
+// name, the shots since cleaning and, with two groups, the scales. Failed reads change nothing.
+export function machineCheck({ commands, twoGroups, previous, awake, onEvents, onName, onState }: {
+  commands: Pick<MachineCommands, 'event' | 'total' | 'machineName' | 'counters' | 'scaleAssignments'>;
   twoGroups: boolean;
   previous?: readonly DiagnosticEvent[]; // From before a reconnect.
   awake: () => boolean;
   onEvents: (events: DiagnosticEvent[], added: DiagnosticEvent[]) => void;
+  onName: (name: string) => void;
   onState: (part: Partial<CheckedState>) => void;
 }) {
   const codes = new Set<number>();
@@ -51,6 +52,9 @@ export function machineCheck({ commands, twoGroups, previous, awake, onEvents, o
   }
 
   async function checkState() {
+    const name = await commands.machineName().catch(() => undefined);
+    if (stopped) return;
+    if (name) onName(name);
     const counters = await commands.counters().catch(() => undefined);
     if (stopped) return;
     if (counters) onState({ counters });
