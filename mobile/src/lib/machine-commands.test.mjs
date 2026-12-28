@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  commandSession, MachineCommandRejected, machineCommands, pendingBleReply, UncertainMachineWrite,
+  commandSession, MachineCommandRejected, createCommandRouter, pendingBleReply, UncertainMachineWrite,
 } from '@/lib/machine-commands';
 
 const bytes = (...values) => Uint8Array.of(...values);
@@ -50,7 +50,7 @@ test('BLE polls past an earlier reply and stops only on the matching definitive 
 });
 
 test('an interrupted write is never replayed and a caller can reconcile after reconnecting', async () => {
-  const target = machineCommands('A0123456789B');
+  const target = createCommandRouter('A0123456789B');
   const calls = [];
   let failures = 0;
   target.attach('A0123456789B', {
@@ -66,7 +66,7 @@ test('an interrupted write is never replayed and a caller can reconcile after re
 });
 
 test('a rejected command keeps the link, and a duplicate leaves a write uncertain', async () => {
-  const target = machineCommands('A');
+  const target = createCommandRouter('A');
   let result = 1;
   target.attach('A', {
     request: async () => { throw new MachineCommandRejected(result); }, failed: () => assert.fail('link was dropped'),
@@ -79,7 +79,7 @@ test('a rejected command keeps the link, and a duplicate leaves a write uncertai
 });
 
 test('queued commands are isolated by machine and cannot run after a selection change', async () => {
-  const target = machineCommands('A');
+  const target = createCommandRouter('A');
   let writes = 0;
   target.attach('B', { request: async () => { writes++; return bytes(); }, failed: () => {} });
   await assert.rejects(target.request(1, bytes()), /selected machine/);

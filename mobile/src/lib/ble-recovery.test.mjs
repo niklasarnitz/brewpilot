@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bleRecovery } from '@/lib/ble-recovery';
-import { machineCommands } from '@/lib/machine-commands';
+import { createCommandRouter } from '@/lib/machine-commands';
 
 test('a retried connection replaces the link, and events from the dead one are ignored', async ({ mock }) => {
   mock.timers.enable({ apis: ['setTimeout'] });
-  const router = machineCommands('A');
+  const router = createCommandRouter('A');
   const attempts = [];
   const bluetooth = bleRecovery((signal, end) => {
     const attempt = attempts.length + 1;

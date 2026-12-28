@@ -4,12 +4,12 @@ import { BleManager } from 'react-native-ble-plx';
 import * as storage from 'expo-secure-store';
 import type { UpdateProgress } from '@/ble/ota';
 import { MachineConnection, type ConnectedBoard, type LogLine } from '@/ble/machine-connection';
-import { type decodeScaleActivity, machineCommands as machineSettings, selectScaleObservation, type MachineSettings } from '@/ble/machine-settings';
+import { type decodeScaleActivity, machineCommands, selectScaleObservation, type MachineSettings } from '@/ble/machine-settings';
 import type { NetworkStatus } from '@/ble/watch-network';
 import type { Snapshot } from '@/ble/protocol';
 import { bleRecovery } from '@/lib/ble-recovery';
 import { bleInstall } from '@/lib/ble-install';
-import { machineCommands, type MachineRequest } from '@/lib/machine-commands';
+import { createCommandRouter, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
 import { trackPulls, type Pulls } from '@/lib/pulls';
 import { useShotHistory } from '@/hooks/use-shot-history';
@@ -33,7 +33,7 @@ async function allowed() {
 export function useMachine() {
   const discovery = useRef(machineDiscovery());
   const savedMachines = useRef(new Map<string, Machine>());
-  const commands = useRef<{ selection: Request; router: ReturnType<typeof machineCommands> }>(undefined);
+  const commands = useRef<{ selection: Request; router: ReturnType<typeof createCommandRouter> }>(undefined);
   const [saved, setSaved] = useState<Machine>();
   const [remembered, setRemembered] = useState<Machine[]>([]);
   const [restored, setRestored] = useState(false);
@@ -66,15 +66,15 @@ export function useMachine() {
   const [activityFresh, setActivityFresh] = useState(false);
   const shotHistory = useShotHistory(machineId, commandsOnline ? send : undefined, snapshot, activity);
   const edits = useMemo(() => ({
-    program: (...args: Parameters<ReturnType<typeof machineSettings>['teach']>) => machineSettings(send).teach(...args),
-    endProgram: () => machineSettings(send).teach('disarm'),
+    program: (...args: Parameters<ReturnType<typeof machineCommands>['teach']>) => machineCommands(send).teach(...args),
+    endProgram: () => machineCommands(send).teach('disarm'),
   }), [send]);
 
   useEffect(() => installation.cancel, [installation]);
 
   useEffect(() => {
     if (!commandsOnline) return;
-    const machineApi = machineSettings(send);
+    const machineApi = machineCommands(send);
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -144,7 +144,7 @@ export function useMachine() {
     let connectedOnce = false;
     let bleError = '';
     let outageTimer: ReturnType<typeof setTimeout> | undefined;
-    const router = selection && machineCommands(selection.id);
+    const router = selection && createCommandRouter(selection.id);
     if (router) commands.current = { selection: current, router };
 
     function setReady(ready: boolean) {

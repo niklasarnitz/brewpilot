@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  commandSession, machineCommands as commandRouter, MachineCommandRejected, UncertainMachineWrite,
+  commandSession, createCommandRouter, MachineCommandRejected, UncertainMachineWrite,
 } from '@/lib/machine-commands';
 import {
   decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
@@ -235,7 +235,7 @@ test('writes include revision, exact confirmation bytes and independent reset sc
 });
 
 test('settings read back the current revision after rejection and the applied value after a lost reply', async () => {
-  const router = commandRouter('A0123456789B');
+  const router = createCommandRouter('A0123456789B');
   const commands = machineCommands(router.request);
   const sent = [];
   let current = settings;
@@ -279,7 +279,7 @@ test('settings read back the current revision after rejection and the applied va
 });
 
 test('a payload-free duplicate leaves a write uncertain and keeps its session for read-back', async () => {
-  const router = commandRouter('A0123456789B');
+  const router = createCommandRouter('A0123456789B');
   const commands = machineCommands(router.request);
   const frames = [];
   const request = commandSession(hex('0200 78563412 00000000 00'), async (frame) => {
