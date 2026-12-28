@@ -39,7 +39,8 @@ export default function Doses() {
         </Rows>
       </Card>
       <Card className="py-0.5">
-        <LinkRow label="Hot water" value={settings?.teaMs ? doseAmount(2, settings.teaMs) : ''} href="/doses/hot-water" />
+        {/* 0 means not set, or not known after an uncertain write. */}
+        <LinkRow label="Hot water" value={settings && (settings.teaMs ? doseAmount(2, settings.teaMs) : 'No time')} href="/doses/hot-water" />
       </Card>
       {settings && <ProgramByWeight />}
       <Card className="py-0.5">

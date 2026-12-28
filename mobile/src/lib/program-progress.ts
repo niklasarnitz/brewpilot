@@ -81,7 +81,7 @@ export function supportsWeightLearning(mode: number, hasProgram: boolean, hasSet
 }
 
 // Reconnects can replace the request function. Cancel only through the current connection
-// to the same machine. The firmware ends only an open or armed session.
+// to the same machine. The firmware ends only an armed session.
 export function endWeightLearning(
   owner: Session['machineId'],
   { machineId, balance }: { machineId: Session['machineId']; balance?: Pick<NonNullable<Session['balance']>, 'end'> },
