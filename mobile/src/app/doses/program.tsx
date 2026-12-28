@@ -325,7 +325,7 @@ export default function ProgramByWeight() {
           {balance?.mode === 1 ? notInBrewByWeight : 'Waiting for the machine connection…'}
         </Text>
       )}
-      {!shot && supported && <BlockHint reason={writeBlock({ online: !balance?.monitorLost, busy: isBusy(session) })} />}
+      {!shot && supported && <BlockHint reason={writeBlock({ online: !balance?.monitorLost, updating: !!session.updating, busy: isBusy(session) })} />}
       {state === 'idle' && supported && !sending && (
         <Action primary label="Open program by weight" off={blocked} run={() => void send('open')} />
       )}

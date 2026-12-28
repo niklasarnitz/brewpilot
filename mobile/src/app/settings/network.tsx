@@ -93,7 +93,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const locked = saving || writing;
   const pending = locked || status === 'reading';
   const reason = writeBlock({
-    online: session.connected && !session.reconnecting, busy: isBusy(session),
+    online: session.connected && !session.reconnecting, updating: !!session.updating, busy: isBusy(session),
     programOpen: isProgramOpen(session), writing, reading: status === 'reading',
   });
   const defaultPort = defaultMqttPort(mode);
