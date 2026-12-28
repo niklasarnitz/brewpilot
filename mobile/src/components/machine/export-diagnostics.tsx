@@ -5,7 +5,7 @@ import { Action } from '@/components/ui/action';
 import { MachineContext, supportsCommands } from '@/context/machine';
 import { diagnosticReport } from '@/lib/diagnostic-report';
 
-export function ExportDiagnostics({ off }: Readonly<{ off?: boolean }>) {
+export function ExportDiagnostics() {
   const session = use(MachineContext)!;
   const [sharing, setSharing] = useState<{ machineId: typeof session.machineId }>();
   const active = useRef<typeof sharing>(undefined);
@@ -43,5 +43,5 @@ export function ExportDiagnostics({ off }: Readonly<{ off?: boolean }>) {
   }
 
   const preparing = !!sharing && sharing.machineId === session.machineId;
-  return <Action label={preparing ? 'Preparing report…' : 'Export report'} off={off || preparing || session.reconnecting} run={() => void share()} />;
+  return <Action label={preparing ? 'Preparing report…' : 'Export report'} off={preparing || session.reconnecting} run={() => void share()} />;
 }
