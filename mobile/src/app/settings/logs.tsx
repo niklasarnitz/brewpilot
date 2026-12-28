@@ -8,7 +8,6 @@ import {
 } from 'react-native';
 import { confirmChange } from '@/lib/confirm-change';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
-import { TabHeader } from '@/components/machine/tab-header';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Filter } from '@/components/ui/choice';
@@ -16,17 +15,16 @@ import { Field } from '@/components/ui/field';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import type { LogLine } from '@/ble/machine-connection';
-import { filterLogs, logSeverities } from '@/lib/log-filters';
+import { filterLogs } from '@/lib/log-filters';
 
 // How close to the bottom a scroll has to stop to count as being at the latest line.
 const followSlack = 32;
 
-export default function Console() {
+export default function Logs() {
   const { lines, clear } = use(MachineContext)!;
   const [follow, setFollow] = useState(true);
   const [paused, setPaused] = useState<LogLine[]>();
   const [source, setSource] = useState('');
-  const [severity, setSeverity] = useState(0);
   const [search, setSearch] = useState('');
   const list = useRef<FlatList<LogLine>>(null);
   const buffer = paused ?? lines;
@@ -35,7 +33,7 @@ export default function Console() {
     return ['', ...names.sort((left, right) => left.localeCompare(right))];
   }, [buffer]);
   const sourceIndex = Math.max(0, sources.indexOf(source));
-  const shown = useMemo(() => filterLogs(buffer, sources[sourceIndex], severity, search), [buffer, sources, sourceIndex, severity, search]);
+  const shown = useMemo(() => filterLogs(buffer, sources[sourceIndex], search), [buffer, sources, sourceIndex, search]);
 
   // Scrolling back down to the newest line resumes following, as if Jump to latest was tapped.
   const resumeAtEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -44,9 +42,17 @@ export default function Console() {
       setFollow(true);
   }, []);
 
+  // The list's own scrollToEnd estimates where the end is, without the padding, the gaps and the height of lines
+  // it has not measured yet, so it stops before the last line is fully visible. The scroll view knows the real end.
+  function scrollToEnd(animated: boolean) {
+    list.current?.getNativeScrollRef()?.scrollToEnd({ animated });
+  }
+  function stayAtEnd() {
+    if (follow) scrollToEnd(false);
+  }
   function jump() {
     setFollow(true);
-    list.current?.scrollToEnd({ animated: true });
+    scrollToEnd(true);
   }
   function confirmClear() {
     confirmChange('Clear logs?', 'This removes the lines shown in the app.', 'Clear', () => {
@@ -56,12 +62,10 @@ export default function Console() {
   }
 
   return (
-    <View className="flex-1 gap-3 bg-page px-4 ios:px-5">
-      <TabHeader title="Logs" />
+    <View className="flex-1 gap-3 bg-page px-4 pt-4 ios:px-5">
       <Card className="gap-3">
         <Field accessibilityLabel="Search logs" placeholder="Search logs" autoCorrect={false} onChangeText={setSearch} />
-        <View className="flex-row flex-wrap gap-3">
-          <Filter label="Severity" options={logSeverities} value={severity} onChange={setSeverity} />
+        <View className="flex-row">
           <Filter label="Subsystem" options={['All', ...sources.slice(1)]} value={sourceIndex} onChange={(index) => setSource(sources[index])} />
         </View>
       </Card>
@@ -80,9 +84,9 @@ export default function Console() {
           onScrollBeginDrag={() => setFollow(false)}
           onScrollEndDrag={resumeAtEnd}
           onMomentumScrollEnd={resumeAtEnd}
-          onContentSizeChange={() => {
-            if (follow) list.current?.scrollToEnd({ animated: false });
-          }}
+          onContentSizeChange={stayAtEnd}
+          // The keyboard and the banner above the tabs change the height of the list.
+          onLayout={stayAtEnd}
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={<Text tone="muted">{buffer.length ? 'No matching logs.' : 'Waiting for machine logs…'}</Text>}
           renderItem={({ item }) => (

@@ -26,6 +26,8 @@ export function useMachineCheck(session: Session) {
   const recent = useRef<{ machineId: string; events: DiagnosticEvent[] }>(null);
   const running = useRef<ReturnType<typeof machineCheck>>(undefined);
   const [observed, setObserved] = useState<{ machineId: string; state: CheckedState }>();
+  // Pages that show the diagnostic history read it again when this changes.
+  const [additions, setAdditions] = useState(0);
   const twoGroups = hasTwoGroups(snapshot);
   const ready = !!snapshot && supportsCommands(session) && !reconnecting && !updating;
   // Call it after a change, so that the Machine tab does not show the old state until the next run.
@@ -44,6 +46,7 @@ export function useMachineCheck(session: Session) {
       awake: () => AppState.currentState === 'active',
       onEvents(events, added) {
         recent.current = { machineId, events };
+        if (added.length) setAdditions((count) => count + 1);
         reportErrors(added, twoGroups);
       },
       onState: (part) => setObserved((old) => {
@@ -57,5 +60,5 @@ export function useMachineCheck(session: Session) {
       running.current = undefined;
     };
   }, [request, machineId, ready, twoGroups]);
-  return { ...(observed && observed.machineId === machineId ? observed.state : unknown), recheck };
+  return { ...(observed && observed.machineId === machineId ? observed.state : unknown), additions, recheck };
 }

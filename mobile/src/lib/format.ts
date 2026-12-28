@@ -16,15 +16,15 @@ function groupDigits(value: number) {
   return value < 10_000 ? text : text.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-// The two largest units of a duration in seconds: "45 s", "2 min 5 s", "3 h 5 min", "3 d 5 h".
-export function formatDuration(seconds: number) {
+// The two largest units of a duration in seconds, or fewer: "45 s", "2 min 5 s", "3 h 5 min", "3 d 5 h".
+export function formatDuration(seconds: number, units = 2) {
   const total = Math.floor(seconds);
   const parts: [number, string][] = [
     [Math.floor(total / 86_400), 'd'], [Math.floor(total / 3600) % 24, 'h'], [Math.floor(total / 60) % 60, 'min'], [total % 60, 's'],
   ];
   const first = parts.findIndex(([value]) => value > 0);
   if (first < 0) return '0 s';
-  return parts.slice(first, first + 2).filter(([value]) => value > 0)
+  return parts.slice(first, first + units).filter(([value]) => value > 0)
     .map(([value, unit]) => `${formatCount(value)} ${unit}`).join(' ');
 }
 

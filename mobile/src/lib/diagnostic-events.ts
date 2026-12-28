@@ -1,4 +1,4 @@
-import { diagnosticCodes, type DiagnosticEvent, type MachineHealth } from '@/ble/machine-settings';
+import { diagnosticCodes, type DiagnosticEvent, type DiagnosticTotal, type MachineHealth } from '@/ble/machine-settings';
 import { formatCount, formatDate, formatDuration } from '@/lib/format';
 
 const settings = [
@@ -40,7 +40,23 @@ export function flowLabel({ pulses, sampleMs, lastEdgeMs }: MachineHealth['flow'
   const count = `${formatCount(pulses)} pulses`;
   if (!pulses) return count;
   const age = Number(BigInt.asUintN(32, sampleMs - BigInt(lastEdgeMs)));
-  return `${count} · last ${formatDuration(age / 1000)} ago`;
+  // Kept together, so that a narrow row never wraps before "ago" alone.
+  const last = `${formatDuration(age / 1000, 1)} ago`.replaceAll(' ', '\u00a0');
+  return `${count} · ${last}`;
+}
+
+// The faults since the last clear: active ones first, then the latest first. The place in totals is the code.
+// A fault that outlasts a clear is active without a count.
+export function occurredFaults(totals: readonly (DiagnosticTotal | undefined)[]) {
+  return totals.flatMap((total, code) => total && (total.count || total.active) ? [{ ...total, code }] : [])
+    .sort((a, b) => Number(!!b.active) - Number(!!a.active)
+      || b.last.boot - a.last.boot || b.last.uptimeSeconds - a.last.uptimeSeconds);
+}
+
+// "Active now · First: 22 Dec 09:12 · Last: Today 11:12", or only the time of a single one.
+export function occurrenceLabel({ active, count, first, last }: DiagnosticTotal) {
+  const times = count > 1 ? [`First: ${stampLabel(first)}`, `Last: ${stampLabel(last)}`] : count ? [stampLabel(last)] : [];
+  return [...(active ? ['Active now'] : []), ...times].join(' · ');
 }
 
 export function eventKey({ at, code, context, measurement, source, severity, firmware }: DiagnosticEvent) {

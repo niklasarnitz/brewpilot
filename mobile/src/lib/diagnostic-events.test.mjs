@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readEvents } from '@/ble/machine-settings';
-import { flowLabel, newEvents, stampLabel } from '@/lib/diagnostic-events';
+import { flowLabel, newEvents, occurredFaults, occurrenceLabel, stampLabel } from '@/lib/diagnostic-events';
 
 const event = (uptimeSeconds) => ({
   at: { boot: 1, uptimeSeconds, unixSeconds: 0 }, measurement: 0, code: 9, context: 0, source: 2, severity: 1, firmware: '1',
@@ -14,11 +14,27 @@ test('an event without a clock time says how long the machine was on', () => {
 });
 
 test('a flow meter says how long ago its last pulse was', () => {
-  assert.equal(flowLabel({ pulses: 15820, sampleMs: 11099000n, lastEdgeMs: 9120000 }), '15,820 pulses · last 32 min 59 s ago');
-  assert.equal(flowLabel({ pulses: 3, sampleMs: 5000n, lastEdgeMs: 5000 }), '3 pulses · last 0 s ago');
+  assert.equal(flowLabel({ pulses: 15820, sampleMs: 11099000n, lastEdgeMs: 9120000 }), '15,820 pulses · 32\u00a0min\u00a0ago');
+  assert.equal(flowLabel({ pulses: 3, sampleMs: 5000n, lastEdgeMs: 5000 }), '3 pulses · 0\u00a0s\u00a0ago');
   assert.equal(flowLabel({ pulses: 0, sampleMs: 5000n, lastEdgeMs: 0 }), '0 pulses');
   // The machine has been on for more than 2^32 ms.
-  assert.equal(flowLabel({ pulses: 3, sampleMs: 0x100000000n + 2000n, lastEdgeMs: 0xffffffff }), '3 pulses · last 2 s ago');
+  assert.equal(flowLabel({ pulses: 3, sampleMs: 0x100000000n + 2000n, lastEdgeMs: 0xffffffff }), '3 pulses · 2\u00a0s\u00a0ago');
+});
+
+test('fault totals list what occurred, active faults first and then the latest', () => {
+  const at = (boot, uptimeSeconds) => ({ boot, uptimeSeconds, unixSeconds: 0 });
+  const never = { count: 0, active: 0, first: at(0, 0), last: at(0, 0) };
+  const old = { count: 7, active: 0, first: at(1, 5), last: at(2, 900) };
+  const recent = { count: 1, active: 0, first: at(3, 10), last: at(3, 10) };
+  const active = { count: 2, active: 1, first: at(1, 5), last: at(1, 60) };
+  const cleared = { ...never, active: 4 };
+  const codes = (totals) => occurredFaults(totals).map(({ code }) => code);
+  assert.deepEqual(codes([never, old, undefined, recent, cleared, active]), [5, 4, 3, 1]);
+  assert.deepEqual(codes([never, undefined]), []);
+  assert.equal(occurrenceLabel(old), 'First: Boot 1, 5 s after the start · Last: Boot 2, 15 min after the start');
+  assert.equal(occurrenceLabel(recent), 'Boot 3, 10 s after the start');
+  assert.match(occurrenceLabel(active), /^Active now · First: .* · Last: /);
+  assert.equal(occurrenceLabel(cleared), 'Active now');
 });
 
 test('a repeated error in the same second is new when it shifts a full journal', async () => {

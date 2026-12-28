@@ -1,16 +1,15 @@
-import { use, useEffect, useState } from 'react';
+import { use, useState } from 'react';
 import { View } from 'react-native';
 import {
-  type DiagnosticEvent, type MachineCommands, type MachineHealth, diagnosticCodes, diagnosticSources,
-  machineCommands, readEvents,
+  type DiagnosticEvent, type MachineCommands, type MachineHealth, diagnosticSources, readEvents,
 } from '@/ble/machine-settings';
 import { hasTwoGroups } from '@/ble/protocol';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { Card } from '@/components/ui/card';
-import { Choice, Filter } from '@/components/ui/choice';
+import { Filter } from '@/components/ui/choice';
 import { Notice } from '@/components/ui/notice';
-import { Row, Rows } from '@/components/ui/row';
+import { LinkRow, Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext } from '@/context/machine';
@@ -26,16 +25,31 @@ async function load(commands: MachineCommands) {
 }
 
 export default function Diagnostics() {
-  return <CommandPage load={load} content={DiagnosticContent} />;
+  const { check } = use(MachineContext)!;
+  return (
+    <CommandPage load={load} content={DiagnosticContent} reloadOn={check.additions}
+      offline={<><Links /><ExportDiagnostics /></>} />
+  );
 }
 
-function DiagnosticContent({ data, blocked, run, readVersion }: CommandForm<Awaited<ReturnType<typeof load>>>) {
+function Links() {
+  return (
+    <Card className="py-0.5">
+      <Rows>
+        <LinkRow label="Fault totals" href="/settings/fault-totals" />
+        <LinkRow label="Live logs" href="/settings/logs" />
+      </Rows>
+    </Card>
+  );
+}
+
+function DiagnosticContent({ data, blocked, run }: CommandForm<Awaited<ReturnType<typeof load>>>) {
   return (
     <>
-      <ExportDiagnostics />
       {data.health ? <Health health={data.health} /> : <Notice message="Machine health is unavailable." />}
       <Journal events={data.events} />
-      <Totals readVersion={readVersion} />
+      <Links />
+      <ExportDiagnostics />
       <WriteAction destructive label="Clear diagnostic history" waiting="Clearing…" off={blocked || !data.events}
         confirm={{
           title: 'Clear diagnostic history?',
@@ -101,39 +115,6 @@ function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
           </View>
         );
       })}
-    </Card>
-  );
-}
-
-function Totals({ readVersion }: Readonly<{ readVersion: number }>) {
-  const { request, machineId, connected, reconnecting } = use(MachineContext)!;
-  const [code, setCode] = useState(0);
-  const [result, setResult] = useState<{
-    code: number; readVersion: number; request: typeof request;
-    total?: Awaited<ReturnType<MachineCommands['total']>>;
-  }>();
-  useEffect(() => {
-    if (!machineId || !connected || reconnecting) return;
-    let active = true;
-    const current = { code, readVersion, request };
-    void machineCommands(request).total(code).then(
-      (total) => { if (active) setResult({ ...current, total }); },
-      () => { if (active) setResult(current); },
-    );
-    return () => { active = false; };
-  }, [request, machineId, connected, reconnecting, code, readVersion]);
-  const current = result?.code === code && result.readVersion === readVersion && result.request === request ? result : undefined;
-  const total = current?.total;
-  return (
-    <Card className="gap-3">
-      <Text variant="headline">Occurrences by code</Text>
-      <Choice label="Diagnostic code" options={diagnosticCodes} value={code} onChange={setCode} />
-      {total ? (
-        <>
-          <Text>{formatCount(total.count)} {total.count === 1 ? 'occurrence' : 'occurrences'}{total.active ? ' · Active now' : ''}</Text>
-          {!!total.count && <Text variant="detail" tone="muted">First: {stampLabel(total.first)}{`\n`}Last: {stampLabel(total.last)}</Text>}
-        </>
-      ) : <Text variant="detail" tone="muted">{current ? 'Count unavailable. Pull down to try again.' : 'Reading count…'}</Text>}
     </Card>
   );
 }
