@@ -29,6 +29,14 @@ export function watchNetwork(
   if (signal.aborted) return;
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 
+  // Ends early on a disconnect.
+  function pause(ms: number) {
+    return new Promise<void>((resolve) => {
+      if (signal.aborted) return resolve();
+      const wait = setTimeout(resolve, ms);
+      signal.addEventListener('abort', () => { clearTimeout(wait); resolve(); }, { once: true });
+    });
+  }
   async function loadConfig(attempts = 3) {
     for (let i = 0; i < attempts && !signal.aborted; i++) {
       try {
@@ -37,7 +45,7 @@ export function watchNetwork(
         configFailed = false;
         return;
       } catch {
-        if (i < attempts - 1 && !signal.aborted) await new Promise((resolve) => setTimeout(resolve, 500));
+        if (i < attempts - 1) await pause(500);
       }
     }
     if (signal.aborted) return;
@@ -87,7 +95,8 @@ export function watchNetwork(
         const refused = reply ? reply.link : null;
         const link = reply?.result === 0 ? 'applying' : refused;
         if (!signal.aborted) publish((previous) => previous && { ...previous, link, tlsIssue: undefined });
-        // Also after a failure: the machine may have stored the change anyway.
+        // Also after a failure: the machine may have stored the change anyway, or does so a moment later.
+        if (!reply) await pause(500);
         await loadConfig();
         if (!signal.aborted) publish({ link, config, configFailed, reload, save });
         if (!reply) return notConfirmed;

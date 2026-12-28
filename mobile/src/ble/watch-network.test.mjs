@@ -66,8 +66,14 @@ test('a disconnect after the commit is not reported as saved', async (t) => {
   assert.match(message, /accepted.*could not be read back/);
 });
 
-// Stores the change, then the first status read fails.
-async function saveUnconfirmed(t, packet, readConfig) {
+// Lets pending promises settle while the timers are mocked.
+async function settle() {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+// The first status read after the last packet fails. The machine stores the change 50 ms after that packet.
+async function saveUnconfirmed(t, packet, readConfig, disconnect = false) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const controller = new AbortController();
   t.after(() => controller.abort());
   const ready = Promise.withResolvers();
@@ -87,7 +93,9 @@ async function saveUnconfirmed(t, packet, readConfig) {
     async writeCharacteristicWithResponseForService(_service, _characteristic, value) {
       const chunk = Buffer.from(value, 'base64');
       id = chunk[1];
-      stored = failing = !!(chunk[2] & 0x80);
+      if (!(chunk[2] & 0x80)) return;
+      failing = true;
+      setTimeout(() => { stored = true; }, 50);
     },
   };
   let state;
@@ -96,8 +104,14 @@ async function saveUnconfirmed(t, packet, readConfig) {
     ready.resolve();
   });
   await ready.promise;
-  const message = await state.save(packet);
-  return { message, state };
+  const saving = state.save(packet);
+  await settle();
+  if (disconnect) controller.abort();
+  for (let ms = 0; ms < 2000 && !disconnect; ms += 50) {
+    t.mock.timers.tick(50);
+    await settle();
+  }
+  return { message: await saving, state };
 }
 
 const off = [1, 0, 0, 0, 0, 0, 0];
@@ -108,6 +122,13 @@ test('an unconfirmed save shows what the machine stored', async (t) => {
   const { message, state } = await saveUnconfirmed(t, packet, (stored) => stored ? home : off);
   assert.match(message, /not confirmed/);
   assert.deepEqual([state.config.ssid, state.config.wifiPassword, state.configFailed, state.link], ['Home', true, false, null]);
+});
+
+test('a disconnect ends the wait after an unconfirmed save', async (t) => {
+  let reads = 0;
+  const { message } = await saveUnconfirmed(t, networkPayload(null), () => { reads++; return home; }, true);
+  assert.match(message, /not confirmed/);
+  assert.equal(reads, 1);
 });
 
 test('an unconfirmed forget shows that the settings are gone', async (t) => {

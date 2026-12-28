@@ -6,7 +6,7 @@ import { createCommandRouter } from '@/lib/machine-commands';
 import { MachineConnection } from '@/ble/machine-connection';
 import { commandCharacteristic } from '@/ble/machine-commands';
 import { firmwareControl, firmwareData } from '@/ble/ota';
-import { infoId, logs, newestProtocol, scaleActivity, telemetry } from '@/ble/protocol';
+import { infoId, logs, network, networkConfig, newestProtocol, scaleActivity, telemetry } from '@/ble/protocol';
 
 const id = '0001ABCDEF23';
 const advertised = `BrewPilot-S27-${id}`;
@@ -22,7 +22,7 @@ async function settle() {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
-function setup(t, { selection = { id }, allowed = true, board = info, values = {}, state = 'PoweredOn', without = [] } = {}) {
+function setup(t, { selection = { id }, allowed = true, board = info, values = {}, state = 'PoweredOn', without = [], extra = [] } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const controller = new AbortController();
   t.after(() => controller.abort());
@@ -39,7 +39,7 @@ function setup(t, { selection = { id }, allowed = true, board = info, values = {
     onDisconnected(listener) { radio.disconnect = listener; return subscription(); },
     discoverAllServicesAndCharacteristics: async () => device,
     characteristicsForService: async () =>
-      [infoId, telemetry, scaleActivity, commandCharacteristic, logs, firmwareControl, firmwareData]
+      [infoId, telemetry, scaleActivity, commandCharacteristic, logs, firmwareControl, firmwareData, ...extra]
         .filter((uuid) => !without.includes(uuid))
         .map((uuid) => ({ uuid: uuid.toUpperCase(), isReadable: true, isNotifiable: true,
           isWritableWithResponse: true, isWritableWithoutResponse: true })),
@@ -121,6 +121,13 @@ test('a machine is ready before its first status, then streams', async (t) => {
 
   t.mock.timers.tick(1500);
   assert.equal(m.names().at(-1), 'activityLost');
+});
+
+test('network settings found after a reconnect are no longer missing, known ones stay', async (t) => {
+  const m = await connected(t, { extra: [network, networkConfig] });
+  const [, update] = m.events.find(([name]) => name === 'network');
+  const known = { link: null };
+  assert.deepEqual([update(null), update(undefined), update(known)], [undefined, undefined, known]);
 });
 
 test('commands go through the router until the connection ends', async (t) => {
