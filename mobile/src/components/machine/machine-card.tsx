@@ -1,17 +1,16 @@
-import { useCallback } from 'react';
 import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
-import { leaveGuard } from '@/hooks/use-leave-guard';
 import { appBuild } from '@/lib/app-build';
 import { machineLabel, ownName } from '@/lib/machine-identity';
+
+const rename = () => router.push('/settings/name');
 
 // The connected machine. Without onlyUpdate it can be renamed.
 export function MachineCard({ session, onlyUpdate = false }: Readonly<{ session: Session; onlyUpdate?: boolean }>) {
   const { saved, snapshot, board } = session;
-  const rename = useCallback(() => leaveGuard.leave(() => router.push('/settings/name')), []);
   if (!saved) return null;
   // Without an own name, the model is the headline.
   const model = ownName(saved.name) ? snapshot?.model : undefined;

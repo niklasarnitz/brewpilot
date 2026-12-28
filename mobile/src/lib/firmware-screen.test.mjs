@@ -40,7 +40,6 @@ function requireNative(name) {
     case '@/components/steam': return { Steam: () => null };
     case '@/components/machine/machine-card': return machineCard;
     case '@/components/machine/disconnect': return disconnect;
-    case '@/hooks/use-leave-guard': return { leaveGuard: { leave: (run) => run() } };
     case '@/lib/machine-identity': return identity;
     case '@/components/ui/card': return { Card: 'section' };
     case '@/components/ui/close-button': return closeButton;
