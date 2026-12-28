@@ -94,7 +94,7 @@ function DoseContent(form: CommandForm<MachineSettings>) {
         {!tea.valid && <Text variant="detail" tone="error">Enter a positive whole number of ms.</Text>}
       </Card>
       <Card className="py-0.5">
-        <LinkRow label="Scale assignment" href="/settings/scale-assignment" />
+        <LinkRow label="Scale" href="/settings/scale" />
       </Card>
       <Save {...form.saver} changed={doses.changed.length + tea.changed.length > 0} save={save} discard={discard}
         blocked={form.saver.blocked ?? (unavailable && doses.changed.length ? 'Dose settings are temporarily unavailable.' : undefined)}

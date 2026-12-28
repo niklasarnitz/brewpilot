@@ -15,9 +15,9 @@ type Page = { title: string; value: string; href: Href; highlight?: boolean };
 function machineRows({ balance }: Session): Page[] {
   return [
     { title: 'Doses & hot water', value: balance ? doseModeLabels[balance.mode] : '', href: '/settings/machine-doses' },
-    { title: 'Scale assignment', value: '', href: '/settings/scale-assignment' },
-    { title: 'Cleaning settings', value: '', href: '/settings/cleaning' },
-    { title: 'Maintenance', value: '', href: '/settings/maintenance' },
+    { title: 'Scale', value: '', href: '/settings/scale' },
+    { title: 'Cleaning', value: '', href: '/settings/cleaning' },
+    { title: 'Usage', value: '', href: '/settings/usage' },
     { title: 'Diagnostics', value: '', href: '/settings/diagnostics' },
   ];
 }

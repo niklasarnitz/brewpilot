@@ -15,13 +15,13 @@ async function load(commands: MachineCommands) {
   return { counts, settings };
 }
 
-type Maintenance = Awaited<ReturnType<typeof load>>;
+type UsageData = Awaited<ReturnType<typeof load>>;
 
-export default function MaintenanceScreen() {
+export default function Usage() {
   return <CommandPage load={load} content={Counters} />;
 }
 
-function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Maintenance>) {
+function Counters({ blocked, data: { counts, settings }, run }: CommandForm<UsageData>) {
   const { snapshot } = use(MachineContext)!;
   const active = snapshot?.groups.flatMap((group, i) => group.enabled ? [i + 1] : []) ?? [];
   const areas = ['Machine', ...active.map((group) => `Group ${group}`)];

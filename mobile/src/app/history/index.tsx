@@ -19,7 +19,7 @@ export default function History() {
       keyExtractor={(shot) => shot.key}
       ListHeaderComponent={(
         <View className="gap-3">
-          <TabHeader title="History" />
+          <TabHeader title="Shot history" />
           {historyIssue ? <Text tone="muted" accessibilityRole="alert">{historyIssue}</Text> : null}
         </View>
       )}

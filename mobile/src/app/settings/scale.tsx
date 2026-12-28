@@ -22,7 +22,7 @@ type AssignmentForm = Pick<CommandForm<Awaited<ReturnType<typeof loadAssignment>
 
 type Removal = Pick<ComponentProps<typeof WriteAction>, 'confirm' | 'write'>;
 
-export default function ScaleAssignment() {
+export default function Scale() {
   return <CommandPage load={loadAssignment} content={Assignment} />;
 }
 
