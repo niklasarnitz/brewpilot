@@ -10,7 +10,7 @@ struct esp_http_client; // The SDK header clashes with Arduino.h when it comes f
 namespace ota
 {
 // One HTTPS GET. Follows GitHub's redirects to its asset storage and never retries.
-// Every call can block for the stall timeout, so use it only from a worker task.
+// Calls can block up to the configured limit. Use only from a worker task.
 class HttpsGet
 {
 public:
