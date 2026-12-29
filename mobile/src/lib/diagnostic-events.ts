@@ -61,7 +61,8 @@ export function occurredFaults(totals: readonly DiagnosticTotal[]) {
 export function occurrenceLabel({ active, count, first, last }: DiagnosticTotal) {
   // A date stays on one line. The time since a start is too long for that.
   const time = (at: DiagnosticTotal['first']) => at.unixSeconds ? unbroken(stampLabel(at)) : stampLabel(at);
-  const times = count > 1 ? [`First: ${time(first)}`, `Last: ${time(last)}`] : (count ? [time(last)] : []);
+  const single = count ? [time(last)] : [];
+  const times = count > 1 ? [`First: ${time(first)}`, `Last: ${time(last)}`] : single;
   return [...(active ? ['Active now'] : []), ...times].join(' · ');
 }
 

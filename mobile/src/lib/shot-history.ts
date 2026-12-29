@@ -92,7 +92,8 @@ function storedShot(key: string, entry: Deletion | Entry): StoredShot | undefine
 }
 
 const byNumber = (a: StoredShot, b: StoredShot) => (a.boot ?? 0) - (b.boot ?? 0) || (a.seq ?? 0) - (b.seq ?? 0);
-const newestNumberFirst = (a: StoredShot, b: StoredShot) => byNumber(b, a) || (a.key < b.key ? -1 : (a.key > b.key ? 1 : 0));
+const byKey = (a: StoredShot, b: StoredShot) => Number(a.key > b.key) - Number(a.key < b.key);
+const newestNumberFirst = (a: StoredShot, b: StoredShot) => byNumber(b, a) || byKey(a, b);
 const timeOf = (shot: StoredShot) => 'deleted' in shot ? -1 : shot.time ?? -1;
 
 const compareShots = (a: StoredShot, b: StoredShot) => timeOf(b) - timeOf(a) || newestNumberFirst(a, b);

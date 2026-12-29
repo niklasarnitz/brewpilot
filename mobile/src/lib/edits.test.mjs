@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { changedFields, discardEdits, fillField, mergeStored, typeField } from '@/lib/edits';
 
-const parse = (key, text) => key === 'name' ? text : (/^\d+$/.test(text) ? Number(text) : undefined);
+const parse = (key, text) => {
+  if (key === 'name') return text;
+  return /^\d+$/.test(text) ? Number(text) : undefined;
+};
 const lungo = { pump: '5000', name: 'Lungo' };
 const start = (stored = lungo) => mergeStored(undefined, stored, parse);
 const drafts = (edits) => Object.fromEntries(Object.entries(edits).map(([key, { draft }]) => [key, draft]));

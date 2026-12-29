@@ -123,17 +123,17 @@ function MachineApp() {
         {Platform.OS === 'android' && (
           <AppUpdate hidden={!!session.updating || (!!session.snapshot && (isBusy(session) || !!session.notice || !!session.installNotice))} />
         )}
-        {session.snapshot ? (
+        {session.snapshot && (
           <Animated.View key="monitor" entering={FadeIn.duration(260)} style={{ flex: 1 }}>
             <ConnectedMachine firmware={firmware} session={session} />
           </Animated.View>
-        ) : (outdated ? (
-          <OutdatedFirmware firmware={firmware} session={session} />
-        ) : (
+        )}
+        {!session.snapshot && outdated && <OutdatedFirmware firmware={firmware} session={session} />}
+        {!session.snapshot && !outdated && (
           <Animated.View key="connect" exiting={FadeOutUp.duration(180)} style={{ flex: 1 }}>
             <Connect {...session} />
           </Animated.View>
-        ))}
+        )}
       </SafeAreaView>
     </ThemeProvider>
   );

@@ -56,6 +56,9 @@ module.exports = defineConfig([
       'unicorn/no-array-sort': 'off',
       // (await read()).link is short and clear.
       'unicorn/no-await-expression-member': 'off',
+      // It allows a nested one in parentheses. ESLint's own rule allows none.
+      'unicorn/no-nested-ternary': 'off',
+      'no-nested-ternary': 'error',
       // React, SQLite and the decoded machine data use null.
       'unicorn/no-null': 'off',
       // undefined says that a value is missing. Without it, the type would be void.

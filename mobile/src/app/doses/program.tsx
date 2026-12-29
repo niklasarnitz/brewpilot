@@ -260,7 +260,8 @@ export default function ProgramByWeight() {
   const { target: armed, baseline, last, reached } = followed;
   const timed = baseline?.settings.mode === 2;
   // The machine keeps an earlier result. Without one of this visit the page starts over.
-  const state = machineState === 'saved' || machineState === 'failed' ? (followed.result ? machineState : 'idle') : machineState;
+  const ended = machineState === 'saved' || machineState === 'failed';
+  const state = ended && !followed.result ? 'idle' : machineState;
   const latest = useRef({ session, blocked, own: followed.own });
   const mounted = useRef(false);
   const inFlight = useRef<Command>(undefined);
