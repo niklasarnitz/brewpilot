@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  decodeCounters, decodeDiagnosticTotal, decodeEvent, decodeHealth, decodeScaleActivity, decodeScaleAssignments, decodeSettings,
+  decodeCounters, decodeDiagnosticTotal, decodeEvent, decodeFoundScales, decodeHealth, decodeScaleActivity, decodeScaleAssignments, decodeSettings,
   formatScaleAddress, machineCommands, MachineInputError, parseTarget, readDiagnosticTotals, readEvents, sameScale,
   selectScaleObservation,
 } from '@/ble/machine-settings';
@@ -34,6 +34,13 @@ test('the firmware activity stream keeps each group’s phase and signed weight'
   assert.throws(() => decodeScaleActivity(Uint8Array.of(...golden, 0)));
   assert.throws(() => decodeScaleActivity(golden.with(0, 1)));
   assert.throws(() => decodeScaleActivity(golden.with(1, 6)));
+});
+
+test('text that is not valid UTF-8 is rejected like any other malformed field', () => {
+  const lunar = Uint8Array.of(1, 1, 2, 3, 4, 5, 6, 0, 1, 5, ...Buffer.from('Lunar'));
+  assert.equal(decodeFoundScales(lunar)[0].name, 'Lunar');
+  const hostile = Uint8Array.of(1, 1, 2, 3, 4, 5, 6, 0, 1, 1, 0xFF);
+  assert.throws(() => decodeFoundScales(hostile), /Invalid machine data/);
 });
 
 test('the scale of a session is the one that weighs, else a connected one', () => {

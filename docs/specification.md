@@ -82,7 +82,7 @@ Settings in the app save the same way on every page. Save appears only after a r
 
 BLE pairing remains open without physical confirmation. Expose only identification and version before authorization. Any nearby phone can pair and gain full access. Never return stored passwords.
 
-Wi-Fi works without MQTT. The app shows both on one page, each with its own state, and saves them together. It keeps a stored password while its field is empty and warns before saving deletes one. Support optional MQTT TLS alongside trusted-network plain MQTT. HA supports status, named doses, settings, scales, programming, cleaning, statistics, diagnostic history and resets. Keep Wi-Fi credentials and phone authorization in the app. No dedicated cloud service.
+Wi-Fi works without MQTT. The app shows both on one page, each with its own state, and saves them together. A successful save clears the typed passwords from the fields. It keeps a stored password while its field is empty and warns before saving deletes one. Support optional MQTT TLS alongside plain MQTT, warning that plain MQTT sends the login and all data unencrypted, so it belongs on a trusted local network and not on public networks or public servers. HA supports status, named doses, settings, scales, programming, cleaning, statistics, diagnostic history and resets. Keep Wi-Fi credentials and phone authorization in the app. No dedicated cloud service.
 
 ## Firmware upgrades require an explicit request
 

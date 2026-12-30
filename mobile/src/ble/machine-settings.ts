@@ -58,7 +58,12 @@ class Reader {
   text(limit = 48) {
     const count = this.byte(limit);
     const from = this.take(count);
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(this.bytes.subarray(from, from + count));
+    try {
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(this.bytes.subarray(from, from + count));
+    } catch {
+      // Invalid UTF-8 is malformed machine data like any other shape error.
+      return invalid();
+    }
   }
 
   end<T>(value: T) {
