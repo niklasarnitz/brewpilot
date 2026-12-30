@@ -30,6 +30,9 @@ constexpr auto infoId = "6E400005-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto scaleActivityId = "6E40000E-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr auto commandsId = "6E40000F-B5A3-F393-E0A9-E50E24DCCA9E";
 constexpr uint16_t noPeer = UINT16_MAX;
+// READ_ENC/WRITE_ENC are enforced by the BLE stack at the ATT layer: an unencrypted connection
+// cannot read or write these characteristics at all. The isEncrypted() checks in this file are
+// defence-in-depth on top of that, not the only gate.
 constexpr auto secureRead = NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC;
 constexpr auto secureWrite = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC;
 uint8_t mac[6];
