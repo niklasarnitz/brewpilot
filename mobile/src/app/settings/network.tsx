@@ -192,8 +192,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
                 {mode === 'tls' ? (
                   <Text tone="muted" variant="detail">Needs a publicly trusted certificate that matches the broker name.</Text>
                 ) : (
-                  // Plain MQTT is legitimate on a home network; the red is about public networks.
-                  <Text tone="error" variant="detail">
+                  <Text tone="muted" variant="detail">
                     Fine on a trusted local network. Do not use with public networks or public MQTT
                     servers: the password and all data are sent unencrypted.
                   </Text>
