@@ -7,6 +7,7 @@ import { type decodeScaleActivity, machineCommands, type MachineSettings, select
 import type { UpdateProgress } from '@/ble/ota';
 import type { Snapshot } from '@/ble/protocol';
 import type { NetworkStatus } from '@/ble/watch-network';
+import { leaveGuard } from '@/hooks/use-leave-guard';
 import { useShotHistory } from '@/hooks/use-shot-history';
 import { bleInstall } from '@/lib/ble-install';
 import { bleRecovery } from '@/lib/ble-recovery';
@@ -177,7 +178,8 @@ export function useMachine() {
       if (!open() || bleReady) return;
       router?.close();
       const attempt = connectedOnce ? 0 : selection?.attempt ?? 0;
-      if (selection && (connectedOnce || attempt > 0) && attempt < maxAttempts) {
+      // Giving up closes the pages, so not while one holds unsaved input.
+      if (selection && (connectedOnce || attempt > 0) && (attempt < maxAttempts || leaveGuard.active())) {
         setReconnecting(true);
         changeRequest({ id: selection.id, name: selection.name, attempt: attempt + 1 });
         return;
