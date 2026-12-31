@@ -177,13 +177,14 @@ export type TeachingCommand = keyof typeof teachingCommands;
 
 export function decodeScaleActivity(bytes: Uint8Array) {
   const r = new Reader(bytes);
-  if (r.byte() !== 2) invalid();
+  if (r.byte() !== 3) invalid();
   const programState = programStates[r.byte(5)];
   const groups = [1, 2].map(() => {
     const link = r.byte(4), phase = phases[r.byte(3)], tenths = r.i32();
     return { link, phase, grams: link === 3 && tenths !== -0x80000000 ? tenths / 10 : null };
   });
-  return r.end({ programState, groups });
+  // The number of the page that armed, 0 for Home Assistant.
+  return r.end({ programState, groups, programOwner: r.u32() });
 }
 
 export function selectScaleObservation({ groups }: Pick<ReturnType<typeof decodeScaleActivity>, 'groups'>) {
@@ -295,9 +296,10 @@ export function machineCommands(request: MachineRequest) {
     total: async (code: number) => decodeDiagnosticTotal(await read(op.diagnostics, [1, ordinal(code, 0, diagnosticCodes.length - 1)])),
     scaleAssignments: async () => decodeScaleAssignments(await read(op.scaleAssignments)),
     scaleActivity: async () => decodeScaleActivity(await read(op.scaleActivity)),
-    teach: (command: TeachingCommand, tenths = 0) => {
+    // Arm and disarm name their owner, so that a page never ends a session armed elsewhere.
+    teach: (command: TeachingCommand, tenths = 0, owner = 0) => {
       const target = command === 'arm' ? ordinal(tenths, 10, 1000) : 0;
-      return write(op.teach, [teachingCommands[command], target & 255, target >>> 8]);
+      return write(op.teach, [teachingCommands[command], target & 255, target >>> 8, ...word(owner)]);
     },
     setMode: (revision: number, mode: number) => write(op.setMode, [...word(revision), modeByte(mode), 1]),
     setTargets: (revision: number, targets: readonly number[]) => write(op.setTargets, [...word(revision), ...targetBytes(targets)]),

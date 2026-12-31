@@ -16,7 +16,7 @@ const id = '0001ABCDEF23';
 const advertised = `BrewPilot-S27-${id}`;
 const info: Board = { protocol: newestProtocol, machine: 'rancilio-s27', pcb: '0.3', firmware: 'v1.0.0', id, name: 'Bar' };
 const status = Uint8Array.of(2, 0, 7, 7, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-const activity = Uint8Array.of(2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+const activity = Uint8Array.of(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 const hello = Uint8Array.of(2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0);
 const characteristic = (part: Partial<Characteristic>) => part as Characteristic;
 const value = (bytes: Uint8Array) => characteristic({ value: Buffer.from(bytes).toString('base64') });

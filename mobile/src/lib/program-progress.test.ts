@@ -36,9 +36,9 @@ test('program steps follow the session state and the scale phase', () => {
 
 test('a run keeps the target, last weight and step of the page’s own session', () => {
   const baseline = asBaseline({});
-  const follow = (run: ProgramRun, ...states: Reading[]) => states.reduce((next, [state, phase, grams = null]) => followRun(next, { state, phase, grams }), run);
+  const follow = (run: ProgramRun, ...states: Reading[]) => states.reduce((next, [state, phase, grams = null]) => followRun(next, { state, own: state !== 'idle', phase, grams }), run);
   let run = follow(startRun(), ['idle']);
-  assert.strictEqual(followRun(run, { state: 'idle', phase: 'idle', grams: 12 }), run);
+  assert.strictEqual(followRun(run, { state: 'idle', own: false, phase: 'idle', grams: 12 }), run);
   // The machine confirms Arm before or after it reports the session.
   for (const armed of [
     follow(armRun(run, 360, baseline), ['armed']),
@@ -54,35 +54,60 @@ test('a run keeps the target, last weight and step of the page’s own session',
   assert.strictEqual(follow(armRun(expired, 200), ['failed'], ['armed']).target, 200);
 });
 
-const followStates = (run: ProgramRun, ...states: ProgramState[]) => states.reduce((next, state) => followRun(next, { state, phase: 'idle', grams: null }), run);
+const followStates = (own: boolean) => (run: ProgramRun, ...states: ProgramState[]) =>
+  states.reduce((next, state) => followRun(next, { state, own, phase: 'idle', grams: null }), run);
+// Sessions this page armed, and those from Home Assistant or another phone.
+const here = followStates(true);
+const elsewhere = followStates(false);
+const idleRun = startRun({ state: 'idle', own: false });
 
 test('a run forgets the target when Home Assistant arms, and an old result is not shown', () => {
-  assert.strictEqual(followStates(startRun('saved'), 'saved').result, false);
-  assert.strictEqual(followStates(startRun(), 'saved').result, false);
-  const canceled = followStates(followStates(armRun(startRun('idle'), 360, asBaseline({})), 'armed'), 'idle');
-  const other = followStates(canceled, 'armed');
+  assert.strictEqual(elsewhere(startRun({ state: 'saved', own: false }), 'saved').result, false);
+  assert.strictEqual(elsewhere(startRun(), 'saved').result, false);
+  const canceled = here(armRun(idleRun, 360, asBaseline({})), 'armed', 'idle');
+  const other = elsewhere(canceled, 'armed');
   assert.deepStrictEqual([other.own, other.target, other.baseline], [false, undefined, undefined]);
-  assert.strictEqual(followStates(followStates(other, 'running'), 'saved').target, undefined);
+  const saved = elsewhere(other, 'running', 'saved');
+  assert.deepStrictEqual([saved.target, saved.result], [undefined, true]);
+});
+
+test('a session that replaced the page’s own one while the app was disconnected is not the page’s', () => {
+  const armed = here(armRun(idleRun, 360, asBaseline({})), 'armed');
+  // Whatever the machine reports first after the reconnect.
+  for (const state of ['armed', 'running', 'saved'] as const) {
+    const other = elsewhere(armed, state);
+    assert.deepStrictEqual([other.own, other.target, other.baseline, other.result], [false, undefined, undefined, state === 'saved']);
+  }
+  // Also if the page never saw its own session, or its shot already ran.
+  assert.strictEqual(elsewhere(armRun(idleRun, 360, asBaseline({})), 'running').target, undefined);
+  assert.strictEqual(elsewhere(here(armed, 'running'), 'running').target, undefined);
+  assert.strictEqual(elsewhere(armRun(idleRun, 360, asBaseline({}), true), 'armed').target, undefined);
+  // The page can take a session over, before or after the machine reports it.
+  const theirs = elsewhere(idleRun, 'armed');
+  const taken = here(elsewhere(armRun(theirs, 200, asBaseline({})), 'armed'), 'armed');
+  assert.deepStrictEqual([taken.own, taken.target], [true, 200]);
+  // Its lost Arm never replaced theirs.
+  const lost = elsewhere(armRun(theirs, 200, asBaseline({}), true), 'armed');
+  assert.deepStrictEqual([lost.own, lost.target], [false, undefined]);
 });
 
 test('the page’s Arm never claims a later session', () => {
   // The dose key was pressed before the page saw the machine armed.
-  const quick = followStates(armRun(startRun('idle'), 360, asBaseline({})), 'running');
+  const quick = here(armRun(idleRun, 360, asBaseline({})), 'running');
   assert.deepStrictEqual([quick.own, quick.target], [false, 360]);
-  const later = followStates(quick, 'saved', 'armed');
+  const later = elsewhere(here(quick, 'saved'), 'armed');
   assert.deepStrictEqual([later.own, later.target], [false, undefined]);
   // The reply was lost, and the machine never armed.
-  const lost = armRun(startRun('idle'), 360, asBaseline({}), true);
-  const other = followStates(lost, 'idle', 'armed');
+  const lost = armRun(idleRun, 360, asBaseline({}), true);
+  const other = elsewhere(lost, 'idle', 'armed');
   assert.deepStrictEqual([other.own, other.target], [false, undefined]);
   // It did arm, or its dose key was already pressed.
-  const armed = followStates(lost, 'armed');
+  const armed = here(lost, 'armed');
   assert.deepStrictEqual([armed.own, armed.target], [true, 360]);
-  assert.strictEqual(followStates(armed, 'armed'), armed);
-  assert.strictEqual(followStates(armed, 'idle', 'armed').target, undefined);
-  assert.strictEqual(followStates(lost, 'running', 'saved').target, 360);
+  assert.strictEqual(here(armed, 'armed'), armed);
+  assert.strictEqual(here(lost, 'running', 'saved').target, 360);
   // Still armed, but maybe for the target from before.
-  assert.strictEqual(followStates(armRun(armed, 200, asBaseline({}), true), 'armed').target, undefined);
+  assert.strictEqual(here(armRun(armed, 200, asBaseline({}), true), 'armed').target, undefined);
 });
 
 test('the valve closes early by a twentieth of the target, at most 2.0 g', () => {
@@ -94,11 +119,12 @@ test('the valve closes early by a twentieth of the target, at most 2.0 g', () =>
 
 test('leaving disarms through the reconnected balance only for the owning machine', async () => {
   const machineId = '123456789ABC';
-  const calls: string[] = [];
-  await endWeightLearning(machineId, { machineId, balance: { end: async () => { calls.push('reconnected'); } } });
-  await endWeightLearning(machineId, { machineId: '223456789ABC', balance: { end: async () => { calls.push('other machine'); } } });
-  await endWeightLearning(undefined, { machineId: undefined, balance: { end: async () => { calls.push('no ownership'); } } });
-  assert.deepStrictEqual(calls, ['reconnected']);
+  const calls: [string, number][] = [];
+  const balance = (name: string) => ({ end: async (page: number) => { calls.push([name, page]); } });
+  await endWeightLearning(machineId, 7, { machineId, balance: balance('reconnected') });
+  await endWeightLearning(machineId, 7, { machineId: '223456789ABC', balance: balance('other machine') });
+  await endWeightLearning(undefined, 7, { machineId: undefined, balance: balance('no machine') });
+  assert.deepStrictEqual(calls, [['reconnected', 7]]);
 });
 
 test('Timed failures distinguish an aborted shot from an unconfirmed save', () => {

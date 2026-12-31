@@ -267,12 +267,8 @@ test('network: untouched saved passwords become the keep marker, edited ones are
 });
 
 test('older firmware with the current update request can only be updated', () => {
-  assert.strictEqual(firmwareSupport(7), 'full');
-  assert.strictEqual(firmwareSupport(6), 'update-only');
-  assert.strictEqual(firmwareSupport(5), 'update-only');
-  assert.strictEqual(firmwareSupport(4), 'update-only');
-  assert.strictEqual(firmwareSupport(3), 'update-only');
-  assert.strictEqual(firmwareSupport(2), 'update-only');
+  assert.strictEqual(firmwareSupport(8), 'full');
+  for (const protocol of [7, 6, 5, 4, 3, 2]) assert.strictEqual(firmwareSupport(protocol), 'update-only');
   assert.strictEqual(firmwareSupport(1), 'none');
-  assert.strictEqual(firmwareSupport(8), 'app-outdated');
+  assert.strictEqual(firmwareSupport(9), 'app-outdated');
 });

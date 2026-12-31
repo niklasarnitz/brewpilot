@@ -174,7 +174,7 @@ CommandResult DoseControl::saveLearnedTarget(const LearnedTarget &learned)
     return updateTarget(preset, mode, uint32_t(value), weighed);
 }
 
-CommandResult DoseControl::arm(uint16_t weight, bool busy)
+CommandResult DoseControl::arm(uint16_t weight, bool busy, uint32_t owner)
 {
     if (!validDoseWeight(weight))
         return CommandResult::Invalid;
@@ -182,7 +182,7 @@ CommandResult DoseControl::arm(uint16_t weight, bool busy)
         return CommandResult::Busy;
     if (!ready())
         return CommandResult::StorageError;
-    return doses.mode == DoseMode::BrewByWeight ? CommandResult::Invalid : scale.arm(weight);
+    return doses.mode == DoseMode::BrewByWeight ? CommandResult::Invalid : scale.arm(weight, owner);
 }
 
 void DoseControl::queueLearnedTarget(Preset preset, uint64_t value, const WeighedDose &weighed)

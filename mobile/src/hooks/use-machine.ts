@@ -70,7 +70,7 @@ export function useMachine() {
   const shotHistory = useShotHistory(machineId, commandsOnline ? send : undefined, snapshot, activity);
   const edits = useMemo(() => ({
     program: (...args: Parameters<ReturnType<typeof machineCommands>['teach']>) => machineCommands(send).teach(...args),
-    endProgram: () => machineCommands(send).teach('disarm'),
+    endProgram: (owner: number) => machineCommands(send).teach('disarm', 0, owner),
   }), [send]);
 
   const rememberMachine = useCallback((id: string, name?: string) => {
@@ -292,6 +292,7 @@ export function useMachine() {
     groups: activity.groups,
     mode: settings.mode,
     programState: activity.programState,
+    programOwner: activity.programOwner,
     monitorLost: !commandsOnline || !activityFresh,
     program: edits.program,
     end: edits.endProgram,
