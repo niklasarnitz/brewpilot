@@ -21,7 +21,7 @@ type ListProps<T> = Omit<FlatListProps<T>, 'className' | 'contentContainerClassN
   ref?: Ref<ListRef<T>>;
 }>;
 
-// For entries that can grow in number. It only renders those near the screen. Short lists use Column.
+// For entries that can grow in number. It only renders those near the screen. Short lists use VStack.
 export function List<T>({ kind, ...props }: ListProps<T>) {
   const { base, content } = list({ kind });
   return (

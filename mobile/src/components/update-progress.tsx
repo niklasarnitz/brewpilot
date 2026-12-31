@@ -20,6 +20,7 @@ import {
 } from 'react-native-reanimated';
 import type { UpdateProgress } from '@/ble/ota';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { formatDuration } from '@/lib/format';
 
 // Skia cannot draw platform colors, so the dial uses the dark-mode system blue and green.
@@ -104,14 +105,14 @@ export function Installation({ progress, version }: Readonly<{ progress: UpdateP
   const title = titles[progress.phase];
   return (
     <ScrollView contentContainerClassName="grow items-center justify-center gap-8 px-4 py-8">
-      <View className="items-center gap-2">
+      <VStack className="items-center" spacing={2}>
         <Text className="text-center font-medium" tone="muted">
           BrewPilot {version}
         </Text>
         <Text accessibilityRole="header" className="text-center" variant="title">
           {title}
         </Text>
-      </View>
+      </VStack>
       <View
         accessibilityLabel={title}
         accessibilityRole="progressbar"
@@ -121,7 +122,7 @@ export function Installation({ progress, version }: Readonly<{ progress: UpdateP
         accessible
       >
         <Dial fraction={fraction} />
-        <View className="absolute inset-0 items-center justify-center gap-2 px-12">
+        <VStack className="absolute inset-0 items-center justify-center px-12" spacing={2}>
           {done && (
             <Canvas style={{ width: 80, height: 80 }}>
               <Path
@@ -149,16 +150,16 @@ export function Installation({ progress, version }: Readonly<{ progress: UpdateP
               {percent}%
             </Text>
           )}
-        </View>
+        </VStack>
       </View>
-      <View className="max-w-xs items-center gap-3">
+      <VStack className="max-w-xs items-center">
         <Text className="text-center tabular-nums" variant="headline">
           {timeRemaining(progress)}
         </Text>
         <Text className="text-center" tone="muted">
           Keep the machine powered on and stay nearby with the app open until it restarts.
         </Text>
-      </View>
+      </VStack>
     </ScrollView>
   );
 }

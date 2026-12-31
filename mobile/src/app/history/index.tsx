@@ -1,11 +1,12 @@
 import { useCallback } from 'react';
-import { type ListRenderItem, View } from 'react-native';
+import type { ListRenderItem } from 'react-native';
 import { hasTwoGroups } from '@/ble/protocol';
 import { TabHeader } from '@/components/machine/tab-header';
 import { ShotRow } from '@/components/shot-row';
 import { Card } from '@/components/ui/card';
 import { List } from '@/components/ui/list';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { useSession } from '@/context/machine';
 import { doseName } from '@/lib/doses';
 import { shotTime } from '@/lib/shot-format';
@@ -27,7 +28,7 @@ export default function History() {
       keyExtractor={keyOf}
       kind="page"
       ListEmptyComponent={(
-        <Card className="gap-2">
+        <Card spacing={2}>
           <Text className="font-medium">No shots yet</Text>
           <Text tone="muted" variant="detail">
             Shots of at least 5 seconds appear here. This phone keeps synced shots, including any
@@ -36,10 +37,10 @@ export default function History() {
         </Card>
       )}
       ListHeaderComponent={(
-        <View className="gap-3">
+        <VStack>
           <TabHeader title="Shot history" />
           {historyIssue ? <Text accessibilityRole="alert" tone="muted">{historyIssue}</Text> : null}
-        </View>
+        </VStack>
       )}
       renderItem={renderShot}
     />

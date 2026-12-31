@@ -7,9 +7,9 @@ import { hasTwoGroups } from '@/ble/protocol';
 import { type CommandForm, CommandPage } from '@/components/machine/command-page';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
-import { Column } from '@/components/ui/column';
 import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { WriteAction } from '@/components/ui/write-action';
 import { useSession } from '@/context/machine';
 import { useScaleSearch } from '@/hooks/use-scale-search';
@@ -55,7 +55,7 @@ function PairedScale({ title, scale, blocked, remove, question }: Readonly<{
   title: string;
 }>) {
   return (
-    <Card className="gap-1">
+    <Card spacing={1}>
       <Text variant="headline">{title}</Text>
       <Text>{scale ? scaleDrivers[scale.driver] : 'Not paired'}</Text>
       {scale && <Text tone="muted" variant="detail">{formatScaleAddress(scale.address)}</Text>}
@@ -79,10 +79,10 @@ function NearbyScale({ scale, paired, second, blocked, pair }: Readonly<{
   const pairSecondary = useCallback(() => pair((machine) => machine.setSecondaryScale(scale)), [pair, scale]);
   return (
     <View className="flex-row flex-wrap items-center gap-3">
-      <View className="flex-1 gap-1">
+      <VStack className="flex-1" spacing={1}>
         <Text>{scale.name}</Text>
         <Text tone="muted" variant="detail">{scaleDrivers[scale.driver]} · {formatScaleAddress(scale.address)}</Text>
-      </View>
+      </VStack>
       {paired ? <Text tone="muted">Paired</Text>
         : <WriteAction label={second ? 'Pair as primary' : 'Pair'} off={blocked} waiting="Pairing…" write={pairPrimary} />}
       {!paired && second && <WriteAction label="Pair for group 2" off={blocked} waiting="Pairing…" write={pairSecondary} />}
@@ -99,15 +99,13 @@ function ScaleSearch({ data: { primary, secondary }, dual, commands, blocked, ru
   }, [run, stop]);
 
   return (
-    <Card className="gap-3">
+    <Card spacing={3}>
       <Text variant="headline">Nearby scales</Text>
       <Notice message={issue} />
-      <Column>
-        {found?.map((scale) => (
-          <NearbyScale key={`${formatScaleAddress(scale.address)}/${scale.addressType}`} blocked={blocked} pair={pair}
-            paired={sameScale(scale, primary) || sameScale(scale, secondary)} scale={scale} second={dual && !!primary} />
-        ))}
-      </Column>
+      {found?.map((scale) => (
+        <NearbyScale key={`${formatScaleAddress(scale.address)}/${scale.addressType}`} blocked={blocked} pair={pair}
+          paired={sameScale(scale, primary) || sameScale(scale, secondary)} scale={scale} second={dual && !!primary} />
+      ))}
       {searching ? (
         <Text accessibilityLiveRegion="polite" tone="muted" variant="detail">
           Searching… Turn on the scale and disconnect it from other apps.

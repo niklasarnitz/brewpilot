@@ -4,6 +4,7 @@ import { DoseName } from '@/components/dose-name';
 import { ShotChart } from '@/components/shot-chart';
 import { Card } from '@/components/ui/card';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { formatCount, tenths } from '@/lib/format';
 import { shotTarget } from '@/lib/shot-format';
 import { type Sample, samplesMissing, type Shot, weightsOf } from '@/lib/shots';
@@ -26,22 +27,22 @@ export function ShotResult({ shot, name, curve, lead, close, children }: Readonl
   // The chart names the target weight in its legend.
   const target = weighed && shot.targetWeight ? '' : shotTarget(shot);
   return (
-    <Card className="gap-3">
+    <Card spacing={3}>
       <View className="flex-row items-center justify-between gap-3">
-        <View className="flex-1 gap-0.5">
+        <VStack className="flex-1" spacing={0.5}>
           {!!lead && <Text tone="muted" variant="detail">{lead}</Text>}
           <DoseName button={shot.button} name={name} variant="headline" />
-        </View>
+        </VStack>
         {close}
       </View>
       <View className="flex-row flex-wrap items-end justify-between gap-3">
         <Text className="tabular-nums" variant="display">{shot.incomplete ? '≥ ' : ''}{tenths(shot.duration)} s</Text>
-        <View className="items-end gap-1">
+        <VStack className="items-end" spacing={1}>
           {!!target && <Text tone="muted" variant="detail">{target}</Text>}
           {shot.weight === null ? (
             <Text className="tabular-nums" variant="display">{formatCount(shot.pulses)}<Text variant="headline"> pulses</Text></Text>
           ) : <Text className="tabular-nums" variant="display">{tenths(shot.weight)} g</Text>}
-        </View>
+        </VStack>
       </View>
       {weighed && (
         <ShotChart curve={weighed} seconds={seconds} target={shot.targetWeight / 10}

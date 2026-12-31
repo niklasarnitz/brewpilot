@@ -43,7 +43,7 @@ function requireNative(name) {
     case '@/lib/machine-identity': return identity;
     case '@/components/ui/card': return { Card: 'section' };
     case '@/components/ui/close-button': return closeButton;
-    case '@/components/ui/column': return { Column: childrenOnly };
+    case '@/components/ui/vstack': return { VStack: childrenOnly };
     case '@/components/ui/image': return { Image: () => null };
     case '@/components/ui/notice': return { Notice };
     case '@/components/ui/settings-scroll': return { SettingsScroll: childrenOnly };

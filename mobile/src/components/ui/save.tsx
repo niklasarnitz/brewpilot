@@ -1,7 +1,7 @@
-import { View } from 'react-native';
 import { Action } from '@/components/ui/action';
 import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
 
 // The one Save of a page, below its fields. It only shows after a change and asks before the page is left.
@@ -24,13 +24,13 @@ export function Save({ changed, invalid, blocked, issue = '', saving, holding = 
   const open = changed || saving;
   if (!open && !saved && !issue) return null;
   return (
-    <View className="gap-3">
+    <VStack>
       <Notice message={issue} />
       {changed && !!invalid && <Text tone="error" variant="detail">{invalid}</Text>}
       {open && <Action label={saving ? 'Saving…' : 'Save'} off={saving || !!blocked || !!invalid} primary run={run} />}
       {!open && saved && (
         <Text accessibilityLiveRegion="polite" className="text-center" tone="live">Saved</Text>
       )}
-    </View>
+    </VStack>
   );
 }

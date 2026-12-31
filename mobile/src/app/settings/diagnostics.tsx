@@ -8,10 +8,10 @@ import { type CommandForm, CommandPage } from '@/components/machine/command-page
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { Card } from '@/components/ui/card';
 import { Filter } from '@/components/ui/choice';
-import { Column } from '@/components/ui/column';
 import { Notice } from '@/components/ui/notice';
 import { LinkRow, Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { WriteAction } from '@/components/ui/write-action';
 import { useSession } from '@/context/machine';
 import { eventKey, eventTitle, flowLabel, stampLabel } from '@/lib/diagnostic-events';
@@ -79,7 +79,7 @@ function Health({ health }: Readonly<{ health: MachineHealth }>) {
       ? [[twoGroups ? `Flow meter, group ${i + 1}` : 'Flow meter', flowLabel(item)]] : []),
   ];
   return (
-    <Card className="gap-1 pb-2">
+    <Card className="pb-2" spacing={1}>
       <Text variant="headline">Machine health</Text>
       <Rows>
         {rows.map(([label, value]) => <Row key={label} label={label} value={value} />)}
@@ -96,29 +96,27 @@ function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
   // The journal can contain identical records. Distinguish only those duplicates by occurrence.
   const occurrences = new Map<string, number>();
   return (
-    <Card className="gap-3">
+    <Card spacing={3}>
       <Text variant="headline">Diagnostic history</Text>
       <View className="flex-row flex-wrap gap-3">
         <Filter label="Severity" onChange={setSeverity} options={['All', 'Warnings', 'Errors']} value={severity} />
         <Filter label="Subsystem" onChange={setSource} options={['All', ...diagnosticSources]} value={source} />
       </View>
       {!shown?.length && <Text tone="muted">{events ? 'No matching warnings or errors.' : 'Diagnostic history is unavailable.'}</Text>}
-      <Column>
-        {shown?.toReversed().map((event) => {
-          const key = eventKey(event);
-          const count = occurrences.get(key) ?? 0;
-          occurrences.set(key, count + 1);
-          return (
-            <View key={`${key}:${count}`} className="gap-1 border-t-hairline border-line pt-3">
-              <Text tone={event.severity ? 'error' : 'text'}>{eventTitle(event, twoGroups)}</Text>
-              <Text tone="muted" variant="detail">
-                {event.severity ? 'Error' : 'Warning'} · {diagnosticSources[event.source] ?? 'Machine'} · {stampLabel(event.at)}
-              </Text>
-              <Text tone="muted" variant="detail">Measurement {event.measurement}{event.firmware ? ` · ${event.firmware}` : ''}</Text>
-            </View>
-          );
-        })}
-      </Column>
+      {shown?.toReversed().map((event) => {
+        const key = eventKey(event);
+        const count = occurrences.get(key) ?? 0;
+        occurrences.set(key, count + 1);
+        return (
+          <VStack key={`${key}:${count}`} className="border-t-hairline border-line pt-3" spacing={1}>
+            <Text tone={event.severity ? 'error' : 'text'}>{eventTitle(event, twoGroups)}</Text>
+            <Text tone="muted" variant="detail">
+              {event.severity ? 'Error' : 'Warning'} · {diagnosticSources[event.source] ?? 'Machine'} · {stampLabel(event.at)}
+            </Text>
+            <Text tone="muted" variant="detail">Measurement {event.measurement}{event.firmware ? ` · ${event.firmware}` : ''}</Text>
+          </VStack>
+        );
+      })}
     </Card>
   );
 }

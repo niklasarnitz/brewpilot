@@ -32,7 +32,7 @@ function NameContent({ save: write, saver }: CommandForm<void>) {
 
   return (
     <>
-      <Card className="gap-3">
+      <Card spacing={3}>
         <TextField key={edits.id('name')} label="Name" placeholder={snapshot?.model} {...edits.input('name')} editable={!saver.saving} />
         <Text tone={edits.valid ? 'muted' : 'error'} variant="detail">
           Up to 32 UTF-8 bytes. Leave blank to use {snapshot?.model}. Also changes the name in Home Assistant.
