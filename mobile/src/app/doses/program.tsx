@@ -8,7 +8,6 @@ import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { BlockHint } from '@/components/ui/block-hint';
 import { Card } from '@/components/ui/card';
-import { Column } from '@/components/ui/column';
 import { NumberField } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { ProgressBar } from '@/components/ui/progress-bar';
@@ -29,30 +28,28 @@ import { programScales } from '@/lib/scales';
 // Each step of the shot: done, the one in progress, failed or still ahead.
 function Steps({ step, busy, failed }: Readonly<{ busy: boolean; failed: boolean; step: number }>) {
   return (
-    <Card>
-      <Column spacing="small">
-        {programSteps.map((name, i) => {
-          const done = i < step || (i === doneStep && step === doneStep && !failed);
-          const current = i === step && !done;
-          let mark = '○';
-          if (done) mark = '✓';
-          else if (current && failed) mark = '✕';
-          else if (current && busy) mark = '●';
-          return (
-            <View key={name} className="min-h-6 flex-row items-center gap-3">
-              <View className="w-5 items-center">
-                <Text tone={(current && failed && 'error') || (done && 'live') || 'muted'}>{mark}</Text>
-              </View>
-              <Text
-                className={current ? 'font-semibold' : undefined}
-                tone={(current && failed && 'error') || (done || current ? 'text' : 'muted')}
-              >
-                {name}
-              </Text>
+    <Card spacing={2}>
+      {programSteps.map((name, i) => {
+        const done = i < step || (i === doneStep && step === doneStep && !failed);
+        const current = i === step && !done;
+        let mark = '○';
+        if (done) mark = '✓';
+        else if (current && failed) mark = '✕';
+        else if (current && busy) mark = '●';
+        return (
+          <View key={name} className="min-h-6 flex-row items-center gap-3">
+            <View className="w-5 items-center">
+              <Text tone={(current && failed && 'error') || (done && 'live') || 'muted'}>{mark}</Text>
             </View>
-          );
-        })}
-      </Column>
+            <Text
+              className={current ? 'font-semibold' : undefined}
+              tone={(current && failed && 'error') || (done || current ? 'text' : 'muted')}
+            >
+              {name}
+            </Text>
+          </View>
+        );
+      })}
     </Card>
   );
 }
@@ -72,15 +69,13 @@ function SessionScale({ balance, starting }: Readonly<{ balance: Session['balanc
     twoGroups: hasTwoGroups(snapshot), separate: check.assignments && !!check.assignments.secondary, starting,
   });
   return (
-    <Card className="gap-3">
-      <Column>
-        {readings.map(({ name, ...reading }) => (
-          <View key={name ?? 'scale'}>
-            {name && <Text className="font-medium">{name}</Text>}
-            <ScaleStatus {...reading} />
-          </View>
-        ))}
-      </Column>
+    <Card spacing={3}>
+      {readings.map(({ name, ...reading }) => (
+        <View key={name ?? 'scale'}>
+          {name && <Text className="font-medium">{name}</Text>}
+          <ScaleStatus {...reading} />
+        </View>
+      ))}
       {missing && !isProgramShot(balance?.programState) && <Text tone="muted" variant="detail">{missing}</Text>}
     </Card>
   );
@@ -129,7 +124,7 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
   const final = last === null ? undefined : Math.round(last * 10);
   const reading = !result && baseline?.request === request;
   return (
-    <Card className="gap-2">
+    <Card spacing={2}>
       {dose ? <DoseName button={dose.button} className="font-medium" name={dose.title} /> : <Text className="font-medium">Dose saved</Text>}
       {dose && <Text variant="detail">{dose.change}</Text>}
       {armed !== undefined && last !== null && (
@@ -217,7 +212,7 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
     </Text>
   );
   return (
-    <Card className="gap-3">
+    <Card spacing={3}>
       <NumberField
         key={fills}
         accessibilityLabel="Target weight in grams"
@@ -227,9 +222,7 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
         label="Target weight (g)"
         onChangeText={onChange}
       />
-      <Column>
-        {remembered.map((dose) => <RememberedDose key={dose.button} {...dose} fill={fill} off={sending} />)}
-      </Column>
+      {remembered.map((dose) => <RememberedDose key={dose.button} {...dose} fill={fill} off={sending} />)}
       <Text tone={invalid ? 'error' : 'muted'} variant="detail">{hint()}</Text>
       {armedOnMachine && (
         <Text tone="muted" variant="detail">Disarms after two minutes without a dose key.</Text>
@@ -383,7 +376,7 @@ export default function ProgramByWeight() {
       {state === 'armed' && <Action label={cancelLabel} off={sending} run={cancel} />}
 
       {shot && (
-        <Card className="gap-3">
+        <Card spacing={3}>
           <View className="flex-row items-baseline justify-between">
             <Text className="font-medium">{programSteps[progress.step]}</Text>
             <Text className="font-semibold tabular-nums" variant="title">
@@ -403,7 +396,7 @@ export default function ProgramByWeight() {
       )}
 
       {state === 'failed' && (
-        <Card className="gap-2">
+        <Card spacing={2}>
           <Text className="font-medium" tone="error">
             {timed && reached === 4 ? 'Save not confirmed' : 'Not saved'}
           </Text>

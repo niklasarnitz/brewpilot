@@ -18,6 +18,7 @@ import { Notice } from '@/components/ui/notice';
 import { Save } from '@/components/ui/save';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { WriteAction } from '@/components/ui/write-action';
 import { type Session, useSession } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
@@ -149,7 +150,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   return (
     <SettingsScroll form onRefresh={read}>
       {configFailed && (
-        <Card className="gap-2">
+        <Card spacing={2}>
           <Text accessibilityRole="alert" tone="error">
             Could not read saved settings
           </Text>
@@ -210,7 +211,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
         holding={writing} invalid={invalid} issue={issue} save={save} saved={status === 'saved'} saving={saving} />
       <BlockHint reason={reason} />
       {(configFailed || !!config?.ssid) && (
-        <Card className="gap-1">
+        <Card spacing={1}>
           <WriteAction
             confirm={{
               title: 'Forget network?',
@@ -243,12 +244,12 @@ function PasswordField({ id, owner, empty, kept, dropped, lost, reveal, ...input
   dropped: boolean; empty: string; id: string; kept?: boolean; lost?: string; owner: string; reveal: boolean;
 }>) {
   return (
-    <View className="gap-1">
+    <VStack spacing={1}>
       <NetworkField key={id} accessibilityLabel={`${owner} password`} label="Password"
         placeholder={kept ? 'Saved · type to replace' : empty} {...input} secureTextEntry={!reveal} />
       <FieldNote error message={dropped ? `The saved ${owner} settings changed, so the typed password was removed.` : undefined} />
       <FieldNote message={lost} />
-    </View>
+    </VStack>
   );
 }
 
@@ -258,7 +259,7 @@ function Panel({ title, state, issue = '', hint, children }: PropsWithChildren<R
 }>>) {
   const failed = state === 'error' ? 'error' : 'muted';
   return (
-    <Card className="gap-3">
+    <Card spacing={3}>
       <View className="flex-row flex-wrap items-center gap-x-3">
         <Text accessibilityRole="header" className="min-w-28 flex-1" variant="headline">{title}</Text>
         <Text accessibilityLabel={`${title}: ${networkStateText[state]}`} accessibilityLiveRegion="polite"

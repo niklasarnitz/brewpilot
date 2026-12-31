@@ -25,7 +25,7 @@ function HotWaterContent({ data: { teaMs }, save: write, saver }: CommandForm<Ma
 
   return (
     <>
-      <Card className="gap-3">
+      <Card spacing={3}>
         <NumberField key={edits.id('tea')} accessibilityLabel="Hot water duration in seconds" decimal label="Duration (s)"
           {...edits.input('tea')} editable={!saver.saving} />
         <Text tone={edits.valid ? 'muted' : 'error'} variant="detail">

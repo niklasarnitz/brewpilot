@@ -29,7 +29,7 @@ export function BluetoothFirmware({ board, firmware, blocked }: Readonly<{
   return (
     <>
       {release ? (
-        <Card className="gap-3">
+        <Card spacing={3}>
           <Text tone="muted" variant="detail">Phone downloads the update</Text>
           <Text variant="headline">
             {development ? 'Stable firmware' : 'Update available'} · {release.version}

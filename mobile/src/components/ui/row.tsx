@@ -2,8 +2,8 @@ import { type Href, router } from 'expo-router';
 import { Children, type ComponentProps, type PropsWithChildren, type ReactNode, useCallback } from 'react';
 import { Pressable, View } from 'react-native';
 import { Chevron } from '@/components/ui/chevron';
-import { Column } from '@/components/ui/column';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { leaveGuard } from '@/hooks/use-leave-guard';
 
 type RowProps = Readonly<{ label: string; tone?: ComponentProps<typeof Text>['tone']; value?: number | string }>;
@@ -11,11 +11,11 @@ type RowProps = Readonly<{ label: string; tone?: ComponentProps<typeof Text>['to
 // A column of rows, with dividers on iOS.
 export function Rows({ children }: PropsWithChildren) {
   return (
-    <Column spacing="none">
+    <VStack spacing={0}>
       {Children.toArray(children).map((child, i) => (
         <View key={i} className={i ? 'border-line ios:border-t-hairline' : undefined}>{child}</View>
       ))}
-    </Column>
+    </VStack>
   );
 }
 

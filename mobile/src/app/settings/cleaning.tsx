@@ -1,15 +1,14 @@
 import { useCallback } from 'react';
-import { View } from 'react-native';
 import { type Cleaning as CleaningValues, type MachineCommands, parseUnsigned } from '@/ble/machine-settings';
 import { hasTwoGroups } from '@/ble/protocol';
 import { type CommandForm, CommandPage } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
-import { Column } from '@/components/ui/column';
 import { NumberField } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { Row } from '@/components/ui/row';
 import { Save } from '@/components/ui/save';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { WriteAction } from '@/components/ui/write-action';
 import { useSession } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
@@ -60,7 +59,7 @@ function CleaningContent(form: CommandForm<CleaningData>) {
       {unavailable ? (
         <Notice message="Cleaning settings are temporarily unavailable. Wait until the machine is idle, then pull down to refresh." />
       ) : (
-        <Card className="gap-3">
+        <Card spacing={3}>
           <Text variant="headline">Backflush program</Text>
           <Text tone="muted" variant="detail">{twoGroups && 'Applies to both groups. '}Start and stop backflushing on the machine.</Text>
           <NumberField key={edits.id('pumpMs')} decimal label="Pump time (s)" {...edits.input('pumpMs')} editable={!saving} />
@@ -68,7 +67,7 @@ function CleaningContent(form: CommandForm<CleaningData>) {
           <NumberField key={edits.id('cycles')} label="Wash cycles" {...edits.input('cycles')} editable={!saving} />
         </Card>
       )}
-      <Card className="gap-3">
+      <Card spacing={3}>
         <Text variant="headline">Cleaning reminder</Text>
         {!unavailable && (
           <NumberField key={edits.id('reminderEvery')} label="Remind after (shots)" {...edits.input('reminderEvery')} editable={!saving} />
@@ -96,12 +95,10 @@ function SinceBackflush({ data: { counts }, blocked, run }: CommandForm<Cleaning
     <>
       {!counts.reliable && <Notice message="Stored counters are unavailable or not yet saved. Displayed counts may be incomplete." />}
       {active.length > 1 && <Text tone="muted" variant="detail">Since last backflush</Text>}
-      <Column>
-        {active.map((group) => (
-          <GroupCount key={group} blocked={blocked} count={counts.sinceCleaning[group - 1]} due={counts.reminders[group - 1]} group={group}
-            run={run} single={single} />
-        ))}
-      </Column>
+      {active.map((group) => (
+        <GroupCount key={group} blocked={blocked} count={counts.sinceCleaning[group - 1]} due={counts.reminders[group - 1]} group={group}
+          run={run} single={single} />
+      ))}
     </>
   );
 }
@@ -112,12 +109,12 @@ function GroupCount({ group, single, count, due, blocked, run }: Pick<CommandFor
   const target = single ? 'cleaning count' : `group ${group} cleaning count`;
   const reset = useCallback(() => run((commands) => commands.reset({ scope: 'cleaning', group })), [group, run]);
   return (
-    <View className="gap-1">
+    <VStack spacing={1}>
       <Row label={`${single ? 'Since last backflush' : `Group ${group}`}${due ? ' · Cleaning due' : ''}`}
         tone={due ? 'error' : 'muted'} value={`${formatCount(count)} ${count === 1n ? 'shot' : 'shots'}`} />
       <WriteAction
         confirm={{ title: `Reset ${target}?`, message: 'Usage counters stay unchanged. The reset saves when the machine is idle.', label: 'Reset' }}
         destructive label={`Reset ${target}`} off={blocked} waiting="Resetting…" write={reset} />
-    </View>
+    </VStack>
   );
 }
