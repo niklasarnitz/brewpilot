@@ -7,6 +7,7 @@ import { hasTwoGroups } from '@/ble/protocol';
 import { type CommandForm, CommandPage } from '@/components/machine/command-page';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { Column } from '@/components/ui/column';
 import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
@@ -101,10 +102,12 @@ function ScaleSearch({ data: { primary, secondary }, dual, commands, blocked, ru
     <Card className="gap-3">
       <Text variant="headline">Nearby scales</Text>
       <Notice message={issue} />
-      {found?.map((scale) => (
-        <NearbyScale key={`${formatScaleAddress(scale.address)}/${scale.addressType}`} blocked={blocked} pair={pair}
-          paired={sameScale(scale, primary) || sameScale(scale, secondary)} scale={scale} second={dual && !!primary} />
-      ))}
+      <Column>
+        {found?.map((scale) => (
+          <NearbyScale key={`${formatScaleAddress(scale.address)}/${scale.addressType}`} blocked={blocked} pair={pair}
+            paired={sameScale(scale, primary) || sameScale(scale, secondary)} scale={scale} second={dual && !!primary} />
+        ))}
+      </Column>
       {searching ? (
         <Text accessibilityLiveRegion="polite" tone="muted" variant="detail">
           Searching… Turn on the scale and disconnect it from other apps.

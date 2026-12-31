@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  FlatList,
   type ListRenderItem,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -15,6 +14,7 @@ import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Filter } from '@/components/ui/choice';
 import { Field } from '@/components/ui/field';
+import { List, type ListRef } from '@/components/ui/list';
 import { Text } from '@/components/ui/text';
 import { useSession } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
@@ -46,14 +46,14 @@ export default function Logs() {
   const [paused, setPaused] = useState<LogLine[]>();
   const [source, setSource] = useState('');
   const [search, setSearch] = useState('');
-  const list = useRef<FlatList<LogLine>>(null);
+  const list = useRef<ListRef<LogLine>>(null);
   const buffer = held ?? paused ?? lines;
   const sources = useMemo(() => {
     const names = [...new Set(buffer.map((line) => line.source).filter(Boolean))];
     return ['', ...names.sort((left, right) => left.localeCompare(right))];
   }, [buffer]);
   const sourceIndex = Math.max(0, sources.indexOf(source));
-  // Newest first, because the list is inverted: it starts and stays at the newest line without scrolling.
+  // Newest first, as a feed takes it.
   const shown = useMemo(() => filterLogs(buffer, sources[sourceIndex], search).toReversed(), [buffer, sources, sourceIndex, search]);
 
   const hold = useCallback(({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -98,19 +98,16 @@ export default function Logs() {
         <ExportDiagnostics />
       </View>
       <View className="mb-3 flex-1">
-        <FlatList
+        <List
           // A new search starts at the newest line again.
           key={`${source}:${search}`}
           ref={list}
-          className="flex-1 rounded-3xl bg-card"
-          // Inverted, the end is the top: few lines start there.
-          contentContainerClassName="grow justify-end gap-2 p-4"
           data={shown}
           // Enough to fill the screen at once.
           initialNumToRender={40}
-          inverted
           keyboardShouldPersistTaps="handled"
           keyExtractor={lineKey}
+          kind="feed"
           ListEmptyComponent={<Text tone="muted">{buffer.length > 0 ? 'No matching logs.' : 'Waiting for machine logs…'}</Text>}
           onScroll={hold}
           renderItem={renderLine}

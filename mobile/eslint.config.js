@@ -8,6 +8,8 @@ const { defineConfig } = require('eslint/config');
 const unicorn = require('eslint-plugin-unicorn').default;
 const typescript = require('typescript-eslint');
 
+const noStyleSheet = { name: 'react-native', importNames: ['StyleSheet'], message: 'Style with className.' };
+
 // Lint against NativeWind's native preset, which defines ios:, android: and native: variants.
 process.env.TAILWIND_MODE ??= 'lint';
 
@@ -145,7 +147,13 @@ module.exports = defineConfig([
       ],
       'no-restricted-imports': [
         'error',
-        { paths: [{ name: 'react-native', importNames: ['StyleSheet'], message: 'Style with className.' }] },
+        {
+          paths: [noStyleSheet, {
+            name: 'react-native',
+            importNames: ['FlatList', 'SectionList', 'VirtualizedList'],
+            message: 'Use List from @/components/ui/list.',
+          }],
+        },
       ],
       'no-restricted-syntax': [
         'error',
@@ -165,5 +173,10 @@ module.exports = defineConfig([
         },
       ],
     },
+  },
+  {
+    // List itself is built on FlatList.
+    files: ['src/components/ui/list.tsx'],
+    rules: { 'no-restricted-imports': ['error', { paths: [noStyleSheet] }] },
   },
 ]);

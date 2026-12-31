@@ -4,6 +4,7 @@ import { type Cleaning as CleaningValues, type MachineCommands, parseUnsigned } 
 import { hasTwoGroups } from '@/ble/protocol';
 import { type CommandForm, CommandPage } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
+import { Column } from '@/components/ui/column';
 import { NumberField } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { Row } from '@/components/ui/row';
@@ -95,10 +96,12 @@ function SinceBackflush({ data: { counts }, blocked, run }: CommandForm<Cleaning
     <>
       {!counts.reliable && <Notice message="Stored counters are unavailable or not yet saved. Displayed counts may be incomplete." />}
       {active.length > 1 && <Text tone="muted" variant="detail">Since last backflush</Text>}
-      {active.map((group) => (
-        <GroupCount key={group} blocked={blocked} count={counts.sinceCleaning[group - 1]} due={counts.reminders[group - 1]} group={group}
-          run={run} single={single} />
-      ))}
+      <Column>
+        {active.map((group) => (
+          <GroupCount key={group} blocked={blocked} count={counts.sinceCleaning[group - 1]} due={counts.reminders[group - 1]} group={group}
+            run={run} single={single} />
+        ))}
+      </Column>
     </>
   );
 }

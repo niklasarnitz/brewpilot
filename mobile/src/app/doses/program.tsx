@@ -8,6 +8,7 @@ import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { BlockHint } from '@/components/ui/block-hint';
 import { Card } from '@/components/ui/card';
+import { Column } from '@/components/ui/column';
 import { NumberField } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { ProgressBar } from '@/components/ui/progress-bar';
@@ -28,28 +29,30 @@ import { programScales } from '@/lib/scales';
 // Each step of the shot: done, the one in progress, failed or still ahead.
 function Steps({ step, busy, failed }: Readonly<{ busy: boolean; failed: boolean; step: number }>) {
   return (
-    <Card className="gap-2">
-      {programSteps.map((name, i) => {
-        const done = i < step || (i === doneStep && step === doneStep && !failed);
-        const current = i === step && !done;
-        let mark = '○';
-        if (done) mark = '✓';
-        else if (current && failed) mark = '✕';
-        else if (current && busy) mark = '●';
-        return (
-          <View key={name} className="min-h-6 flex-row items-center gap-3">
-            <View className="w-5 items-center">
-              <Text tone={(current && failed && 'error') || (done && 'live') || 'muted'}>{mark}</Text>
+    <Card>
+      <Column spacing="small">
+        {programSteps.map((name, i) => {
+          const done = i < step || (i === doneStep && step === doneStep && !failed);
+          const current = i === step && !done;
+          let mark = '○';
+          if (done) mark = '✓';
+          else if (current && failed) mark = '✕';
+          else if (current && busy) mark = '●';
+          return (
+            <View key={name} className="min-h-6 flex-row items-center gap-3">
+              <View className="w-5 items-center">
+                <Text tone={(current && failed && 'error') || (done && 'live') || 'muted'}>{mark}</Text>
+              </View>
+              <Text
+                className={current ? 'font-semibold' : undefined}
+                tone={(current && failed && 'error') || (done || current ? 'text' : 'muted')}
+              >
+                {name}
+              </Text>
             </View>
-            <Text
-              className={current ? 'font-semibold' : undefined}
-              tone={(current && failed && 'error') || (done || current ? 'text' : 'muted')}
-            >
-              {name}
-            </Text>
-          </View>
-        );
-      })}
+          );
+        })}
+      </Column>
     </Card>
   );
 }
@@ -70,12 +73,14 @@ function SessionScale({ balance, starting }: Readonly<{ balance: Session['balanc
   });
   return (
     <Card className="gap-3">
-      {readings.map(({ name, ...reading }) => (
-        <View key={name ?? 'scale'}>
-          {name && <Text className="font-medium">{name}</Text>}
-          <ScaleStatus {...reading} />
-        </View>
-      ))}
+      <Column>
+        {readings.map(({ name, ...reading }) => (
+          <View key={name ?? 'scale'}>
+            {name && <Text className="font-medium">{name}</Text>}
+            <ScaleStatus {...reading} />
+          </View>
+        ))}
+      </Column>
       {missing && !isProgramShot(balance?.programState) && <Text tone="muted" variant="detail">{missing}</Text>}
     </Card>
   );
@@ -222,7 +227,9 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
         label="Target weight (g)"
         onChangeText={onChange}
       />
-      {remembered.map((dose) => <RememberedDose key={dose.button} {...dose} fill={fill} off={sending} />)}
+      <Column>
+        {remembered.map((dose) => <RememberedDose key={dose.button} {...dose} fill={fill} off={sending} />)}
+      </Column>
       <Text tone={invalid ? 'error' : 'muted'} variant="detail">{hint()}</Text>
       {armedOnMachine && (
         <Text tone="muted" variant="detail">Disarms after two minutes without a dose key.</Text>
