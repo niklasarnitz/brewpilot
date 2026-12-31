@@ -71,7 +71,7 @@ const release = (version: string): Release => ({ version, notes: 'Notes', digest
 
 const sessionWith = (part: Partial<Session>): Session => ({
   saved: undefined, remembered: [], restored: true, nearby: [], machineId: undefined, connection: undefined,
-  connected: false, reconnecting: false, snapshot: undefined, board: undefined, updating: undefined,
+  connected: false, reconnecting: false, offline: '', retry: nothing, snapshot: undefined, board: undefined, updating: undefined,
   hasLogs: false, lines: [], mqtt: undefined, settings: undefined, settingsFresh: false, balance: undefined,
   shots: [], missingShots: new Map(), historyIssue: '', pulls: [], live: [], finishedShots: [],
   notice: '', installNotice: '',
@@ -126,6 +126,16 @@ test('the firmware result coexists with stale-state warnings and later log error
   const remaining = banner();
   assert.match(remaining, /Log stream stopped/);
   assert.ok(!remaining.includes(installNotice));
+});
+
+test('the banner offers a retry once the app stopped reconnecting', () => {
+  const retry = vi.fn<Session['retry']>();
+  const offline = 'Could not find the machine over Bluetooth.';
+  const banner = renderIn(sessionWith({ reconnecting: true, offline, retry }), <Banner />);
+  assert.match(banner, /Could not find the machine over Bluetooth\. Showing the last known state\..*Retry/);
+  assert.notMatch(banner, /Reconnecting/);
+  press('Retry');
+  assert.strictEqual(retry.mock.calls.length, 1);
 });
 
 test('Connect keeps the permission notice and Open settings alongside the firmware result', () => {

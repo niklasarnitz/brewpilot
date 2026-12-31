@@ -55,7 +55,10 @@ export function useMachine() {
   const [mqtt, setMqtt] = useState<NetworkStatus | null>();
   const [lines, setLines] = useState<LogLine[]>([]);
   const [notice, setNotice] = useState('');
+  // The shown state is out of date.
   const [reconnecting, setReconnecting] = useState(false);
+  // Why the app stopped reconnecting, while pages stay open for their unsaved input.
+  const [offline, setOffline] = useState('');
   const send = useCallback<MachineRequest>((operation, payload) => {
     const active = commands.current;
     if (active && active.selection === request) return active.router.request(operation, payload);
@@ -125,8 +128,14 @@ export function useMachine() {
     setSnapshot(undefined);
     setPulls(undefined);
     setReconnecting(false);
+    setOffline('');
     changeRequest(next);
   }, [installation]);
+  // Unlike setRequest, keeps what the pages show.
+  const retry = useCallback(() => {
+    setOffline('');
+    changeRequest((old) => old && 'id' in old ? { ...old, attempt: 1 } : old);
+  }, []);
   const dismissNotice = useCallback(() => setNotice(''), []);
   const dismissInstallNotice = useCallback(() => setInstallNotice(''), []);
   const clear = useCallback(() => setLines([]), []);
@@ -178,14 +187,18 @@ export function useMachine() {
       if (!open() || bleReady) return;
       router?.close();
       const attempt = connectedOnce ? 0 : selection?.attempt ?? 0;
-      // Giving up closes the pages, so not while one holds unsaved input.
-      if (selection && (connectedOnce || attempt > 0) && (attempt < maxAttempts || leaveGuard.active())) {
+      if (selection && (connectedOnce || attempt > 0) && attempt < maxAttempts) {
         setReconnecting(true);
         changeRequest({ id: selection.id, name: selection.name, attempt: attempt + 1 });
         return;
       }
-      setReconnecting(false);
       if (selection) installation.exhausted(selection.id);
+      if (leaveGuard.active()) {
+        bluetooth.stop();
+        setOffline(message);
+        return;
+      }
+      setReconnecting(false);
       setNotice(message);
       setNearby([]);
       setSettings(undefined);
@@ -334,6 +347,8 @@ export function useMachine() {
     notice,
     installNotice,
     reconnecting,
+    offline,
+    retry,
     dismissNotice,
     dismissInstallNotice,
     lines,
