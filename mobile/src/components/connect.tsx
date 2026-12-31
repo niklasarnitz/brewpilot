@@ -4,6 +4,7 @@ import Animated, { FadeIn, useReducedMotion, ZoomIn } from 'react-native-reanima
 import { Steam } from '@/components/steam';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { Column } from '@/components/ui/column';
 import { Image } from '@/components/ui/image';
 import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
@@ -102,12 +103,12 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
         <Action label="Open settings" run={openSettings} />
       )}
       <Notice dismissLabel="Dismiss firmware update result" message={installNotice} onDismiss={dismissInstallNotice} />
-      {scanning && cards}
+      {scanning && <Column spacing="large">{cards}</Column>}
       <Action off={!restored} primary {...primaryAction()} />
       {last && (
         <View className="gap-2">
           <Action label="Search for other machines" run={search} />
-          {cards}
+          <Column spacing="small">{cards}</Column>
         </View>
       )}
     </ScrollView>

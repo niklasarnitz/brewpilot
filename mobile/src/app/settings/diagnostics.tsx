@@ -8,6 +8,7 @@ import { type CommandForm, CommandPage } from '@/components/machine/command-page
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { Card } from '@/components/ui/card';
 import { Filter } from '@/components/ui/choice';
+import { Column } from '@/components/ui/column';
 import { Notice } from '@/components/ui/notice';
 import { LinkRow, Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
@@ -102,20 +103,22 @@ function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
         <Filter label="Subsystem" onChange={setSource} options={['All', ...diagnosticSources]} value={source} />
       </View>
       {!shown?.length && <Text tone="muted">{events ? 'No matching warnings or errors.' : 'Diagnostic history is unavailable.'}</Text>}
-      {shown?.toReversed().map((event) => {
-        const key = eventKey(event);
-        const count = occurrences.get(key) ?? 0;
-        occurrences.set(key, count + 1);
-        return (
-          <View key={`${key}:${count}`} className="gap-1 border-t-hairline border-line pt-3">
-            <Text tone={event.severity ? 'error' : 'text'}>{eventTitle(event, twoGroups)}</Text>
-            <Text tone="muted" variant="detail">
-              {event.severity ? 'Error' : 'Warning'} · {diagnosticSources[event.source] ?? 'Machine'} · {stampLabel(event.at)}
-            </Text>
-            <Text tone="muted" variant="detail">Measurement {event.measurement}{event.firmware ? ` · ${event.firmware}` : ''}</Text>
-          </View>
-        );
-      })}
+      <Column>
+        {shown?.toReversed().map((event) => {
+          const key = eventKey(event);
+          const count = occurrences.get(key) ?? 0;
+          occurrences.set(key, count + 1);
+          return (
+            <View key={`${key}:${count}`} className="gap-1 border-t-hairline border-line pt-3">
+              <Text tone={event.severity ? 'error' : 'text'}>{eventTitle(event, twoGroups)}</Text>
+              <Text tone="muted" variant="detail">
+                {event.severity ? 'Error' : 'Warning'} · {diagnosticSources[event.source] ?? 'Machine'} · {stampLabel(event.at)}
+              </Text>
+              <Text tone="muted" variant="detail">Measurement {event.measurement}{event.firmware ? ` · ${event.firmware}` : ''}</Text>
+            </View>
+          );
+        })}
+      </Column>
     </Card>
   );
 }
