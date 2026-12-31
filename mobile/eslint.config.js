@@ -22,7 +22,7 @@ module.exports = defineConfig([
   },
   {
     // Import from src as @/. `npm run lint -- --fix` rewrites relative imports.
-    files: ['src/**/*.{ts,tsx,mjs}'],
+    files: ['src/**/*.{ts,tsx}'],
     plugins: { 'no-relative-import-paths': relativeImports },
     rules: {
       'no-relative-import-paths/no-relative-import-paths': ['error', { allowSameFolder: false, rootDir: 'src', prefix: '@' }],
@@ -82,7 +82,7 @@ module.exports = defineConfig([
   },
   {
     // reduce passes a state through a list of steps.
-    files: ['**/*.test.mjs'],
+    files: ['**/*.test.{ts,tsx}'],
     rules: { 'unicorn/no-array-reduce': 'off' },
   },
   {
@@ -92,7 +92,7 @@ module.exports = defineConfig([
     // sort-modules: helpers stand before what uses them, and constants must.
     // sort-arrays, sort-maps, sort-sets, sort-switch-case: in the order of the protocol or grouped by meaning.
     // The other rules, like sort-enums, have nothing to sort here.
-    files: ['**/*.{js,mjs,ts,tsx}'],
+    files: ['**/*.{js,ts,tsx}'],
     plugins: { perfectionist },
     settings: { perfectionist: { type: 'natural' } },
     rules: {
@@ -112,10 +112,6 @@ module.exports = defineConfig([
       'perfectionist/sort-object-types': 'error',
       'perfectionist/sort-union-types': ['error', { groups: ['unknown', 'nullish'] }],
     },
-  },
-  {
-    files: ['**/*.test.mjs'],
-    languageOptions: { globals: { Buffer: 'readonly' } },
   },
   {
     // Every option defaults to not allowed. Also finds functions declared in the component without useCallback.
@@ -165,6 +161,29 @@ module.exports = defineConfig([
           // What react/jsx-no-bind misses: functions in objects, arrays, conditions and type assertions.
           selector: ':matches(JSXAttribute, JSXSpreadAttribute) Property > :function, JSXAttribute > JSXExpressionContainer :matches(LogicalExpression, ConditionalExpression, TSAsExpression, TSNonNullExpression, TSSatisfiesExpression, ArrayExpression) > :function',
           message: 'Wrap the function in useCallback.',
+        },
+      ],
+    },
+  },
+  {
+    // Tests are as type safe as the app: the compiler checks fixtures, fakes and expected values.
+    files: ['**/*.test.{ts,tsx}'],
+    rules: {
+      // A fake may be async without waiting for anything.
+      '@typescript-eslint/require-await': 'off',
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'TSAsExpression > TSAsExpression.expression[typeAnnotation.type=/^TS(Unknown|Any|Never)Keyword$/], TSAsExpression[typeAnnotation.type=/^TS(Any|Never)Keyword$/]',
+          message: 'Build a value of the right type instead of casting around the compiler.',
+        },
+        {
+          selector: 'CallExpression[callee.property.name=/^(toBe|toEqual|toStrictEqual)$/]',
+          message: 'expect takes an expected value of any type. Use assert.strictEqual or assert.deepStrictEqual.',
+        },
+        {
+          selector: "CallExpression[callee.object.name='assert'][callee.property.name=/^(equal|deepEqual|notEqual)$/]",
+          message: 'Use the strict variant.',
         },
       ],
     },
