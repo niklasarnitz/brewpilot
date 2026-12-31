@@ -4,7 +4,8 @@ export function hardwareId(identity?: string | null) {
 
 export const models = { S27: 'Rancilio S27', M29: 'La Cimbali M29 Select' } as const;
 
-// Firmware advertises this fixed locator before the app can read BLE Info. It is also the name of a machine without an own one.
+// Firmware advertises this fixed locator before the app can read BLE Info. With the machine's own ID it is also
+// the name of a machine without an own one.
 const locator = /^BrewPilot-(S27|M29)-([0-9a-f]{12})$/i;
 
 export function bleAdvertisedId(localName?: string | null) {
@@ -14,10 +15,10 @@ export function bleAdvertisedId(localName?: string | null) {
 type Machine = Readonly<{ id: string; name?: string }>;
 
 // Empty for a machine that was never named. Home Assistant can store outer spaces, which nobody sees.
-export const ownName = (name = '') => locator.test(name) ? '' : name.trim();
+export const ownName = ({ id, name = '' }: Machine) => bleAdvertisedId(name) === id ? '' : name.trim();
 
-export function machineLabel({ name = '' }: Pick<Machine, 'name'>) {
-  const model = locator.exec(name)?.[1].toUpperCase();
+export function machineLabel({ id, name = '' }: Machine) {
+  const model = bleAdvertisedId(name) === id ? locator.exec(name)?.[1].toUpperCase() : undefined;
   return model ? models[model as keyof typeof models] : name.trim() || 'BrewPilot';
 }
 
