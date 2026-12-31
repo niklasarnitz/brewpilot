@@ -67,9 +67,6 @@ module.exports = defineConfig([
       'unicorn/numeric-separators-style': ['error', { hexadecimal: { onlyIfContainsSeparator: true } }],
       // A file may use what it also exports.
       'unicorn/prefer-export-from': ['error', { checkUsedVariables: false }],
-      // [5, 8].some((code) => code === error.code) accepts an unknown code,
-      // includes needs ([5, 8] as unknown[]).includes(error.code).
-      'unicorn/prefer-includes': 'off',
       // Shot IDs are bigint, which Math.max does not take.
       'unicorn/prefer-math-min-max': 'off',
       // Metro loads images with require, and the config files as CommonJS.
