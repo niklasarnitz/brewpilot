@@ -28,8 +28,8 @@ export type Shot = {
   weight: number | null;
 };
 
-// Keeps the number of a shot the user deleted, so that it doesn't count as missing.
-export type DeletedShot = Pick<Shot, 'boot' | 'key' | 'seq'> & { deleted: true };
+// Keeps the number of a shot the user deleted, so that it doesn't count as missing. Group 0 is unknown.
+export type DeletedShot = Pick<Shot, 'boot' | 'group' | 'key' | 'seq'> & { deleted: true };
 
 // A shot running right now as reported by the controller. start is Unix ms.
 export type LiveShot = {
