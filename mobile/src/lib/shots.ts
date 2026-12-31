@@ -42,8 +42,8 @@ export type LiveShot = {
   target: number;
 };
 
-// The last shot of a group that the app watched. start is Unix ms. If a scale weighed it, its card stays until
-// the user closes it or the next shot starts.
+// The last shot of a group that the app watched. start is Unix ms. Its card stays until the user closes it or the next
+// shot starts.
 export type FinishedShot = {
   button: number;
   closed?: boolean;
