@@ -1,9 +1,10 @@
 import { useCallback } from 'react';
-import { FlatList, type ListRenderItem, View } from 'react-native';
+import { type ListRenderItem, View } from 'react-native';
 import { hasTwoGroups } from '@/ble/protocol';
 import { TabHeader } from '@/components/machine/tab-header';
 import { ShotRow } from '@/components/shot-row';
 import { Card } from '@/components/ui/card';
+import { List } from '@/components/ui/list';
 import { Text } from '@/components/ui/text';
 import { useSession } from '@/context/machine';
 import { doseName } from '@/lib/doses';
@@ -21,12 +22,10 @@ export default function History() {
       shot={item} time={shotTime(item, twoGroups, new Date(today))} />
   ), [settings, twoGroups, today, machineId, missingShots]);
   return (
-    <FlatList
-      className="bg-page"
-      contentContainerClassName="gap-3 px-4 pb-5 ios:px-5"
-      contentInsetAdjustmentBehavior="automatic"
+    <List
       data={shots}
       keyExtractor={keyOf}
+      kind="page"
       ListEmptyComponent={(
         <Card className="gap-2">
           <Text className="font-medium">No shots yet</Text>

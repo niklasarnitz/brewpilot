@@ -6,6 +6,7 @@ import { LiveShot } from '@/components/machine/live-shot';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { TabPage } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
+import { Column } from '@/components/ui/column';
 import { LinkRow, Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { useSession } from '@/context/machine';
@@ -47,9 +48,9 @@ export default function Dashboard() {
       {faults.length > 0 && (
         <Card accessibilityLiveRegion="polite" className="gap-2">
           <Text tone="error" variant="headline">Machine warnings</Text>
-          {faults.map((fault) => (
-            <Text key={fault} selectable variant="detail">{fault}</Text>
-          ))}
+          <Column spacing="small">
+            {faults.map((fault) => <Text key={fault} selectable variant="detail">{fault}</Text>)}
+          </Column>
         </Card>
       )}
       {due.length > 0 && (

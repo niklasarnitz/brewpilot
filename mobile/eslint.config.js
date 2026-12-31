@@ -8,6 +8,8 @@ const { defineConfig } = require('eslint/config');
 const unicorn = require('eslint-plugin-unicorn').default;
 const typescript = require('typescript-eslint');
 
+const noStyleSheet = { name: 'react-native', importNames: ['StyleSheet'], message: 'Style with className.' };
+
 // Lint against NativeWind's native preset, which defines ios:, android: and native: variants.
 process.env.TAILWIND_MODE ??= 'lint';
 
@@ -67,9 +69,6 @@ module.exports = defineConfig([
       'unicorn/numeric-separators-style': ['error', { hexadecimal: { onlyIfContainsSeparator: true } }],
       // A file may use what it also exports.
       'unicorn/prefer-export-from': ['error', { checkUsedVariables: false }],
-      // [5, 8].some((code) => code === error.code) accepts an unknown code,
-      // includes needs ([5, 8] as unknown[]).includes(error.code).
-      'unicorn/prefer-includes': 'off',
       // Shot IDs are bigint, which Math.max does not take.
       'unicorn/prefer-math-min-max': 'off',
       // Metro loads images with require, and the config files as CommonJS.
@@ -148,7 +147,13 @@ module.exports = defineConfig([
       ],
       'no-restricted-imports': [
         'error',
-        { paths: [{ name: 'react-native', importNames: ['StyleSheet'], message: 'Style with className.' }] },
+        {
+          paths: [noStyleSheet, {
+            name: 'react-native',
+            importNames: ['FlatList', 'SectionList', 'VirtualizedList'],
+            message: 'Use List from @/components/ui/list.',
+          }],
+        },
       ],
       'no-restricted-syntax': [
         'error',
@@ -168,5 +173,10 @@ module.exports = defineConfig([
         },
       ],
     },
+  },
+  {
+    // List itself is built on FlatList.
+    files: ['src/components/ui/list.tsx'],
+    rules: { 'no-restricted-imports': ['error', { paths: [noStyleSheet] }] },
   },
 ]);
