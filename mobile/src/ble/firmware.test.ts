@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { assert, expect, test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { availableRelease, type Board, checkAndroidUpdate, checkReleases, decodeInfo, type Release, verifyImage } from '@/ble/firmware';
+import { assert } from '@/test/assert';
 
 const board: Board = { protocol: 4, machine: 'rancilio-s27', pcb: '0.3', firmware: 'v1.9.0' };
 const info = Buffer.from(JSON.stringify(board));

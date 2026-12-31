@@ -1,4 +1,4 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import {
   decode,
   decodeNetwork,
@@ -14,6 +14,7 @@ import {
   networkSettings,
   saveNetwork,
 } from '@/ble/protocol';
+import { assert } from '@/test/assert';
 
 const network: NetworkSettings = {
   mode: 'plain',

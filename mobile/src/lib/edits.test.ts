@@ -1,5 +1,6 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { changedFields, discardEdits, type Edits, fillField, mergeStored, typeField } from '@/lib/edits';
+import { assert } from '@/test/assert';
 
 const parse = (key: string, text: string) => {
   if (key === 'name') return text;

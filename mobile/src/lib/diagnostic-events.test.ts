@@ -1,6 +1,7 @@
-import { assert, expect, test } from 'vitest';
+import { expect, test } from 'vitest';
 import { type DiagnosticEvent, type DiagnosticTotal, readEvents } from '@/ble/machine-settings';
 import { flowLabel, newEvents, occurredFaults, occurrenceLabel, stampLabel } from '@/lib/diagnostic-events';
+import { assert } from '@/test/assert';
 
 const event = (uptimeSeconds: number): DiagnosticEvent => ({
   at: { boot: 1, uptimeSeconds, unixSeconds: 0 }, measurement: 0, code: 9, context: 0, source: 2, severity: 1, firmware: '1',

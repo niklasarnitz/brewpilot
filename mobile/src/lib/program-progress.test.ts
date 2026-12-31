@@ -1,4 +1,4 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { machineCommands, programStates } from '@/ble/machine-settings';
 import { decode } from '@/ble/protocol';
 import type { Session } from '@/context/machine';
@@ -7,6 +7,7 @@ import {
   armRun, canArmWeight, closesAt, doneStep, endWeightLearning, followRun, isProgramShot, learnedDose, programFailure, type ProgramRun,
   programStep, programSteps, shotCorrection, startRun, supportsWeightLearning,
 } from '@/lib/program-progress';
+import { assert } from '@/test/assert';
 
 type Baseline = NonNullable<ProgramRun['baseline']>;
 type ProgramState = (typeof programStates)[number];

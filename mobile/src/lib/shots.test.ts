@@ -1,7 +1,8 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { doseName, spokenDose, weighedTarget, weighedTenths } from '@/lib/doses';
 import { pulseCount, shotDetails, shotOutcome, shotTarget, shotTime } from '@/lib/shot-format';
 import { chartAxis, flowOf, samplesMissing, type Shot, wholeTenths } from '@/lib/shots';
+import { assert } from '@/test/assert';
 
 const asShot = (part: Partial<Shot>) => part as Shot;
 

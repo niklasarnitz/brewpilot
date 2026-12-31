@@ -1,7 +1,8 @@
 import type { Characteristic } from 'react-native-ble-plx';
-import { afterEach, assert, expect, onTestFinished, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { network, networkConfig, networkPayload } from '@/ble/protocol';
 import { type NetworkStatus, watchNetwork } from '@/ble/watch-network';
+import { assert } from '@/test/assert';
 
 afterEach(() => { vi.useRealTimers(); });
 

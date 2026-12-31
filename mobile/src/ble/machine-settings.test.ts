@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { assert, expect, test } from 'vitest';
+import { expect, test } from 'vitest';
 import {
   decodeCounters, decodeDiagnosticTotal, decodeEvent, decodeFoundScales, decodeHealth, decodeScaleActivity, decodeScaleAssignments, decodeSettings,
   type DiagnosticEvent, formatScaleAddress, machineCommands, MachineInputError, parseTarget, readDiagnosticTotals, readEvents,
@@ -9,6 +9,7 @@ import { eventTitle, faultTitle } from '@/lib/diagnostic-events';
 import {
   commandSession, createCommandRouter, MachineCommandRejected, UncertainMachineWrite,
 } from '@/lib/machine-commands';
+import { assert } from '@/test/assert';
 
 const hex = (value: string) => Buffer.from(value.replaceAll(' ', ''), 'hex');
 const text = (value: string) => [Buffer.byteLength(value), ...Buffer.from(value)];

@@ -12,6 +12,7 @@ Expo and React Native app that connects to the machine over Bluetooth only. The 
 | `ble/` | Bluetooth formats and transfers, see the [machine protocol](../docs/machine-protocol.md) |
 | `hooks/`, `context/` | Connection and machine state |
 | `lib/` | Logic without UI |
+| `test/` | Helpers for tests |
 | `theme/` | Colors |
 
 Tests sit next to the code as `*.test.ts` and run with Vitest.
@@ -35,7 +36,7 @@ Tests sit next to the code as `*.test.ts` and run with Vitest.
 - Show progress to a target with `ProgressBar` and a scale with `ScaleStatus`. Current faults belong in `lib/faults`, which the Machine tab lists, not in banners.
 - Pages that read or write machine commands use `CommandPage`. It reads, writes, refreshes and shows why buttons are off (`BlockHint`).
 - While waiting, an action changes its label. Loading shows a line of text. Pull down refreshes, a button only appears after a failed read.
-- Tests are type safe. Give fixtures the type the app uses. Compare values with Vitest's `assert`, which checks the type of the expected value and narrows; `expect` accepts anything there, so use it only for `.rejects`. For a fake of a large class, write `Partial<Device>` and cast that to `Device`, so the compiler still checks each member.
+- Tests are type safe. Give fixtures the type the app uses. Compare values with `assert` from `@/test/assert`, which checks the type of the expected value and narrows; `expect` accepts anything there, so use it only for `.rejects`. For a fake of a large class, write `Partial<Device>` and cast that to `Device`, so the compiler still checks each member.
 - `tsconfig.json` includes Node's types for the tests. `tsconfig.app.json` checks the app without them, because Hermes has no `Buffer`.
 - `ios/` and `android/` are generated. Never edit them. Configure native behavior in `app.json` and `plugins/`.
 - Add packages with `npx expo install <package>`, so the version fits the SDK. Prefer Expo modules over third-party libraries.

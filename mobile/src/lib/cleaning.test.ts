@@ -1,7 +1,8 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import type { MachineCounters } from '@/ble/machine-settings';
 import type { Snapshot } from '@/ble/protocol';
 import { cleaningDue } from '@/lib/cleaning';
+import { assert } from '@/test/assert';
 
 const asGroup = (part: Partial<Snapshot['groups'][number]>) => part as Snapshot['groups'][number];
 const machine = (...enabled: boolean[]) => ({ groups: enabled.map((on) => asGroup({ enabled: on })) });

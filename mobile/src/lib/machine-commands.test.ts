@@ -1,7 +1,8 @@
-import { assert, expect, test } from 'vitest';
+import { expect, test } from 'vitest';
 import {
   commandSession, createCommandRouter, MachineCommandRejected, pendingBleReply, UncertainMachineWrite,
 } from '@/lib/machine-commands';
+import { assert } from '@/test/assert';
 
 const bytes = (...values: number[]) => Uint8Array.of(...values);
 const token = [0x78, 0x56, 0x34, 0x92];

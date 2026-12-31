@@ -1,7 +1,8 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { decode, type Snapshot } from '@/ble/protocol';
 import type { Session } from '@/context/machine';
 import { type ActiveFaults, currentFaults } from '@/lib/faults';
+import { assert } from '@/test/assert';
 
 type Balance = NonNullable<Session['balance']>;
 type Scale = Balance['groups'][number];

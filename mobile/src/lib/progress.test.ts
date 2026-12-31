@@ -1,6 +1,7 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { closesAt } from '@/lib/program-progress';
 import { progressParts } from '@/lib/progress';
+import { assert } from '@/test/assert';
 
 test('the bar leaves room behind the target and shows the drip from where the valve closed', () => {
   assert.deepStrictEqual(progressParts(null, 360), { fill: 0, drip: 0, target: 1 / 1.15 });

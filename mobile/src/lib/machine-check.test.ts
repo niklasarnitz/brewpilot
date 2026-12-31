@@ -1,7 +1,8 @@
-import { afterEach, assert, onTestFinished, test, vi } from 'vitest';
+import { afterEach, onTestFinished, test, vi } from 'vitest';
 import type { DiagnosticEvent, MachineCounters } from '@/ble/machine-settings';
 import { lastingCodes } from '@/lib/faults';
 import { type CheckedState, machineCheck } from '@/lib/machine-check';
+import { assert } from '@/test/assert';
 
 afterEach(() => { vi.useRealTimers(); });
 

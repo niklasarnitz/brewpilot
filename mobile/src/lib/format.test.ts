@@ -1,5 +1,6 @@
-import { afterEach, assert, test, vi } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 import { formatCount, formatDate, formatDuration, parseSeconds, secondsText } from '@/lib/format';
+import { assert } from '@/test/assert';
 
 afterEach(() => { vi.useRealTimers(); });
 

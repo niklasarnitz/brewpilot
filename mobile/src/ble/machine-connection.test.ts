@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { BleManager, Characteristic, Device, State } from 'react-native-ble-plx';
-import { afterEach, assert, describe, expect, onTestFinished, test, vi } from 'vitest';
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import type { Board, Release } from '@/ble/firmware';
 import { commandCharacteristic } from '@/ble/machine-commands';
 import { MachineConnection } from '@/ble/machine-connection';
@@ -8,6 +8,7 @@ import { firmwareControl, firmwareData } from '@/ble/ota';
 import { infoId, logs, network, networkConfig, newestProtocol, scaleActivity, telemetry } from '@/ble/protocol';
 import { bleInstall } from '@/lib/ble-install';
 import { createCommandRouter } from '@/lib/machine-commands';
+import { assert } from '@/test/assert';
 
 afterEach(() => { vi.useRealTimers(); });
 

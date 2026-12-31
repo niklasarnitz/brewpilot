@@ -1,5 +1,6 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { machineDiscovery } from '@/lib/machine-discovery';
+import { assert } from '@/test/assert';
 
 test('machines that share a name stay apart by hardware ID', () => {
   const discovery = machineDiscovery();

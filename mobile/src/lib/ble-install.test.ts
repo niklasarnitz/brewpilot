@@ -1,5 +1,6 @@
-import { afterEach, assert, test, vi } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 import { bleInstall } from '@/lib/ble-install';
+import { assert } from '@/test/assert';
 
 afterEach(() => { vi.useRealTimers(); });
 

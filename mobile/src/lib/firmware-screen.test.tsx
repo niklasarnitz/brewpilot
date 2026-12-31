@@ -1,6 +1,6 @@
 import type { ContextType, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { assert, test, vi } from 'vitest';
+import { test, vi } from 'vitest';
 import FirmwareSettings from '@/app/settings/firmware';
 import type { ConnectedBoard } from '@/ble/machine-connection';
 import { decode } from '@/ble/protocol';
@@ -10,6 +10,7 @@ import { Disconnect } from '@/components/machine/disconnect';
 import { MachineCard } from '@/components/machine/machine-card';
 import { OutdatedFirmware } from '@/components/outdated-firmware';
 import { MachineContext, type Session } from '@/context/machine';
+import { assert } from '@/test/assert';
 
 // Render the actual components without loading native navigation, BLE or Skia in Node.
 type Children = Readonly<{ children?: ReactNode }>;

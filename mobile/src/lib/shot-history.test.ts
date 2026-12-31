@@ -2,12 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { assert, expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test } from 'vitest';
 import { MachineCommandRejected, type MachineRequest } from '@/lib/machine-commands';
 import { applyShotChanges, createShotHistory, type IdentifiedShot, listShots, type ShotCapture, type StoredShot } from '@/lib/shot-history';
 import { readLiveSamples, readShotSummaries } from '@/lib/shot-protocol';
 import { shotSync } from '@/lib/shot-sync';
 import type { DeletedShot, Sample, Shot } from '@/lib/shots';
+import { assert } from '@/test/assert';
 
 type Database = Parameters<typeof createShotHistory>[0];
 type Transaction = Parameters<Parameters<Database['withExclusiveTransactionAsync']>[0]>[0];

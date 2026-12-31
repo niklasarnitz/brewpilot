@@ -1,5 +1,6 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { lostPasswords, networkStates, networkSummary } from '@/lib/network';
+import { assert } from '@/test/assert';
 
 const none = { ssid: '', wifiPassword: false, host: '', port: 0, tls: false, username: '', mqttPassword: false };
 const wifiOnly = { ...none, ssid: 'Café', wifiPassword: true };

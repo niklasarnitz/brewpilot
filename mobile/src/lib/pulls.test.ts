@@ -1,6 +1,7 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { type Pulls, recordedSeconds, trackPulls } from '@/lib/pulls';
 import type { FinishedShot, Shot } from '@/lib/shots';
+import { assert } from '@/test/assert';
 
 type Group = Parameters<typeof trackPulls>[1][number];
 type Step = [number, ...Group[]];

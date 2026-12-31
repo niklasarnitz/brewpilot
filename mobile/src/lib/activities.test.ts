@@ -1,8 +1,9 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { programStates } from '@/ble/machine-settings';
 import { decode } from '@/ble/protocol';
 import type { Session } from '@/context/machine';
 import { activitiesFor, armBlock, groupsInUse, isProgramActive, writeBlock } from '@/lib/activities';
+import { assert } from '@/test/assert';
 
 type Balance = NonNullable<Session['balance']>;
 type Phase = Balance['groups'][number]['phase'];

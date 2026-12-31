@@ -1,5 +1,6 @@
-import { afterEach, assert, test, vi } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 import { holdScale } from '@/lib/open-scale';
+import { assert } from '@/test/assert';
 
 afterEach(() => { vi.useRealTimers(); });
 

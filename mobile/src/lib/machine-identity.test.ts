@@ -1,5 +1,6 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { bleAdvertisedId, gattAuthorizationRejected, hardwareId, machineLabel, ownName, sharesLabel } from '@/lib/machine-identity';
+import { assert } from '@/test/assert';
 
 test('factory ID preserves leading zeros and keeps the BLE scan locator out of Info IDs', () => {
   const locator = 'BrewPilot-M29-00a12Fcd3456';

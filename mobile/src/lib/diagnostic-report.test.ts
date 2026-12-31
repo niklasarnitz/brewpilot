@@ -1,8 +1,9 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import type { Board } from '@/ble/firmware';
 import type { DiagnosticEvent, DiagnosticTotal, MachineCounters, MachineHealth, MachineSettings } from '@/ble/machine-settings';
 import type { Snapshot } from '@/ble/protocol';
 import { diagnosticReport } from '@/lib/diagnostic-report';
+import { assert } from '@/test/assert';
 
 const unavailable = { settings: 'unavailable', controller: 'unavailable', counters: 'unavailable',
   events: 'unavailable', totals: 'unavailable', logs: 'unavailable' };

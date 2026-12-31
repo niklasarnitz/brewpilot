@@ -1,6 +1,7 @@
-import { afterEach, assert, expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { bleRecovery } from '@/lib/ble-recovery';
 import { createCommandRouter } from '@/lib/machine-commands';
+import { assert } from '@/test/assert';
 
 afterEach(() => { vi.useRealTimers(); });
 

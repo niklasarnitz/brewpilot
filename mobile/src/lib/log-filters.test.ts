@@ -1,5 +1,6 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { filterLogs } from '@/lib/log-filters';
+import { assert } from '@/test/assert';
 
 test('log search looks at the subsystem and the text, within the chosen subsystem', () => {
   const probe = { id: 1, time: '12:00:00', source: 'BOILER', text: 'Probe ADC error -93; fill disabled until next valid sample' };

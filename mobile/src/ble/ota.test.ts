@@ -1,6 +1,7 @@
 import type { Characteristic, Device } from 'react-native-ble-plx';
-import { afterEach, assert, expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { transferProgress, type UpdateProgress, updateRequest, uploadFirmware } from '@/ble/ota';
+import { assert } from '@/test/assert';
 
 afterEach(() => { vi.useRealTimers(); });
 

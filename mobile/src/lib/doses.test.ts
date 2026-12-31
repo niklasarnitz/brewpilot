@@ -1,6 +1,7 @@
-import { assert, expect, test } from 'vitest';
+import { expect, test } from 'vitest';
 import type { MachineSettings } from '@/ble/machine-settings';
 import { doseAmount, type DoseSettings, doseSummary, PartlySaved, runningTarget, saveDose } from '@/lib/doses';
+import { assert } from '@/test/assert';
 
 const settings = (mode: number, doseState: MachineSettings['doseState'] = 'loaded') => ({ mode, doseState, targets: [360, 0, 28_000, 0] });
 const dose = (button: string, target = 0) => ({ button, target, taring: false });

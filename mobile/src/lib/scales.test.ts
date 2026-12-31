@@ -1,7 +1,8 @@
-import { assert, test } from 'vitest';
+import { test } from 'vitest';
 import { type decodeScaleActivity, programStates, selectScaleObservation } from '@/ble/machine-settings';
 import { followRun, startRun } from '@/lib/program-progress';
 import { placeScales, programScales, scaleReading } from '@/lib/scales';
+import { assert } from '@/test/assert';
 
 type Observation = ReturnType<typeof decodeScaleActivity>['groups'][number];
 

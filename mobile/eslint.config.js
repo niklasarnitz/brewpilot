@@ -171,6 +171,10 @@ module.exports = defineConfig([
     rules: {
       // A fake may be async without waiting for anything.
       '@typescript-eslint/require-await': 'off',
+      'no-restricted-imports': [
+        'error',
+        { paths: [{ name: 'vitest', importNames: ['assert'], message: 'Use assert from @/test/assert, which checks the type of the expected value.' }] },
+      ],
       'no-restricted-syntax': [
         'error',
         {
@@ -178,11 +182,11 @@ module.exports = defineConfig([
           message: 'Build a value of the right type instead of casting around the compiler.',
         },
         {
-          selector: 'CallExpression[callee.property.name=/^(toBe|toEqual|toStrictEqual)$/]',
-          message: 'expect takes an expected value of any type. Use assert.strictEqual or assert.deepStrictEqual.',
+          selector: ":not(MemberExpression[property.name='rejects']) > CallExpression[callee.name='expect']",
+          message: 'expect takes an expected value of any type. Use assert, and expect only for .rejects.',
         },
         {
-          selector: "CallExpression[callee.object.name='assert'][callee.property.name=/^(equal|deepEqual|notEqual)$/]",
+          selector: "CallExpression[callee.object.name='assert'][callee.property.name=/^(equal|deepEqual|notEqual|notDeepEqual)$/]",
           message: 'Use the strict variant.',
         },
       ],

@@ -1,5 +1,6 @@
-import { afterEach, assert, test, vi } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 import { createLeaveGuard, type GuardedPage } from '@/lib/leave-guard';
+import { assert } from '@/test/assert';
 
 afterEach(() => { vi.useRealTimers(); });
 
