@@ -1,0 +1,9 @@
+{
+  // The app without the types of Node, because Hermes has no Buffer or node: modules.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": [] },
+  "exclude": [
+    "node_modules", "babel.config.js", "metro.config.js", "android", "ios",
+    "vitest.config.mts", "src/**/*.test.ts", "src/**/*.test.tsx"
+  ]
+}
