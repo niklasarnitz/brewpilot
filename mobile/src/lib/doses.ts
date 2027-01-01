@@ -1,8 +1,9 @@
 import type { MachineCommands, MachineSettings } from '@/ble/machine-settings';
 import { buttons, type Snapshot } from '@/ble/protocol';
-import { formatCount, secondsText } from '@/lib/format';
+import { formatCount, secondsText, tenths } from '@/lib/format';
 
 export const doseKeys = [0, 1, 2, 3];
+export const loadSettings = (commands: MachineCommands) => commands.settings();
 export const dosesUnavailable = 'Dose settings are temporarily unavailable. Continuous still works. Wait for the machine to recover';
 
 // A key's own name, or its label without one. Every dose is called what its key is called now, old shots too.
@@ -32,7 +33,7 @@ export function runningTarget(
 
 // A target in the unit of its mode: pulses, g or s.
 export function doseValue(mode: number, amount: number) {
-  if (mode === 1) return (amount / 10).toFixed(1);
+  if (mode === 1) return tenths(amount);
   return mode === 2 ? secondsText(amount) : formatCount(amount);
 }
 
@@ -56,7 +57,7 @@ export function weighedTarget({ amount, tenths, flow }: Weighed, wanted: number)
   return Math.max(1, Math.round(amount + ((wanted - tenths) * 100000) / flow));
 }
 
-type DoseSettings = Pick<MachineSettings, 'mode' | 'doseState' | 'targets' | 'names' | 'weighed'>;
+export type DoseSettings = Pick<MachineSettings, 'mode' | 'doseState' | 'targets' | 'names' | 'weighed'>;
 
 // How the list shows a key. Its weight is an estimate from the current settings, so it hides while those are not fresh.
 export function doseSummary(settings: DoseSettings | undefined, button: number, fresh: boolean) {
@@ -66,7 +67,7 @@ export function doseSummary(settings: DoseSettings | undefined, button: number, 
   const weight = fresh && mode !== 1 ? weighedTenths(weighed[button], targets[button]) : undefined;
   return {
     name,
-    detail: [name !== buttons[button] && buttons[button], weight !== undefined && `≈ ${(weight / 10).toFixed(1)} g`].filter(Boolean).join(' · '),
+    detail: [name !== buttons[button] && buttons[button], weight !== undefined && `≈ ${tenths(weight)} g`].filter(Boolean).join(' · '),
     amount: targets[button] ? doseAmount(mode, targets[button]) : 'Not set',
   };
 }

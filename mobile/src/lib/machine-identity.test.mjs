@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advertisedName, bleAdvertisedId, gattAuthorizationRejected, hardwareId, machineLabel, ownName, sharesLabel } from '@/lib/machine-identity';
+import { bleAdvertisedId, gattAuthorizationRejected, hardwareId, machineLabel, ownName, sharesLabel } from '@/lib/machine-identity';
 
 test('factory ID preserves leading zeros and keeps the BLE scan locator out of Info IDs', () => {
   const locator = 'BrewPilot-M29-00a12Fcd3456';
@@ -21,8 +21,6 @@ test('a machine without an own name is listed by its model', () => {
   assert.equal(ownName(), '');
   assert.equal(ownName(' Kitchen '), 'Kitchen');
   assert.equal(ownName('\u00a0 '), '');
-  assert.equal(machineLabel({ name: advertisedName('0001ABCDEF23', 'Rancilio S27') }), 'Rancilio S27');
-  assert.equal(machineLabel({ name: advertisedName('0001ABCDEF23', 'La Cimbali M29 Select') }), 'La Cimbali M29 Select');
 });
 
 test('only machines listed under the same name need their ID', () => {

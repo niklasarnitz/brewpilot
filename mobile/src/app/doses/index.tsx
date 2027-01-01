@@ -1,15 +1,15 @@
 import { use } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { doseModeLabels, hasTwoGroups } from '@/ble/protocol';
 import { KeySymbol } from '@/components/dose-name';
-import { TabHeader } from '@/components/machine/tab-header';
+import { TabPage } from '@/components/machine/tab-header';
 import { BlockHint } from '@/components/ui/block-hint';
 import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
 import { LinkRow, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
-import { isBusy, writeBlock } from '@/lib/activities';
+import { writeBlock } from '@/lib/activities';
 import { doseAmount, doseKeys, doseSummary, dosesUnavailable } from '@/lib/doses';
 import { notInBrewByWeight } from '@/lib/program-progress';
 
@@ -18,12 +18,7 @@ export default function Doses() {
   const { settings, settingsFresh, snapshot } = use(MachineContext)!;
   const loaded = settings?.doseState === 'loaded';
   return (
-    <ScrollView
-      className="bg-page"
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-4 px-4 pb-5 ios:px-5"
-    >
-      <TabHeader title="Doses" />
+    <TabPage title="Doses">
       {!settings && <Text variant="detail" tone="muted">Reading the doses…</Text>}
       {settings && !loaded && <Notice message={`${dosesUnavailable}.`} />}
       {hasTwoGroups(snapshot) && <Text variant="detail" tone="muted">Applies to both groups.</Text>}
@@ -39,13 +34,14 @@ export default function Doses() {
         </Rows>
       </Card>
       <Card className="py-0.5">
-        <LinkRow label="Hot water" value={settings?.teaMs ? doseAmount(2, settings.teaMs) : ''} href="/doses/hot-water" />
+        {/* 0 means not set, or not known after an uncertain write. */}
+        <LinkRow label="Hot water" value={settings && (settings.teaMs ? doseAmount(2, settings.teaMs) : 'No time')} href="/doses/hot-water" />
       </Card>
       {settings && <ProgramByWeight />}
       <Card className="py-0.5">
         <LinkRow label="Dose mode" value={loaded ? doseModeLabels[settings.mode] : ''} href="/doses/mode" />
       </Card>
-    </ScrollView>
+    </TabPage>
   );
 }
 
@@ -54,7 +50,7 @@ function ProgramByWeight() {
   const { settings, balance } = session;
   const byWeight = settings?.mode === 1;
   const ready = !byWeight && !!settings?.scale;
-  const reason = writeBlock({ online: !!balance && !balance.monitorLost, updating: !!session.updating, busy: isBusy(session) });
+  const reason = writeBlock({ online: !!balance && !balance.monitorLost, updating: !!session.updating, busy: false });
   const detail = byWeight ? notInBrewByWeight : 'Weigh one shot to set a key. No scale needed afterwards.';
   return (
     <>

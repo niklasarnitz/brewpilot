@@ -26,6 +26,7 @@ const endSlack = 16;
 // iOS draws the tab bar over the page. On Android the page already ends above it.
 const edges = Platform.OS === 'ios' ? ['bottom'] as const : [];
 
+const lineKey = ({ id }: LogLine) => String(id);
 const renderLine: ListRenderItem<LogLine> = ({ item }) => (
   <Text selectable variant="detail" className="font-mono">
     <Text variant="detail" tone="muted" className="font-mono">
@@ -106,8 +107,7 @@ export default function Logs() {
           // Inverted, the end is the top: few lines start there.
           contentContainerClassName="grow justify-end gap-2 p-4"
           data={shown}
-          // Counted from the oldest line, so a new one does not change the others.
-          keyExtractor={(_, i) => String(shown.length - i)}
+          keyExtractor={lineKey}
           // Enough to fill the screen at once.
           initialNumToRender={40}
           onScroll={hold}

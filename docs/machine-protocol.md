@@ -1,9 +1,9 @@
-# Machine protocol 6
+# Machine protocol 7
 
-The public BLE Info characteristic (`6E400005-B5A3-F393-E0A9-E50E24DCCA9E`) advertises protocol 6. Its JSON `id` is the factory eFuse MAC in byte order: 12 uppercase hex characters, no separators, with leading zeros preserved:
+The public BLE Info characteristic (`6E400005-B5A3-F393-E0A9-E50E24DCCA9E`) advertises protocol 7. Its JSON `id` is the factory eFuse MAC in byte order: 12 uppercase hex characters, no separators, with leading zeros preserved:
 
 ```json
-{"protocol":6,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0","id":"0001ABCDEF23"}
+{"protocol":7,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0","id":"0001ABCDEF23"}
 ```
 
 `pcb` is the board revision from `platformio.ini`. `firmware` comes from the last `fw-v` tag, or is the commit. The ID is independent of the advertised name, machine name and phone’s BLE peripheral identifier. The app requires a matching protocol version for everything except the signed Bluetooth firmware update, which it also offers to older firmware from protocol 2 on.
@@ -58,7 +58,7 @@ Encode all integers little endian. The request header is `u8 version=2, u8 opera
 | 15 Set hot water | `u32 milliseconds` | Empty |
 | 16 Scales | Empty | `u8 primary present`, primary identity if present, `u8 secondary present`, secondary identity if present. This read remains available when the machine blocks settings changes. |
 | 18 Scale activity | Empty | The 14-byte activity frame below |
-| 19 Teach | `u8 command, u16 target tenths`: 0 cancel, 1 open, 2 arm, 3 disarm | Empty |
+| 19 Teach | `u8 command, u16 target tenths`: 0 cancel, 1 open, 2 arm, 3 disarm, 4 close | Empty |
 | 21 Set secondary scale | M29 only: `u8 0` to clear, or `u8 1` + secondary identity to replace | Empty |
 | 22 Search scales | Empty | `u8 count` (0–6), then for each scale its eight identity bytes and length-prefixed advertised name (printable ASCII, at most 20 bytes) |
 | 23 Machine name | Empty | Length-prefixed name. Without an own name, the advertised one |
@@ -81,10 +81,14 @@ Each scale identity is six address bytes in NimBLE order, `u8 address type, u8 d
 | Offset | Field |
 | ---: | --- |
 | 0 | Frame version `2` |
-| 1 | Teaching: idle, open, armed, running, saving, saved, failed (`0`–`6`) |
+| 1 | Teaching: idle, armed, running, saving, saved, failed (`0`–`5`) |
 | 2–7, 8–13 | Group 1 and group 2: `u8` link (off, scanning, connecting, ready, stale), `u8` phase (idle, taring, running, settling), `i32` weight in tenths of a gram (`INT32_MIN` when unavailable) |
 
-Open before arming Teach. Only Arm carries a target (10–1000 tenths); other teaching operations require zero. Open and Arm respect busy state. A fresh panel press starts water. Cancel can stop its own running workflow, never an ordinary pour. Disarm only ends an unused reservation; neither command discards a reached result that is settling or saving.
+Teach commands of op 19. Only Arm carries a target (10–1000 tenths); the others require zero.
+
+- **Open** connects the scale to show its weight. It reserves nothing and also works while the machine is busy. It ends 10 seconds after the last request, so repeat it every two seconds while the weight is shown. **Close** ends it at once. Neither touches an armed or running session. A firmware update releases the scale too.
+- **Arm** needs no Open. It reserves programming until the result is saved, and returns busy while anything else runs or the keypad is being programmed. Arming again changes the target and restarts the two minutes. A fresh panel press starts water.
+- **Disarm** ends only a session that waits for its dose key. **Cancel** also stops the session's own shot, never an ordinary one. Neither discards a reached result that is settling or saving.
 
 A taught weight describes the amount in its own record, not the current target. After a target edit the dose pours `tenths / 10 + (target − amount) × flow / 1,000,000` grams. The record is cleared with its target, on a mode change, and when the keypad teaches the dose.
 

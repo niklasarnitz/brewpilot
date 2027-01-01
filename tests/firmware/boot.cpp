@@ -345,12 +345,20 @@ void homeAssistantDetails(PreferenceHelper &store)
         require(details.activity.groups[1].link == scale::Link::Ready && details.activity.groups[1].tenths == 387,
                 "group two reads its distinct scale");
     command("cancel_arm");
-    require(details.activity.teaching == scale::Program::Idle, "HA can cancel an armed weight program");
+    require(details.activity.teaching == scale::Program::Idle && !stateHandler.scaleWanted(), "HA can cancel an armed weight program");
     require(machineSettings.programming.claim(ProgrammingTarget::TEA), "reserve the keypad for tea");
     command("program_weight", "26.4");
-    require(refused("Program by weight refused: machine busy") && details.activity.teaching == scale::Program::Idle,
-            "a command that meets another session says so in the log");
+    require(refused("Program by weight refused: machine busy") && details.activity.teaching == scale::Program::Idle && !stateHandler.scaleWanted(),
+            "a command that meets another session says so in the log and connects no scale");
+    control.open();
+    command("program_weight", "26.4");
+    require(refused("Program by weight refused: machine busy") && stateHandler.scaleWanted(), "nor does it take the scale from an open page");
     machineSettings.programming.release(ProgrammingTarget::TEA);
+    command("program_weight", "26.4");
+    require(details.activity.teaching == scale::Program::Armed, "HA arms while the page is open");
+    command("cancel_arm");
+    require(details.activity.teaching == scale::Program::Idle && stateHandler.scaleWanted(), "and cancels without closing the page's scale");
+    control.close();
     if constexpr (groupCount == 2)
     {
         command("secondary_scale", "");
@@ -384,10 +392,11 @@ void homeAssistantDetails(PreferenceHelper &store)
     const auto edited = std::to_string(dose.editRevision());
     command("clear_target_right_double", edited.c_str());
     require(details.doses.targets == DoseValues{6312, 0, 0, 0}, "fresh confirmation clears only the selected slot");
+    require(control.arm(180) == CommandResult::Ok, "the local user can arm the weight program");
+    command("program_weight", "26.4");
+    require(refused("Program by weight refused: machine busy") && control.armedWeight() == 180, "HA cannot replace the app's armed target");
     command("cancel_arm");
-    require(control.program(scale::Program::Open, 0) == CommandResult::Ok, "the local user can open the weight program");
-    command("cancel_arm");
-    require(details.activity.teaching == scale::Program::Idle, "HA can cancel an open program before it arms");
+    require(details.activity.teaching == scale::Program::Idle, "HA can cancel a program armed by the app");
     command("program_weight", "26.4");
     require(details.activity.teaching == scale::Program::Armed, "HA arms Timed learning without starting water");
     teach(0);
@@ -994,9 +1003,9 @@ void DualScaleRig::timedLearning()
     loop();
     teach(1);
     weigh(1100, 900, 2, scale::Link::Scanning); // Accept Open, then poll the newly enabled radios.
-    require(published().activity.groups[1].link == scale::Link::Ready && published().activity.teaching == scale::Program::Open &&
+    require(published().activity.groups[1].link == scale::Link::Ready && published().activity.teaching == scale::Program::Failed &&
                 published().activity.groups[1].tenths == 900 && published().activity.groups[1].phase == scale::Phase::Idle,
-            "the open program reports the ready secondary scale without claiming a group");
+            "the open page reports the ready secondary scale without claiming a group");
     teach(2, 200);
     weigh(1100, 900, 1, scale::Link::Scanning);
     require(published().activity.groups[1].link == scale::Link::Ready && published().activity.teaching == scale::Program::Armed,
@@ -1055,7 +1064,7 @@ void timedLiveWeights()
     auto &control = machineSettings.scale;
     require(dose.setTargets(DoseMode::Timed, {4000, 0, 0, 0}) == CommandResult::Ok, "set a normal Timed dose for live sampling");
     // Open keeps the scale connected without arming it to take over the next dose.
-    require(control.program(scale::Program::Open, 0) == CommandResult::Ok, "connect the scale without arming a weight dose");
+    control.open();
     const auto weigh = [](int tenths, uint32_t age = 0) {
         scaleSample = {scale::Link::Ready, tenths, millis() - age};
         loop();
@@ -1082,7 +1091,7 @@ void timedLiveWeights()
     expectWeight(42, shots::unknownWeight, scale::staleAfterMs);
     ScaleRig{1}.key(stopKey, true);
     ScaleRig{1}.key(stopKey, false);
-    require(control.program(scale::Program::Idle, 0) == CommandResult::Ok && !live.active(), "stop the Timed dose and close the session");
+    require(!live.active(), "stop the Timed dose");
 }
 
 void dualWeightShots(PreferenceHelper &store, const scale::Identity &left, const scale::Identity &right)
@@ -1523,8 +1532,13 @@ void checkIdleEditsAndOta(MachineSettings &reboot)
     require(published().mode == DoseMode::Volumetric && storedDoses(10, 20, 30, 77),
             "the idle Home Assistant weight edit cannot select a mode or change pulse targets");
 
-    updating = true;
     teach(1);
+    loop();
+    require(!dosesBusy && commandResult() == Result::Ok, "an open page blocks no changes");
+    loop();
+    require(scaleWanted && updateReady, "it connects the scale and leaves the machine ready for an update");
+    updating = true;
+    teach(2, 180);
     loop();
     require(commandResult() == Result::Busy && !state.programming.busy(), "OTA rejects a new program");
     require(!scaleWanted && networkPaused, "BLE OTA takes the radio from the scale and the network");
@@ -1539,16 +1553,16 @@ void checkIdleEditsAndOta(MachineSettings &reboot)
             "read-only health remains available during direct OTA");
     updating = false;
     bleUpdate = true;
-    teach(1);
+    teach(4);
     loop();
-    require(dosesBusy && !commandsBusy && commandResult() == Result::Ok, "an Open blocks dose changes immediately");
-    machineRequest = doseTargets(machineSettings.dose, {51, 52, 53, 54});
-    loop();
-    require(commandResult() == Result::Busy && storedDoses(10, 20, 30, 77), "an open session blocks the four-dose write");
     teach(2, 180);
     loop();
+    require(dosesBusy && !commandsBusy && commandResult() == Result::Ok, "an armed session blocks dose changes immediately");
+    machineRequest = doseTargets(machineSettings.dose, {51, 52, 53, 54});
+    loop();
+    require(commandResult() == Result::Busy && storedDoses(10, 20, 30, 77), "an armed session blocks the four-dose write");
     require(scaleWanted && matches(radioIdentity, bootScale) && !networkPaused && published().activity.teaching == scale::Program::Armed,
-            "an open session uses the boot assignment, and the network resumes after OTA");
+            "an armed session uses the boot assignment, and the network resumes after OTA");
     teach(0);
     loop();
     const auto teaTime = machineSettings.tea.duration();
@@ -1564,6 +1578,57 @@ void checkIdleEditsAndOta(MachineSettings &reboot)
             "a session canceled by Home Assistant still blocks app edits until the next pass");
     loop();
     require(!scaleWanted, "volumetric mode releases the scale after the session is canceled");
+}
+
+// The keypad and the app's Arm command meet in one pass or during one press.
+void checkArmMeetsDoseKey()
+{
+    ScaleRig rig{1};
+    const auto doses = machineSettings.dose.settings().targets;
+    rig.report(0);
+    int poured = 0;
+    constexpr int longest = 25; // Past the time the S27 waits for a second key.
+    for (int scans = 1; scans <= longest; ++scans)
+    {
+        teach(1);
+        loop();
+        panelKeys[0][0] = true;
+        for (int i = 1; i < scans; ++i)
+            rig.report(0);
+        teach(2, 180);
+        rig.report(0);
+        const bool pouring = testPins[rig.valve];
+        poured += pouring;
+        const bool armed = published().activity.teaching == scale::Program::Armed;
+        require(armed != pouring && (commandResult() == Result::Ok) == armed, "either the ordinary dose runs or the program is armed");
+        for (int i = 0; i < 20; ++i)
+            rig.report(0);
+        require(testPins[rig.valve] == pouring && !rig.control.anyActive(), "a key pressed before Arm neither starts the program nor a dose later");
+        releasePanel();
+        for (int i = 0; i < 3; ++i)
+            rig.report(0);
+        if (pouring)
+        {
+            rig.key(stopKey, true);
+            rig.key(stopKey, false);
+        }
+        else
+        {
+            rig.key(0, true, 20);
+            rig.key(0, false);
+            require(rig.control.owns(1) && !testPins[rig.valve], "the next press starts the program with its tare");
+        }
+        teach(0);
+        loop();
+        for (int i = 0; i < 3; ++i)
+            loop();
+        teach(4);
+        loop();
+        loop();
+        require(!testPins[rig.valve] && !scaleWanted && !state.programming.busy() && machineSettings.dose.settings().targets == doses,
+                "nothing stays reserved or changed");
+    }
+    require(poured && poured < longest, "both orders occurred");
 }
 
 void checkScaleAssignmentRecovery(PreferenceHelper &rebootStore, MachineSettings &reboot)
@@ -1943,6 +2008,7 @@ void testFirmwareBoot()
         PreferenceHelper rebootStore;
         MachineSettings reboot{rebootStore};
         checkIdleEditsAndOta(reboot);
+        checkArmMeetsDoseKey();
         checkScaleAssignmentRecovery(rebootStore, reboot);
         checkWeightDosing(rebootStore);
     }

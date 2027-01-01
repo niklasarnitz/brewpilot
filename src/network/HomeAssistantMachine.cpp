@@ -53,7 +53,7 @@ Result execute(const network::Command &command, MachineSettings &settings, State
     {
         if (remoteDisarmBlocked(access))
             return Result::Busy;
-        control.disarmTeaching();
+        control.disarm();
         return Result::Ok;
     }
     if (editsBlocked(access))
@@ -100,13 +100,7 @@ Result execute(const network::Command &command, MachineSettings &settings, State
     case Kind::TeaTime:
         return settings.tea.setDuration(command.value, false);
     case Kind::ProgramWeight:
-        if (!dose.ready())
-            return Result::StorageError;
-        if (dose.settings().mode == DoseMode::BrewByWeight)
-            return Result::Invalid;
-        // Both transitions enforce the same scale reservation; Armed also requires Open.
-        dose.teach(scale::Program::Open, 0, false);
-        return dose.teach(scale::Program::Armed, uint16_t(command.value), false);
+        return dose.arm(uint16_t(command.value), false);
     case Kind::AssignScale:
         return assignScale(command, control, store);
     default:

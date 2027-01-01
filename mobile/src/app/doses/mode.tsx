@@ -1,15 +1,13 @@
 import { useState } from 'react';
 import { doseModeLabels } from '@/ble/protocol';
-import { type MachineCommands, type MachineSettings } from '@/ble/machine-settings';
+import type { MachineSettings } from '@/ble/machine-settings';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
 import { Choice } from '@/components/ui/choice';
 import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
-import { dosesUnavailable } from '@/lib/doses';
-
-const loadSettings = (commands: MachineCommands) => commands.settings();
+import { dosesUnavailable, loadSettings } from '@/lib/doses';
 
 export default function DoseMode() {
   return <CommandPage load={loadSettings} content={ModeContent} />;

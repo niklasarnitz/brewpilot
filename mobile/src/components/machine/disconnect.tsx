@@ -2,11 +2,10 @@ import { useCallback } from 'react';
 import { Pressable } from 'react-native';
 import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
-import { leaveGuard } from '@/hooks/use-leave-guard';
 
-// Never asks, because reconnecting is one tap. Only unsaved input does.
+// Never asks, because reconnecting is one tap.
 export function Disconnect({ setRequest, off = false }: Pick<Session, 'setRequest'> & Readonly<{ off?: boolean }>) {
-  const disconnect = useCallback(() => leaveGuard.leave(() => setRequest()), [setRequest]);
+  const disconnect = useCallback(() => setRequest(), [setRequest]);
   return (
     <Pressable
       accessibilityRole="button"

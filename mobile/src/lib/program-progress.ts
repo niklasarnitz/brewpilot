@@ -1,6 +1,7 @@
 import type { MachineSettings, programStates } from '@/ble/machine-settings';
 import type { Session } from '@/context/machine';
-import { doseAmount, doseName, doseValue, weighedTarget } from '@/lib/doses';
+import { doseAmount, doseName, type DoseSettings, doseValue, weighedTarget } from '@/lib/doses';
+import { tenths } from '@/lib/format';
 
 // The steps of one program-by-weight shot as the page lists them.
 export const programSteps = ['Arm', 'Tare', 'Shot', 'Measure drip', 'Save', 'Done'] as const;
@@ -26,8 +27,52 @@ export function programStep(state: ProgramState, phase: Phase) {
     case 'saved':
       return { step: doneStep, busy: false };
     default:
-      return { step: 0, busy: state === 'idle' };
+      return { step: 0, busy: false };
   }
+}
+
+// What the page knows about the latest session. The machine keeps its last result until the next one, and
+// Home Assistant can arm too, so everything known about one session is dropped when another one starts.
+export type ProgramRun = {
+  seen?: ProgramState;
+  // Armed by this page, which then ends the session when it closes.
+  own: boolean;
+  // The reply to Arm was lost. The first reading after the reconnect shows if the machine armed.
+  unsure?: boolean;
+  // Known only if armed by this page, with the dose settings from before the shot.
+  target?: number;
+  baseline?: { settings: MachineSettings; request: Session['request'] };
+  // The last weight of the shot and the step it reached, -1 until a dose key starts it.
+  last: number | null;
+  reached: number;
+  // It ended on this page.
+  result: boolean;
+};
+const newRun: ProgramRun = { own: false, last: null, reached: -1, result: false };
+export const startRun = (seen?: ProgramState): ProgramRun => ({ ...newRun, seen });
+
+export const armRun = ({ seen }: ProgramRun, target: number, baseline?: ProgramRun['baseline'], unsure = false): ProgramRun =>
+  ({ ...newRun, seen, own: true, unsure, target, baseline });
+
+// Returns the same run if nothing changed. Call it only with live readings.
+export function followRun(run: ProgramRun, { state, phase, grams }: { state: ProgramState; phase: Phase; grams: number | null }): ProgramRun {
+  let next = run;
+  if (run.unsure) {
+    next = { ...run, unsure: false };
+    // Unchanged: not armed, or still armed for the weight from before.
+    if (state === run.seen) next = state === 'armed' ? { ...next, target: undefined } : startRun(state);
+  }
+  if (state !== run.seen) {
+    // The machine can report the session before it confirms the page's Arm, which then calls armRun.
+    if (state === 'armed' && !run.own) next = startRun(state);
+    // A result that was there on the first reading belongs to an earlier visit.
+    else next = { ...next, seen: state, own: state === 'armed', result: !!run.seen && (state === 'saved' || state === 'failed') };
+  }
+  if (!isProgramShot(state)) return next;
+  // While the result waits to be saved, the scale is free again and shows something else.
+  const last = phase === 'idle' ? next.last : grams ?? next.last;
+  const reached = programStep(state, phase).step;
+  return last === next.last && reached === next.reached ? next : { ...next, last, reached };
 }
 
 export const notInBrewByWeight = 'Not needed in Brew by weight: the scale stops every shot at its target.';
@@ -37,7 +82,7 @@ export function supportsWeightLearning(mode: number, hasProgram: boolean, hasSet
 }
 
 // Reconnects can replace the request function. Cancel only through the current connection
-// to the same machine. The firmware ends only an open or armed session.
+// to the same machine. The firmware ends only an armed session.
 export function endWeightLearning(
   owner: Session['machineId'],
   { machineId, balance }: { machineId: Session['machineId']; balance?: Pick<NonNullable<Session['balance']>, 'end'> },
@@ -47,7 +92,7 @@ export function endWeightLearning(
 
 export function programFailure(step: number, timed: boolean) {
   const keep = 'The key keeps its previous amount.';
-  if (step < 1) return `Two minutes passed without a dose key, or the session was canceled. ${keep}`;
+  if (step < 1) return `Two minutes passed without a dose key, or the shot stopped at once. ${keep}`;
   if (step === 1) return `The scale did not read zero within three seconds after the tare, or the session was canceled. ${keep}`;
   if (step === 2) return `The session was canceled, the shot timed out, the scale stopped reporting, the cup was lifted or the weight jumped. ${keep}`;
   if (step === 3) {
@@ -64,14 +109,12 @@ export function canArmWeight(
   balance: { link: number; programState: ProgramState; monitorLost?: boolean } | undefined,
   busy: boolean,
 ) {
-  return !busy && balance?.link === 3 && !balance.monitorLost &&
-    (balance.programState === 'open' || balance.programState === 'armed');
+  return !busy && balance?.link === 3 && !balance.monitorLost && !isProgramShot(balance.programState);
 }
 
 // Program by weight closes the valve early, in 0.1 g, because the drip carries the shot on.
 export const closesAt = (target: number) => target - Math.min(Math.floor(target / 20), 20);
 
-type DoseSettings = Pick<MachineSettings, 'mode' | 'doseState' | 'targets' | 'names' | 'weighed'>;
 const same = (a: MachineSettings['weighed'][number], b: MachineSettings['weighed'][number]) =>
   a.amount === b.amount && a.tenths === b.tenths && a.flow === b.flow;
 
@@ -87,7 +130,7 @@ export function learnedDose(before: DoseSettings, after: DoseSettings) {
   const previous = before.targets[key];
   return {
     button: key,
-    title: grams ? `${name} saved for ${(grams / 10).toFixed(1)} g` : `${name} saved`,
+    title: grams ? `${name} saved for ${tenths(grams)} g` : `${name} saved`,
     change: previous ? `${amount} (before: ${doseValue(after.mode, previous)})` : amount,
     mode: after.mode,
     weighed: after.weighed[key],
@@ -104,6 +147,6 @@ export function shotCorrection(
   const shot = weighedTarget(weighed, final);
   const saved = weighed.amount - shot;
   if (!saved) return undefined;
-  return `This shot ended at ${(final / 10).toFixed(1)} g after ${doseAmount(mode, shot)}. ` +
+  return `This shot ended at ${tenths(final)} g after ${doseAmount(mode, shot)}. ` +
     `The saved dose is ${doseAmount(mode, Math.abs(saved))} ${saved < 0 ? 'less' : 'more'}.`;
 }

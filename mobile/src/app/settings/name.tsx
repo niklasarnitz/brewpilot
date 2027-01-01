@@ -21,7 +21,7 @@ export default function MachineName() {
 }
 
 function NameContent({ save: write, saver }: CommandForm<void>) {
-  // From the session, so that a change made elsewhere shows up here too.
+  // From the session, where every read of the name ends up.
   const { saved, snapshot } = use(MachineContext)!;
   const edits = useEdits({ name: ownName(saved?.name) }, parse);
   const name = parse('name', edits.text('name'));

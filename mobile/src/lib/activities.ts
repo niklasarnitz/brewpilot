@@ -1,5 +1,6 @@
 import { hasTwoGroups, type Snapshot } from '@/ble/protocol';
 import type { Session } from '@/context/machine';
+import { isProgramShot } from '@/lib/program-progress';
 
 // What the keypad programs: "Off", "Hot water" or a group's dose.
 function programmingTarget(snapshot: Snapshot) {
@@ -20,6 +21,15 @@ export function activitiesFor(snapshot: Snapshot) {
   ].filter(Boolean);
 }
 
+// The groups that tare, dispense, settle or backflush, one bit each. The machine counts a shot when its valve
+// closes, before the status says so. The scale phase lasts from the tare to the final weight without a gap.
+export function groupsInUse(groups: Pick<Snapshot['groups'][number], 'extracting' | 'cycle'>[] = [],
+  balance?: Pick<NonNullable<Session['balance']>, 'groups' | 'monitorLost'>) {
+  const phases = balance && !balance.monitorLost ? balance.groups : [];
+  return groups.reduce((bits, { extracting, cycle }, i) =>
+    extracting || cycle || (phases[i] && phases[i].phase !== 'idle') ? bits | (1 << i) : bits, 0);
+}
+
 // Settings change only while the machine is live and doing nothing.
 export function isBusy({ snapshot, updating, reconnecting }: Session) {
   return (
@@ -27,23 +37,30 @@ export function isBusy({ snapshot, updating, reconnecting }: Session) {
   );
 }
 
-// Program by weight reserves the machine from opening its page. Until a dose key is pressed the machine does nothing
-// else, but takes no changes either.
-export function isProgramOpen({ balance }: Session) {
-  if (balance?.monitorLost) return false;
-  return balance?.programState === 'open' || balance?.programState === 'armed';
+// Program by weight reserves the machine from Arm until its result is saved.
+export function isProgramActive({ balance }: Session) {
+  if (!balance || balance.monitorLost) return false;
+  return balance.programState === 'armed' || isProgramShot(balance.programState);
 }
 
 const idleHint = 'Available when the machine is idle';
 
 // Why the machine takes no changes now. Every page shows it the same way.
-export function writeBlock({ online, updating = false, busy, programOpen = false, writing = false, reading = false }: {
-  online: boolean; updating?: boolean; busy: boolean; programOpen?: boolean; writing?: boolean; reading?: boolean;
+export function writeBlock({ online, updating = false, busy, programActive = false, writing = false, reading = false }: {
+  online: boolean; updating?: boolean; busy: boolean; programActive?: boolean; writing?: boolean; reading?: boolean;
 }) {
   if (!online) return 'Waiting for the machine connection…';
   if (updating) return 'Available when the firmware update is finished';
+  if (programActive) return 'Available when Program by weight is finished or canceled';
   if (busy) return idleHint;
-  if (programOpen) return 'Available when Program by weight is closed';
   if (writing) return 'Wait for the current change to finish.';
   return reading ? 'Reading machine values…' : undefined;
+}
+
+// Why Program by weight cannot arm now. Its page stays usable.
+export function armBlock(session: Session) {
+  const { balance, snapshot, updating } = session;
+  const reason = writeBlock({ online: !!balance && !balance.monitorLost, updating: !!updating, busy: isBusy(session) });
+  return reason === idleHint && snapshot && snapshot.programming !== 'Off'
+    ? 'The keypad is being programmed. Finish or cancel that on the machine, then arm.' : reason;
 }

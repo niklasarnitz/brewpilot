@@ -24,7 +24,7 @@ import { watchNetwork } from '@/ble/watch-network';
 import { WriteQueue } from '@/ble/write-queue';
 
 // Firmware lines read "[SOURCE] [task] message" (src/Log.cpp).
-export type LogLine = { time: string; source: string; text: string };
+export type LogLine = { id: number; time: string; source: string; text: string };
 const logFormat = /^\[([^\]]+)\] \[[^\]]*\] (.*)$/;
 const pairingFailed = 'Bluetooth pairing did not complete. Reconnect and accept the pairing prompt.';
 
@@ -80,9 +80,12 @@ function find(characteristics: Characteristic[], uuid: string) {
   return characteristics.find((item) => item.uuid.toLowerCase() === uuid);
 }
 
+let lineCount = 0;
+
 function parseLogLine(time: string, line: string): LogLine {
   const match = logFormat.exec(line);
-  return match ? { time, source: match[1], text: match[2] } : { time, source: 'Other', text: line };
+  const id = ++lineCount;
+  return match ? { id, time, source: match[1], text: match[2] } : { id, time, source: 'Other', text: line };
 }
 
 async function download(url: string, signal: AbortSignal) {

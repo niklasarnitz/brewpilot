@@ -78,7 +78,7 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"updating", "Firmware update in progress", Kind::Binary},
         {"programming", "Programming target", Kind::Sensor},
         {"group1_enabled", "Group 1 enabled", Kind::Binary},
-        {"group1_extracting", "Group 1 extracting", Kind::Binary},
+        {"group1_dispensing", "Group 1 dispensing", Kind::Binary},
         {"group1_no_flow", "Group 1 no flow", Kind::Problem},
         {"group1_taring", "Group 1 taring", Kind::Binary},
         {"group1_scale_phase", "Group 1 scale phase", Kind::Sensor},
@@ -87,7 +87,7 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"group1_pulses", "Group 1 pulses", Kind::Sensor},
         {"group1_target", "Group 1 target pulses", Kind::Sensor},
         {"group2_enabled", "Group 2 enabled", Kind::Binary},
-        {"group2_extracting", "Group 2 extracting", Kind::Binary},
+        {"group2_dispensing", "Group 2 dispensing", Kind::Binary},
         {"group2_no_flow", "Group 2 no flow", Kind::Problem},
         {"group2_taring", "Group 2 taring", Kind::Binary},
         {"group2_scale_phase", "Group 2 scale phase", Kind::Sensor},
@@ -128,6 +128,12 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"sensor", "group1_calibration"}, {"sensor", "group2_calibration"},
         {"button", "calibrate_group1"}, {"button", "calibrate_group2"},
         {"sensor", "calibration_status"}, {"sensor", "calibration_group"},
+        // Renamed.
+        {"binary_sensor", "group1_extracting"},
+        {"sensor", "usage_group1_extractions"}, {"button", "reset_usage_group1_extractions"},
+        {"binary_sensor", "tea"}, {"number", "tea_ms"},
+        {"sensor", "usage_tea"}, {"button", "reset_usage_tea"},
+        {"text", "scale_assignment"},
     };
     for (const auto &[kind, key] : retired)
     {
@@ -235,14 +241,14 @@ struct StateWriter
     {
         static constexpr const char *phases[]{"Idle", "Taring", "Running", "Settling"};
         static constexpr const char *keys[][8]{
-            {"group1_enabled", "group1_extracting", "group1_taring", "group1_button", "group1_cycle", "group1_pulses", "group1_target", "group1_scale_phase"},
-            {"group2_enabled", "group2_extracting", "group2_taring", "group2_button", "group2_cycle", "group2_pulses", "group2_target", "group2_scale_phase"},
+            {"group1_enabled", "group1_dispensing", "group1_taring", "group1_button", "group1_cycle", "group1_pulses", "group1_target", "group1_scale_phase"},
+            {"group2_enabled", "group2_dispensing", "group2_taring", "group2_button", "group2_cycle", "group2_pulses", "group2_target", "group2_scale_phase"},
         };
         const auto &key = keys[i];
         const bool enabled = flags & (32 << i);
-        const bool extracting = flags & (8 << i);
+        const bool dispensing = flags & (8 << i);
         binary(key[0], enabled);
-        binary(key[1], extracting);
+        binary(key[1], dispensing);
         binary(key[2], phase == scale::Phase::Taring);
         label(key[7], phases, uint8_t(phase));
         json::quote(field(key[3]), doseLabel(names, group.button));

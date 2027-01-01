@@ -441,7 +441,7 @@ static void unconfirmedWrites(bool clear, bool durable)
     require(!control.anyActive() && !m.state.outputs().tea, "neither a weight dose nor tea starts on an uncertain setting");
     m.tick(Event::NONE, Event::NONE, false, 50, true);
     require(!m.state.programming.busy(), "holding Tea cannot reserve programming and prevent the idle read");
-    require(control.program(scale::Program::Open, 0) == CommandResult::StorageError && !m.state.programming.busy(),
+    require(control.arm(180) == CommandResult::StorageError && !m.state.programming.busy(),
             "weight programming cannot reserve an unconfirmed scale");
     m.tick(Event::CONTINUOUS);
     require(m.state.groupOne.open(), "Continuous stays available");
@@ -453,8 +453,8 @@ static void unconfirmedWrites(bool clear, bool durable)
                 control.secondaryIdentity() == (durable && !clear ? pair : std::nullopt),
             "the idle read adopts what flash holds");
     require((control.activity(true).groups[0].link == scale::Link::Off) == durable, "only a different scale is handed off");
-    require(control.program(scale::Program::Open, 0) == CommandResult::Ok, "readback restores weight programming");
-    control.disarmTeaching();
+    require(control.arm(180) == CommandResult::Ok, "readback restores weight programming");
+    control.disarm();
     testFailWrite = durable;
     require(change() == CommandResult::Ok, "edits work again, and repeating a recovered change writes nothing");
     testFailWrite = false;

@@ -1,4 +1,4 @@
-import { useCallback, useRef, type ReactNode, type Ref } from "react";
+import { useCallback, useRef, type Ref } from "react";
 import { Pressable, View } from "react-native";
 import {
   Host,
@@ -55,22 +55,14 @@ export function Field({
   );
 }
 
-// Text has its label above the field. Children sit next to the label.
+// Text has its label above the field.
 export function TextField({
-  icon,
   label,
-  children,
   ...props
-}: FieldProps & Readonly<{ icon?: ReactNode; label: string; children?: ReactNode }>) {
+}: FieldProps & Readonly<{ label: string }>) {
   return (
     <View className="gap-1">
-      <View className="flex-row items-center gap-2">
-        {icon}
-        <Text variant="detail" tone="muted" className="flex-1">
-          {label}
-        </Text>
-        {children}
-      </View>
+      <Text variant="detail" tone="muted">{label}</Text>
       <Field accessibilityLabel={label} {...props} />
     </View>
   );
@@ -78,14 +70,12 @@ export function TextField({
 
 // Numbers have their label on the left.
 export function NumberField({
-  icon,
   label,
   decimal = false,
   ...props
-}: FieldProps & Readonly<{ icon?: ReactNode; label: string; decimal?: boolean }>) {
+}: FieldProps & Readonly<{ label: string; decimal?: boolean }>) {
   return (
     <View className="flex-row items-center gap-3">
-      {icon}
       <Text className="flex-1">{label}</Text>
       <Field
         className="w-32"

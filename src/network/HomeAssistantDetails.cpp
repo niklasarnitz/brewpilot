@@ -22,7 +22,7 @@ constexpr Label groupCounters[] = {
 };
 constexpr Label machineCounters[] = {
     {"hot_water", "Hot water uses"}, {"fills", "Boiler fills"}, {"fill_ms", "Boiler fill time"},
-    {"pump_ms", "Pump time"}, {"uptime_ms", "Operating time"},
+    {"pump_ms", "Pump runtime"}, {"uptime_ms", "Cumulative uptime"},
 };
 static_assert(std::size(groupCounters) == size_t(usage::Group::Count));
 static_assert(std::size(machineCounters) == size_t(usage::Machine::Count));
@@ -339,7 +339,7 @@ bool discoverDetails(std::string_view id, std::string_view displayName, const Pu
            config("binary_sensor", "cleaning_settings_unreliable", "Cleaning settings unreliable", problem) &&
            config("binary_sensor", "cleaning_concurrent", "Brewing during backflush", problem) &&
            config("sensor", "dose_mode", "Active dose mode", "") &&
-           config("text", "machine_name", "Machine display name (empty restores factory name)",
+           config("text", "machine_name", "Machine name (empty restores factory name)",
                   R"(,"entity_category":"config","min":0,"max":32)", true) &&
            config("text", "scale", "Scale (address/type/driver)",
                   R"(,"entity_category":"config","max":21)", true) &&
@@ -494,7 +494,7 @@ void detailsState(const Details &snapshot, std::string &json, std::string_view d
     fields.binary("cleaning_unreliable", !snapshot.cleaning.countsReliable);
     fields.binary("cleaning_concurrent", snapshot.cleaning.concurrentBrewing);
     constexpr const char *modes[]{"Volumetric", "Brew by weight", "Timed"};
-    constexpr const char *program[]{"Idle", "Open", "Armed", "Running", "Saving", "Saved", "Failed"};
+    constexpr const char *program[]{"Idle", "Armed", "Running", "Saving", "Saved", "Failed"};
     fields.text("dose_mode", modes[unsigned(snapshot.doses.mode)]);
     fields.text("program_status", program[unsigned(snapshot.activity.teaching)]);
     const auto assignment = [&](std::string_view key, const std::optional<scale::Identity> &scale, std::string_view unassigned) {

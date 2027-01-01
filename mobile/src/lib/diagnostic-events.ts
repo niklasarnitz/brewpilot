@@ -1,6 +1,7 @@
 import { diagnosticCodes, type DiagnosticEvent, type DiagnosticTotal, type MachineHealth } from '@/ble/machine-settings';
 import { formatCount, formatDate, formatDuration } from '@/lib/format';
 
+// The position is the machine's number of the setting. Older firmware recorded the calibrations.
 const settings = [
   'Doses', 'Scale', 'Hot water', 'Cleaning', 'Group 1 calibration', 'Group 2 calibration',
   'Network', 'History boot', 'Usage counters', 'Shot identity', 'Shot history namespace', 'LAN identity', 'Machine name',
@@ -9,10 +10,6 @@ const settings = [
 // The machine keeps no total for these, so they stay out of diagnosticCodes.
 const codesWithoutTotal: Record<number, string> = { 18: 'Wi-Fi update failed' };
 
-function settingName(index: number, twoGroups: boolean) {
-  return index === 4 && !twoGroups ? 'Calibration' : settings[index];
-}
-
 // The settings, groups or slots a fault affects now, one bit each. A failed save of the cleaning settings
 // stays set until other values are saved, so it may be long over.
 export function activeContexts(code: number, active: number) {
@@ -20,15 +17,15 @@ export function activeContexts(code: number, active: number) {
 }
 
 // A fault that lasts, with the settings it affects. active has a bit for each.
-export function faultTitle(code: number, active: number, twoGroups: boolean) {
-  const names = code > 1 ? [] : settings.map((_, i) => settingName(i, twoGroups)).filter((_, i) => (active & (1 << i)) !== 0);
+export function faultTitle(code: number, active: number) {
+  const names = code > 1 ? [] : settings.filter((_, i) => (active & (1 << i)) !== 0);
   return names.length ? `${diagnosticCodes[code]}: ${names.join(', ')}` : diagnosticCodes[code];
 }
 
 export function eventTitle(event: DiagnosticEvent, twoGroups: boolean) {
   const title = diagnosticCodes[event.code] ?? codesWithoutTotal[event.code] ?? `Machine event ${event.code}`;
   if (event.code === 0 || event.code === 1) {
-    const setting = settingName(event.context, twoGroups);
+    const setting = settings[event.context];
     return setting ? `${title}: ${setting}` : title;
   }
   return twoGroups && (event.source === 3 || event.source === 4) && (event.context === 1 || event.context === 2)

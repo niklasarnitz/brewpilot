@@ -450,8 +450,7 @@ void usageWeightOutcomes()
 
     require(m.volumes.dose.setMode(DoseMode::Volumetric, false) == CommandResult::Ok, "program a volumetric dose by weight");
     const auto learn = [&](unsigned pulses) {
-        m.volumes.dose.teach(scale::Program::Open, 0, false);
-        m.volumes.dose.teach(scale::Program::Armed, 181, false);
+        m.volumes.dose.arm(181, false);
         open();
         m.pulses(group, pulses);
         reading(181);

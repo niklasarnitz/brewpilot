@@ -40,7 +40,6 @@ function requireNative(name) {
     case '@/components/steam': return { Steam: () => null };
     case '@/components/machine/machine-card': return machineCard;
     case '@/components/machine/disconnect': return disconnect;
-    case '@/hooks/use-leave-guard': return { leaveGuard: { leave: (run) => run() } };
     case '@/lib/machine-identity': return identity;
     case '@/components/ui/card': return { Card: 'section' };
     case '@/components/ui/close-button': return closeButton;
@@ -51,7 +50,7 @@ function requireNative(name) {
     case '@/components/machine/bluetooth-firmware': return bluetoothFirmware;
     case '@/components/ui/action': return { Action: ({ label, run }) => button(label, run, label) };
     case '@/components/update-progress': return { Installation: ({ progress, version }) => `${version}: ${progress.phase}` };
-    case '@/lib/activities': return { isBusy: () => false, isProgramOpen: () => false, writeBlock: () => undefined };
+    case '@/lib/activities': return { isBusy: () => false, isProgramActive: () => false, writeBlock: () => undefined };
     case '@/lib/app-build': return { appBuild: 'test' };
     default: throw new Error(`Unexpected module: ${name}`);
   }

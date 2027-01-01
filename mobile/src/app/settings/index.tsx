@@ -1,8 +1,9 @@
-import { use } from 'react';
-import { ScrollView } from 'react-native';
+import { use, useCallback } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { machineCommands } from '@/ble/machine-settings';
 import { Disconnect } from '@/components/machine/disconnect';
 import { MachineCard } from '@/components/machine/machine-card';
-import { TabHeader } from '@/components/machine/tab-header';
+import { TabPage } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { LinkRow, Rows } from '@/components/ui/row';
 import { MachineContext } from '@/context/machine';
@@ -10,17 +11,17 @@ import { networkSummary } from '@/lib/network';
 
 export default function Settings() {
   const session = use(MachineContext)!;
-  const { board, updating, firmware, mqtt, setRequest } = session;
+  const { board, connected, updating, firmware, mqtt, nameRead, request, setRequest } = session;
+  const online = connected && !updating;
+  // Another phone or Home Assistant may have changed the name.
+  useFocusEffect(useCallback(() => {
+    if (online) void machineCommands(request).machineName().then(nameRead, () => {});
+  }, [online, request, nameRead]));
   const network = mqtt ? networkSummary(mqtt) : undefined;
   const nextFirmware = firmware.release?.version;
 
   return (
-    <ScrollView
-      className="bg-page"
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-4 px-4 pb-5 ios:px-5"
-    >
-      <TabHeader title="Settings" />
+    <TabPage title="Settings">
       <MachineCard session={session} />
       <Card className="py-0.5">
         <Rows>
@@ -36,6 +37,6 @@ export default function Settings() {
         </Rows>
       </Card>
       <Disconnect setRequest={setRequest} off={!!updating} />
-    </ScrollView>
+    </TabPage>
   );
 }

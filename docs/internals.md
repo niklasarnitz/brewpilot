@@ -63,7 +63,7 @@ The window is part of `DOSE_CFG`, so one write changes a target and clears its w
 | Weight has settled | ±0.2 g for 0.5 s, at least 1.5 s after closing. Program by Weight needs 1 s |
 | Still moving after five seconds | Brew by Weight learns nothing. Program by Weight uses the last plausible reading |
 | Program by Weight result discarded | More than 10 g above the target |
-| Unused Program by Weight session | Ends after two minutes |
+| Armed Program by Weight without a dose key | Ends after two minutes |
 
 ## Scale recovery
 
@@ -85,7 +85,7 @@ The ESP32 allows three Bluetooth connections: one phone and two scales. Scanning
 | Arduino loop | 1 | Keypad, state, outputs and settings writes, including network settings |
 | `ble`, `scale`, `network`, `release` | 0 | Radio work and the update download |
 
-The loop never waits for the other tasks. They hand over requests, and the loop answers "busy" while water runs, a programming session is open or an update is active. When a lock is held during a flash write, the loop skips that step for one pass.
+The loop never waits for the other tasks. They hand over requests, and the loop answers "busy" while water runs, something is being programmed or an update is active. When a lock is held during a flash write, the loop skips that step for one pass.
 
 ## Memory decides how updates work
 

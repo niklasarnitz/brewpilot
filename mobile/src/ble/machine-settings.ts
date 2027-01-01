@@ -164,15 +164,16 @@ export function decodeDiagnosticTotal(bytes: Uint8Array) {
 }
 
 export type MachineSettings = ReturnType<typeof decodeSettings>;
-export const programStates = ['idle', 'open', 'armed', 'running', 'saving', 'saved', 'failed'] as const;
+export const programStates = ['idle', 'armed', 'running', 'saving', 'saved', 'failed'] as const;
 const phases = ['idle', 'taring', 'running', 'settling'] as const;
-const teachingCommands = { cancel: 0, open: 1, arm: 2, disarm: 3 } as const;
+// Open only shows the scale and ends with close. Disarm ends a session that still waits for its dose key, cancel also its shot.
+const teachingCommands = { cancel: 0, open: 1, arm: 2, disarm: 3, close: 4 } as const;
 export type TeachingCommand = keyof typeof teachingCommands;
 
 export function decodeScaleActivity(bytes: Uint8Array) {
   const r = new Reader(bytes);
   if (r.byte() !== 2) invalid();
-  const programState = programStates[r.byte(6)];
+  const programState = programStates[r.byte(5)];
   const groups = [1, 2].map(() => {
     const link = r.byte(4), phase = phases[r.byte(3)], tenths = r.i32();
     return { link, phase, grams: link === 3 && tenths !== -0x80000000 ? tenths / 10 : null };
@@ -180,7 +181,7 @@ export function decodeScaleActivity(bytes: Uint8Array) {
   return r.end({ programState, groups });
 }
 
-export function selectScaleObservation({ groups }: ReturnType<typeof decodeScaleActivity>) {
+export function selectScaleObservation({ groups }: Pick<ReturnType<typeof decodeScaleActivity>, 'groups'>) {
   let index = groups.findIndex(({ phase }) => phase === 'taring' || phase === 'running');
   if (index < 0) index = groups.findIndex(({ phase }) => phase === 'settling');
   if (index < 0) index = Math.max(0, groups.findIndex(({ link }) => link === 3));

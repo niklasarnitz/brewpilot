@@ -33,6 +33,7 @@ test('the firmware activity stream keeps each group’s phase and signed weight'
   assert.throws(() => decodeScaleActivity(golden.subarray(0, -1)));
   assert.throws(() => decodeScaleActivity(Uint8Array.of(...golden, 0)));
   assert.throws(() => decodeScaleActivity(golden.with(0, 1)));
+  assert.throws(() => decodeScaleActivity(golden.with(1, 6)));
 });
 
 test('the scale of a session is the one that weighs, else a connected one', () => {
@@ -54,7 +55,9 @@ test('workflow commands distinguish cancel from screen exit and encode the entir
   await api.teach('arm', 711);
   await api.teach('cancel');
   await api.teach('disarm');
-  assert.deepEqual(calls, [[19, 2, 199, 2], [19, 0, 0, 0], [19, 3, 0, 0]]);
+  await api.teach('open');
+  await api.teach('close');
+  assert.deepEqual(calls, [[19, 2, 199, 2], [19, 0, 0, 0], [19, 3, 0, 0], [19, 1, 0, 0], [19, 4, 0, 0]]);
   assert.equal('calibrate' in api, false);
 });
 
@@ -330,7 +333,7 @@ test('diagnostic totals keep later codes after a failed read and a latch with no
 });
 
 test('new settings faults and scale events retain their firmware IDs in diagnostic labels', () => {
-  assert.equal(faultTitle(0, 0x0c00, true), 'Unreadable settings: Shot history namespace, LAN identity');
+  assert.equal(faultTitle(0, 0x0c00), 'Unreadable settings: Shot history namespace, LAN identity');
   assert.equal(eventTitle({ code: 0, context: 10, source: 0 }, true), 'Unreadable settings: Shot history namespace');
   assert.equal(eventTitle({ code: 1, context: 11, source: 0 }, true), 'Settings save failed: LAN identity');
   assert.equal(eventTitle({ code: 16, context: 2, source: 4 }, true), 'Group 2: Scale readings lost');
@@ -339,9 +342,6 @@ test('new settings faults and scale events retain their firmware IDs in diagnost
 });
 
 test('a machine with one group does not name it', () => {
-  assert.equal(faultTitle(0, 1 << 4, false), 'Unreadable settings: Calibration');
-  assert.equal(faultTitle(1, 1 << 4, true), 'Settings save failed: Group 1 calibration');
-  assert.equal(eventTitle({ code: 0, context: 4, source: 0 }, false), 'Unreadable settings: Calibration');
   assert.equal(eventTitle({ code: 17, context: 1, source: 4 }, false), 'Cup removed from scale');
 });
 

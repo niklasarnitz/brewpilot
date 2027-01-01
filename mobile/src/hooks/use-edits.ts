@@ -19,7 +19,6 @@ export function useEdits<K extends string>(stored: Readonly<Record<K, string>>, 
     changed,
     valid: changed.every((key) => parse(key, edits[key].draft) !== undefined),
     text: (key: K) => edits[key].draft,
-    stored: (key: K) => edits[key].stored,
     // Typed text was dropped, see mergeStored.
     dropped: (key: K) => !!edits[key].dropped,
     // React key of a field.

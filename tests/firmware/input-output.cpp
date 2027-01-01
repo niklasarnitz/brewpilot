@@ -387,8 +387,7 @@ void contactsAcrossSave()
         PanelDecoder decoder;
         GpioMachine m(decoder);
         auto &s = m.volumes.scale;
-        m.volumes.dose.teach(scale::Program::Open, 0, false);
-        m.volumes.dose.teach(scale::Program::Armed, 181, false);
+        m.volumes.dose.arm(181, false);
         const auto scan = [&](unsigned ms) {
             testMillis += ms;
             m.scanPanel(m.volumes.dose.intent());
@@ -566,8 +565,7 @@ void physicalDoseIntentChanges()
             require(machine.volumes.dose.setMode(DoseMode::BrewByWeight, false) == CommandResult::Ok, "confirm weight mode");
         else
         {
-            machine.volumes.dose.teach(scale::Program::Open, 0, false);
-            machine.volumes.dose.teach(scale::Program::Armed, 181, false);
+            machine.volumes.dose.arm(181, false);
             require(machine.volumes.scale.teachingState() == scale::Program::Armed, "arm weight program");
         }
         const auto scan = [&] {
@@ -594,7 +592,7 @@ void physicalDoseIntentChanges()
                 scan(); // Already held on M29; pending in the S27 chord decoder.
             machine.expectWater(false, false, false);
             if (change == Change::Cancel)
-                machine.volumes.dose.teach(scale::Program::Idle, 0, false);
+                machine.volumes.scale.cancel();
             else
             {
                 require(machine.volumes.dose.setMode(DoseMode::Volumetric, false) == CommandResult::Ok, "confirm volumetric mode");
@@ -618,9 +616,8 @@ void physicalDoseIntentChanges()
 
         // A change while the group is running must not mask its physical STOP.
         panelKeys[0][stopKey] = true;
-        machine.volumes.dose.teach(scale::Program::Open, 0, false);
         scan();
-        machine.volumes.dose.teach(scale::Program::Armed, 180, false);
+        machine.volumes.dose.arm(180, false);
         for (int i = 0; i < 2; ++i)
             scan();
         require(machine.events.groupOne == Event::CONTINUOUS, "active STOP must bypass stale dose lockout");

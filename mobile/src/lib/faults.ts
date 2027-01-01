@@ -2,6 +2,7 @@ import type { MachineSettings } from '@/ble/machine-settings';
 import { hasTwoGroups, type Snapshot } from '@/ble/protocol';
 import type { Session } from '@/context/machine';
 import { activeContexts, faultTitle } from '@/lib/diagnostic-events';
+import { dosesUnavailable } from '@/lib/doses';
 
 // Diagnostic codes that stay active as long as their fault lasts: storage, boiler probe and scale handoff.
 // The status itself reports a long boiler fill, missing flow and a lost scale.
@@ -22,9 +23,9 @@ export function currentFaults({ snapshot, settings, balance, active }: Readonly<
   const faults: string[] = [];
   if (boilerFillWarning)
     faults.push('The boiler has been filling for 2 minutes. Check the water supply.');
-  const dosesUnavailable = settings?.doseState === 'unavailable';
-  if (dosesUnavailable)
-    faults.push('Dose settings are temporarily unavailable. Continuous still works. Wait for the machine to recover.');
+  const unavailable = settings?.doseState === 'unavailable';
+  if (unavailable)
+    faults.push(`${dosesUnavailable}.`);
   if (groups.some((group) => group.cycle) && groups.some((group) => group.extracting && !group.cycle))
     faults.push('Cleaning and brewing are active at the same time.');
   groups.forEach((group, i) => {
@@ -37,8 +38,8 @@ export function currentFaults({ snapshot, settings, balance, active }: Readonly<
   });
   for (const code of lastingCodes) {
     let contexts = activeContexts(code, active[code] ?? 0);
-    if (code === 0 && dosesUnavailable) contexts &= ~1; // The line above already says it.
-    if (contexts) faults.push(`${faultTitle(code, contexts, twoGroups)}.`);
+    if (code === 0 && unavailable) contexts &= ~1; // The line above already says it.
+    if (contexts) faults.push(`${faultTitle(code, contexts)}.`);
   }
   return faults;
 }

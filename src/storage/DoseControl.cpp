@@ -174,19 +174,15 @@ CommandResult DoseControl::saveLearnedTarget(const LearnedTarget &learned)
     return updateTarget(preset, mode, uint32_t(value), weighed);
 }
 
-CommandResult DoseControl::teach(scale::Program program, uint16_t weight, bool busy)
+CommandResult DoseControl::arm(uint16_t weight, bool busy)
 {
-    using scale::Program;
-    const bool arm = program == Program::Armed;
-    if (arm && !validDoseWeight(weight))
+    if (!validDoseWeight(weight))
         return CommandResult::Invalid;
-    if (program != Program::Idle && busy)
+    if (busy)
         return CommandResult::Busy;
-    if (arm && !ready())
+    if (!ready())
         return CommandResult::StorageError;
-    if (arm && doses.mode == DoseMode::BrewByWeight)
-        return CommandResult::Invalid;
-    return scale.program(program, weight);
+    return doses.mode == DoseMode::BrewByWeight ? CommandResult::Invalid : scale.arm(weight);
 }
 
 void DoseControl::queueLearnedTarget(Preset preset, uint64_t value, const WeighedDose &weighed)

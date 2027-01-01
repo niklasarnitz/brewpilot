@@ -7,7 +7,7 @@ import { Notice } from '@/components/ui/notice';
 import { Save } from '@/components/ui/save';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { MachineContext, supportsCommands } from '@/context/machine';
-import { isBusy, isProgramOpen, writeBlock } from '@/lib/activities';
+import { isBusy, isProgramActive, writeBlock } from '@/lib/activities';
 import { PartlySaved } from '@/lib/doses';
 import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-commands';
 
@@ -17,7 +17,6 @@ export type CommandForm<T> = Readonly<{
   data: T;
   commands: MachineCommands;
   blocked: boolean;
-  readVersion: number;
   // For actions that write at once. Both return true once the machine confirmed.
   run: (write: Write) => Promise<boolean>;
   // For input, together with the Save component.
@@ -63,17 +62,16 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
   const online = supportsCommands(session) && !session.reconnecting;
   const request = online && session.machineId ? session.request : undefined;
   const commands = useMemo(() => request && machineCommands(request), [request]);
-  const [loaded, setLoaded] = useState<{ commands: MachineCommands; data: T; version: number }>();
+  const [loaded, setLoaded] = useState<{ commands: MachineCommands; data: T }>();
   const [status, setStatus] = useState<'reading' | 'writing' | 'saving' | 'saved'>();
   const [readFailed, setReadFailed] = useState(false);
   const [issue, setIssue] = useState<{ message: string; saving: boolean }>();
   const writeVersion = useRef(0);
   const operation = useRef<{ commands: MachineCommands; busy: boolean; data?: T }>(null);
-  const version = useRef(0);
   const store = useCallback((owner: NonNullable<typeof operation.current>, data: T) => {
     if (operation.current !== owner) return;
     owner.data = data;
-    setLoaded({ commands: owner.commands, data, version: ++version.current });
+    setLoaded({ commands: owner.commands, data });
   }, []);
 
   const refresh = useCallback(async () => {
@@ -104,7 +102,7 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
   }, [refresh, reloadOn]);
 
   const reason = writeBlock({
-    online: !!commands, updating: !!session.updating, busy: !readOnly && isBusy(session), programOpen: !readOnly && isProgramOpen(session),
+    online: !!commands, updating: !!session.updating, busy: !readOnly && isBusy(session), programActive: !readOnly && isProgramActive(session),
     writing: status === 'writing', reading: status === 'reading',
   });
   const pending = status === 'reading' || status === 'writing' || status === 'saving';
@@ -163,7 +161,6 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
         <Content
           data={loaded.data}
           commands={loaded.commands}
-          readVersion={loaded.version}
           blocked={pending || readFailed || !!reason}
           run={(change) => write(change, false)}
           saver={{

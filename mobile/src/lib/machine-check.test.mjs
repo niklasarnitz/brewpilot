@@ -9,7 +9,7 @@ const event = (code, uptimeSeconds) => ({
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 function setup(t, options = {}) {
-  const machine = { events: [], active: {}, calls: [], added: [], state: {}, name: 'Bar', names: [] };
+  const machine = { events: [], active: {}, calls: [], added: [], state: {} };
   const reads = (code) => machine.calls.filter((call) => call === code).length;
   const log = async (call, value) => { machine.calls.push(call); await undefined; return value; };
   const check = machineCheck({
@@ -19,14 +19,12 @@ function setup(t, options = {}) {
         if (machine.failing === code) throw new Error('lost');
         return log(code, { active: machine.active[code] ?? 0 });
       },
-      machineName: async () => machine.name,
       counters: () => log('counters', {}),
       scaleAssignments: () => log('scales', {}),
     },
     twoGroups: true,
     awake: () => true,
     onEvents: (_, added) => machine.added.push(...added),
-    onName: (name) => machine.names.push(name),
     onState: (part) => Object.assign(machine.state, part),
     ...options,
   });
@@ -41,7 +39,6 @@ test('the first run reads the events first and every fault once, without reporti
   for (const code of lastingCodes) assert.equal(reads(code), 1);
   assert.deepEqual(machine.added, []);
   assert.ok(machine.state.counters && machine.state.assignments);
-  assert.deepEqual(machine.names, ['Bar']);
 });
 
 test('later runs read only active faults, new ones and those that failed', async (t) => {

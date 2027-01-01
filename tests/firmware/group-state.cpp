@@ -276,35 +276,28 @@ void weightProgramming()
     GroupFixture f(number);
     auto &control = f.volumes.scale;
     const auto session = [&] { return control.teachingState(); };
-    const auto command = [&](Program kind, CommandResult result, uint16_t weight = 0) {
-        require(f.volumes.dose.teach(kind, weight, false) == result, "program command result");
+    const auto arm = [&](CommandResult result, uint16_t weight) {
+        require(f.volumes.dose.arm(weight, false) == result, "arm result");
     };
+    const auto cancel = [&](CommandResult result) { require(control.cancel() == result, "cancel result"); };
     f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 4, false);
-    command(Program::Armed, CommandResult::Invalid, 181);
-    require(!f.volumes.scaleEnabled(), "arming needs an open session");
-    f.select();
-    command(Program::Armed, CommandResult::Busy, 181);
-    f.step(Event::CONTINUOUS);
-    require(f.volumes.dose.teach(Program::Armed, 9, true) == CommandResult::Invalid, "invalid weights remain invalid while busy");
-    command(Program::Open, CommandResult::Ok);
-    require(f.volumes.dose.teach(Program::Armed, 181, true) == CommandResult::Busy, "a busy machine prevents arming by weight");
-    require(f.volumes.scaleEnabled() && session() == Program::Open && !control.startsArmedSession(doseKeys[0]),
-            "opening connects the scale, even on a busy machine, without claiming the dose keys");
+    require(f.volumes.dose.arm(9, true) == CommandResult::Invalid, "invalid weights remain invalid while busy");
+    require(f.volumes.dose.arm(181, true) == CommandResult::Busy, "a busy machine prevents arming by weight");
     for (uint16_t invalid : {9, 1001})
     {
-        command(Program::Armed, CommandResult::Invalid, invalid);
-        require(session() == Program::Open, "reject targets outside 1 to 100 g");
+        arm(CommandResult::Invalid, invalid);
+        require(session() == Program::Idle, "reject targets outside 1 to 100 g");
     }
-    command(Program::Armed, CommandResult::Ok, 170);
-    command(Program::Armed, CommandResult::Ok, 181);
+    require(!f.volumes.scaleEnabled(), "a refused arm connects no scale");
+    arm(CommandResult::Ok, 170);
+    arm(CommandResult::Ok, 181);
     require(session() == Program::Armed && control.startsArmedSession(doseKeys[0]) && !control.startsArmedSession(Event::CONTINUOUS) &&
                 !testStorage.count("SCALE"),
             "the latest armed target applies to dose keys only and is never saved");
     reportScale(control, {scale::Link::Ready, 50, millis()});
     f.step(doseKeys[0]);
     require(session() == Program::Running, "the dose key starts the program shot");
-    command(Program::Open, CommandResult::Busy);
-    command(Program::Armed, CommandResult::Busy, 360);
+    arm(CommandResult::Busy, 360);
     f.volumes.queueLearnedTea(300);
     f.save();
     f.handler.applyOutputs(f.actor);
@@ -319,8 +312,7 @@ void weightProgramming()
     for (int pulses : {0, 2, 3, 6, 10, 11, 9})
     {
         journal.clear();
-        command(Program::Open, CommandResult::Ok);
-        command(Program::Armed, CommandResult::Ok, 181);
+        arm(CommandResult::Ok, 181);
         reportScale(control, {scale::Link::Ready, 50, millis()});
         f.step(doseKeys[0]);
         f.flow(3);
@@ -333,7 +325,7 @@ void weightProgramming()
         else if (pulses == 3)
             reportScale(control, {scale::Link::Ready, 20, millis(), id, 20, 181});
         else if (pulses == 10)
-            command(Program::Idle, CommandResult::Ok);
+            cancel(CommandResult::Ok);
         else if (pulses == 11)
         {
             testMillis += 90000;
@@ -346,8 +338,8 @@ void weightProgramming()
                 "stop before committing the new pulse count");
         if (pulses == 0)
         {
-            command(Program::Armed, CommandResult::Busy, 360);
-            command(Program::Idle, CommandResult::Busy);
+            arm(CommandResult::Busy, 360);
+            cancel(CommandResult::Busy);
             require(session() == Program::Saving, "canceling cannot discard a reached target");
         }
         if (session() == Program::Saving)
@@ -387,8 +379,7 @@ void weightProgramming()
 
     // Arm a 36 g program on the first dose key, tare, and return a reporter for this shot.
     const auto startProgram = [&] {
-        command(Program::Open, CommandResult::Ok);
-        command(Program::Armed, CommandResult::Ok, 360);
+        arm(CommandResult::Ok, 360);
         reportScale(control, {scale::Link::Ready, 500, millis()});
         f.step(doseKeys[0]);
         const auto id = f.tare();
@@ -456,8 +447,7 @@ void weightProgramming()
     }
 
     const auto settle = [&](uint32_t &id) {
-        command(Program::Open, CommandResult::Ok);
-        command(Program::Armed, CommandResult::Ok, 360);
+        arm(CommandResult::Ok, 360);
         reportScale(control, {scale::Link::Ready, 500, millis()});
         f.step(doseKeys[0]);
         id = f.tare();
@@ -547,7 +537,7 @@ void weightProgramming()
         f.step(Event::AUTO_BACKFLUSH);
         require(!f.observed.open() && f.observed.button() == Event::NONE && !f.observed.acceptsStart(),
                 "the session's group starts no water before its result is written");
-        command(Program::Open, CommandResult::Busy);
+        arm(CommandResult::Busy, 360);
         require(session() == Program::Saving, "a released program shot keeps its result until it is written");
         testFailWrite = failWrite;
         f.save();
@@ -559,33 +549,31 @@ void weightProgramming()
                 "a failed write ends the session unsaved; a small drip corrects the count and keeps its weight");
     }
 
-    command(Program::Open, CommandResult::Ok);
-    command(Program::Armed, CommandResult::Ok, 181);
+    arm(CommandResult::Ok, 181);
     f.step(Event::CONTINUOUS);
     require(f.observed.open() && !control.owns(number), "continuous ignores the armed target");
     f.step(Event::CONTINUOUS_HELD);
     require(!f.observed.open() && f.state.programming.keypad() == ProgrammingTarget::NONE && session() == Program::Armed,
             "holding continuous cannot take an armed scale session");
-    command(Program::Idle, CommandResult::Ok);
+    cancel(CommandResult::Ok);
     require(session() == Program::Idle && !f.volumes.scaleEnabled(), "canceling an armed session releases the scale");
     reportScale(control, {scale::Link::Ready, 50, millis()});
     require(!control.begin(number, doseKeys[0], millis(), std::nullopt),
             "a left-over ready sample cannot start a scale shot after cancellation");
-    command(Program::Idle, CommandResult::Ok);
+    cancel(CommandResult::Ok);
     require(session() == Program::Idle, "canceling twice is harmless");
     journal.clear();
-    for (bool armed : {false, true})
-    {
-        command(Program::Open, CommandResult::Ok);
-        if (armed) command(Program::Armed, CommandResult::Ok, 181);
-        testMillis += scale::sessionTimeoutMs - 1;
-        reportScale(control, {scale::Link::Scanning, 0, millis()});
-        require(session() == (armed ? Program::Armed : Program::Open), "the session lasts two minutes");
-        testMillis += 1;
-        reportScale(control, {scale::Link::Scanning, 0, millis()});
-        require(session() == Program::Failed && !f.volumes.scaleEnabled(), "an unused session times out");
-    }
-    require(!journal.entries().size, "routine expiry of an open or armed program is not an error");
+    arm(CommandResult::Ok, 170);
+    testMillis += scale::sessionTimeoutMs - 1;
+    arm(CommandResult::Ok, 181);
+    testMillis += scale::sessionTimeoutMs - 1;
+    reportScale(control, {scale::Link::Scanning, 0, millis()});
+    require(session() == Program::Armed, "a session lasts two minutes from the latest arm");
+    testMillis += 1;
+    reportScale(control, {scale::Link::Scanning, 0, millis()});
+    require(session() == Program::Failed && !f.volumes.scaleEnabled() && !f.state.programming.busy(),
+            "an unused session times out and lets go of the scale and the keypad");
+    require(!journal.entries().size, "routine expiry of an armed program is not an error");
 
     f.select();
     f.step(Event::CONTINUOUS);
@@ -603,9 +591,110 @@ void weightProgramming()
 
     // In Brew by Weight, learning a pulse target would silently create an inactive dose.
     f.enableWeight(brew);
-    command(Program::Open, CommandResult::Ok);
-    command(Program::Armed, CommandResult::Invalid, 181);
-    command(Program::Idle, CommandResult::Ok);
+    arm(CommandResult::Invalid, 181);
+}
+
+// The app's page only shows the weight: everything else goes on as if it were closed.
+void openProgramReservesNothing()
+{
+    using scale::Program;
+    constexpr int number = activeGroups.back();
+    GroupFixture f(number);
+    auto &control = f.volumes.scale;
+    auto &dose = f.volumes.dose;
+    const auto session = [&] { return control.teachingState(); };
+    const auto poll = [&] { reportScale(control, {scale::Link::Ready, 50, millis()}); };
+    dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 4, false);
+    control.open();
+    poll();
+    require(f.volumes.scaleEnabled() && session() == Program::Idle && !f.state.programming.busy() && f.handler.idle(),
+            "opening connects the scale and reserves nothing");
+    require(dose.setName(Preset(0), "House", false) == CommandResult::Ok && dose.setMode(DoseMode::Timed, false) == CommandResult::Ok &&
+                dose.setMode(DoseMode::Volumetric, false) == CommandResult::Ok &&
+                dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 4, false) == CommandResult::Ok,
+            "settings can change while open");
+    f.step(doseKeys[0]);
+    require(f.observed.open() && !control.anyActive(), "a dose key pours its ordinary dose without the scale");
+    f.flow(4);
+    f.step();
+    require(!f.observed.open(), "and stops at its own target");
+    f.step(Event::AUTO_BACKFLUSH);
+    require(f.observed.washing(), "a backflush starts while open");
+    f.step(Event::CONTINUOUS);
+
+    f.select();
+    require(dose.arm(181, false) == CommandResult::Busy && session() == Program::Idle && f.state.programming.keypad() == f.own &&
+                f.volumes.scaleEnabled(),
+            "keypad programming started while open refuses the arm and goes on, with the scale still shown");
+    f.step(doseKeys[0]);
+    f.flow(20);
+    f.step(Event::CONTINUOUS);
+    require(dose.arm(181, false) == CommandResult::Busy, "the keypad reservation holds until its dose is saved");
+    f.save();
+    require(pulseTarget(f.volumes, doseKeys[0]) == 20 && dose.arm(181, false) == CommandResult::Ok, "then the page can arm");
+
+    control.cancel();
+    require(session() == Program::Idle && f.volumes.scaleEnabled(), "canceling the arm keeps the open page's scale");
+    dose.arm(181, false);
+    control.disarm();
+    require(session() == Program::Idle && f.volumes.scaleEnabled(), "so does disarming");
+    dose.arm(181, false);
+    control.close();
+    require(session() == Program::Armed && f.volumes.scaleEnabled(), "closing leaves an armed session and its scale alone");
+    control.disarm();
+    require(!f.volumes.scaleEnabled(), "with neither, the scale is released");
+
+    // A page that was never closed ends by itself, a repeated request lasts for hours, across the clock's wrap.
+    testMillis = UINT32_MAX - 30 * 60 * 1000;
+    control.open();
+    dose.arm(181, false);
+    for (uint32_t minutes = 0; minutes < 120; ++minutes)
+        for (int i = 0; i < 12; ++i)
+        {
+            testMillis += 5000;
+            control.open();
+            poll();
+            const bool armed = session() == Program::Armed;
+            require(f.volumes.scaleEnabled() && armed == (minutes * 12 + i + 1 < 24) && f.state.programming.busy() == armed,
+                    "only the armed session times out");
+        }
+    testMillis += scale::openLeaseMs - 1;
+    poll();
+    require(f.volumes.scaleEnabled(), "a short dropout keeps the scale");
+    testMillis += 1;
+    poll();
+    require(!f.volumes.scaleEnabled(), "a page that stopped asking loses the scale");
+
+    // A phone that vanishes during its shot changes neither the shot nor its result.
+    control.open();
+    dose.arm(181, false);
+    poll();
+    f.step(doseKeys[0]);
+    const auto tare = f.tare();
+    testMillis += scale::openLeaseMs;
+    reportScale(control, {scale::Link::Ready, 90, millis(), tare});
+    f.flow(5);
+    f.step();
+    require(f.observed.open() && f.volumes.scaleEnabled(), "the shot keeps the scale after the page is gone");
+    f.flow(5);
+    reportScale(control, {scale::Link::Ready, 172, millis(), tare});
+    f.step();
+    testMillis += 1500;
+    reportScale(control, {scale::Link::Ready, 181, millis(), tare});
+    f.step();
+    testMillis += 1000;
+    reportScale(control, {scale::Link::Ready, 181, millis(), tare});
+    f.step();
+    f.save();
+    require(session() == Program::Saved && !f.volumes.scaleEnabled() && !f.state.programming.busy(),
+            "the saved shot releases the scale and the keypad");
+
+    control.open();
+    require(session() == Program::Saved, "opening the page again does not touch the result");
+    f.enableWeight(brew);
+    require(dose.arm(181, false) == CommandResult::Invalid && f.volumes.scaleEnabled(), "Brew by Weight refuses the arm");
+    control.close();
+    require(f.volumes.scaleEnabled(), "closing the page keeps the scale in Brew by Weight");
 }
 
 namespace
@@ -633,9 +722,7 @@ struct TimedWeightFixture : GroupFixture
         previous = volumes.dose.settings();
         persisted = testBlobs.at(doseKey);
         testMillis = UINT32_MAX - 8000;
-        volumes.dose.teach(scale::Program::Open, 0, false);
-        require(session() == Program::Open, "Timed accepts the existing Program by Weight open command");
-        volumes.dose.teach(scale::Program::Armed, 360, false);
+        volumes.dose.arm(360, false);
         require(session() == Program::Armed && volumes.dose.settings().mode == DoseMode::Timed, "Timed arms with actual mode readback");
         reportScale(control, {scale::Link::Ready, 500, millis()});
         step(dose);
@@ -786,7 +873,7 @@ void timedWeightCancel()
         require(f.observed.open(), "the program is still pouring below its cutoff");
         if (!stopKey)
         {
-            require(f.volumes.dose.teach(scale::Program::Idle, 0, false) == CommandResult::Ok, "app cancel is accepted during the pour");
+            require(f.volumes.scale.cancel() == CommandResult::Ok, "app cancel is accepted during the pour");
         }
         f.report(360, 7, stopKey ? Event::CONTINUOUS : Event::NONE);
         require(!f.observed.open() && f.session() == Program::Failed && !f.state.programming.busy(),
@@ -846,8 +933,7 @@ void programResultBlocksItsGroup()
     const auto session = [&] { return m.volumes.scale.teachingState(); };
     m.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 4, false);
     m.volumes.dose.setTarget(Preset(doseKeys[1]), DoseMode::Volumetric, 3, false);
-    m.volumes.dose.teach(scale::Program::Open, 0, false);
-    m.volumes.dose.teach(scale::Program::Armed, 181, false);
+    m.volumes.dose.arm(181, false);
     m.tick(Event::NONE, Event::CONTINUOUS);
     require(m.state.groupTwo.open(), "group two pours continuously");
 
@@ -1263,8 +1349,7 @@ void weightedLearningGap(int number)
         GroupFixture f(number);
         require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 80, false) == CommandResult::Ok, "seed previous dose");
         auto &control = f.volumes.scale;
-        f.volumes.dose.teach(scale::Program::Open, 0, false);
-        f.volumes.dose.teach(scale::Program::Armed, 360, false);
+        f.volumes.dose.arm(360, false);
         reportScale(control, {scale::Link::Ready, 50, millis()});
         f.step(doseKeys[0]);
         const auto tare = f.tare();
@@ -1293,8 +1378,7 @@ void weightedLearningGap(int number)
         f.history.load(f.preferences);
         require(f.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 80, false) == CommandResult::Ok, "seed previous weighted dose");
         auto &control = f.volumes.scale;
-        f.volumes.dose.teach(scale::Program::Open, 0, false);
-        f.volumes.dose.teach(scale::Program::Armed, 360, false);
+        f.volumes.dose.arm(360, false);
         reportScale(control, {scale::Link::Ready, 50, millis()});
         f.step(doseKeys[0]);
         const auto tare = f.tare();
@@ -1659,9 +1743,9 @@ void confirmedDoseChanges()
         require(rename(4, "Invalid") == CommandResult::Invalid && rename(1, fullName + 'Z') == CommandResult::Invalid && rename(1, {"a\0b", 3}) == CommandResult::Invalid,
                 "reject names that do not fit their slots");
         require(rename(1, "Busy", true) == CommandResult::Busy && select(DoseMode(99)) == CommandResult::Invalid, "reject edits while busy and unknown modes");
-        f.volumes.dose.teach(scale::Program::Open, 0, false);
-        require(rename(1, "Reserved") == CommandResult::Busy, "an open program reserves settings");
-        f.volumes.dose.teach(scale::Program::Idle, 0, false);
+        f.volumes.dose.arm(181, false);
+        require(rename(1, "Reserved") == CommandResult::Busy, "an armed program reserves settings");
+        f.volumes.scale.cancel();
         require(f.volumes.dose.setTarget(Preset(2), DoseMode::Volumetric, 19, false) == CommandResult::Ok, "program a pulse dose");
         f.step(doseKeys[2]);
         require(f.observed.open() && select(DoseMode::BrewByWeight, f.state.settingsBlockedByOperation()) == CommandResult::Busy,
@@ -1733,8 +1817,7 @@ void weightSessionsAreGroupScoped()
         StateMachineFixture both;
         auto &scale = both.volumes.scale;
         both.volumes.dose.setTarget(Preset(doseKeys[0]), DoseMode::Volumetric, 7, false);
-        both.volumes.dose.teach(scale::Program::Open, 0, false);
-        both.volumes.dose.teach(scale::Program::Armed, 181, false);
+        both.volumes.dose.arm(181, false);
         reportScale(scale, {scale::Link::Ready, 50, millis()});
         both.tick(doseKeys[0], doseKeys[0]);
         require(scale.owns(1) && !both.state.groupValveOpen() && both.state.groupTwo.button() == Event::NONE,
@@ -1772,8 +1855,7 @@ void weightSessionsAreGroupScoped()
         return log.records[shots::newest(log) % shots::capacity];
     };
 
-    m.volumes.dose.teach(scale::Program::Open, 0, false);
-    m.volumes.dose.teach(scale::Program::Armed, 181, false);
+    m.volumes.dose.arm(181, false);
     auto shot = pourBoth(doseKeys[1]);
     require(m.volumes.scale.teachingState() == scale::Program::Running && shot.seq == 1 && shot.group == 1 &&
                 shot.flags == 0 && shot.targetPulses == 7 && shot.outcome == uint8_t(shots::Outcome::Target),
