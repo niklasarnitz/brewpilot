@@ -5,16 +5,17 @@ import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
 import type { useFirmware } from '@/hooks/use-firmware';
 
-export function BluetoothFirmware({ board, firmware, busy = false }: Readonly<{
+export function BluetoothFirmware({ board, firmware, blocked }: Readonly<{
   board: Session['board'];
   firmware: ReturnType<typeof useFirmware>;
-  busy?: boolean;
+  // Why installing is not possible now.
+  blocked?: string;
 }>) {
   const { release, checking, error, setError, check } = firmware;
   const checkLabel = error ? 'Retry' : 'Check for updates';
 
   async function install() {
-    if (!board?.install || !release || busy) return;
+    if (!board?.install || !release || blocked) return;
     setError('');
     try {
       await board.install(release);
@@ -48,13 +49,12 @@ export function BluetoothFirmware({ board, firmware, busy = false }: Readonly<{
       )}
       {release && (
         <Text variant="detail" tone="muted">
-          {busy
-            ? 'Wait until the machine is idle and has been on for 30 seconds.'
-            : 'The machine will restart. Keep it powered on and the app open during installation.'}
+          {blocked ??
+            'The machine will restart. Keep it powered on and the app open during installation.'}
         </Text>
       )}
       {release && (
-        <Action primary label={`Install ${release.version} over Bluetooth`} off={busy} run={() => void install()} />
+        <Action primary label={`Install ${release.version} over Bluetooth`} off={!!blocked} run={() => void install()} />
       )}
       {board?.install && !release && (
         <Action

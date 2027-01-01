@@ -11,7 +11,7 @@ export type NetworkStatus = {
   // A failed read leaves settings unknown; the UI must not replace them.
   configFailed: boolean;
   reload: () => Promise<void>;
-  save: (payload: Uint8Array) => Promise<string>;
+  save: (payload: Uint8Array) => Promise<string>; // Empty once saved and read back, otherwise what went wrong.
 };
 
 export function watchNetwork(
@@ -88,6 +88,8 @@ export function watchNetwork(
           await loadConfig();
         }
         if (!signal.aborted) publish({ link, config, configFailed, reload, save });
+        if (reply.result === 0 && (signal.aborted || configFailed))
+          return 'The machine accepted the change, but the settings could not be read back. Check them before you save again.';
         return [
           '',
           'Wait until the machine is idle.',

@@ -1,10 +1,5 @@
 type Weighed = { amount: number; tenths: number; flow: number };
 
-// A read-back replaces only fields whose saved value actually changed.
-export function reconcileDoseFields(drafts: string[], previous: string[], current: string[]) {
-  return current.map((value, index) => value === previous[index] ? drafts[index] : value);
-}
-
 // The weight in 0.1 g that a target pours: the weighed shot plus the measured flow (micrograms per
 // pulse or ms) for the difference. Undefined without a measured flow or target, or below 1.0 g.
 export function weighedTenths({ amount, tenths, flow }: Weighed, target: number) {

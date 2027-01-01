@@ -1,22 +1,22 @@
-import { useEffect, useState } from 'react';
-import { router, usePreventRemove } from 'expo-router';
-import { confirmChange } from '@/lib/confirm-change';
+import { useEffect, useId } from 'react';
+import { Alert } from 'react-native';
+import { usePreventRemove } from 'expo-router';
+import { createLeaveGuard, type GuardedPage } from '@/lib/leave-guard';
 
-// Blocks leaving a settings page while it saves and asks before discarding edits.
-// leave() goes back once the page has re-rendered without the guard.
-export function useLeaveGuard(dirty: boolean, locked: boolean) {
-  const [leaving, setLeaving] = useState(false);
-  const [discarded, setDiscarded] = useState(false);
-  usePreventRemove(!leaving && !discarded && (dirty || locked), ({ repeat }) => {
-    if (locked) return;
-    confirmChange('Discard changes?', 'Your changes have not been saved to the machine.', 'Discard', () => {
-      // Dispatching the blocked action again is blocked again; repeat() lifts the guard first.
-      setDiscarded(true);
-      repeat();
-    }, { cancel: 'Keep editing' });
-  });
-  useEffect(() => {
-    if (leaving) router.back();
-  }, [leaving]);
-  return () => setLeaving(true);
+export const leaveGuard = createLeaveGuard(({ blocked, stay, discard, save }) => {
+  Alert.alert('Save changes?', blocked ? `Saving is not possible now. ${blocked}` : 'Your changes have not been saved to the machine.', [
+    { text: 'Stay', style: 'cancel', onPress: stay },
+    { text: 'Discard', style: 'destructive', onPress: discard },
+    ...(save ? [{ text: 'Save', onPress: save }] : []),
+  ], { cancelable: true, onDismiss: stay });
+});
+
+// Asks before a page with unsaved input is left. Returns its save.
+// The tabs and LinkRow go through leaveGuard themselves, they don't remove the page.
+export function useLeaveGuard(page: GuardedPage) {
+  const id = useId();
+  useEffect(() => leaveGuard.show(id, page));
+  useEffect(() => () => leaveGuard.remove(id), [id]);
+  usePreventRemove(page.changed || page.saving, ({ repeat }) => leaveGuard.leave(repeat));
+  return () => void leaveGuard.save(id);
 }

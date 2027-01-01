@@ -1,19 +1,19 @@
 import { use, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { Canvas, Group, Rect, RoundedRect, rect, rrect } from '@shopify/react-native-skia';
-import { router, Stack } from 'expo-router';
+import { router, Stack, usePreventRemove } from 'expo-router';
 import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
 import { buttons, errorText } from '@/ble/protocol';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
+import { BlockHint } from '@/components/ui/block-hint';
 import { Card } from '@/components/ui/card';
 import { NumberField } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
-import { useLeaveGuard } from '@/hooks/use-leave-guard';
-import { isBusy } from '@/lib/activities';
+import { isBusy, writeBlock } from '@/lib/activities';
 import { weighedTenths } from '@/lib/doses';
 import {
   canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, programFailure, programStep,
@@ -219,7 +219,7 @@ export default function ProgramByWeight() {
   const sending = !!pending;
   const [error, setError] = useState('');
   const shot = state === 'running' || state === 'saving';
-  useLeaveGuard(false, shot);
+  usePreventRemove(shot);
   const progress = programStep(state, balance?.phase);
   // The machine lets go of the scale after the drip, so keep its last weight, the step a
   // failure ended on and the dose settings from before the shot for the summary.
@@ -328,9 +328,7 @@ export default function ProgramByWeight() {
       {!shot && !supported && (
         <Text variant="detail" tone="muted">Program by weight requires a compatible dose mode and a connection to the machine.</Text>
       )}
-      {!shot && supported && blocked && (
-        <Text variant="detail" tone="muted">Wait until the machine is connected and idle.</Text>
-      )}
+      {!shot && supported && <BlockHint reason={writeBlock({ online: !balance?.monitorLost, busy: isBusy(session) })} />}
       {state === 'idle' && supported && !sending && (
         <Action primary label="Open program by weight" off={blocked} run={() => void send('open')} />
       )}

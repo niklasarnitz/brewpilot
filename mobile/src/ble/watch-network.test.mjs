@@ -3,6 +3,54 @@ import test from 'node:test';
 import { network, networkConfig } from '@/ble/protocol';
 import { watchNetwork } from '@/ble/watch-network';
 
+// Commits a save, then answers the read-back with configRead.
+async function saveThenRead(t, configRead) {
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const ready = Promise.withResolvers();
+  let id = 7;
+  let committed = false;
+  const device = {
+    async readCharacteristicForService(_service, characteristic) {
+      const bytes = [1, id, 0, 0];
+      if (characteristic === networkConfig) {
+        if (committed) configRead(controller);
+        return { value: Buffer.from([1, 0, 0, 0, 0, 0, 0]).toString('base64') };
+      }
+      return { value: Buffer.from(bytes).toString('base64') };
+    },
+    async writeCharacteristicWithResponseForService(_service, _characteristic, packet) {
+      id = Buffer.from(packet, 'base64')[1];
+      committed = true;
+    },
+  };
+  let state;
+  watchNetwork(device, controller.signal, (job) => job(), () => false, (update) => {
+    state = typeof update === 'function' ? update(state) : update;
+    ready.resolve();
+  });
+  await ready.promise;
+  return { message: await state.save(Uint8Array.of(0)), state: () => state };
+}
+
+test('a save counts only once its settings were read back', async (t) => {
+  const { message } = await saveThenRead(t, () => {});
+  assert.equal(message, '');
+});
+
+test('a committed save whose settings cannot be read is not reported as saved', async (t) => {
+  let reads = 0;
+  const { message, state } = await saveThenRead(t, () => { reads++; throw new Error('read failed'); });
+  assert.match(message, /accepted.*could not be read back/);
+  assert.equal(reads, 3);
+  assert.equal(state().configFailed, true);
+});
+
+test('a disconnect after the commit is not reported as saved', async (t) => {
+  const { message } = await saveThenRead(t, (controller) => { controller.abort(); throw new Error('disconnected'); });
+  assert.match(message, /accepted.*could not be read back/);
+});
+
 test('disconnect during the first settings packet stops the save and queued reload', async (t) => {
   const controller = new AbortController();
   const { signal } = controller;

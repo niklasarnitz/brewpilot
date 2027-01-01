@@ -98,6 +98,8 @@ They never stop the water. They end by themselves.
 
 Scan for machines in the app and pick `BrewPilot-S27-…` or `BrewPilot-M29-…`. The app connects over Bluetooth only.
 
+On the settings pages, **Save** appears after a change and works while the machine is idle. **Saved** means the machine confirmed it. Pull down to read the values again.
+
 **Any phone in range can pair and change settings.** There is no code and no confirmation at the machine. Pairing encrypts the connection. The machine remembers three phones, and a fourth replaces the oldest. If a phone asks to pair again and again, remove the machine from its Bluetooth settings and pair once more.
 
 ## Wi-Fi and Home Assistant

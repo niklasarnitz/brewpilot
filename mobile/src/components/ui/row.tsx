@@ -3,6 +3,7 @@ import { Pressable, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import { Chevron } from '@/components/ui/chevron';
 import { Text } from '@/components/ui/text';
+import { leaveGuard } from '@/hooks/use-leave-guard';
 
 type RowProps = Readonly<{ label: string; value?: string | number; tone?: ComponentProps<typeof Text>['tone'] }>;
 
@@ -29,7 +30,7 @@ export function Row({ label, value, tone = 'muted' }: RowProps) {
 
 // Opens another page.
 export function LinkRow({ label, value, tone = 'muted', href, off = false }: RowProps & Readonly<{ href: Href; off?: boolean }>) {
-  const open = useCallback(() => router.push(href), [href]);
+  const open = useCallback(() => leaveGuard.leave(() => router.push(href)), [href]);
   return (
     <Pressable
       accessibilityRole="button"

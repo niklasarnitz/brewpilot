@@ -1,5 +1,5 @@
 import '@/global.css';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import * as storage from 'expo-secure-store';
 import { Platform, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,6 +19,7 @@ import { Banner } from '@/components/machine/banner';
 import { DiagnosticAlerts } from '@/components/machine/diagnostic-alerts';
 import { MachineContext } from '@/context/machine';
 import { useFirmware } from '@/hooks/use-firmware';
+import { leaveGuard } from '@/hooks/use-leave-guard';
 import { useMachine } from '@/hooks/use-machine';
 import { useShotActivity } from '@/hooks/use-shot-activity';
 import { isBusy } from '@/lib/activities';
@@ -108,7 +109,6 @@ function MachineApp() {
     !!session.snapshot && !session.reconnecting,
     session.snapshot?.uptime,
   );
-  const c = useColors();
   const outdated = !!session.connection && !!session.board?.updateOnly;
   return (
     <ThemeProvider value={DarkTheme}>
@@ -125,25 +125,7 @@ function MachineApp() {
             <MachineContext value={{ ...session, firmware }}>
               <Banner />
               <DiagnosticAlerts />
-              <NativeTabs tintColor={c.accent}>
-                <NativeTabs.Trigger name="index">
-                  <NativeTabs.Trigger.Icon sf="cup.and.saucer.fill" md="coffee" />
-                  <NativeTabs.Trigger.Label>Machine</NativeTabs.Trigger.Label>
-                </NativeTabs.Trigger>
-                <NativeTabs.Trigger name="history">
-                  <NativeTabs.Trigger.Icon sf="clock.arrow.circlepath" md="history" />
-                  <NativeTabs.Trigger.Label>History</NativeTabs.Trigger.Label>
-                </NativeTabs.Trigger>
-                <NativeTabs.Trigger name="logs" hidden={!session.hasLogs}>
-                  <NativeTabs.Trigger.Icon sf="terminal.fill" md="terminal" />
-                  <NativeTabs.Trigger.Label>Logs</NativeTabs.Trigger.Label>
-                </NativeTabs.Trigger>
-                <NativeTabs.Trigger name="settings">
-                  <NativeTabs.Trigger.Icon sf="gearshape.fill" md="settings" />
-                  <NativeTabs.Trigger.Label>Settings</NativeTabs.Trigger.Label>
-                  {firmware.release && !session.updating && <NativeTabs.Trigger.Badge>1</NativeTabs.Trigger.Badge>}
-                </NativeTabs.Trigger>
-              </NativeTabs>
+              <Tabs hasLogs={session.hasLogs} updateReady={!!firmware.release && !session.updating} />
             </MachineContext>
           </Animated.View>
         ) : outdated ? (
@@ -155,5 +137,40 @@ function MachineApp() {
         )}
       </SafeAreaView>
     </ThemeProvider>
+  );
+}
+
+function Tabs({ hasLogs, updateReady }: Readonly<{ hasLogs: boolean; updateReady: boolean }>) {
+  const { accent } = useColors();
+  // Unsaved input holds the tabs back. A tap on another one then only reports the press, and the guard asks.
+  // A tap on Settings again must not close the page either.
+  const held = useSyncExternalStore(leaveGuard.subscribe, leaveGuard.active);
+  return (
+    <NativeTabs
+      tintColor={accent}
+      screenListeners={({ route, navigation }) => ({
+        tabPress: ({ data }) => {
+          if (data.isPrevented) leaveGuard.leave(() => navigation.navigate(route.name));
+        },
+      })}
+    >
+      <NativeTabs.Trigger name="index" disabled={held}>
+        <NativeTabs.Trigger.Icon sf="cup.and.saucer.fill" md="coffee" />
+        <NativeTabs.Trigger.Label>Machine</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="history" disabled={held}>
+        <NativeTabs.Trigger.Icon sf="clock.arrow.circlepath" md="history" />
+        <NativeTabs.Trigger.Label>History</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="logs" hidden={!hasLogs} disabled={held}>
+        <NativeTabs.Trigger.Icon sf="terminal.fill" md="terminal" />
+        <NativeTabs.Trigger.Label>Logs</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="settings" disablePopToTop={held}>
+        <NativeTabs.Trigger.Icon sf="gearshape.fill" md="settings" />
+        <NativeTabs.Trigger.Label>Settings</NativeTabs.Trigger.Label>
+        {updateReady && <NativeTabs.Trigger.Badge>1</NativeTabs.Trigger.Badge>}
+      </NativeTabs.Trigger>
+    </NativeTabs>
   );
 }

@@ -19,3 +19,15 @@ export function isBusy({ snapshot, updating, reconnecting }: Session) {
     !snapshot || reconnecting || snapshot.pump || activitiesFor(snapshot).length > 0 || !!updating
   );
 }
+
+const idleHint = 'Available when the machine is idle';
+
+// Why the machine takes no changes now. Every page shows it the same way.
+export function writeBlock({ online, busy, writing = false, reading = false }: {
+  online: boolean; busy: boolean; writing?: boolean; reading?: boolean;
+}) {
+  if (!online) return 'Waiting for the machine connection…';
+  if (busy) return idleHint;
+  if (writing) return 'Wait for the current change to finish.';
+  return reading ? 'Reading machine values…' : undefined;
+}

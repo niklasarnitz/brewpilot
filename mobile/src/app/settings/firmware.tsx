@@ -6,13 +6,15 @@ import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { Installation } from '@/components/update-progress';
 import { MachineContext } from '@/context/machine';
-import { isBusy } from '@/lib/activities';
+import { isBusy, writeBlock } from '@/lib/activities';
 import { appBuild } from '@/lib/app-build';
 
 export default function FirmwareSettings() {
   const session = use(MachineContext)!;
   const { snapshot, updating, firmware, board } = session;
-  const busy = isBusy(session) || !snapshot || snapshot.uptime < 30;
+  const starting = !snapshot || snapshot.uptime < 30;
+  const blocked = writeBlock({ online: session.connected && !session.reconnecting, busy: isBusy(session) })
+    ?? (starting ? 'Available once the machine has been on for 30 seconds' : undefined);
   if (updating)
     return (
       <>
@@ -29,7 +31,7 @@ export default function FirmwareSettings() {
         {board && <Text variant="detail" tone="muted">PCB {board.pcb}</Text>}
         <Text selectable variant="detail" tone="muted">App {appBuild}</Text>
       </Card>
-      <BluetoothFirmware board={board} firmware={firmware} busy={busy} />
+      <BluetoothFirmware board={board} firmware={firmware} blocked={blocked} />
     </SettingsScroll>
   );
 }

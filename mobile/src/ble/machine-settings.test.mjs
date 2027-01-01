@@ -10,7 +10,6 @@ import {
   selectScaleObservation,
 } from '@/ble/machine-settings';
 import { eventTitle, settingsFaults } from '@/lib/diagnostic-events';
-import { reconcileDoseFields } from '@/lib/doses';
 
 const hex = (value) => Buffer.from(value.replaceAll(' ', ''), 'hex');
 const text = (value) => [Buffer.byteLength(value), ...Buffer.from(value)];
@@ -326,10 +325,4 @@ test('new settings faults and scale events retain their firmware IDs in diagnost
 
 test('an event code the app does not know is shown by its number', () => {
   assert.equal(eventTitle({ code: 255, context: 0, source: 0 }), 'Machine event 255');
-});
-
-test('dose read-back updates only changed fields and preserves unrelated drafts', () => {
-  assert.deepEqual(reconcileDoseFields(['New name', 'Unsaved name'], ['Old name', ''], ['New name', '']),
-    ['New name', 'Unsaved name']);
-  assert.deepEqual(reconcileDoseFields(['234', '0'], ['250', ''], ['250', '120']), ['234', '120']);
 });

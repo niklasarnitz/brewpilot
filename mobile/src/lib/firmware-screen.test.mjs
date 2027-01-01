@@ -42,7 +42,7 @@ function requireNative(name) {
     case '@/components/machine/bluetooth-firmware': return bluetoothFirmware;
     case '@/components/ui/action': return { Action: ({ label, run }) => button(label, run, label) };
     case '@/components/update-progress': return { Installation: ({ progress, version }) => `${version}: ${progress.phase}` };
-    case '@/lib/activities': return { isBusy: () => false };
+    case '@/lib/activities': return { isBusy: () => false, writeBlock: () => undefined };
     case '@/lib/app-build': return { appBuild: 'test' };
     default: throw new Error(`Unexpected module: ${name}`);
   }
