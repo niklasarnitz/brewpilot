@@ -87,10 +87,10 @@ You’ll also need a compatible ESP32 development board, machine-specific wiring
 
 ### 2. Install the firmware over USB
 
-Install [Git](https://git-scm.com/) and [PlatformIO Core](https://docs.platformio.org/en/latest/core/installation/index.html). Choose a [release](https://github.com/niklasarnitz/brewpilot/releases) for your board revision. The following example uses [firmware and app v0.2.8](https://github.com/niklasarnitz/brewpilot/releases/tag/fw-v0.2.8) for PCB v0.3.
+Install [Git](https://git-scm.com/) and [PlatformIO Core](https://docs.platformio.org/en/latest/core/installation/index.html). Choose a [release](https://github.com/niklasarnitz/brewpilot/releases) for your board revision. The following example uses [firmware and app v0.2.9](https://github.com/niklasarnitz/brewpilot/releases/tag/fw-v0.2.9) for PCB v0.3.
 
 ```sh
-git clone --branch fw-v0.2.8 --depth 1 https://github.com/niklasarnitz/brewpilot.git
+git clone --branch fw-v0.2.9 --depth 1 https://github.com/niklasarnitz/brewpilot.git
 cd brewpilot
 ```
 
@@ -113,7 +113,7 @@ Use the app from the **same release as the firmware**.
 
 | Platform | Installation |
 | --- | --- |
-| Android | Download and open the `.apk` from the [release assets](https://github.com/niklasarnitz/brewpilot/releases/tag/fw-v0.2.8) for the example above. |
+| Android | Download and open the `.apk` from the [release assets](https://github.com/niklasarnitz/brewpilot/releases/tag/fw-v0.2.9) for the example above. |
 | iOS | Accept an internal TestFlight invitation or build from source on a Mac with Xcode. |
 
 To build the [app](mobile) from the matching checkout, run `npm ci` in `mobile/`, then `npm run ios -- --device --configuration Release` or `npm run android -- --device`. Bluetooth requires a physical phone and a native build. Expo Go won’t work.
