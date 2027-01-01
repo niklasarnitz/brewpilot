@@ -43,7 +43,7 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Usag
     <>
       {!counts.reliable && <Notice message="Stored counters are unavailable or not yet saved. Displayed counts may be incomplete." />}
       {counts.concurrent && <Notice message="Cleaning and brewing are active at the same time." />}
-      <Card className="gap-3">
+      <Card spacing={3}>
         <Text variant="headline">Usage counters</Text>
         <Choice label="Show counters for" onChange={setArea} options={areas} value={area} />
         <Text tone="muted" variant="detail">Tap a counter to reset it.</Text>

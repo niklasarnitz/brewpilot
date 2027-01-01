@@ -1,6 +1,7 @@
 import { Host, Picker } from '@expo/ui';
 import { View } from 'react-native';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { useLargeText } from '@/hooks/use-large-text';
 
 type ChoiceProps = Readonly<{
@@ -30,13 +31,13 @@ export function Choice(props: ChoiceProps) {
 export function Filter(props: ChoiceProps) {
   const largeText = useLargeText();
   return (
-    <View className={largeText ? 'w-full gap-1' : 'flex-1 gap-1'}>
+    <VStack className={largeText ? 'w-full' : 'flex-1'} spacing={1}>
       <Text tone="muted" variant="detail">{props.label}</Text>
       <View className="min-h-12 justify-center rounded-xl ios:bg-page">
         <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
           <Options {...props} />
         </Host>
       </View>
-    </View>
+    </VStack>
   );
 }

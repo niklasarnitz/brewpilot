@@ -80,7 +80,7 @@ function DoseContent({ data, save: write, saver }: CommandForm<MachineSettings>)
         <Text tone="muted" variant="detail">{label}</Text>
       </View>
       {unavailable && <Notice message={`${dosesUnavailable}, then pull down to refresh.`} />}
-      <Card className="gap-3">
+      <Card spacing={3}>
         <TextField key={edits.id('name')} label="Name" placeholder={label} {...edits.input('name')} editable={!off} />
         <Text tone={validName(edits.text('name')) ? 'muted' : 'error'} variant="detail">
           Up to 32 UTF-8 bytes. Leave blank to use {label}.

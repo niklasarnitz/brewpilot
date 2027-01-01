@@ -31,7 +31,7 @@ function ChangeMode({ data: { mode, revision }, blocked, run }: CommandForm<Mach
   const [nextMode, setNextMode] = useState(mode);
   const write = useCallback(() => run((commands) => commands.setMode(revision, nextMode)), [nextMode, revision, run]);
   return (
-    <Card className="gap-3">
+    <Card spacing={3}>
       <Choice blocked={blocked} label="Dose mode" onChange={setNextMode} options={doseModeLabels} value={nextMode} />
       <Text tone="muted" variant="detail">Current mode: {doseModeLabels[mode]}. Continuous does not use a dose target.</Text>
       <WriteAction

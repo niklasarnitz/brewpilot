@@ -8,6 +8,7 @@ import { type Ref, useCallback, useRef } from "react";
 import { Pressable, View } from "react-native";
 import { Text } from "@/components/ui/text";
 import { tv } from "@/components/ui/variants";
+import { VStack } from "@/components/ui/vstack";
 import { useColors } from "@/theme/colors";
 
 const field = tv({ base: "min-h-12 justify-center rounded-xl bg-page px-3" });
@@ -61,10 +62,10 @@ export function TextField({
   ...props
 }: FieldProps & Readonly<{ label: string }>) {
   return (
-    <View className="gap-1">
+    <VStack spacing={1}>
       <Text tone="muted" variant="detail">{label}</Text>
       <Field accessibilityLabel={label} {...props} />
-    </View>
+    </VStack>
   );
 }
 

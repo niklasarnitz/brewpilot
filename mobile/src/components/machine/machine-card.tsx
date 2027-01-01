@@ -15,7 +15,7 @@ export function MachineCard({ session, onlyUpdate = false }: Readonly<{ onlyUpda
   // Without an own name, the model is the headline.
   const model = ownName(saved) ? snapshot?.model : undefined;
   return (
-    <Card className="gap-1">
+    <Card spacing={1}>
       <View className="flex-row items-center gap-3">
         <Text className="flex-1" selectable variant="headline">{machineLabel(saved)}</Text>
         {!onlyUpdate && (

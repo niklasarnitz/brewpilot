@@ -83,7 +83,7 @@ export function GroupCard({ group, button, number, twoGroups, programming, learn
   const running = group.extracting && !group.cycle;
   const cycles = settings?.cleaningState === 'ready' ? settings.cleaning.cycles : undefined;
   return (
-    <Card className="flex-1 gap-1.5">
+    <Card className="flex-1" spacing={1.5}>
       {twoGroups && <Text tone="muted" variant="detail">Group {number}</Text>}
       <Panel dual={twoGroups} group={group} />
       {/* One line, so that the label cannot push the time below it. */}

@@ -17,6 +17,9 @@ process.env.TAILWIND_MODE ??= 'lint';
 // Reanimated (Animated.View) keep their style props.
 const styled = 'View|Text|ScrollView|FlatList|SectionList|Pressable|TextInput|SafeAreaView|KeyboardAvoidingView|Image';
 
+// A class that spaces children, also with a variant like ios:gap-3.
+const gap = String.raw`(^|[\s:])gap-`;
+
 module.exports = defineConfig([
   expoConfig,
   {
@@ -157,6 +160,10 @@ module.exports = defineConfig([
           // vars() sets theme variables, which only a style prop can do.
           selector: `JSXOpeningElement[name.name=/^(${styled})$/] > JSXAttribute[name.name=/(^s|S)tyle$/]:not(:has(CallExpression[callee.name='vars']))`,
           message: 'Style React Native views with className, not style.',
+        },
+        {
+          selector: `JSXAttribute[name.name='className']:has(:matches(Literal[value=/${gap}/], TemplateElement[value.raw=/${gap}/])):not(:has(:matches(Literal[value=/flex-row/], TemplateElement[value.raw=/flex-row/])))`,
+          message: 'Set the spacing of a vertical stack with VStack, or spacing on a Card.',
         },
         {
           selector: "MemberExpression:matches([property.name='toSorted'], [property.value='toSorted'])",
