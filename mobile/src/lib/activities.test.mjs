@@ -15,6 +15,7 @@ test('programming names the group only on a machine with two', () => {
 test('the reason for blocked buttons names the connection first, then the machine, then a write or read', () => {
   assert.match(writeBlock({ online: false, busy: true, reading: true }), /connection/);
   assert.equal(writeBlock({ online: true, busy: true, writing: true }), 'Available when the machine is idle');
+  assert.match(writeBlock({ online: true, busy: false, programOpen: true, reading: true }), /Program by weight is closed/);
   assert.match(writeBlock({ online: true, busy: false, writing: true }), /current change/);
   assert.match(writeBlock({ online: true, busy: false, reading: true }), /Reading/);
   assert.equal(writeBlock({ online: true, busy: false }), undefined);

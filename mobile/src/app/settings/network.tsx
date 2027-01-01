@@ -24,7 +24,7 @@ import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext, type Session } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
 import { leaveGuard } from '@/hooks/use-leave-guard';
-import { isBusy, writeBlock } from '@/lib/activities';
+import { isBusy, isProgramOpen, writeBlock } from '@/lib/activities';
 
 type Mqtt = NonNullable<Session['mqtt']>;
 const fields = [
@@ -93,7 +93,8 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const locked = saving || writing;
   const pending = locked || status === 'reading';
   const reason = writeBlock({
-    online: session.connected && !session.reconnecting, busy: isBusy(session), writing, reading: status === 'reading',
+    online: session.connected && !session.reconnecting, busy: isBusy(session),
+    programOpen: isProgramOpen(session), writing, reading: status === 'reading',
   });
   const defaultPort = defaultMqttPort(mode);
   const draft = {

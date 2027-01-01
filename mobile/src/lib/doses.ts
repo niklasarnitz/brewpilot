@@ -1,5 +1,9 @@
-import type { MachineSettings } from '@/ble/machine-settings';
+import type { MachineCommands, MachineSettings } from '@/ble/machine-settings';
 import { buttons, type Snapshot } from '@/ble/protocol';
+import { formatCount, secondsText } from '@/lib/format';
+
+export const doseKeys = [0, 1, 2, 3];
+export const dosesUnavailable = 'Dose settings are temporarily unavailable. Continuous still works. Wait for the machine to recover';
 
 // A key's own name, or its label without one. Every dose is called what its key is called now, old shots too.
 export function doseName(settings: Pick<MachineSettings, 'doseState' | 'names'> | undefined, button: number) {
@@ -26,6 +30,17 @@ export function runningTarget(
   return amount ? { unit: settings.mode === 1 ? 'grams' as const : 'time' as const, amount } : undefined;
 }
 
+// A target in the unit of its mode: pulses, g or s.
+export function doseValue(mode: number, amount: number) {
+  if (mode === 1) return (amount / 10).toFixed(1);
+  return mode === 2 ? secondsText(amount) : formatCount(amount);
+}
+
+export function doseAmount(mode: number, amount: number) {
+  const unit = ['pulses', 'g', 's'][mode];
+  return `${doseValue(mode, amount)} ${mode === 0 && amount === 1 ? 'pulse' : unit}`;
+}
+
 type Weighed = { amount: number; tenths: number; flow: number };
 
 // The weight in 0.1 g that a target pours: the weighed shot plus the measured flow (micrograms per
@@ -39,4 +54,43 @@ export function weighedTenths({ amount, tenths, flow }: Weighed, target: number)
 // The target that pours a wanted weight in 0.1 g, given a measured flow.
 export function weighedTarget({ amount, tenths, flow }: Weighed, wanted: number) {
   return Math.max(1, Math.round(amount + ((wanted - tenths) * 100000) / flow));
+}
+
+type DoseSettings = Pick<MachineSettings, 'mode' | 'doseState' | 'targets' | 'names' | 'weighed'>;
+
+// How the list shows a key. Its weight is an estimate from the current settings, so it hides while those are not fresh.
+export function doseSummary(settings: DoseSettings | undefined, button: number, fresh: boolean) {
+  const name = doseName(settings, button);
+  if (settings?.doseState !== 'loaded') return { name, detail: '', amount: '' };
+  const { mode, targets, weighed } = settings;
+  const weight = fresh && mode !== 1 ? weighedTenths(weighed[button], targets[button]) : undefined;
+  return {
+    name,
+    detail: [name !== buttons[button] && buttons[button], weight !== undefined && `≈ ${(weight / 10).toFixed(1)} g`].filter(Boolean).join(' · '),
+    amount: targets[button] ? doseAmount(mode, targets[button]) : 'Not set',
+  };
+}
+
+// One of several writes failed after others were saved. The cause says why.
+export class PartlySaved extends Error {
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+    this.name = 'PartlySaved';
+  }
+}
+
+// Writes what changed. The amount goes first: the machine rejects it if its mode or a target changed elsewhere.
+export async function saveDose(
+  commands: Pick<MachineCommands, 'setTargets' | 'setName'>,
+  { revision, targets }: Pick<MachineSettings, 'revision' | 'targets'>,
+  button: number,
+  { target, name }: { target?: number; name?: string },
+) {
+  if (target !== undefined) await commands.setTargets(revision, targets.map((stored, i) => i === button ? target : stored));
+  if (name === undefined) return;
+  try {
+    await commands.setName(button, name);
+  } catch (error) {
+    throw target === undefined ? error : new PartlySaved('The amount was saved, the name was not confirmed.', error);
+  }
 }

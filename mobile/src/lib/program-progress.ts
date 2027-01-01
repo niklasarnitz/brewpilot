@@ -1,7 +1,6 @@
 import type { MachineSettings, programStates } from '@/ble/machine-settings';
 import type { Session } from '@/context/machine';
-import { doseName, weighedTarget } from '@/lib/doses';
-import { formatCount, secondsText } from '@/lib/format';
+import { doseAmount, doseName, doseValue, weighedTarget } from '@/lib/doses';
 
 // The steps of one program-by-weight shot as the page lists them.
 export const programSteps = ['Arm', 'Tare', 'Shot', 'Measure drip', 'Save', 'Done'] as const;
@@ -9,6 +8,9 @@ export const doneStep = programSteps.length - 1;
 
 type ProgramState = (typeof programStates)[number];
 type Phase = 'idle' | 'taring' | 'running' | 'settling' | undefined;
+
+// While the shot pours or its result is saved, its page must stay open.
+export const isProgramShot = (state?: ProgramState) => state === 'running' || state === 'saving';
 
 // The step in progress, or the next one while the machine waits for the user (armed). After the
 // target the firmware reports saving both while it still weighs the drip (its scale phase is
@@ -27,6 +29,8 @@ export function programStep(state: ProgramState, phase: Phase) {
       return { step: 0, busy: state === 'idle' };
   }
 }
+
+export const notInBrewByWeight = 'Not needed in Brew by weight: the scale stops every shot at its target.';
 
 export function supportsWeightLearning(mode: number, hasProgram: boolean, hasSettings: boolean) {
   return hasProgram && (mode === 0 || (mode === 2 && hasSettings));
@@ -52,7 +56,7 @@ export function programFailure(step: number, timed: boolean) {
       : 'The cup was lifted, the weight exceeded the target by more than 10 g, the scale stopped reporting or no flow was measured near the target.';
     return `${cause} ${keep}`;
   }
-  return timed ? 'The machine rejected the duration or could not confirm the save. Check Doses & hot water.'
+  return timed ? 'The machine rejected the duration or could not confirm the save. Check Doses.'
     : `The machine could not write the dose. ${keep}`;
 }
 
@@ -70,12 +74,6 @@ export const closesAt = (target: number) => target - Math.min(Math.floor(target 
 type DoseSettings = Pick<MachineSettings, 'mode' | 'doseState' | 'targets' | 'names' | 'weighed'>;
 const same = (a: MachineSettings['weighed'][number], b: MachineSettings['weighed'][number]) =>
   a.amount === b.amount && a.tenths === b.tenths && a.flow === b.flow;
-
-const doseValue = (mode: number, amount: number) => mode === 2 ? secondsText(amount) : formatCount(amount);
-function doseAmount(mode: number, amount: number) {
-  if (mode === 2) return `${doseValue(mode, amount)} s`;
-  return amount === 1 ? '1 pulse' : `${doseValue(mode, amount)} pulses`;
-}
 
 // The dose key the shot taught: the one whose target or weighed record changed, so a shot that
 // saves the same amount still names its key. Pulses in Volumetric mode, seconds in Timed mode.

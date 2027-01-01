@@ -20,7 +20,7 @@ On the S27, the light of the selected key stays on during a shot. While programm
 
 ## Dose modes
 
-**Doses & hot water** in the app sets the mode for the whole machine. **Changing the mode clears all four targets and their corrections.** Names and counters stay.
+**Doses → Dose mode** in the app sets the mode for the whole machine. **Changing the mode clears all four targets and their corrections.** Names and counters stay.
 
 | Mode | A dose key stops after |
 | --- | --- |
@@ -42,7 +42,7 @@ Pressing Continuous before choosing a dose cancels.
 
 ### By weight
 
-This teaches a volumetric or timed dose with a scale. In the app, open **Program by weight**, enter the target and press **Arm**. In Home Assistant, set **Arm Program by Weight**.
+This teaches a volumetric or timed dose with a scale. In the app, open **Doses → Program by weight**, enter the target and press **Arm**. In Home Assistant, set **Arm Program by Weight**.
 
 1. Put the cup on the scale of the group you want to use and press the dose key. An armed target expires after two minutes.
 2. The valve closes 5 % before the target, at most 2 g early. The drip brings the cup closer to the target.
@@ -59,7 +59,7 @@ The app then shows the dose in grams and lets you change it in steps of 0.5 g. T
 
 Only one programming session can be open at a time, across both groups, hot water and the scale. An invalid result never replaces a saved dose.
 
-In the app, times are in seconds, with up to three decimals.
+In the app, tap a key or **Hot water** on the **Doses** tab to change its amount. Tapping a key also lets you name it. Times are in seconds, with up to three decimals.
 
 ## Scales
 

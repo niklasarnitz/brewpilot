@@ -6,17 +6,12 @@ import { CommandPage, type CommandForm } from '@/components/machine/command-page
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Notice } from '@/components/ui/notice';
-import { LinkRow } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext } from '@/context/machine';
 import { useScaleSearch } from '@/hooks/use-scale-search';
-import { supportsWeightLearning } from '@/lib/program-progress';
 
-async function loadAssignment(commands: MachineCommands) {
-  const [settings, assignments] = await Promise.all([commands.settings(), commands.scaleAssignments()]);
-  return { mode: settings.mode, doseState: settings.doseState, ...assignments };
-}
+const loadAssignment = (commands: MachineCommands) => commands.scaleAssignments();
 
 type AssignmentForm = Pick<CommandForm<Awaited<ReturnType<typeof loadAssignment>>>, 'data' | 'commands' | 'blocked' | 'run'>;
 
@@ -27,7 +22,7 @@ export default function Scale() {
 }
 
 function Assignment({ data, commands, blocked, run }: AssignmentForm) {
-  const { balance, snapshot } = use(MachineContext)!;
+  const { snapshot } = use(MachineContext)!;
   const { primary, secondary } = data;
   const dual = hasTwoGroups(snapshot);
 
@@ -51,12 +46,6 @@ function Assignment({ data, commands, blocked, run }: AssignmentForm) {
         <PairedScale title="Group 2 scale" scale={secondary} blocked={blocked} remove={secondary ? removeSecondary : undefined} />
       )}
       <ScaleSearch data={data} dual={dual} commands={commands} blocked={blocked} run={run} />
-      {supportsWeightLearning(data.mode, !!balance?.program, true) && (
-        <Card className="py-0.5">
-          <LinkRow label="Program by weight" href="/settings/program"
-            off={blocked || data.doseState !== 'loaded' || !!balance?.monitorLost} />
-        </Card>
-      )}
     </>
   );
 }

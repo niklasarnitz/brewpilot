@@ -1,33 +1,30 @@
 import { use } from 'react';
 import { Pressable, ScrollView } from 'react-native';
 import type { Href } from 'expo-router';
-import { doseModeLabels, networkStatus } from '@/ble/protocol';
+import { networkStatus } from '@/ble/protocol';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { LinkRow, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
-import { MachineContext, supportsCommands, type Session } from '@/context/machine';
+import { MachineContext, supportsCommands } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
 
 type Page = { title: string; value: string; href: Href; highlight?: boolean };
 
-function machineRows({ balance }: Session): Page[] {
-  return [
-    { title: 'Doses & hot water', value: balance ? doseModeLabels[balance.mode] : '', href: '/settings/machine-doses' },
-    { title: 'Scale', value: '', href: '/settings/scale' },
-    { title: 'Cleaning', value: '', href: '/settings/cleaning' },
-    { title: 'Usage', value: '', href: '/settings/usage' },
-    { title: 'Diagnostics', value: '', href: '/settings/diagnostics' },
-  ];
-}
+const machineRows: Page[] = [
+  { title: 'Scale', value: '', href: '/settings/scale' },
+  { title: 'Cleaning', value: '', href: '/settings/cleaning' },
+  { title: 'Usage', value: '', href: '/settings/usage' },
+  { title: 'Diagnostics', value: '', href: '/settings/diagnostics' },
+];
 
 export default function Settings() {
   const session = use(MachineContext)!;
   const { board, updating, firmware, snapshot, machineId, mqtt, setRequest } = session;
   const locked = !!updating;
   const modern = supportsCommands(session);
-  const rows = modern ? machineRows(session) : [];
+  const rows = modern ? [...machineRows] : [];
   if (mqtt)
     rows.push({
       title: 'Wi-Fi & MQTT',

@@ -17,8 +17,8 @@ import { MachineContext, supportsCommands, type Session } from '@/context/machin
 import { isBusy, writeBlock } from '@/lib/activities';
 import { doseName, spokenDose, weighedTenths } from '@/lib/doses';
 import {
-  canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, programFailure, programStep,
-  programSteps, shotCorrection, supportsWeightLearning,
+  canArmWeight, closesAt, doneStep, endWeightLearning, isProgramShot, learnedDose, notInBrewByWeight,
+  programFailure, programStep, programSteps, shotCorrection, supportsWeightLearning,
 } from '@/lib/program-progress';
 import { scaleReading } from '@/lib/scales';
 import { tenths } from '@/lib/shot-format';
@@ -120,7 +120,7 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
       )}
       {!dose && (
         <Text variant="detail" tone="muted">
-          {reading ? 'Reading the saved dose…' : 'Check Doses & hot water for the saved amount.'}
+          {reading ? 'Reading the saved dose…' : 'Check Doses for the saved amount.'}
         </Text>
       )}
     </Card>
@@ -188,7 +188,7 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
           onPress={() => { onChange(weight); setFills((count) => count + 1); }}
           className="min-h-12 flex-row items-center justify-between gap-3 active:opacity-60">
           <DoseName button={button} name={name} />
-          <Text tone={sending ? 'muted' : 'accent'}>Use {weight} g</Text>
+          <Text tone={sending ? 'muted' : 'accent'} className="shrink-0">{`Use\u00a0${weight}\u00a0g`}</Text>
         </Pressable>
       ))}
       <Text variant="detail" tone={invalid ? 'error' : 'muted'}>{hint()}</Text>
@@ -213,7 +213,7 @@ export default function ProgramByWeight() {
   const [pending, setPending] = useState<Command>();
   const sending = !!pending;
   const [error, setError] = useState('');
-  const shot = state === 'running' || state === 'saving';
+  const shot = isProgramShot(state);
   usePreventRemove(shot);
   const progress = programStep(state, balance?.phase);
   // The machine lets go of the scale after the drip, so keep its last weight, the step a
@@ -285,7 +285,7 @@ export default function ProgramByWeight() {
     mounted.current = true;
     const machineId = owner.current;
     const initial = latest.current.session.balance?.programState;
-    if (initial !== 'running' && initial !== 'saving') void send('open');
+    if (!isProgramShot(initial)) void send('open');
     // Leaving before a dose key was pressed ends the session and releases the scale.
     // end() queues behind a write still in flight and checks the machine's own state.
     return () => {
@@ -321,7 +321,9 @@ export default function ProgramByWeight() {
       <Stack.Screen options={{ headerBackVisible: !shot, gestureEnabled: !shot }} />
       <SessionScale balance={balance} starting={state === 'idle' && sending} last={finished ? last : null} />
       {!shot && !supported && (
-        <Text variant="detail" tone="muted">Program by weight requires a compatible dose mode and a connection to the machine.</Text>
+        <Text variant="detail" tone="muted">
+          {balance?.mode === 1 ? notInBrewByWeight : 'Waiting for the machine connection…'}
+        </Text>
       )}
       {!shot && supported && <BlockHint reason={writeBlock({ online: !balance?.monitorLost, busy: isBusy(session) })} />}
       {state === 'idle' && supported && !sending && (

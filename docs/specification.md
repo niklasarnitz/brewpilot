@@ -15,6 +15,8 @@ BrewPilot assumes an attended machine with independent hardware safety devices. 
 
 One machine-wide mode selects volumetric (raw pulses), timed (stored in milliseconds), or Brew by Weight (grams). Each physical dose position has one optional name and one active target shared across groups. Show names in the app, HA, history and statistics, falling back to the physical button label. A name belongs to the key, not to the shot: renaming a key also renames its old shots. The app shows which key it is next to every name. A dose taught by weight also keeps that weight and its measured flow, so clients can show and edit it in grams.
 
+The app's Doses tab lists the four keys and hot water with their amounts, then Program by Weight and the dose mode. Each key has a page for its name and amount. In Brew by Weight, the tab says why Program by Weight is not needed. Without a paired scale, it links to pairing.
+
 Changing mode requires explicit confirmation in the app or a deliberate confirmed HA action. Clear all four targets and learned corrections atomically, retaining names and counters. Re-selecting the current mode clears nothing. An unset dose starts no water and reports a Notice. Do not silently convert or restore old targets.
 
 | Mode | Hold Continuous from idle for about two seconds | How to program |
@@ -75,7 +77,7 @@ The app enters times in seconds and accepts every millisecond the machine can st
 
 A running shot shows its progress to the target as one bar, by pulses, weight or time, whichever ends it. The bar has a mark at the target and room for overshoot. Continuous and a dose being learned have no target and no bar.
 
-Settings in the app save the same way on every page. Save appears only after a real change and confirms with "Saved" once the machine confirmed the values. Leaving a page with unsaved input asks: Save, Discard or Stay. Save leaves only if it succeeded, and is not offered while the machine is busy, disconnected, another change is running or a value is invalid. Reading new values or reconnecting never replaces unsaved input, with two exceptions: changing the dose mode drops unsaved dose targets, and a typed password is dropped if its network or broker changed elsewhere. An unconfirmed write is reported and not repeated. While the machine is busy, input stays possible and blocked buttons are explained. Resets, pairing and mode changes are not input and apply at once.
+Settings in the app save the same way on every page. Save appears only after a real change and confirms with "Saved" once the machine confirmed the values. Leaving a page with unsaved input asks: Save, Discard or Stay. Save leaves only if it succeeded, and is not offered while the machine is busy, disconnected, another change is running or a value is invalid. Reading new values or reconnecting never replaces unsaved input, with two exceptions: changing the dose mode drops unsaved dose targets, and a typed password is dropped if its network or broker changed elsewhere. An unconfirmed write is reported and not repeated. If only the amount of a dose was saved and not its name, the page says so and keeps the name as unsaved input. While the machine is busy, input stays possible and blocked buttons are explained. An open or armed Program by Weight session blocks changes too. Resets, pairing and mode changes are not input and apply at once.
 
 BLE pairing remains open without physical confirmation. Expose only identification and version before authorization. Any nearby phone can pair and gain full access. Never return stored passwords.
 

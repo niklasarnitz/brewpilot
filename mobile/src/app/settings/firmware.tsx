@@ -6,15 +6,16 @@ import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { Installation } from '@/components/update-progress';
 import { MachineContext } from '@/context/machine';
-import { isBusy, writeBlock } from '@/lib/activities';
+import { isBusy, isProgramOpen, writeBlock } from '@/lib/activities';
 import { appBuild } from '@/lib/app-build';
 
 export default function FirmwareSettings() {
   const session = use(MachineContext)!;
   const { snapshot, updating, firmware, board } = session;
   const starting = !snapshot || snapshot.uptime < 30;
-  const blocked = writeBlock({ online: session.connected && !session.reconnecting, busy: isBusy(session) })
-    ?? (starting ? 'Available once the machine has been on for 30 seconds' : undefined);
+  const blocked = writeBlock({
+    online: session.connected && !session.reconnecting, busy: isBusy(session), programOpen: isProgramOpen(session),
+  }) ?? (starting ? 'Available once the machine has been on for 30 seconds' : undefined);
   if (updating)
     return (
       <>
