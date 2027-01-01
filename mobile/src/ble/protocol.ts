@@ -7,14 +7,6 @@ export const networkConfig = '6e40000b-b5a3-f393-e0a9-e50e24dcca9e';
 export const scaleActivity = '6e40000e-b5a3-f393-e0a9-e50e24dcca9e';
 export const machineCommands = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkTlsIssue = '6e400011-b5a3-f393-e0a9-e50e24dcca9e';
-export function networkStatus(link: number | 'applying' | null, config?: ReturnType<typeof decodeNetworkConfig>) {
-  if (link === 'applying') return 'Applying settings…';
-  if (link === 3) {
-    if (!config) return 'Connected';
-    return config.port === 0 ? 'Wi-Fi connected' : 'MQTT connected';
-  }
-  return link === null ? 'Status unavailable' : ['Off', 'Connecting to Wi-Fi…', 'Connecting to MQTT…'][link];
-}
 
 export const newestProtocol = 5;
 // First protocol with the update request in ota.ts. Raise it when that request or the transfer changes:

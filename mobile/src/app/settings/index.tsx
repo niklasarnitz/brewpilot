@@ -1,42 +1,18 @@
 import { use } from 'react';
 import { Pressable, ScrollView } from 'react-native';
-import type { Href } from 'expo-router';
-import { networkStatus } from '@/ble/protocol';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { LinkRow, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
-
-type Page = { title: string; value: string; href: Href; highlight?: boolean };
-
-const machineRows: Page[] = [
-  { title: 'Scale', value: '', href: '/settings/scale' },
-  { title: 'Cleaning', value: '', href: '/settings/cleaning' },
-  { title: 'Usage', value: '', href: '/settings/usage' },
-  { title: 'Diagnostics', value: '', href: '/settings/diagnostics' },
-];
+import { networkSummary } from '@/lib/network';
 
 export default function Settings() {
   const { board, updating, firmware, snapshot, machineId, mqtt, setRequest } = use(MachineContext)!;
   const locked = !!updating;
-  // Also while reconnecting: Diagnostics leads to the logs.
-  const rows = [...machineRows];
-  if (mqtt)
-    rows.push({
-      title: 'Wi-Fi & MQTT',
-      value: networkStatus(mqtt.link, mqtt.config),
-      href: '/settings/network',
-    });
+  const network = mqtt ? networkSummary(mqtt) : undefined;
   const nextFirmware = firmware.release?.version;
-  if (board)
-    rows.push({
-      title: 'Firmware',
-      value: nextFirmware ? `Update ${nextFirmware}` : board.firmware,
-      href: '/settings/firmware',
-      highlight: !!nextFirmware,
-    });
 
   function disconnect() {
     confirmChange('Disconnect from machine?', 'You can reconnect from the start screen.',
@@ -63,9 +39,15 @@ export default function Settings() {
       </Card>
       <Card className="py-0.5">
         <Rows>
-          {rows.map(({ title, value, href, highlight }) => (
-            <LinkRow key={title} label={title} value={value} href={href} tone={highlight ? 'accent' : 'muted'} />
-          ))}
+          <LinkRow label="Scale" href="/settings/scale" />
+          <LinkRow label="Cleaning" href="/settings/cleaning" />
+          <LinkRow label="Usage" href="/settings/usage" />
+          {/* The values follow once they are read. */}
+          <LinkRow label="Wi-Fi & MQTT" value={mqtt === null ? 'Not available' : network} href="/settings/network" />
+          <LinkRow label="Firmware" value={nextFirmware ? `Update ${nextFirmware}` : board?.firmware}
+            tone={nextFirmware ? 'accent' : 'muted'} href="/settings/firmware" />
+          {/* Also while reconnecting: it leads to the logs. */}
+          <LinkRow label="Diagnostics" href="/settings/diagnostics" />
         </Rows>
       </Card>
       <Pressable

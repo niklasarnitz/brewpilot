@@ -14,12 +14,14 @@ export type NetworkStatus = {
   save: (payload: Uint8Array) => Promise<string>; // Empty once saved and read back, otherwise what went wrong.
 };
 
+const notConfirmed = 'Save not confirmed. Check Bluetooth pairing and reconnect.';
+
 export function watchNetwork(
   device: Pick<Device, 'readCharacteristicForService' | 'writeCharacteristicWithResponseForService'>,
   signal: AbortSignal,
   enqueue: <T>(job: () => Promise<T>) => Promise<T>,
   writing: () => boolean,
-  publish: Dispatch<SetStateAction<NetworkStatus | undefined>>,
+  publish: Dispatch<SetStateAction<NetworkStatus | null | undefined>>,
 ) {
   let config: NetworkStatus['config'];
   let configFailed = false;
@@ -27,6 +29,14 @@ export function watchNetwork(
   if (signal.aborted) return;
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 
+  // Ends early on a disconnect.
+  function pause(ms: number) {
+    return new Promise<void>((resolve) => {
+      if (signal.aborted) return resolve();
+      const wait = setTimeout(resolve, ms);
+      signal.addEventListener('abort', () => { clearTimeout(wait); resolve(); }, { once: true });
+    });
+  }
   async function loadConfig(attempts = 3) {
     for (let i = 0; i < attempts && !signal.aborted; i++) {
       try {
@@ -35,7 +45,7 @@ export function watchNetwork(
         configFailed = false;
         return;
       } catch {
-        if (i < attempts - 1 && !signal.aborted) await new Promise((resolve) => setTimeout(resolve, 500));
+        if (i < attempts - 1) await pause(500);
       }
     }
     if (signal.aborted) return;
@@ -68,8 +78,7 @@ export function watchNetwork(
       const tlsIssue = link === 2 && !writing() ? await readTlsIssue() : undefined;
       if (signal.aborted) return;
       if (!writing())
-        publish((previous) => link === null && !previous
-          ? undefined : { link, tlsIssue, config, configFailed, reload, save });
+        publish({ link, tlsIssue, config, configFailed, reload, save });
     }
     timer = setTimeout(poll, 3000);
   }
@@ -81,13 +90,16 @@ export function watchNetwork(
   async function save(payload: Uint8Array) {
     try {
       return await enqueue(async () => {
-        const reply = await saveNetwork(payload, read, write);
-        const link = reply.result === 0 ? 'applying' : reply.link;
-        if (reply.result === 0 && !signal.aborted) {
-          publish((previous) => previous && { ...previous, link, tlsIssue: undefined });
-          await loadConfig();
-        }
+        const reply = await saveNetwork(payload, read, write).catch(() => undefined);
+        // Without an answer the next poll tells the link.
+        const refused = reply ? reply.link : null;
+        const link = reply?.result === 0 ? 'applying' : refused;
+        if (!signal.aborted) publish((previous) => previous && { ...previous, link, tlsIssue: undefined });
+        // Also after a failure: the machine may have stored the change anyway, or does so a moment later.
+        if (!reply) await pause(500);
+        await loadConfig();
         if (!signal.aborted) publish({ link, config, configFailed, reload, save });
+        if (!reply) return notConfirmed;
         if (reply.result === 0 && (signal.aborted || configFailed))
           return 'The machine accepted the change, but the settings could not be read back. Check them before you save again.';
         return [
@@ -98,7 +110,7 @@ export function watchNetwork(
         ][reply.result];
       });
     } catch {
-      return 'Save not confirmed. Check Bluetooth pairing and reconnect.';
+      return notConfirmed;
     }
   }
   void loadConfig().then(poll);

@@ -342,8 +342,11 @@ export class MachineConnection {
       this.subscriptions.push(device.monitorCharacteristicForService(service, logs,
         (error, data) => this.logsReceived(read, error, data)));
     }
-    if (find(characteristics, network)?.isWritableWithResponse && find(characteristics, networkConfig)?.isReadable)
+    if (find(characteristics, network)?.isWritableWithResponse && find(characteristics, networkConfig)?.isReadable) {
+      // An earlier connection may have found none.
+      this.on.network((old) => old ?? undefined);
       watchNetwork(device, this.signal, (job) => this.queue.add(job), () => this.queue.busy, this.on.network);
+    } else this.on.network(null);
     this.subscriptions.push(device.monitorCharacteristicForService(service, scaleActivity,
       (error, data) => this.activityReceived(error, data)));
   }

@@ -106,12 +106,15 @@ On the settings pages, **Save** appears after a change and works while the machi
 
 ## Wi-Fi and Home Assistant
 
-Wi-Fi is off until you set it up. Enter a 2.4 GHz network under **Wi-Fi & MQTT**, and an MQTT broker if you want Home Assistant. The default ports are 1883, or 8883 with TLS. Wi-Fi alone is enough for the machine to find firmware updates.
+Wi-Fi is off until you set it up. Enter a 2.4 GHz network under **Settings → Wi-Fi & MQTT**, and an MQTT broker if you want Home Assistant. The default ports are 1883, or 8883 with TLS. Wi-Fi alone is enough for the machine to find firmware updates.
 
 - **Require TLS** checks the broker's certificate against public certificate authorities, its name and the current time. Private authorities are not supported. If the check fails, the app shows the reason and MQTT stays offline.
 - Use MQTT without TLS only on a trusted local network.
-- Passwords are never sent back to the app. After switching from TLS to plain MQTT, enter the MQTT password again.
-- **Forget network** deletes the settings and turns Wi-Fi off.
+- Wi-Fi and MQTT show their own state but are saved together. The machine gives a reason only for TLS problems. If one stays at **Connecting…**, check its settings.
+- Passwords are never sent back to the app. An empty password field keeps the saved one, typing replaces it.
+- A saved password only stays with its connection. Another network name deletes the Wi-Fi password. Another broker, port or username, or turning TLS off, deletes the MQTT password. The app says so before you save.
+- To remove only the MQTT password, turn MQTT off, save, and set it up again without one. If your Wi-Fi network no longer has a password but kept its name, use **Forget network** and enter everything again.
+- **Forget network** deletes the Wi-Fi and MQTT settings and turns both off.
 
 In Home Assistant, connect the MQTT integration to the same broker with discovery on the default prefix `homeassistant`.
 
