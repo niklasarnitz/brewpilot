@@ -10,6 +10,5 @@ export function useColors() {
     accent: PlatformColor('systemBlue'),
     line: PlatformColor('opaqueSeparator'),
     error: PlatformColor('systemRed'),
-    live: PlatformColor('systemGreen'),
   };
 }

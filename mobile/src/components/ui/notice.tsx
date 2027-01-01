@@ -1,10 +1,12 @@
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
+import { CloseButton } from '@/components/ui/close-button';
 import { Text } from '@/components/ui/text';
 
-export function Notice({ message, dismissLabel, onDismiss }: Readonly<{
+// A warning or error. It can only be closed with onDismiss.
+export function Notice({ message, dismissLabel = 'Dismiss message', onDismiss }: Readonly<{
   message: string;
-  dismissLabel: string;
-  onDismiss: () => void;
+  dismissLabel?: string;
+  onDismiss?: () => void;
 }>) {
   if (!message) return null;
   return (
@@ -12,10 +14,7 @@ export function Notice({ message, dismissLabel, onDismiss }: Readonly<{
       <Text selectable accessibilityRole="alert" variant="detail" tone="error" className="flex-1">
         {message}
       </Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={dismissLabel}
-        hitSlop={12} onPress={onDismiss} className="active:opacity-60">
-        <Text variant="detail" tone="accent" className="font-medium">Dismiss</Text>
-      </Pressable>
+      {onDismiss && <CloseButton label={dismissLabel} onPress={onDismiss} />}
     </View>
   );
 }

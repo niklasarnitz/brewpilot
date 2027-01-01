@@ -1,4 +1,4 @@
-import { use, useRef, useState } from 'react';
+import { type ComponentProps, use, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { confirmChange } from '@/lib/confirm-change';
@@ -15,12 +15,13 @@ import {
 } from '@/ble/protocol';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
-import { Field } from '@/components/ui/field';
+import { NumberField, TextField } from '@/components/ui/field';
+import { Notice } from '@/components/ui/notice';
+import { Row } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext, type Session } from '@/context/machine';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { isBusy } from '@/lib/activities';
-import { useColors } from '@/theme/colors';
 
 type Mqtt = NonNullable<Session['mqtt']>;
 const fields = [
@@ -55,7 +56,6 @@ export default function NetworkSettings() {
 
 function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const session = use(MachineContext)!;
-  const colors = useColors();
   const { config, configFailed } = mqtt;
   const busy = isBusy(session);
   const needsBluetooth = !session.connected;
@@ -128,16 +128,9 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   return (
     <SettingsScroll form>
       <Stack.Screen options={{ headerBackVisible: !saving, gestureEnabled: !saving }} />
-      <Card className="gap-2">
-        <View className="flex-row items-center justify-between gap-3">
-          <Text className="font-medium">Status</Text>
-          <Text tone={mqtt.link === 3 ? 'live' : 'muted'}>{networkStatus(mqtt.link, config)}</Text>
-        </View>
-        {mqtt.tlsIssue && (
-          <Text variant="detail" tone="error" accessibilityRole="alert" selectable>
-            {mqtt.tlsIssue}
-          </Text>
-        )}
+      <Card className="py-0.5">
+        <Row label="Status" value={networkStatus(mqtt.link, config)} tone={mqtt.link === 3 ? 'live' : 'muted'} />
+        {mqtt.tlsIssue && <View className="pb-3"><Notice message={mqtt.tlsIssue} /></View>}
       </Card>
       {needsBluetooth && <Text tone="muted">Reconnect over Bluetooth to save network settings.</Text>}
       {configFailed ? (
@@ -149,6 +142,7 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
             Retry to edit the saved settings, or explicitly forget them to start over.
           </Text>
           <Action
+            primary
             label={retrying ? 'Reading…' : 'Retry'}
             off={retrying || saving || needsBluetooth}
             run={() => void retry()}
@@ -186,41 +180,34 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
               let hint = key === 'port' ? defaultPort : placeholder;
               if (saved) hint = 'Saved · type to replace';
               else if (secret && config?.[key] && !matching[key]) hint = 'Re-enter to use here';
+              const input: Omit<ComponentProps<typeof TextField>, 'children'> = {
+                ref: (value) => {
+                  inputs.current[i] = value;
+                },
+                label,
+                placeholder: hint,
+                defaultValue: draft[key],
+                autoComplete: 'off',
+                autoCorrect: false,
+                autoCapitalize: 'none',
+                returnKeyType: i < visibleFields.length - 1 ? 'next' : 'done',
+                onSubmitEditing: () => inputs.current[i + 1]?.focus(),
+                editable: !saving,
+                onChangeText: (text) => setDraft((old) => ({ ...old, [key]: text })),
+              };
+              // The default port depends on the mode, so the field remounts with it.
+              if (key === 'port') return <NumberField key={mode} {...input} />;
               return (
-                <View key={key} className="gap-1">
-                  <View className="flex-row items-center justify-between gap-2">
-                    <Text variant="detail" tone="muted">
-                      {label}
-                    </Text>
-                    {saved && !draft[key] && (
-                      <Action
-                        label="Remove"
-                        off={saving}
-                        run={() => setRemoved((old) => ({ ...old, [key]: true }))}
-                      />
-                    )}
-                  </View>
-                  <Field
-                    key={key === 'port' ? mode : key}
-                    className="px-3"
-                    ref={(input) => {
-                      inputs.current[i] = input;
-                    }}
-                    accessibilityLabel={label}
-                    placeholderTextColor={colors.placeholder}
-                    placeholder={hint}
-                    defaultValue={draft[key]}
-                    autoComplete="off"
-                    autoCorrect={false}
-                    autoCapitalize="none"
-                    keyboardType={key === 'port' ? 'number-pad' : 'default'}
-                    secureTextEntry={!reveal && (key === 'wifiPassword' || key === 'mqttPassword')}
-                    returnKeyType={i < visibleFields.length - 1 ? 'next' : 'done'}
-                    onSubmitEditing={() => inputs.current[i + 1]?.focus()}
-                    editable={!saving}
-                    onChangeText={(text) => setDraft((old) => ({ ...old, [key]: text }))}
-                  />
-                </View>
+                <TextField key={key} {...input} secureTextEntry={secret && !reveal}>
+                  {saved && !draft[key] && (
+                    <Action
+                      destructive
+                      label="Remove"
+                      off={saving}
+                      run={() => setRemoved((old) => ({ ...old, [key]: true }))}
+                    />
+                  )}
+                </TextField>
               );
             })}
             <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
@@ -235,18 +222,14 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
           />
         </>
       )}
-      {!!error && (
-        <Text accessibilityRole="alert" tone="error">
-          {error}
-        </Text>
-      )}
+      <Notice message={error} />
       {busy && !saving && (
         <Text variant="detail" tone="muted" className="text-center">
           Saving is available when the machine is idle.
         </Text>
       )}
       {(configFailed || config?.ssid || mqtt.link !== 0) && (
-        <Action label="Forget network…" off={saving || busy || needsBluetooth} run={forget} />
+        <Action destructive label="Forget network…" off={saving || busy || needsBluetooth} run={forget} />
       )}
     </SettingsScroll>
   );

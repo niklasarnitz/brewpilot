@@ -11,11 +11,13 @@ export function Action({
   label,
   run,
   primary = false,
+  destructive = false,
   off = false,
 }: Readonly<{
   label: string;
   run: () => void;
   primary?: boolean;
+  destructive?: boolean;
   off?: boolean;
 }>) {
   const variant = primary ? prominent : regular;
@@ -25,6 +27,7 @@ export function Action({
       style={primary ? { width: '100%' } : { alignSelf: 'center' }}
     >
       <Button
+        role={destructive ? 'destructive' : undefined}
         onPress={run}
         modifiers={[buttonStyle(variant), controlSize(primary ? 'large' : 'regular'), disabled(off)]}
       >

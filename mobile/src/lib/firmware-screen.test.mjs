@@ -34,6 +34,7 @@ function requireNative(name) {
     case '@/ble/protocol': return protocol;
     case '@/components/steam': return { Steam: () => null };
     case '@/components/ui/card': return { Card: 'section' };
+    case '@/components/ui/close-button': return closeButton;
     case '@/components/ui/image': return { Image: () => null };
     case '@/components/ui/notice': return { Notice };
     case '@/components/ui/settings-scroll': return { SettingsScroll: childrenOnly };
@@ -57,9 +58,10 @@ function loadComponent(path) {
   return exports;
 }
 
+const closeButton = loadComponent('../components/ui/close-button.tsx');
+const { Notice } = loadComponent('../components/ui/notice.tsx');
 const bluetoothFirmware = loadComponent('../components/machine/bluetooth-firmware.tsx');
 const firmware = loadComponent('../app/settings/firmware.tsx').default;
-const { Notice } = loadComponent('../components/ui/notice.tsx');
 const { Banner } = loadComponent('../components/machine/banner.tsx');
 const { Connect } = loadComponent('../components/connect.tsx');
 const { OutdatedFirmware } = loadComponent('../components/outdated-firmware.tsx');

@@ -17,7 +17,6 @@ export function ThemeRoot({ children }: Readonly<{ children: ReactNode }>) {
         '--color-accent': c.accent,
         '--color-line': c.line,
         '--color-error': c.error,
-        '--color-live': c.live,
       })}
     >
       {children}

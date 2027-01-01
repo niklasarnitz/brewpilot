@@ -1,5 +1,6 @@
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
 import type { useFirmware } from '@/hooks/use-firmware';
@@ -36,17 +37,10 @@ export function BluetoothFirmware({ board, firmware, busy = false }: Readonly<{
         </Card>
       ) : (
         board?.install &&
-        !error && (
-          <Text tone="muted">
-            {checking ? 'Checking for updates…' : 'No compatible update available.'}
-          </Text>
-        )
+        !error &&
+        !checking && <Text tone="muted">No compatible update available.</Text>
       )}
-      {!!error && (
-        <Text selectable accessibilityRole="alert" tone="error">
-          {error}
-        </Text>
-      )}
+      <Notice message={error} />
       {release && development && (
         <Text variant="detail" tone="muted">
           This replaces a development build. The stable release may be older.
@@ -60,7 +54,7 @@ export function BluetoothFirmware({ board, firmware, busy = false }: Readonly<{
         </Text>
       )}
       {release && (
-        <Action label={`Install ${release.version} over Bluetooth`} off={busy} run={() => void install()} />
+        <Action primary label={`Install ${release.version} over Bluetooth`} off={busy} run={() => void install()} />
       )}
       {board?.install && !release && (
         <Action

@@ -1,5 +1,5 @@
 import { use, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 import { Canvas, Group, Rect, RoundedRect, rect, rrect } from '@shopify/react-native-skia';
 import { router, Stack } from 'expo-router';
 import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
@@ -7,7 +7,8 @@ import { buttons, errorText } from '@/ble/protocol';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
-import { Field } from '@/components/ui/field';
+import { NumberField } from '@/components/ui/field';
+import { Notice } from '@/components/ui/notice';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
@@ -30,14 +31,11 @@ function Steps({ step, busy, failed }: Readonly<{ step: number; busy: boolean; f
         let mark = '○';
         if (done) mark = '✓';
         else if (current && failed) mark = '✕';
+        else if (current && busy) mark = '●';
         return (
           <View key={name} className="min-h-6 flex-row items-center gap-3">
             <View className="w-5 items-center">
-              {current && busy && !failed ? (
-                <ActivityIndicator size="small" />
-              ) : (
-                <Text tone={(current && failed && 'error') || (done && 'live') || 'muted'}>{mark}</Text>
-              )}
+              <Text tone={(current && failed && 'error') || (done && 'live') || 'muted'}>{mark}</Text>
             </View>
             <Text
               className={current ? 'font-semibold' : undefined}
@@ -88,6 +86,7 @@ function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: n
   );
 }
 
+type Command = 'open' | 'arm' | 'cancel';
 type Baseline = { settings: MachineSettings; request: Session['request'] };
 
 // Compares the settings from before arming with a fresh read to name the key and its new amount.
@@ -138,7 +137,7 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
   );
 }
 
-function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, connected, sending, blocked, arm }: Readonly<{
+function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, connected, sending, arming, blocked, arm }: Readonly<{
   value: string;
   onChange: (value: string) => void;
   remembered: { label: string; value: string }[];
@@ -146,6 +145,7 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
   armedOnMachine: boolean;
   connected: boolean;
   sending: boolean;
+  arming: boolean;
   blocked: boolean;
   arm: (target: number) => void;
 }>) {
@@ -170,6 +170,7 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
   }
 
   function label() {
+    if (arming) return 'Arming…';
     if (ready) return `Armed for ${tenths(target)} g`;
     return invalid ? 'Arm' : `Arm for ${tenths(target)} g`;
   }
@@ -182,14 +183,12 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
   );
   return (
     <Card className="gap-3">
-      <Text className="font-medium">Target weight (g)</Text>
-      <Field
+      <NumberField
         key={fills}
-        textAlign="center"
+        label="Target weight (g)"
         accessibilityLabel="Target weight in grams"
-        keyboardType="decimal-pad"
+        decimal
         editable={!sending}
-        selectTextOnFocus
         defaultValue={value}
         onChangeText={onChange}
       />
@@ -216,7 +215,8 @@ export default function ProgramByWeight() {
   const blocked = !supported || !!balance?.monitorLost || isBusy(session);
   const [value, setValue] = useState('36.0');
   const [armed, setArmed] = useState<number>();
-  const [sending, setSending] = useState(false);
+  const [pending, setPending] = useState<Command>();
+  const sending = !!pending;
   const [error, setError] = useState('');
   const shot = state === 'running' || state === 'saving';
   useLeaveGuard(false, shot);
@@ -242,7 +242,7 @@ export default function ProgramByWeight() {
     latest.current = { session, blocked };
   });
 
-  async function send(command: 'open' | 'arm' | 'cancel', targetTenths?: number) {
+  async function send(command: Command, targetTenths?: number) {
     const current = latest.current;
     const { balance, request, machineId } = current.session;
     const arming = command === 'arm';
@@ -258,7 +258,7 @@ export default function ProgramByWeight() {
     const sameConnection = () => mounted.current && latest.current.session.request === request &&
       latest.current.session.balance?.program === balance.program;
     inFlight.current = true;
-    setSending(true);
+    setPending(command);
     setError('');
     try {
       const settings = arming ? await machineCommands(request).settings() : undefined;
@@ -282,7 +282,7 @@ export default function ProgramByWeight() {
         : errorText(e, 'Not confirmed. Check your connection to the machine.'));
     } finally {
       inFlight.current = false;
-      setSending(false);
+      setPending(undefined);
     }
   }
 
@@ -300,6 +300,7 @@ export default function ProgramByWeight() {
     // Runs once per visit; send reads the latest session through the ref.
   }, []);
 
+  const cancelLabel = pending === 'cancel' ? 'Canceling…' : 'Cancel';
   const finished = state === 'saved' || state === 'failed';
   // Doses taught by weight, offered as targets while the user picks one.
   const settings = session.settingsFresh ? session.settings : undefined;
@@ -331,7 +332,7 @@ export default function ProgramByWeight() {
         <Text variant="detail" tone="muted">Wait until the machine is connected and idle.</Text>
       )}
       {state === 'idle' && supported && !sending && (
-        <Action label="Open program by weight" off={blocked} run={() => void send('open')} />
+        <Action primary label="Open program by weight" off={blocked} run={() => void send('open')} />
       )}
       {state !== 'idle' && state !== 'open' && (
         <Steps
@@ -343,10 +344,10 @@ export default function ProgramByWeight() {
 
       {(state === 'open' || state === 'armed') && (
         <TargetWeight value={value} onChange={setValue} remembered={remembered} armed={armed} armedOnMachine={state === 'armed'}
-          connected={connected} sending={sending} blocked={!canArmWeight(balance, blocked)}
+          connected={connected} sending={sending} arming={pending === 'arm'} blocked={!canArmWeight(balance, blocked)}
           arm={(target) => void send('arm', target)} />
       )}
-      {state === 'armed' && <Action label="Cancel" off={sending} run={() => void send('cancel')} />}
+      {state === 'armed' && <Action label={cancelLabel} off={sending} run={() => void send('cancel')} />}
 
       {shot && (
         <Card className="gap-3">
@@ -360,7 +361,7 @@ export default function ProgramByWeight() {
           <Text variant="detail" tone="muted">
             {stepHint()}
           </Text>
-          {state === 'running' && <Action label="Cancel" off={sending} run={() => void send('cancel')} />}
+          {state === 'running' && <Action label={cancelLabel} off={sending} run={() => void send('cancel')} />}
         </Card>
       )}
 
@@ -379,16 +380,12 @@ export default function ProgramByWeight() {
         </Card>
       )}
 
-      {!!error && (
-        <Text accessibilityRole="alert" tone="error">
-          {error}
-        </Text>
-      )}
+      <Notice message={error} />
 
       {finished && (
         <>
           <Action primary label="Done" run={() => router.back()} />
-          <Action label="Program another dose" off={blocked || sending} run={() => void send('open')} />
+          <Action label={pending === 'open' ? 'Opening…' : 'Program another dose'} off={blocked || sending} run={() => void send('open')} />
         </>
       )}
     </SettingsScroll>

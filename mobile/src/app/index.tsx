@@ -1,5 +1,5 @@
 import { use } from 'react';
-import { ScrollView, useWindowDimensions, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import type { MachineSettings } from '@/ble/machine-settings';
 import { buttons, type Snapshot } from '@/ble/protocol';
 import { FinishedShot } from '@/components/machine/finished-shot';
@@ -9,8 +9,10 @@ import { PullTime } from '@/components/machine/pull-time';
 import { ScaleCard } from '@/components/machine/scale-card';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
+import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
+import { useLargeText } from '@/hooks/use-large-text';
 import { activitiesFor } from '@/lib/activities';
 import { pulseCount } from '@/lib/shot-format';
 
@@ -49,7 +51,7 @@ export default function Dashboard() {
   const { snapshot, balance, reconnecting, pulls, live, finishedShots, closeFinishedShot, shots, settings } = session;
   const names = settings?.doseState === 'loaded' ? settings.names.map((name) => name.trim()) : undefined;
   const targetWeights = settings?.doseState === 'loaded' && settings.mode === 1 ? settings.targets : undefined;
-  const { fontScale } = useWindowDimensions();
+  const largeText = useLargeText();
   const state = snapshot!;
   const { groups, tea, filling, programming, pump, meters, uptime } = state;
   const activities = activitiesFor(state);
@@ -87,7 +89,7 @@ export default function Dashboard() {
           ))}
         </Card>
       )}
-      <View className={fontScale > 1.3 ? 'gap-3' : 'flex-row gap-3'}>
+      <View className={largeText ? 'gap-3' : 'flex-row gap-3'}>
         {groups.map((g, i) => {
           const running = g.extracting && !g.cycle;
           const pull = pulls[i] ?? (running ? live.find(({ group }) => group === i + 1) : undefined);
@@ -141,15 +143,11 @@ export default function Dashboard() {
       ))}
       {balance && <ScaleCard balance={balance} />}
       <Card className="py-0.5">
-        {rows.map(([label, value, on], i) => (
-          <View
-            key={label}
-            className={`min-h-14 flex-row items-center gap-3 border-line ios:min-h-12 ${i ? 'ios:border-t-hairline' : ''}`}
-          >
-            <Text className="flex-1">{label}</Text>
-            <Text tone={on ? 'accent' : 'muted'}>{value}</Text>
-          </View>
-        ))}
+        <Rows>
+          {rows.map(([label, value, on]) => (
+            <Row key={label} label={label} value={value} tone={on ? 'accent' : 'muted'} />
+          ))}
+        </Rows>
       </Card>
     </ScrollView>
   );

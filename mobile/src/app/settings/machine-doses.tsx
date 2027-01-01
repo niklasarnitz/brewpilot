@@ -1,13 +1,15 @@
 import { Fragment, useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { router } from 'expo-router';
 import { buttons, doseModeLabels } from '@/ble/protocol';
 import { type MachineCommands, type MachineSettings, parseTarget, parseUnsigned, validDoseName } from '@/ble/machine-settings';
-import { Choice, CommandPage, type CommandForm, NumberField } from '@/components/machine/command-page';
+import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { confirmChange } from '@/lib/confirm-change';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
-import { Field } from '@/components/ui/field';
+import { Choice } from '@/components/ui/choice';
+import { NumberField, TextField } from '@/components/ui/field';
+import { Notice } from '@/components/ui/notice';
+import { LinkRow } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { reconcileDoseFields, weighedTarget, weighedTenths } from '@/lib/doses';
 
@@ -30,7 +32,9 @@ function DoseContent(form: CommandForm<MachineSettings>) {
     <>
       <DoseEditor key={mode} {...form} />
       <TeaEditor key={teaMs} {...form} />
-      <Action label="Scale assignment" run={() => router.push('/settings/scale-assignment')} />
+      <Card className="py-0.5">
+        <LinkRow label="Scale assignment" href="/settings/scale-assignment" />
+      </Card>
     </>
   );
 }
@@ -75,13 +79,13 @@ function DoseEditor({ data, blocked: busy, run }: CommandForm<MachineSettings>) 
 
   return (
     <>
-      {unavailable && <Text tone="error" accessibilityRole="alert">
-        Dose settings are temporarily unavailable. Continuous still works. Wait for the machine to recover, then refresh.
-      </Text>}
+      {unavailable && (
+        <Notice message="Dose settings are temporarily unavailable. Continuous still works. Wait for the machine to recover, then refresh." />
+      )}
       <Card className="gap-3">
         <Choice label="Dose mode" options={doseModeLabels} value={nextMode} onChange={setNextMode} blocked={blocked} />
         <Text variant="detail" tone="muted">Current mode: {doseModeLabels[mode]}. Both groups share one set of targets. Continuous does not use a dose target.</Text>
-        <Action label="Change mode" off={blocked || nextMode === mode} run={changeMode} />
+        <Action destructive label="Change mode" off={blocked || nextMode === mode} run={changeMode} />
       </Card>
       <Card className="gap-3">
         <Text variant="headline">Shared dose targets</Text>
@@ -94,8 +98,8 @@ function DoseEditor({ data, blocked: busy, run }: CommandForm<MachineSettings>) 
           return (
             <Fragment key={label}>
               <NumberField key={JSON.stringify([label, fields.targets[i], steps[i]])} label={`${name} (${unit[mode]})`}
-                initial={drafts[i]} blocked={blocked} decimal={mode === 1}
-                onChange={(value) => setEdit((old) => ({ ...old, targets: old.targets.map((item, index) => index === i ? value : item) }))} />
+                defaultValue={drafts[i]} editable={!blocked} decimal={mode === 1}
+                onChangeText={(value) => setEdit((old) => ({ ...old, targets: old.targets.map((item, index) => index === i ? value : item) }))} />
               {weight !== undefined && (
                 <View className="flex-row items-center justify-end">
                   <Step sign="−" label={`${name}: 0.5 g less`} off={blocked || weight - 5 < 10} run={() => step(i, -5)} />
@@ -132,7 +136,7 @@ function TeaEditor({ data, blocked, run }: CommandForm<MachineSettings>) {
   return (
     <Card className="gap-3">
       <Text variant="headline">Hot water</Text>
-      <NumberField label="Tea duration (ms)" initial={tea} onChange={setTea} blocked={blocked} />
+      <NumberField label="Tea duration (ms)" defaultValue={tea} onChangeText={setTea} editable={!blocked} />
       <Action label="Save duration" off={blocked || teaMs === undefined || teaMs === data.teaMs}
         run={() => { if (teaMs !== undefined) run((commands) => commands.setTea(teaMs)); }} />
     </Card>
@@ -153,8 +157,7 @@ function DoseName({ label, name, blocked, onEdit, onSave }: Readonly<{
 }>) {
   return (
     <>
-      <Text variant="detail" tone="muted">{label}</Text>
-      <Field accessibilityLabel={`${label} name`} defaultValue={name} editable={!blocked} onChangeText={onEdit} />
+      <TextField label={label} accessibilityLabel={`${label} name`} defaultValue={name} editable={!blocked} onChangeText={onEdit} />
       {onSave && <Action label={`Save ${label.toLowerCase()} name`} off={blocked || !validDoseName(name)} run={onSave} />}
     </>
   );

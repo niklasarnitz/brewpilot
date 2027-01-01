@@ -4,11 +4,14 @@ import {
   type DiagnosticEvent, type MachineCommands, type MachineHealth, diagnosticCodes, diagnosticSources,
   machineCommands, readEvents,
 } from '@/ble/machine-settings';
-import { Choice, CommandPage, type CommandForm } from '@/components/machine/command-page';
+import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { confirmChange } from '@/lib/confirm-change';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { Choice, Filter } from '@/components/ui/choice';
+import { Notice } from '@/components/ui/notice';
+import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { eventKey, eventTitle, stampLabel } from '@/lib/diagnostic-events';
@@ -27,10 +30,10 @@ function DiagnosticContent({ data, blocked, run, readVersion }: CommandForm<Awai
   return (
     <>
       <ExportDiagnostics />
-      {data.health ? <Health health={data.health} /> : <Text tone="error">Machine health is unavailable.</Text>}
+      {data.health ? <Health health={data.health} /> : <Notice message="Machine health is unavailable." />}
       <Journal events={data.events} />
       <Totals readVersion={readVersion} />
-      <Action label="Clear diagnostic history" off={blocked || !data.events}
+      <Action destructive label="Clear diagnostic history" off={blocked || !data.events}
         run={() => confirmChange('Clear diagnostic history?',
           'This clears stored events and counts. Current faults remain active; live logs are unchanged.',
           'Clear history', () => run((commands) => commands.clearDiagnostics()))} />
@@ -41,7 +44,7 @@ function DiagnosticContent({ data, blocked, run, readVersion }: CommandForm<Awai
 function Health({ health }: Readonly<{ health: MachineHealth }>) {
   const { snapshot } = use(MachineContext)!;
   const { storage, probe, flow } = health;
-  const rows = [
+  const rows: [string, string | number][] = [
     ['Firmware', health.firmware], ['PCB', health.board], ['Uptime', `${health.uptimeSeconds} s`],
     ['Boot', health.boot], ['Reset reason', health.resetReason],
     ['Free / minimum heap', `${health.freeHeap} / ${health.minimumHeap} B`],
@@ -49,18 +52,15 @@ function Health({ health }: Readonly<{ health: MachineHealth }>) {
     ['Wi-Fi signal', health.rssi ? `${health.rssi} dBm` : 'Not connected'],
     ['NVS entries', storage ? `${storage.used} used · ${storage.free} free · ${storage.total} total` : 'Unavailable'],
     ['Boiler probe', probe ? `Raw ${probe.raw} · status ${probe.status}` : 'Not sampled'],
-    ...flow.flatMap((item, i) => snapshot?.groups[i]?.enabled
+    ...flow.flatMap<[string, string]>((item, i) => snapshot?.groups[i]?.enabled
       ? [[`Group ${i + 1} flow`, `${item.pulses} pulses · sample ${item.sampleMs} ms · last edge ${item.lastEdgeMs} ms`]] : []),
   ];
   return (
-    <Card className="gap-3">
+    <Card className="gap-1 pb-2">
       <Text variant="headline">Machine health</Text>
-      {rows.map(([label, value]) => (
-        <View key={label} className="flex-row items-start gap-3">
-          <Text variant="detail" tone="muted" className="flex-1">{label}</Text>
-          <Text variant="detail" selectable className="flex-1 text-right">{value}</Text>
-        </View>
-      ))}
+      <Rows>
+        {rows.map(([label, value]) => <Row key={label} label={label} value={value} />)}
+      </Rows>
     </Card>
   );
 }
@@ -74,8 +74,10 @@ function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
   return (
     <Card className="gap-3">
       <Text variant="headline">Diagnostic history</Text>
-      <Choice label="Severity" options={['All', 'Warnings', 'Errors']} value={severity} onChange={setSeverity} />
-      <Choice label="Subsystem" options={['All', ...diagnosticSources]} value={source} onChange={setSource} />
+      <View className="flex-row flex-wrap gap-3">
+        <Filter label="Severity" options={['All', 'Warnings', 'Errors']} value={severity} onChange={setSeverity} />
+        <Filter label="Subsystem" options={['All', ...diagnosticSources]} value={source} onChange={setSource} />
+      </View>
       {!shown?.length && <Text tone="muted">{events ? 'No matching warnings or errors.' : 'Diagnostic history is unavailable.'}</Text>}
       {shown?.toReversed().map((event) => {
         const key = eventKey(event);

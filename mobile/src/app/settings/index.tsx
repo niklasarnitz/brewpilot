@@ -1,19 +1,18 @@
 import { use } from 'react';
-import { Platform, Pressable, ScrollView } from 'react-native';
-import { Host, Icon } from '@expo/ui';
-import { router, type Href } from 'expo-router';
+import { Pressable, ScrollView } from 'react-native';
+import type { Href } from 'expo-router';
 import { doseModeLabels, networkStatus } from '@/ble/protocol';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
+import { LinkRow, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
-import { useColors } from '@/theme/colors';
 
-type Row = { title: string; value: string; href: Href; highlight?: boolean };
+type Page = { title: string; value: string; href: Href; highlight?: boolean };
 
-function machineRows({ balance }: Session): Row[] {
+function machineRows({ balance }: Session): Page[] {
   return [
     { title: 'Doses & hot water', value: balance ? doseModeLabels[balance.mode] : '', href: '/settings/machine-doses' },
     { title: 'Scale assignment', value: '', href: '/settings/scale-assignment' },
@@ -26,7 +25,6 @@ function machineRows({ balance }: Session): Row[] {
 export default function Settings() {
   const session = use(MachineContext)!;
   const { board, updating, firmware, snapshot, machineId, mqtt, setRequest } = session;
-  const c = useColors();
   const locked = !!updating;
   const modern = supportsCommands(session);
   const rows = modern ? machineRows(session) : [];
@@ -69,25 +67,12 @@ export default function Settings() {
         )}
       </Card>
       {rows.length > 0 && (
-        <Card className="py-0">
-          {rows.map(({ title, value, href, highlight }, index) => (
-            <Pressable
-              key={title}
-              accessibilityRole="button"
-              onPress={() => router.push(href)}
-              className={`min-h-14 flex-row items-center gap-3 border-line py-3 active:opacity-60 ios:min-h-12 ${index ? 'ios:border-t-hairline' : ''}`}
-            >
-              <Text className="flex-1">{title}</Text>
-              <Text variant="detail" tone={highlight ? 'accent' : 'muted'}>
-                {value}
-              </Text>
-              {Platform.OS === 'ios' && (
-                <Host matchContents>
-                  <Icon name="chevron.right" size={13} color={c.muted} />
-                </Host>
-              )}
-            </Pressable>
-          ))}
+        <Card className="py-0.5">
+          <Rows>
+            {rows.map(({ title, value, href, highlight }) => (
+              <LinkRow key={title} label={title} value={value} href={href} tone={highlight ? 'accent' : 'muted'} />
+            ))}
+          </Rows>
         </Card>
       )}
       {!modern && <ExportDiagnostics />}

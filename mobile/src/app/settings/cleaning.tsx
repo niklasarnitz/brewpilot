@@ -1,10 +1,13 @@
 import { use, useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { type Cleaning as CleaningValues, type MachineCommands, parseUnsigned } from '@/ble/machine-settings';
-import { CommandPage, type CommandForm, NumberField } from '@/components/machine/command-page';
+import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { confirmChange } from '@/lib/confirm-change';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
+import { NumberField } from '@/components/ui/field';
+import { Notice } from '@/components/ui/notice';
+import { Row } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 
@@ -25,7 +28,7 @@ function CleaningContent(form: CommandForm<CleaningData>) {
   if (cleaningState === 'unavailable')
     return (
       <>
-        <Text accessibilityRole="alert" tone="error">Cleaning settings are temporarily unavailable. Wait until the machine is idle, then refresh.</Text>
+        <Notice message="Cleaning settings are temporarily unavailable. Wait until the machine is idle, then refresh." />
         <Card className="gap-3">
           <Text variant="headline">Cleaning reminder</Text>
           <SinceBackflush {...form} />
@@ -38,11 +41,11 @@ function CleaningContent(form: CommandForm<CleaningData>) {
 function SinceBackflush({ data: { counts }, blocked, run }: CommandForm<CleaningData>) {
   const { snapshot } = use(MachineContext)!;
   const active = snapshot?.groups.flatMap((group, i) => group.enabled ? [i + 1] : []) ?? [];
-  if (!counts) return <Text variant="detail" tone="error">Could not read the extractions since the last backflush. Try refreshing.</Text>;
+  if (!counts) return <Notice message="Could not read the extractions since the last backflush. Try refreshing." />;
   const single = active.length === 1;
   return (
     <>
-      {!counts.reliable && <Text accessibilityRole="alert" tone="error">Stored counters are unavailable or not yet saved. Displayed counts may be incomplete.</Text>}
+      {!counts.reliable && <Notice message="Stored counters are unavailable or not yet saved. Displayed counts may be incomplete." />}
       {active.length > 1 && <Text variant="detail" tone="muted">Since last backflush</Text>}
       {active.map((group) => (
         <GroupCount key={group} group={group} single={single} blocked={blocked} run={run}
@@ -56,18 +59,15 @@ function GroupCount({ group, single, count, due, blocked, run }: Readonly<{
   group: number; single: boolean; count: bigint; due: boolean;
 }> & Pick<CommandForm<CleaningData>, 'blocked' | 'run'>) {
   const target = single ? 'cleaning count' : `group ${group} cleaning count`;
-  const tone = due ? 'error' : 'text';
   const reset = useCallback(() => {
     confirmChange(`Reset ${target}?`, 'Usage counters stay unchanged. The reset saves when the machine is idle.', 'Reset',
       () => run((commands) => commands.reset({ scope: 'cleaning', group })));
   }, [group, run, target]);
   return (
     <View className="gap-1">
-      <View className="flex-row items-center justify-between gap-3">
-        <Text className="flex-1" tone={tone}>{single ? 'Since last backflush' : `Group ${group}`}{due ? ' · Cleaning due' : ''}</Text>
-        <Text className="tabular-nums" tone={tone}>{count.toString()}</Text>
-      </View>
-      <Action label={`Reset ${target}`} off={blocked} run={reset} />
+      <Row label={`${single ? 'Since last backflush' : `Group ${group}`}${due ? ' · Cleaning due' : ''}`}
+        value={count.toString()} tone={due ? 'error' : 'muted'} />
+      <Action destructive label={`Reset ${target}`} off={blocked} run={reset} />
     </View>
   );
 }
@@ -97,17 +97,17 @@ function CleaningForm(form: CommandForm<CleaningData>) {
       <Card className="gap-3">
         <Text variant="headline">Backflush program</Text>
         <Text variant="detail" tone="muted">These timings apply to both groups. Start and stop backflushing on the machine.</Text>
-        <NumberField label="Pump time (ms)" initial={pump} onChange={setPump} blocked={blocked} />
-        <NumberField label="Pause time (ms)" initial={pause} onChange={setPause} blocked={blocked} />
-        <NumberField label="Wash cycles" initial={cycle} onChange={setCycle} blocked={blocked} />
+        <NumberField label="Pump time (ms)" defaultValue={pump} onChangeText={setPump} editable={!blocked} />
+        <NumberField label="Pause time (ms)" defaultValue={pause} onChangeText={setPause} editable={!blocked} />
+        <NumberField label="Wash cycles" defaultValue={cycle} onChangeText={setCycle} editable={!blocked} />
       </Card>
       <Card className="gap-3">
         <Text variant="headline">Cleaning reminder</Text>
-        <NumberField label="Extractions per group" initial={interval} onChange={setInterval} blocked={blocked} />
+        <NumberField label="Extractions per group" defaultValue={interval} onChangeText={setInterval} editable={!blocked} />
         <SinceBackflush {...form} />
         <Text variant="detail" tone="muted">Only extractions of at least five seconds count. Enter 0 to disable the reminder.</Text>
       </Card>
-      {!valid && <Text tone="error">Enter whole numbers, a positive pump time, and 1 to 255 cycles.</Text>}
+      {!valid && <Text variant="detail" tone="error">Enter whole numbers, a positive pump time, and 1 to 255 cycles.</Text>}
       <Action primary label="Save cleaning settings" off={blocked || !valid || !changed} run={save} />
     </>
   );

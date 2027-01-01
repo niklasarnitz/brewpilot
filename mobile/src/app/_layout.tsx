@@ -13,6 +13,7 @@ import { OutdatedFirmware } from '@/components/outdated-firmware';
 import { Steam } from '@/components/steam';
 import { Action } from '@/components/ui/action';
 import { Image } from '@/components/ui/image';
+import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
 import { Banner } from '@/components/machine/banner';
 import { DiagnosticAlerts } from '@/components/machine/diagnostic-alerts';
@@ -90,11 +91,7 @@ function App() {
             the authors and contributors provide it without warranty and disclaim liability.
             Mandatory statutory rights remain unaffected.
           </Text>
-          {failed && (
-            <Text accessibilityRole="alert" tone="error">
-              Could not save your acknowledgement. Please try again.
-            </Text>
-          )}
+          <Notice message={failed ? 'Could not save your acknowledgement. Please try again.' : ''} />
           <Action primary label="I understand" run={() => void acknowledge()} />
         </ScrollView>
       )}
