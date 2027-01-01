@@ -5,7 +5,7 @@ import { decode } from '@/ble/protocol';
 import { isBusy } from '@/lib/activities';
 import {
   canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, programFailure, programStep, programSteps,
-  shotCorrection, supportsWeightLearning, weightBar,
+  shotCorrection, supportsWeightLearning,
 } from '@/lib/program-progress';
 
 test('program steps follow the session state and the scale phase', () => {
@@ -21,23 +21,6 @@ test('program steps follow the session state and the scale phase', () => {
   assert.equal(step('saving', 'idle'), 'Save');
   assert.deepEqual(programStep('saved'), { step: doneStep, busy: false });
   assert.deepEqual(programStep('idle'), { step: 0, busy: true });
-});
-
-test('the weight bar shows the drip from where the valve closed', () => {
-  assert.deepEqual(weightBar(null, 360), { fill: 0, drip: 0, target: 1 / 1.15 });
-  assert.deepEqual(weightBar(-12, 360), { fill: 0, drip: 0, target: 1 / 1.15 });
-  const pouring = weightBar(180, 360);
-  assert.ok(Math.abs(pouring.fill - 180 / 414) < 1e-12);
-  assert.equal(pouring.drip, 0);
-  // 42 g closes at 40 g: a shot that lands on its target dripped 2 g.
-  const landed = weightBar(420, 420);
-  assert.ok(Math.abs(landed.fill - 400 / 483) < 1e-12);
-  assert.ok(Math.abs(landed.drip - 20 / 483) < 1e-12);
-  assert.ok(Math.abs(landed.fill + landed.drip - landed.target) < 1e-12);
-  // Far past the target the bar rescales so that fill and drip stay within its width.
-  const over = weightBar(500, 360);
-  assert.equal(over.fill + over.drip, 1);
-  assert.equal(over.target, 360 / 500);
 });
 
 test('the valve closes early by a twentieth of the target, at most 2.0 g', () => {

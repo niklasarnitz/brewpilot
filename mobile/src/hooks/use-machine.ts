@@ -281,6 +281,7 @@ export function useMachine() {
 
   const currentBalance = settings && activity && {
     ...selectScaleObservation(activity),
+    groups: activity.groups,
     mode: settings.mode,
     programState: activity.programState,
     monitorLost: !commandsOnline || !activityFresh,

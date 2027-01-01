@@ -9,7 +9,7 @@ import {
   machineCommands, formatScaleAddress, sameScale, parseTarget, readEvents, readDiagnosticTotals, decodeScaleActivity,
   selectScaleObservation,
 } from '@/ble/machine-settings';
-import { eventTitle, settingsFaults } from '@/lib/diagnostic-events';
+import { eventTitle, faultTitle } from '@/lib/diagnostic-events';
 
 const hex = (value) => Buffer.from(value.replaceAll(' ', ''), 'hex');
 const text = (value) => [Buffer.byteLength(value), ...Buffer.from(value)];
@@ -35,14 +35,14 @@ test('the firmware activity stream keeps each group’s phase and signed weight'
   assert.throws(() => decodeScaleActivity(golden.with(0, 1)));
 });
 
-test('scale readout keeps the observation and the group that owns it together', () => {
+test('the scale of a session is the one that weighs, else a connected one', () => {
   const taring = { link: 3, phase: 'taring', grams: -3.2 };
   const settling = { link: 3, phase: 'settling', grams: 202.9 };
   const idle = { link: 3, phase: 'idle', grams: 203.1 };
-  assert.deepEqual(selectScaleObservation({ groups: [taring, settling] }), { ...taring, owner: 1 });
-  assert.deepEqual(selectScaleObservation({ groups: [settling, taring] }), { ...taring, owner: 2 });
-  assert.deepEqual(selectScaleObservation({ groups: [idle, settling] }), { ...settling, owner: 2 });
-  assert.deepEqual(selectScaleObservation({ groups: [{ ...idle, link: 4 }, idle] }), { ...idle, owner: 0 });
+  assert.deepEqual(selectScaleObservation({ groups: [taring, settling] }), taring);
+  assert.deepEqual(selectScaleObservation({ groups: [settling, taring] }), taring);
+  assert.deepEqual(selectScaleObservation({ groups: [idle, settling] }), settling);
+  assert.deepEqual(selectScaleObservation({ groups: [{ ...idle, link: 4 }, idle] }), idle);
 });
 
 test('workflow commands distinguish cancel from screen exit and encode the entire weight', async () => {
@@ -320,7 +320,7 @@ test('diagnostic totals keep later codes after a failed read and a latch with no
 });
 
 test('new settings faults and scale events retain their firmware IDs in diagnostic labels', () => {
-  assert.deepEqual(settingsFaults(0x0c00, true).current, ['Shot history namespace', 'LAN identity']);
+  assert.equal(faultTitle(0, 0x0c00, true), 'Unreadable settings: Shot history namespace, LAN identity');
   assert.equal(eventTitle({ code: 0, context: 10, source: 0 }, true), 'Unreadable settings: Shot history namespace');
   assert.equal(eventTitle({ code: 1, context: 11, source: 0 }, true), 'Settings save failed: LAN identity');
   assert.equal(eventTitle({ code: 16, context: 2, source: 4 }, true), 'Group 2: Scale readings lost');
@@ -329,8 +329,8 @@ test('new settings faults and scale events retain their firmware IDs in diagnost
 });
 
 test('a machine with one group does not name it', () => {
-  assert.deepEqual(settingsFaults(1 << 4, false).current, ['Calibration']);
-  assert.deepEqual(settingsFaults(1 << 4, true).current, ['Group 1 calibration']);
+  assert.equal(faultTitle(0, 1 << 4, false), 'Unreadable settings: Calibration');
+  assert.equal(faultTitle(1, 1 << 4, true), 'Settings save failed: Group 1 calibration');
   assert.equal(eventTitle({ code: 0, context: 4, source: 0 }, false), 'Unreadable settings: Calibration');
   assert.equal(eventTitle({ code: 17, context: 1, source: 4 }, false), 'Cup removed from scale');
 });

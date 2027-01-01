@@ -1,6 +1,5 @@
 import { use, useEffect, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { Canvas, Group, Rect, RoundedRect, rect, rrect } from '@shopify/react-native-skia';
 import { router, Stack, usePreventRemove } from 'expo-router';
 import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
 import { errorText } from '@/ble/protocol';
@@ -11,6 +10,7 @@ import { BlockHint } from '@/components/ui/block-hint';
 import { Card } from '@/components/ui/card';
 import { NumberField } from '@/components/ui/field';
 import { Notice } from '@/components/ui/notice';
+import { ProgressBar } from '@/components/ui/progress-bar';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
@@ -18,8 +18,9 @@ import { isBusy, writeBlock } from '@/lib/activities';
 import { doseName, spokenDose, weighedTenths } from '@/lib/doses';
 import {
   canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, programFailure, programStep,
-  programSteps, shotCorrection, supportsWeightLearning, weightBar,
+  programSteps, shotCorrection, supportsWeightLearning,
 } from '@/lib/program-progress';
+import { scaleReading } from '@/lib/scales';
 import { tenths } from '@/lib/shot-format';
 
 // Each step of the shot: done, the one in progress, failed or still ahead.
@@ -51,39 +52,27 @@ function Steps({ step, busy, failed }: Readonly<{ step: number; busy: boolean; f
   );
 }
 
-// Skia cannot draw platform colors; these match the chart's weight and flow colors.
-const cupColor = '#0A84FF';
-const dripColor = '#30D158';
-const trackColor = '#8E8E9340';
-const markColor = '#8E8E93';
-
 // One bar for the shot and the drip: the cup until the valve closes, then the drip up to and past the target.
 function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: number }>) {
-  const [width, setWidth] = useState(0);
-  const height = 16;
-  const bar = weightBar(grams === null ? null : grams * 10, target);
   const weight = grams === null ? 'No weight' : `${grams.toFixed(1)} grams`;
   return (
-    <View
-      accessible
-      accessibilityLabel={`${weight} of ${tenths(target)}`}
-      className="h-4"
-      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-    >
-      {width > 0 && (
-        <Canvas style={{ width, height }}>
-          <RoundedRect x={0} y={4} width={width} height={8} r={4} color={trackColor} />
-          <Group clip={rrect(rect(0, 4, width, 8), 4, 4)}>
-            {/* A shape as long as the track, ending at the weight, rounds the end at any length. */}
-            <Group clip={rrect(rect((bar.fill + bar.drip - 1) * width, 4, width, 8), 4, 4)}>
-              <Rect x={0} y={4} width={bar.fill * width} height={8} color={cupColor} />
-              <Rect x={bar.fill * width} y={4} width={bar.drip * width} height={8} color={dripColor} />
-            </Group>
-          </Group>
-          <Rect x={bar.target * width - 1} y={0} width={2} height={height} color={markColor} />
-        </Canvas>
-      )}
-    </View>
+    <ProgressBar amount={grams === null ? null : grams * 10} target={target} closed={closesAt(target)}
+      label={`${weight} of ${tenths(target)}`} />
+  );
+}
+
+// last is the weight to keep showing once the machine has let go of the scale after a session.
+function SessionScale({ balance, starting, last }: Readonly<{
+  balance: Session['balance']; starting: boolean; last: number | null;
+}>) {
+  const reading = scaleReading(balance);
+  const online = !!balance && !balance.monitorLost;
+  const released = online && balance.link === 0 && last !== null;
+  if (online && starting) reading.label = 'Starting…';
+  return (
+    <Card>
+      {released ? <ScaleStatus label="Scale disconnected" grams={last} live={false} /> : <ScaleStatus {...reading} />}
+    </Card>
   );
 }
 
@@ -330,7 +319,7 @@ export default function ProgramByWeight() {
   return (
     <SettingsScroll form>
       <Stack.Screen options={{ headerBackVisible: !shot, gestureEnabled: !shot }} />
-      <ScaleStatus balance={balance} starting={state === 'idle' && sending} last={finished ? last : null} />
+      <SessionScale balance={balance} starting={state === 'idle' && sending} last={finished ? last : null} />
       {!shot && !supported && (
         <Text variant="detail" tone="muted">Program by weight requires a compatible dose mode and a connection to the machine.</Text>
       )}

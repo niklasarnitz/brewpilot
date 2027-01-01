@@ -180,7 +180,7 @@ export async function saveNetwork(
 }
 
 export const doseModeLabels = ['Volumetric', 'Brew by weight', 'Timed'];
-export const scaleLinks = ['Off', 'Searching…', 'Connecting…', 'Connected', 'Signal lost'];
+export const scaleLinks = ['Scale off', 'Searching for the scale…', 'Connecting to the scale…', 'Scale connected', 'Scale signal lost'];
 export const outcomes = ['Finished', 'Stopped', 'Aborted'];
 
 export function decodeShotRecord(view: DataView, at: number) {

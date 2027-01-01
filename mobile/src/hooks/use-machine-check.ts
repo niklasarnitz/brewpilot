@@ -1,0 +1,61 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, AppState } from 'react-native';
+import { router } from 'expo-router';
+import { type DiagnosticEvent, machineCommands } from '@/ble/machine-settings';
+import { hasTwoGroups } from '@/ble/protocol';
+import { supportsCommands, type Session } from '@/context/machine';
+import { leaveGuard } from '@/hooks/use-leave-guard';
+import { eventTitle } from '@/lib/diagnostic-events';
+import { type CheckedState, machineCheck } from '@/lib/machine-check';
+
+const unknown: CheckedState = { faults: {} };
+
+function reportErrors(added: readonly DiagnosticEvent[], twoGroups: boolean) {
+  const errors = added.filter((event) => event.severity === 1);
+  if (!errors.length) return;
+  Alert.alert(errors.length === 1 ? 'Machine error' : 'Machine errors',
+    [...new Set(errors.map((event) => eventTitle(event, twoGroups)))].join('\n'), [
+      { text: 'Dismiss', style: 'cancel' },
+      { text: 'Diagnostics', onPress: () => leaveGuard.leave(() => router.push('/settings/diagnostics', { withAnchor: true })) },
+    ]);
+}
+
+// Keeps the last values while reconnecting. A new error in the diagnostic history also opens a popup.
+export function useMachineCheck(session: Session) {
+  const { request, machineId, reconnecting, updating, snapshot } = session;
+  const recent = useRef<{ machineId: string; events: DiagnosticEvent[] }>(null);
+  const running = useRef<ReturnType<typeof machineCheck>>(undefined);
+  const [observed, setObserved] = useState<{ machineId: string; state: CheckedState }>();
+  const twoGroups = hasTwoGroups(snapshot);
+  const ready = !!snapshot && supportsCommands(session) && !reconnecting && !updating;
+  // Call it after a change, so that the Machine tab does not show the old state until the next run.
+  const recheck = useCallback(() => running.current?.recheck(), []);
+
+  // A finished backflush clears the shots since cleaning. This runs before the check starts, so only for changes.
+  const washing = snapshot?.groups.map(({ cycle }) => cycle > 0).join();
+  useEffect(recheck, [recheck, washing]);
+
+  useEffect(() => {
+    if (!machineId || !ready) return;
+    const check = machineCheck({
+      commands: machineCommands(request),
+      twoGroups,
+      previous: recent.current?.machineId === machineId ? recent.current.events : undefined,
+      awake: () => AppState.currentState === 'active',
+      onEvents(events, added) {
+        recent.current = { machineId, events };
+        reportErrors(added, twoGroups);
+      },
+      onState: (part) => setObserved((old) => {
+        const state = old?.machineId === machineId ? old.state : unknown;
+        return { machineId, state: { ...state, ...part, faults: { ...state.faults, ...part.faults } } };
+      }),
+    });
+    running.current = check;
+    return () => {
+      check.stop();
+      running.current = undefined;
+    };
+  }, [request, machineId, ready, twoGroups]);
+  return { ...(observed && observed.machineId === machineId ? observed.state : unknown), recheck };
+}

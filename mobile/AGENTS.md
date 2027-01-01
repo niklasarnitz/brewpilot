@@ -30,6 +30,7 @@ Tests sit next to the code as `*.test.mjs`.
 - Say "shot" and "hot water", not "extraction", "pour" or "tea". Only the status of a running shot is "Extracting".
 - Input is saved with one `Save` below the fields. Hold the fields in `useEdits`: it compares them with the stored values and keeps unsaved input when new ones are read.
 - Actions that are not input (reset, pair, change mode) use `WriteAction` and write at once.
+- Show progress to a target with `ProgressBar` and a scale with `ScaleStatus`. Current faults belong in `lib/faults`, which the Machine tab lists, not in banners.
 - Pages that read or write machine commands use `CommandPage`. It reads, writes, refreshes and shows why buttons are off (`BlockHint`).
 - While waiting, an action changes its label. Loading shows a line of text. Pull down refreshes, a button only appears after a failed read.
 - `ios/` and `android/` are generated. Never edit them. Configure native behavior in `app.json` and `plugins/`.
