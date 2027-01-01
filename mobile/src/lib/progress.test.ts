@@ -23,3 +23,9 @@ test('the bar leaves room behind the target and shows the drip from where the va
 test('without a known drip the bar has one part', () => {
   assert.deepStrictEqual(progressParts(500, 400), { fill: 1, drip: 0, target: 0.8 });
 });
+
+test('without room the bar ends at the target', () => {
+  assert.deepStrictEqual(progressParts(100, 200, undefined, 1), { fill: 0.5, drip: 0, target: 1 });
+  assert.strictEqual(progressParts(200, 200, undefined, 1).fill, 1);
+  assert.strictEqual(progressParts(203, 200, undefined, 1).fill, 1);
+});

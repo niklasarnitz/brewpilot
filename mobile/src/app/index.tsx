@@ -61,9 +61,9 @@ export default function Dashboard() {
           const number = i + 1;
           const running = g.extracting && !g.cycle;
           // The list of live shots keeps the shot until it is a finished one.
-          const shot = [...live, ...finishedShots].find(({ group }) => group === number);
+          const shot = [...live, ...finishedShots.filter(({ ranAgain }) => !ranAgain)].find(({ group }) => group === number);
           const pull = pulls[i] ?? (running ? live.find(({ group }) => group === number) : undefined);
-          const showTime = !!pull && (running ? !reconnecting : !lastShots.some(({ group }) => group === number));
+          const showTime = !!pull && (running ? !reconnecting : !lastShots.some(({ group, ranAgain }) => group === number && !ranAgain));
           const programming = snapshot.programming === `Group ${number}`;
           return (
             <GroupCard key={number} button={g.settling && g.button === 'None' ? buttons[shot?.button ?? -1] ?? 'None' : g.button}

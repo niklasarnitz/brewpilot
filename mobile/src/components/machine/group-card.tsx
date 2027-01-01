@@ -32,7 +32,7 @@ function groupDetail(group: Group, button: string, programming: boolean, setting
 }
 
 function TimeBar({ pull, target }: Readonly<{ pull: Pull; target: number }>) {
-  return <ProgressBar amount={usePullSeconds(pull) * 1000} target={target} />;
+  return <ProgressBar amount={usePullSeconds(pull) * 1000} exact target={target} />;
 }
 
 // How far the shot is: by weight, by time or by pulses, whichever ends it. A scale in use always shows its weight.
@@ -55,7 +55,7 @@ function Progress({ group, target, scale, meters, pull }: Readonly<{
   else if (pouring && meters && !grams) amount = (
     <>
       <Text variant="detail">{pulseCount(group.pulses, group.target)}</Text>
-      {!!group.target && <ProgressBar amount={group.pulses} target={group.target} />}
+      {!!group.target && <ProgressBar amount={group.pulses} exact target={group.target} />}
     </>
   );
   return (

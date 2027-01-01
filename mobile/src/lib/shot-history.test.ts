@@ -7,7 +7,7 @@ import { MachineCommandRejected, type MachineRequest } from '@/lib/machine-comma
 import { applyShotChanges, createShotHistory, type IdentifiedShot, listShots, type ShotCapture, type StoredShot } from '@/lib/shot-history';
 import { readLiveSamples, readShotSummaries } from '@/lib/shot-protocol';
 import { shotSync } from '@/lib/shot-sync';
-import type { DeletedShot, Sample, Shot } from '@/lib/shots';
+import type { DeletedShot, FinishedShot, Sample, Shot } from '@/lib/shots';
 import { assert } from '@/test/assert';
 
 type Database = Parameters<typeof createShotHistory>[0];
@@ -267,7 +267,7 @@ test('a running shot keeps its start after the machine has overwritten it', asyn
   assert.deepStrictEqual(sync.windows.get(1)?.curve.map((sample) => sample.t), times);
 });
 
-test('a weighed curve continues to the settled weight and stays until the next pull', async () => {
+test('a weighed curve continues to the settled weight and stays until the next shot has finished', async () => {
   const db = new DatabaseSync(':memory:');
   onTestFinished(() => db.close());
   const store = await createShotHistory(adapter(db));
@@ -308,16 +308,26 @@ test('a weighed curve continues to the settled weight and stays until the next p
   assert.deepStrictEqual(curve?.map(({ index }) => index), ['0', '1', '2', '3', '4', '5']);
   assert.strictEqual(shotIn(saved).duration, 57); // The settling time is not part of the pour.
 
-  const next = [new MachineCommandRejected(4), livePage(8n, true, 0n, 1n, [0])];
-  await sync.livePage(async () => {
-    const page = next.shift();
-    assert.isDefined(page);
-    if (page instanceof Error) throw page;
-    return page;
-  }, 1, signal, 1);
-  assert.deepStrictEqual(sync.finished(), []);
+  // The machine rejects the old shot's cursor once the next one runs.
+  const begin = (id: bigint, times: number[]) => {
+    const next = [new MachineCommandRejected(4), livePage(id, true, 0n, BigInt(times.length), times)];
+    return sync.livePage(async () => {
+      const page = next.shift();
+      assert.isDefined(page);
+      if (page instanceof Error) throw page;
+      return page;
+    }, 1, signal, 1);
+  };
+  await begin(8n, [0]);
+  assert.isDefined(curve);
+  const kept: FinishedShot[] = [{ ...shot, curve, ranAgain: true }];
+  assert.deepStrictEqual(sync.finished(), kept);
   await poll(8n, false, 1, [1200]);
-  assert.deepStrictEqual(sync.finished(), []); // A flush leaves no chart.
+  assert.deepStrictEqual(sync.finished(), kept); // A flush does not replace the shot.
+  await begin(9n, [0, 6000]);
+  assert.deepStrictEqual(sync.finished(), kept);
+  await poll(9n, false, 2, [6250]);
+  assert.deepStrictEqual(sync.finished().map(({ key, ranAgain }) => [key, ranAgain]), [[keyFor(9n), undefined]]);
 });
 
 test('reject malformed history pages and live cursors', async () => {

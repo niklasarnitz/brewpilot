@@ -43,13 +43,14 @@ export type LiveShot = {
 };
 
 // The last shot of a group that the app watched. start is Unix ms. Its card stays until the user closes it or the next
-// shot starts.
+// shot finishes. Flushes don't count.
 export type FinishedShot = {
   button: number;
   closed?: boolean;
   curve: Sample[];
   group: number;
   key: string;
+  ranAgain?: true; // The group has started another shot or flush since.
   seconds: number;
   start: number;
 };

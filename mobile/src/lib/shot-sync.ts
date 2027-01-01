@@ -23,12 +23,14 @@ function settlingSamples({ next, curve, settling }: Window): Sample[] {
 // One instance per selected hardware ID. Each pull uses the current transport.
 export function shotSync(machineId: string, store: Store) {
   const windows = new Map<number, Window>();
+  const lastFinished = new Map<number, FinishedShot>();
   let namespace: bigint | undefined;
 
   function selectNamespace(next: bigint) {
     if (namespace === next) return false;
     namespace = next;
     windows.clear();
+    lastFinished.clear();
     return true;
   }
 
@@ -102,16 +104,19 @@ export function shotSync(machineId: string, store: Store) {
           window.settling.push({ t: now - window.start, grams });
       }
     },
-    // A shot this app watched, until the next one replaces its window.
+    // The last shot of each group that this app watched, until it has watched the next one to its end.
     finished(): FinishedShot[] {
-      return [...windows].flatMap(([group, window]) => {
+      for (const [group, window] of windows) {
         const last = window.curve.at(-1);
-        if (window.active || window.start === undefined || !last || last.t < minimumShotMs) return [];
-        return [{
+        if (window.active || window.start === undefined || !last || last.t < minimumShotMs) continue;
+        lastFinished.set(group, {
           key: window.key, group, button: window.button ?? -1, start: window.start, seconds: last.t / 1000,
           curve: [...window.curve, ...settlingSamples(window)],
-        }];
-      });
+        });
+      }
+      return [...lastFinished.values()].map((shot) => (
+        windows.get(shot.group)?.key === shot.key ? shot : { ...shot, ranAgain: true }
+      ));
     },
     async history(request: MachineRequest, signal: AbortSignal) {
       const { namespace, records, fault } = await readShotSummaries(request, signal);
