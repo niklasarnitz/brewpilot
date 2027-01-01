@@ -359,6 +359,10 @@ test('the last shot goes once the machine lists a newer one that the app missed'
   }, 1, signal);
   await history(9n, 7n);
   assert.deepStrictEqual(keys(), [keyFor(7n)]);
+
+  // Group 2 ran shot 10, but its live samples can't be read yet.
+  await history(9n, 10n);
+  assert.deepStrictEqual(keys(), []);
 });
 
 test('reject malformed history pages and live cursors', async () => {
