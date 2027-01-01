@@ -345,6 +345,7 @@ export function useMachine() {
     historyIssue: shotHistory.issue,
     removeShot: shotHistory.remove,
     pulls: pulls?.pulls ?? [],
+    washPhases: pulls?.phases ?? [],
     live: shotHistory.live,
     finishedShots: shotHistory.finished,
     closeFinishedShot: shotHistory.closeFinished,

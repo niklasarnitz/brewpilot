@@ -5,6 +5,7 @@ import { buttons, type Snapshot } from '@/ble/protocol';
 import { Panel } from '@/components/machine/panel';
 import { PullTime } from '@/components/machine/pull-time';
 import { ScaleStatus } from '@/components/machine/scale-status';
+import { WashProgress } from '@/components/machine/wash-progress';
 import { Card } from '@/components/ui/card';
 import { ProgressBar } from '@/components/ui/progress-bar';
 import { Text } from '@/components/ui/text';
@@ -17,8 +18,7 @@ import { pulseCount } from '@/lib/shot-format';
 
 type Group = Snapshot['groups'][number];
 
-function groupStatus(group: Group, programming: boolean, cycles?: number) {
-  if (group.cycle) return cycles === undefined ? `Wash ${group.cycle}` : `Wash ${group.cycle}/${cycles}`;
+function groupStatus(group: Group, programming: boolean) {
   if (programming) return 'Programming';
   if (group.extracting) return 'Extracting';
   if (group.settling) return 'Settling';
@@ -26,7 +26,6 @@ function groupStatus(group: Group, programming: boolean, cycles?: number) {
 }
 
 function groupDetail(group: Group, button: string, programming: boolean, settings?: MachineSettings) {
-  if (group.cycle) return group.extracting ? 'Flushing' : 'Paused';
   if (button === 'None') return programming ? 'Press a dose key' : 'No dose';
   return doseName(settings, buttons.indexOf(button));
 }
@@ -67,7 +66,7 @@ function Progress({ group, target, scale, meters, pull }: Readonly<{
   );
 }
 
-export function GroupCard({ group, button, number, twoGroups, programming, learning, settings, scale, meters, pull, recorded }: Readonly<{
+export function GroupCard({ group, button, number, twoGroups, programming, learning, settings, scale, meters, pull, recorded, washPhase }: Readonly<{
   button: string; // Of the running shot, or of the one still dripping.
   group: Group;
   learning: boolean; // The shot teaches a dose, so its old target does not count.
@@ -79,24 +78,31 @@ export function GroupCard({ group, button, number, twoGroups, programming, learn
   scale?: ReturnType<typeof scaleReading>;
   settings?: MachineSettings;
   twoGroups: boolean;
+  washPhase?: number; // When the current flush or pause began.
 }>) {
   const running = group.extracting && !group.cycle;
-  const cycles = settings?.cleaningState === 'ready' ? settings.cleaning.cycles : undefined;
   return (
     <Card className="flex-1" spacing={1.5}>
       {twoGroups && <Text tone="muted" variant="detail">Group {number}</Text>}
       <Panel dual={twoGroups} group={group} />
-      {/* One line, so that the label cannot push the time below it. */}
-      <View className="flex-row items-end gap-2">
-        <Text className="flex-1" numberOfLines={1} tone={group.extracting || programming ? 'accent' : 'text'} variant="headline">
-          {groupStatus(group, programming, cycles)}
-        </Text>
-        {pull && !running && <Text tone="muted" variant="detail">Last shot</Text>}
-      </View>
-      <View className="min-h-6 flex-row items-start gap-2">
-        <Text className="flex-1 pt-0.5" tone="muted" variant="detail">{groupDetail(group, button, programming, settings)}</Text>
-        {pull && <PullTime key={pull.start} pull={pull} recorded={recorded} />}
-      </View>
+      {group.cycle ? (
+        <WashProgress cleaning={settings?.cleaningState === 'ready' ? settings.cleaning : undefined} group={group}
+          narrow={twoGroups} phaseStart={washPhase} />
+      ) : (
+        <>
+          {/* One line, so that the label cannot push the time below it. */}
+          <View className="flex-row items-end gap-2">
+            <Text className="flex-1" numberOfLines={1} tone={group.extracting || programming ? 'accent' : 'text'} variant="headline">
+              {groupStatus(group, programming)}
+            </Text>
+            {pull && !running && <Text tone="muted" variant="detail">Last shot</Text>}
+          </View>
+          <View className="min-h-6 flex-row items-start gap-2">
+            <Text className="flex-1 pt-0.5" tone="muted" variant="detail">{groupDetail(group, button, programming, settings)}</Text>
+            {pull && <PullTime key={pull.start} pull={pull} recorded={recorded} />}
+          </View>
+        </>
+      )}
       <Progress group={group} meters={meters} pull={running ? pull : undefined} scale={scale}
         target={runningTarget({ ...group, button }, settings, learning)} />
     </Card>

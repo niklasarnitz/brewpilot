@@ -11,14 +11,15 @@ const idle = { extracting: false, cycle: 0 };
 const pull = { extracting: true, cycle: 0 };
 const wash = { extracting: true, cycle: 1 };
 // Repeats each step's groups every 250 ms until the next step, as the machine does.
-function run(...steps: Step[]) {
+function track(...steps: Step[]) {
   let state: Pulls | undefined;
   for (const [i, [from, ...groups]] of steps.entries()) {
     for (let at = from; at < (steps.at(i + 1)?.[0] ?? from + 1); at += 250) state = trackPulls(state, groups, at);
   }
   assert.isDefined(state);
-  return state.pulls;
+  return state;
 }
+const run = (...steps: Step[]) => track(...steps).pulls;
 
 test('a pull starts with its first status, and each group has its own', () => {
   assert.deepStrictEqual(run([1000, idle, idle], [1250, pull, idle], [1750, pull, pull]), [{ start: 1250 }, { start: 1750 }]);
@@ -47,6 +48,23 @@ test('a pull whose start or end the app missed has no time', () => {
   assert.deepStrictEqual(states([1000, pull], [1250, pull]), [undefined]);
   assert.deepStrictEqual(states([1000, idle], [5000, pull], [5250, pull]), [undefined]);
   assert.deepStrictEqual(states([1000, idle], [1250, pull], [9000, idle]), [undefined]);
+});
+
+test('each flush and pause of a backflush starts with its first status', () => {
+  const rest = { extracting: false, cycle: 1 };
+  const steps: Step[] = [[1000, idle, idle], [1250, wash, idle], [11_250, rest, wash], [16_250, { extracting: true, cycle: 2 }, wash]];
+  assert.deepStrictEqual(track(...steps.slice(0, 2)).phases, [1250, undefined]);
+  assert.deepStrictEqual(track(...steps.slice(0, 3)).phases, [11_250, 11_250]);
+  assert.deepStrictEqual(track(...steps).phases, [16_250, 11_250]);
+  assert.deepStrictEqual(track(...steps, [17_000, idle, idle]).phases, [undefined, undefined]);
+});
+
+test('a flush that the app joined late, or lost for a while, has no start until the next phase', () => {
+  const joined = trackPulls(undefined, [wash], 1000);
+  assert.deepStrictEqual(joined.phases, [undefined]);
+  assert.deepStrictEqual(trackPulls(joined, [wash], 1250).phases, [undefined]);
+  assert.deepStrictEqual(trackPulls(joined, [{ extracting: false, cycle: 1 }], 1250).phases, [1250]);
+  assert.deepStrictEqual(trackPulls(track([1000, idle], [1250, wash]), [wash], 9000).phases, [undefined]);
 });
 
 test('an ended pull takes the duration of its own record only', () => {
