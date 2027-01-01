@@ -12,7 +12,7 @@ import { Text } from '@/components/ui/text';
 import { usePullSeconds } from '@/hooks/use-pull-seconds';
 import { doseName, runningTarget } from '@/lib/doses';
 import { secondsText, tenths } from '@/lib/format';
-import type { Pull } from '@/lib/pulls';
+import type { Pull, Wash } from '@/lib/pulls';
 import type { scaleReading } from '@/lib/scales';
 import { pulseCount } from '@/lib/shot-format';
 
@@ -66,7 +66,7 @@ function Progress({ group, target, scale, meters, pull }: Readonly<{
   );
 }
 
-export function GroupCard({ group, button, number, twoGroups, programming, learning, settings, scale, meters, pull, recorded, washPhase }: Readonly<{
+export function GroupCard({ group, button, number, twoGroups, programming, learning, settings, scale, meters, pull, recorded, wash }: Readonly<{
   button: string; // Of the running shot, or of the one still dripping.
   group: Group;
   learning: boolean; // The shot teaches a dose, so its old target does not count.
@@ -78,7 +78,7 @@ export function GroupCard({ group, button, number, twoGroups, programming, learn
   scale?: ReturnType<typeof scaleReading>;
   settings?: MachineSettings;
   twoGroups: boolean;
-  washPhase?: number; // When the current flush or pause began.
+  wash?: Wash;
 }>) {
   const running = group.extracting && !group.cycle;
   return (
@@ -87,7 +87,7 @@ export function GroupCard({ group, button, number, twoGroups, programming, learn
       <Panel dual={twoGroups} group={group} />
       {group.cycle ? (
         <WashProgress cleaning={settings?.cleaningState === 'ready' ? settings.cleaning : undefined} group={group}
-          narrow={twoGroups} phaseStart={washPhase} />
+          narrow={twoGroups} wash={wash} />
       ) : (
         <>
           {/* One line, so that the label cannot push the time below it. */}

@@ -3,7 +3,7 @@ import { washParts, washProgress } from '@/lib/backflush';
 import { assert } from '@/test/assert';
 
 const program = { pumpMs: 10_000, pauseMs: 5000, cycles: 5 };
-const at = (cycle: number, extracting: boolean, phaseMs: number) => washProgress(program, { cycle, extracting }, phaseMs);
+const at = (cycle: number, extracting: boolean, phaseMs: number) => washProgress(program, { cycle, extracting }, { cycle, extracting }, phaseMs);
 
 test('a backflush counts its flushes and the pauses between them', () => {
   assert.deepStrictEqual(at(1, true, 0), { done: 0, total: 70_000 });
@@ -15,6 +15,15 @@ test('a phase waits at its end for the next status', () => {
   assert.strictEqual(at(1, true, 12_000).done, 10_000);
   assert.strictEqual(at(1, false, 9000).done, 15_000);
   assert.strictEqual(at(5, true, 12_000).done, 70_000);
+});
+
+test('an earlier phase times the current one, within its limits', () => {
+  const seen = { cycle: 2, extracting: true }; // Starts at 15 s.
+  const current = { cycle: 3, extracting: true }; // 30 to 40 s.
+  assert.strictEqual(washProgress(program, current, seen, 18_000).done, 33_000);
+  assert.strictEqual(washProgress(program, current, seen, 14_000).done, 30_000);
+  assert.strictEqual(washProgress(program, current, seen, 60_000).done, 40_000);
+  assert.strictEqual(washProgress(program, current).done, 30_000); // The app saw none begin.
 });
 
 test('the bar ends with a flush', () => {

@@ -73,7 +73,7 @@ const sessionWith = (part: Partial<Session>): Session => ({
   saved: undefined, remembered: [], restored: true, nearby: [], machineId: undefined, connection: undefined,
   connected: false, reconnecting: false, offline: '', retry: nothing, snapshot: undefined, board: undefined, updating: undefined,
   hasLogs: false, lines: [], mqtt: undefined, settings: undefined, settingsFresh: false, balance: undefined,
-  shots: [], missingShots: new Map(), historyIssue: '', pulls: [], washPhases: [], live: [], finishedShots: [],
+  shots: [], missingShots: new Map(), historyIssue: '', pulls: [], washes: [], live: [], finishedShots: [],
   notice: '', installNotice: '',
   readShotCurve: async () => undefined, removeShot: undefined, closeFinishedShot: nothing, nameRead: nothing,
   dismissNotice: nothing, dismissInstallNotice: nothing, setRequest: nothing, clear: nothing,

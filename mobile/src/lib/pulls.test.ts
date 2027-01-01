@@ -53,18 +53,33 @@ test('a pull whose start or end the app missed has no time', () => {
 test('each flush and pause of a backflush starts with its first status', () => {
   const rest = { extracting: false, cycle: 1 };
   const steps: Step[] = [[1000, idle, idle], [1250, wash, idle], [11_250, rest, wash], [16_250, { extracting: true, cycle: 2 }, wash]];
-  assert.deepStrictEqual(track(...steps.slice(0, 2)).phases, [1250, undefined]);
-  assert.deepStrictEqual(track(...steps.slice(0, 3)).phases, [11_250, 11_250]);
-  assert.deepStrictEqual(track(...steps).phases, [16_250, 11_250]);
-  assert.deepStrictEqual(track(...steps, [17_000, idle, idle]).phases, [undefined, undefined]);
+  const first = { ...wash, start: 1250 };
+  const second = { ...wash, start: 11_250 };
+  assert.deepStrictEqual(track(...steps.slice(0, 2)).washes, [first, undefined]);
+  assert.deepStrictEqual(track(...steps.slice(0, 3)).washes, [{ ...rest, start: 11_250 }, second]);
+  assert.deepStrictEqual(track(...steps).washes, [{ extracting: true, cycle: 2, start: 16_250 }, second]);
+  assert.deepStrictEqual(track(...steps, [17_000, idle, idle]).washes, [undefined, undefined]);
 });
 
-test('a flush that the app joined late, or lost for a while, has no start until the next phase', () => {
+test('a flush that the app joined late has no start until the next phase', () => {
+  const rest = { extracting: false, cycle: 1 };
   const joined = trackPulls(undefined, [wash], 1000);
-  assert.deepStrictEqual(joined.phases, [undefined]);
-  assert.deepStrictEqual(trackPulls(joined, [wash], 1250).phases, [undefined]);
-  assert.deepStrictEqual(trackPulls(joined, [{ extracting: false, cycle: 1 }], 1250).phases, [1250]);
-  assert.deepStrictEqual(trackPulls(track([1000, idle], [1250, wash]), [wash], 9000).phases, [undefined]);
+  assert.deepStrictEqual(joined.washes, [undefined]);
+  assert.deepStrictEqual(trackPulls(joined, [wash], 1250).washes, [undefined]);
+  assert.deepStrictEqual(trackPulls(joined, [rest], 1250).washes, [{ ...rest, start: 1250 }]);
+  assert.deepStrictEqual(trackPulls(joined, [rest], 9000).washes, [undefined]);
+  assert.deepStrictEqual(trackPulls(track([1000, idle]), [wash], 9000).washes, [undefined]);
+});
+
+test('a wash keeps its start through a gap, unless a new program began', () => {
+  const rest = { extracting: false, cycle: 1 };
+  const seen = track([1000, idle], [1250, wash]);
+  const start = [{ ...wash, start: 1250 }];
+  assert.deepStrictEqual(trackPulls(seen, [wash], 9000).washes, start);
+  assert.deepStrictEqual(trackPulls(seen, [rest], 12_000).washes, start);
+  assert.deepStrictEqual(trackPulls(seen, [{ extracting: true, cycle: 2 }], 20_000).washes, start);
+  assert.deepStrictEqual(trackPulls(seen, [idle], 20_000).washes, [undefined]);
+  assert.deepStrictEqual(trackPulls(track([1000, idle], [1250, wash], [11_250, rest]), [wash], 20_000).washes, [undefined]);
 });
 
 test('an ended pull takes the duration of its own record only', () => {

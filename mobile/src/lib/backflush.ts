@@ -5,12 +5,14 @@ type Group = Pick<Snapshot['groups'][number], 'cycle' | 'extracting'>;
 type Program = Pick<Cleaning, 'cycles' | 'pauseMs' | 'pumpMs'>;
 
 // Where a backflush is, in ms of its whole program. There is no pause after the last flush.
-// phaseMs is how long the current flush or pause has run.
-export function washProgress({ pumpMs, pauseMs, cycles }: Program, { cycle, extracting }: Group, phaseMs: number) {
+// seen is the latest flush or pause that the app saw begin, seenMs ago.
+export function washProgress({ pumpMs, pauseMs, cycles }: Program, group: Group, seen = group, seenMs = 0) {
   const total = cycles * pumpMs + (cycles - 1) * pauseMs;
-  const phaseStart = (cycle - 1) * (pumpMs + pauseMs) + (extracting ? 0 : pumpMs);
+  const startOf = ({ cycle, extracting }: Group) => (cycle - 1) * (pumpMs + pauseMs) + (extracting ? 0 : pumpMs);
+  const start = startOf(group);
+  const end = Math.min(total, start + (group.extracting ? pumpMs : pauseMs));
   // The next status may come late, so a phase waits at its end.
-  const done = Math.min(total, phaseStart + Math.min(phaseMs, extracting ? pumpMs : pauseMs));
+  const done = Math.min(end, Math.max(start, startOf(seen) + seenMs));
   return { done, total };
 }
 

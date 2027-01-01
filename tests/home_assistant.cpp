@@ -319,6 +319,9 @@ static void testDetails(const char *device)
     assert(renamed.count(std::string("homeassistant/sensor/") + device + "/group2_scale_weight/config") == (groupCount == 2));
     assert(renamed.at(base + "/confirm_mode_timed/config").find(R"("payload_press":"example-ticket:4294967295")") != std::string::npos);
     assert(renamed.at(base + "/reset_usage/config").find(R"("payload_press":"example-ticket:PRESS")") != std::string::npos);
+    for (auto [key, range] : {std::pair{"cleaning_pump_ms", R"("min":1,"max":20000,)"},
+                              {"cleaning_pause_ms", R"("min":0,"max":20000,)"}, {"cleaning_cycles", R"("min":1,"max":10,)"}})
+        assert(renamed.at(std::string("homeassistant/number/") + device + "/" + key + "/config").find(range) != std::string::npos);
     assert(original.size() == renamed.size());
     size_t resets = 0;
     for (const auto &[topic, config] : renamed)

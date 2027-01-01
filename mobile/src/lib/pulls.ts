@@ -3,13 +3,14 @@ import { type FinishedShot, minimumShotMs, type Shot } from '@/lib/shots';
 
 type Groups = Pick<Snapshot['groups'][number], 'cycle' | 'extracting'>[];
 export type Pull = { end?: number; start: number }; // Unix ms on the phone. A running pull has no end.
-// phases is when the current flush or pause of each group's backflush began, in Unix ms.
-export type Pulls = { at: number; groups: Groups; phases: (number | undefined)[]; pulls: (Pull | undefined)[] };
+export type Wash = Groups[number] & { start: number }; // A flush or pause of a backflush that the app saw begin, in Unix ms.
+// washes has the latest one of each group. It times the rest of the program too.
+export type Pulls = { at: number; groups: Groups; pulls: (Pull | undefined)[]; washes: (Wash | undefined)[] };
 
 const maximumGapMs = 1000; // The machine sends its status every 250 ms.
 const keepMs = 60_000;
 
-// The running pull of each group, or its last one for a minute, and the phase of its backflush. The status carries
+// The running pull of each group, or its last one for a minute, and the wash of its backflush. The status carries
 // no times, so a start or an end counts only if the app saw the group change without a gap in the updates.
 export function trackPulls(previous: Pulls | undefined, groups: Groups, at: number): Pulls {
   const last = previous && at - previous.at <= maximumGapMs ? previous : undefined;
@@ -24,12 +25,17 @@ export function trackPulls(previous: Pulls | undefined, groups: Groups, at: numb
     if (pull.end !== undefined) return at - pull.end < keepMs ? pull : undefined;
     return last && at - pull.start >= minimumShotMs ? { ...pull, end: at } : undefined;
   });
-  const phases = groups.map(({ cycle, extracting }, i) => {
-    const before = last?.groups[i];
+  const washes = groups.map(({ cycle, extracting }, i) => {
+    const before = previous?.groups[i];
     if (!cycle || !before) return undefined;
-    return before.cycle === cycle && before.extracting === extracting ? last.phases[i] : at;
+    const seen = previous.washes[i];
+    if (before.cycle === cycle && before.extracting === extracting) return seen;
+    if (last) return { cycle, extracting, start: at };
+    // After a gap, an earlier one still times the same program. A step back means a new program.
+    const later = before.cycle < cycle || (before.cycle === cycle && before.extracting);
+    return later ? seen : undefined;
   });
-  return { groups, pulls, phases, at };
+  return { groups, pulls, washes, at };
 }
 
 // The machine's own duration of a pull in seconds, once it has sent it. Two shots of a group start at least

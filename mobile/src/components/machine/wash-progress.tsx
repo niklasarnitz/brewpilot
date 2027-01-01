@@ -7,6 +7,7 @@ import { Text } from '@/components/ui/text';
 import { usePullSeconds } from '@/hooks/use-pull-seconds';
 import { washParts, washProgress } from '@/lib/backflush';
 import { formatDuration } from '@/lib/format';
+import type { Wash } from '@/lib/pulls';
 
 // Skia cannot draw platform colors. These match the ProgressBar.
 const flushColor = '#0A84FF';
@@ -60,22 +61,23 @@ function WashBar({ cleaning: { pumpMs, pauseMs, cycles }, amount, label }: Reado
   );
 }
 
-// A running backflush. Without phaseStart the app missed when this flush or pause began, so the time waits for the next one.
-export function WashProgress({ group, cleaning, phaseStart, narrow }: Readonly<{
+// A running backflush. Without wash the app has not seen a flush or pause begin, so the time waits for the next one.
+export function WashProgress({ group, cleaning, wash, narrow }: Readonly<{
   cleaning?: Cleaning;
   group: Snapshot['groups'][number];
-  narrow: boolean; // The time goes below the phase, because both do not fit next to each other.
-  phaseStart?: number;
+  narrow: boolean; // Only the bare time fits, below the phase.
+  wash?: Wash;
 }>) {
-  const seconds = usePullSeconds(phaseStart === undefined ? { start: 0, end: 0 } : { start: phaseStart });
-  const progress = cleaning && washProgress(cleaning, group, seconds * 1000);
+  const seconds = usePullSeconds(wash ? { start: wash.start } : { start: 0, end: 0 });
+  const progress = cleaning && washProgress(cleaning, group, wash, seconds * 1000);
+  const left = progress && wash && formatDuration(Math.ceil((progress.total - progress.done) / 1000));
   return (
     <>
       <View className={narrow ? undefined : 'flex-row flex-wrap items-baseline justify-between gap-x-2'}>
         <Text tone={group.extracting ? 'accent' : 'text'} variant="headline">{group.extracting ? 'Flushing' : 'Paused'}</Text>
         {progress && (
-          <Text tone="muted" variant="detail">
-            {phaseStart === undefined ? ' ' : `Ends in ${formatDuration(Math.ceil((progress.total - progress.done) / 1000))}`}
+          <Text accessibilityLabel={left && `Ends in ${left}`} tone="muted" variant="detail">
+            {left ? `${narrow ? '' : 'Ends in '}${left}` : ' '}
           </Text>
         )}
       </View>
