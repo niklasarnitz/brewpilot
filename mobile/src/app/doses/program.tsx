@@ -21,7 +21,7 @@ import { tenths } from '@/lib/format';
 import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-commands';
 import { holdScale } from '@/lib/open-scale';
 import {
-  armRun, canArmWeight, closesAt, doneStep, endWeightLearning, followRun, isProgramShot, learnedDose, notInBrewByWeight,
+  armRun, canArmWeight, closesAt, doneStep, followRun, isProgramShot, learnedDose, notInBrewByWeight,
   programFailure, type ProgramRun, programStep, programSteps, shotCorrection, startRun, supportsWeightLearning,
 } from '@/lib/program-progress';
 import { programScales } from '@/lib/scales';
@@ -335,7 +335,9 @@ export default function ProgramByWeight() {
     // end() queues behind a write still in flight, and the machine checks who armed and that no shot runs.
     return () => {
       visit.current = undefined;
-      if (hasArmed.current) void endWeightLearning(machineId, page, latest.current.session)?.catch(() => {});
+      const current = latest.current.session;
+      if (hasArmed.current && machineId === current.machineId) current.balance?.end(page);
+      hasArmed.current = false;
     };
   }, [page]));
 

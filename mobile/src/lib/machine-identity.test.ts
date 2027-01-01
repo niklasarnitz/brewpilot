@@ -27,6 +27,15 @@ test('a machine without an own name is listed by its model', () => {
     assert.deepStrictEqual([machineLabel({ id, name }), ownName({ id, name })], [label, own]);
 });
 
+test('a factory-looking name must match the actual model as well as the hardware ID', () => {
+  const id = '0001ABCDEF23';
+  const machine = { id, model: 'S27', name: `BrewPilot-M29-${id}` } as const;
+  assert.strictEqual(ownName(machine), machine.name);
+  assert.strictEqual(machineLabel(machine), machine.name);
+  assert.strictEqual(ownName({ ...machine, name: `BrewPilot-S27-${id}` }), '');
+  assert.strictEqual(machineLabel({ ...machine, name: `BrewPilot-S27-${id}` }), 'Rancilio S27');
+});
+
 test('only machines listed under the same name need their ID', () => {
   const kitchen = { id: 'a', name: 'Kitchen' };
   assert.strictEqual(sharesLabel(kitchen, [kitchen, { id: 'b', name: 'Bar' }]), false);

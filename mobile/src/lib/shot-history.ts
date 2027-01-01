@@ -5,7 +5,7 @@ import type { DeletedShot, Sample, Shot } from '@/lib/shots';
 export type IdentifiedShot = Omit<Shot, 'key'> & { curve?: Sample[]; id: string; start?: number };
 export type ShotCapture = { button?: number; curve: Sample[]; group?: number; id: string; start?: number };
 type Entry = IdentifiedShot | ShotCapture;
-// What stays of a deleted shot, so that a sync doesn't bring it back. Null until the machine has numbered the shot.
+// What stays of a deleted shot, so that a sync doesn't bring it back. Group 0 is unknown.
 type Deletion = Omit<DeletedShot, 'key'> | null;
 // Without the curve, which is read when its shot is opened.
 export type StoredShot = DeletedShot | Shot;
@@ -18,7 +18,9 @@ export const storedId = (namespace: bigint, id: string) => `${namespace}:${id}`;
 const isDeletion = (entry: Deletion | Entry): entry is Deletion => !entry || 'deleted' in entry;
 
 function deletionOf(entry?: Deletion | Entry): Deletion {
-  return entry && 'seq' in entry && entry.seq !== null ? { deleted: true, boot: entry.boot, group: entry.group, seq: entry.seq } : null;
+  return entry ? {
+    deleted: true, boot: 'boot' in entry ? entry.boot : null, group: entry.group ?? 0, seq: 'seq' in entry ? entry.seq : null,
+  } : null;
 }
 
 // Undefined for data that cannot be read. The next sync overwrites it.
@@ -115,18 +117,16 @@ const idOf = ({ key }: StoredShot) => BigInt(key.slice(key.lastIndexOf(':') + 1)
 
 // The app watched the unnumbered shots, but never got their numbers. Tells between which numbered ones each can belong:
 // above index after and up to index until. IDs follow the start of the shots and numbers their end. Shots of one group
-// never overlap, so a shot ended before the next one of its group started. If the group is unknown, any shot counts.
+// never overlap, so a shot ended before the next one of its group started. An unknown group gives no end bound.
 function placeUnnumbered(numbered: readonly StoredShot[], unnumbered: readonly StoredShot[]) {
   if (unnumbered.length === 0) return [];
   const ids = new Map([...numbered, ...unnumbered].map((shot) => [shot, idOf(shot)]));
   const ended = new Map<StoredShot, bigint>();
   const nextOf = new Map<number, bigint>();
-  let nextOfAny: bigint | undefined;
   for (const [shot, id] of [...ids].sort(([, a], [, b]) => Number(b > a) - Number(b < a))) {
-    const next = shot.group ? nextOf.get(shot.group) : nextOfAny;
+    const next = shot.group ? nextOf.get(shot.group) : undefined;
     if (next !== undefined) ended.set(shot, next);
     nextOf.set(shot.group, id);
-    nextOfAny = id;
   }
   // Whether a ended before b started.
   function precedes(a: StoredShot, b: StoredShot) {
@@ -279,7 +279,11 @@ export async function createShotHistory(database: Pick<
             );
             const saved = parseEntry(row?.data);
             // A local deletion survives a rescan of the firmware ring. It only takes over the shot's number.
-            const merged = saved !== undefined && isDeletion(saved) ? saved ?? deletionOf(shot) : mergeEntry(saved, shot);
+            let merged: Deletion | Entry;
+            if (saved !== undefined && isDeletion(saved)) {
+              merged = saved;
+              if (saved?.seq == null) merged = deletionOf({ ...shot, group: shot.group || saved?.group || 0 });
+            } else merged = mergeEntry(saved, shot);
             const data = JSON.stringify(merged);
             if (data === row?.data) continue;
             await tx.runAsync(`

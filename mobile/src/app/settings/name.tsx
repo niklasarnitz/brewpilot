@@ -18,12 +18,11 @@ export default function MachineName() {
 function NameContent({ save: write, saver }: CommandForm<void>) {
   // From the session, where every read of the name ends up.
   const { saved, snapshot } = useSession();
-  const id = saved?.id ?? '';
   const parse = useCallback((_: 'name', text: string) => {
     const name = text.trim();
-    return validName(name) ? ownName({ id, name }) : undefined;
-  }, [id]);
-  const edits = useEdits({ name: ownName({ id, name: saved?.name }) }, parse);
+    return saved && validName(name) ? ownName({ ...saved, name }) : undefined;
+  }, [saved]);
+  const edits = useEdits({ name: saved ? ownName(saved) : '' }, parse);
   const name = parse('name', edits.text('name'));
 
   const save = useCallback(() => write(async (commands) => {

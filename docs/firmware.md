@@ -44,6 +44,8 @@ Pressing Continuous before choosing a dose cancels.
 
 This teaches a volumetric or timed dose with a scale. In the app, open **Doses → Program by weight**, enter the target and press **Arm**. In Home Assistant, set **Arm Program by Weight**.
 
+If you leave the page while Bluetooth is down, the machine can stay armed until the app reconnects or the two minutes expire. Wait for disarm before pressing a dose key for an ordinary shot.
+
 1. Put the cup on the scale of the group you want to use and press the dose key. An armed target expires after two minutes.
 2. The valve closes 5 % before the target, at most 2 g early. The drip brings the cup closer to the target.
 3. Leave the cup alone until the app confirms the dose. If the final weight is off, the machine corrects the saved amount.

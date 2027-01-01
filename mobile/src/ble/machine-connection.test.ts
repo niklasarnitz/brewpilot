@@ -6,6 +6,7 @@ import { commandCharacteristic } from '@/ble/machine-commands';
 import { MachineConnection } from '@/ble/machine-connection';
 import { firmwareControl, firmwareData } from '@/ble/ota';
 import { infoId, logs, network, networkConfig, newestProtocol, scaleActivity, telemetry } from '@/ble/protocol';
+import type { NetworkStatus } from '@/ble/watch-network';
 import { bleInstall } from '@/lib/ble-install';
 import { createCommandRouter } from '@/lib/machine-commands';
 import { assert } from '@/test/assert';
@@ -166,7 +167,9 @@ test('scanning without a selection reports machines and never connects', async (
 test('a machine is ready before its first status, then streams', async () => {
   const m = await connected();
   assert.deepStrictEqual(m.names(), ['seen', 'seen', 'hasLogs', 'network']);
-  assert.strictEqual(m.last('network')[1], null); // This machine offers no network settings.
+  const [, missing] = m.last('network');
+  assert.ok(typeof missing === 'function');
+  assert.strictEqual(missing(undefined), null); // This machine offers no network settings.
   m.notify(scaleActivity, activity); // Ignored until the first status.
   m.notify(telemetry, status);
   assert.deepStrictEqual(m.names().slice(4), ['activity', 'ready', 'status']);
@@ -184,12 +187,27 @@ test('a machine is ready before its first status, then streams', async () => {
   assert.strictEqual(m.names().at(-1), 'activityLost');
 });
 
-test('network settings found after a reconnect are no longer missing, known ones stay', async () => {
+test('network settings found after a reconnect wait for fresh settings, known ones stay mounted', async () => {
   const m = await connected({ extra: [network, networkConfig] });
   const [, update] = m.all('network')[0];
   assert.ok(typeof update === 'function');
-  const known = { link: null, configFailed: false, reload: async () => {}, save: async () => '' };
-  assert.deepStrictEqual([update(null), update(undefined), update(known)], [undefined, undefined, known]);
+  const known: NetworkStatus = { link: 3, configFailed: false, reload: async () => {}, save: async () => '' };
+  assert.deepStrictEqual([update(null), update(undefined), update(known)],
+    [undefined, undefined, { ...known, unavailable: 'reading', link: null, tlsIssue: undefined }]);
+});
+
+test('missing network endpoints retain loaded settings and mark the previous endpoints unavailable', async () => {
+  for (const extra of [[], [network], [networkConfig]]) {
+    const m = await connected({ extra });
+    const [, update] = m.last('network');
+    assert.ok(typeof update === 'function');
+    const known: NetworkStatus = {
+      config: { ssid: 'Home', host: 'broker', port: 8883, username: 'user', tls: true, wifiPassword: true, mqttPassword: true },
+      link: 2, tlsIssue: 'Certificate expired', configFailed: false, reload: async () => {}, save: async () => '',
+    };
+    assert.deepStrictEqual([update(null), update(undefined), update(known)],
+      [null, null, { ...known, unavailable: 'missing', link: null, tlsIssue: undefined }]);
+  }
 });
 
 test('commands go through the router until the connection ends', async () => {

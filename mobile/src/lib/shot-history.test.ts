@@ -599,6 +599,37 @@ test('a watched shot fills the gap where it finished, also if shots of the other
   assert.deepStrictEqual(gaps(...finishedAs([2, 1, 2], [1, null, 1], [3, null, 2], [4, 3, 2], [5, 5, 2])), []);
 });
 
+test.each([1, undefined])('a deleted unnumbered shot keeps its group %s through reload and a late summary', async (group) => {
+  const db = new DatabaseSync(':memory:');
+  onTestFinished(() => db.close());
+  let store = await createShotHistory(adapter(db));
+  const capture: ShotCapture = { id: '1', group, curve: [{ t: 5500, grams: 8, pulses: 30 }] };
+  const first = { ...summary, id: '2', group: 2, seq: 1 };
+  const third = { ...summary, id: '3', group: 2, seq: 3 };
+  await store.merge('hardware-a', namespace, [capture, first, third]);
+  await store.remove('hardware-a', keyFor(capture.id));
+  store = await createShotHistory(adapter(db));
+  let rows = await store.load('hardware-a');
+  assert.deepStrictEqual(rows.find(({ key }) => key === keyFor(capture.id)), {
+    key: keyFor(capture.id), deleted: true, boot: null, group: group ?? 0, seq: null,
+  });
+  assert.deepStrictEqual([...listShots(rows).missing], []);
+  assert.deepStrictEqual(listShots(rows).shots.map(({ seq }) => seq), [3, 1]);
+
+  // A capture replay must neither revive the shot nor prevent a later summary from numbering it.
+  await store.merge('hardware-a', namespace, [{ ...capture, group: undefined }]);
+  rows = await store.load('hardware-a');
+  assert.strictEqual(rows.find(({ key }) => key === keyFor(capture.id))?.group, group ?? 0);
+  assert.deepStrictEqual([...listShots(rows).missing], []);
+  await store.merge('hardware-a', namespace, [{ ...summary, id: capture.id, group: 1, seq: 2 }]);
+  store = await createShotHistory(adapter(db));
+  rows = await store.load('hardware-a');
+  assert.deepStrictEqual(rows.find(({ key }) => key === keyFor(capture.id)), deleted(capture.id, 2));
+  assert.deepStrictEqual([...listShots(rows).missing], []);
+  assert.deepStrictEqual(listShots(rows).shots.map(({ seq }) => seq), [3, 1]);
+  assert.strictEqual(await store.curve('hardware-a', keyFor(capture.id)), undefined);
+});
+
 test('numbers that start again or repeat never make a gap', () => {
   const erased = numbered(nextNamespace, [1, 3], [1, 5]);
   assert.deepStrictEqual(gaps(...numbered(namespace, [4, 90], [4, 91]), ...erased), [[5, 1]]);

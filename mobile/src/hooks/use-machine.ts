@@ -1,5 +1,5 @@
 import * as storage from 'expo-secure-store';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PermissionsAndroid, Platform } from 'react-native';
 import { BleManager } from 'react-native-ble-plx';
 import { type ConnectedBoard, type LogLine, MachineConnection } from '@/ble/machine-connection';
@@ -13,9 +13,10 @@ import { bleInstall } from '@/lib/ble-install';
 import { bleRecovery } from '@/lib/ble-recovery';
 import { createCommandRouter, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
+import type { Machine } from '@/lib/machine-identity';
+import { pendingDisarms } from '@/lib/program-progress';
 import { type Pulls, trackPulls } from '@/lib/pulls';
 
-type Machine = { id: string; name?: string };
 type Request = (Machine & { attempt?: number }) | { scan: true };
 type Discovery = ReturnType<typeof machineDiscovery>;
 const maxAttempts = 4;
@@ -71,13 +72,16 @@ export function useMachine() {
   const [activity, setActivity] = useState<ReturnType<typeof decodeScaleActivity>>();
   const [activityFresh, setActivityFresh] = useState(false);
   const shotHistory = useShotHistory(machineId, commandsOnline ? send : undefined, snapshot, activity);
-  const edits = useMemo(() => ({
-    program: (...args: Parameters<ReturnType<typeof machineCommands>['teach']>) => machineCommands(send).teach(...args),
-    endProgram: (owner: number) => machineCommands(send).teach('disarm', 0, owner),
-  }), [send]);
+  const [disarms] = useState(pendingDisarms);
+  const program = useCallback<ReturnType<typeof machineCommands>['teach']>((command, target, owner) => {
+    if (machineId && command === 'arm' && owner) disarms.rearm(machineId, owner);
+    return machineCommands(send).teach(command, target, owner);
+  }, [disarms, machineId, send]);
 
-  const rememberMachine = useCallback((id: string, name?: string) => {
-    const machine = { id, name: name ?? savedMachines.current.get(id)?.name };
+  const rememberMachine = useCallback((id: string, name: string, board?: ConnectedBoard) => {
+    let model = savedMachines.current.get(id)?.model;
+    if (board) model = board.machine === 'rancilio-s27' ? 'S27' : 'M29';
+    const machine: Machine = { id, name, model };
     savedMachines.current.set(id, machine);
     const machines = [...savedMachines.current.values()];
     setSaved(machine);
@@ -189,7 +193,7 @@ export function useMachine() {
       const attempt = connectedOnce ? 0 : selection?.attempt ?? 0;
       if (selection && (connectedOnce || attempt > 0) && attempt < maxAttempts) {
         setReconnecting(true);
-        changeRequest({ id: selection.id, name: selection.name, attempt: attempt + 1 });
+        changeRequest({ ...selection, attempt: attempt + 1 });
         return;
       }
       if (selection) installation.exhausted(selection.id);
@@ -207,14 +211,13 @@ export function useMachine() {
     }
 
     function publishNearby() {
-      if (!selection && open()) setNearby(registry.nearby(performance.now()));
+      if (!selection && open()) setNearby(registry.nearby(performance.now()).map((found) => savedMachines.current.get(found.id) ?? found));
     }
 
-    function acceptStatus(state: Snapshot, name: string) {
+    function acceptStatus(state: Snapshot) {
       if (!selection || !open()) return;
       if (!connectedOnce) {
         connectedOnce = true;
-        rememberMachine(selection.id, name);
         setNotice('');
       }
       clearTimeout(outageTimer);
@@ -237,15 +240,15 @@ export function useMachine() {
         hasLogs: setHasLogs,
         ready(board) {
           setBoard(board);
-          if (connectedOnce && selection && board.name !== savedMachines.current.get(selection.id)?.name)
-            rememberMachine(selection.id, board.name);
+          if (selection && (!connectedOnce || board.name !== savedMachines.current.get(selection.id)?.name))
+            rememberMachine(selection.id, board.name, board);
           setReady(true);
         },
         updateOnly(board) {
           clearTimeout(outageTimer);
           outageTimer = undefined;
           connectedOnce = true;
-          if (selection) rememberMachine(selection.id, board.name);
+          if (selection) rememberMachine(selection.id, board.name, board);
           setNotice('');
           setReconnecting(false);
           setSettings(undefined);
@@ -254,6 +257,7 @@ export function useMachine() {
         },
         status: acceptStatus,
         activity(data) {
+          if (router) void disarms.reconcile(router.machineId, data, send);
           setActivity(data);
           setActivityFresh(true);
         },
@@ -298,7 +302,7 @@ export function useMachine() {
       clearTimeout(outageTimer);
       bluetooth.stop();
     };
-  }, [request, installation, rememberMachine]);
+  }, [request, installation, rememberMachine, disarms, send]);
 
   const currentBalance = settings && activity && {
     ...selectScaleObservation(activity),
@@ -307,8 +311,8 @@ export function useMachine() {
     programState: activity.programState,
     programOwner: activity.programOwner,
     monitorLost: !commandsOnline || !activityFresh,
-    program: edits.program,
-    end: edits.endProgram,
+    program,
+    end: (owner: number) => { if (machineId) void disarms.end(machineId, owner, send); },
   };
 
   return {

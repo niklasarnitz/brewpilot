@@ -61,7 +61,7 @@ function open() {
   const balance: Partial<NonNullable<Session['balance']>> = {
     link: 3, mode: 0, programState: 'idle', programOwner: 0, phase: 'idle', grams: 0, monitorLost: false, groups: [],
     program: async (...args) => { calls.push(args); },
-    end: async (owner) => { calls.push(['end', owner]); },
+    end: (owner) => { calls.push(['end', owner]); },
   };
   const session: Partial<ContextType<typeof MachineContext>> = {
     machineId: '0001ABCDEF23', connected: true, balance: balance as Session['balance'],

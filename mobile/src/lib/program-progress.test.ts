@@ -3,8 +3,9 @@ import { machineCommands, programStates } from '@/ble/machine-settings';
 import { decode } from '@/ble/protocol';
 import type { Session } from '@/context/machine';
 import { isBusy } from '@/lib/activities';
+import { createCommandRouter, op } from '@/lib/machine-commands';
 import {
-  armRun, canArmWeight, closesAt, doneStep, endWeightLearning, followRun, isProgramShot, learnedDose, programFailure, type ProgramRun,
+  armRun, canArmWeight, closesAt, doneStep, followRun, isProgramShot, learnedDose, pendingDisarms, programFailure, type ProgramRun,
   programStep, programSteps, shotCorrection, startRun, supportsWeightLearning,
 } from '@/lib/program-progress';
 import { assert } from '@/test/assert';
@@ -117,14 +118,41 @@ test('the valve closes early by a twentieth of the target, at most 2.0 g', () =>
   assert.strictEqual(closesAt(10), 10);
 });
 
-test('leaving disarms through the reconnected balance only for the owning machine', async () => {
-  const machineId = '123456789ABC';
-  const calls: [string, number][] = [];
-  const balance = (name: string) => ({ end: async (page: number) => { calls.push([name, page]); } });
-  await endWeightLearning(machineId, 7, { machineId, balance: balance('reconnected') });
-  await endWeightLearning(machineId, 7, { machineId: '223456789ABC', balance: balance('other machine') });
-  await endWeightLearning(undefined, 7, { machineId: undefined, balance: balance('no machine') });
-  assert.deepStrictEqual(calls, [['reconnected', 7]]);
+test('leaving offline disarms once on the same machine after a fresh matching reading', async () => {
+  const disarms = pendingDisarms();
+  const router = createCommandRouter('A');
+  const send: Session['request'] = (operation, bytes) => router.request(operation, bytes);
+  const armed = { programOwner: 7, programState: 'armed' } as const;
+  const calls: number[][] = [];
+  await disarms.end('A', 7, send);
+  router.attach('A', {
+    request: async (operation, bytes) => { calls.push([operation, ...bytes]); return new Uint8Array(); },
+    failed: () => assert.fail('unexpected disconnect'),
+  });
+  await disarms.reconcile('B', armed, send);
+  assert.deepStrictEqual(calls, []);
+  await Promise.all([disarms.reconcile('A', armed, send), disarms.reconcile('A', armed, send)]);
+  await disarms.reconcile('A', armed, send);
+  assert.deepStrictEqual(calls, [[op.teach, 3, 0, 0, 7, 0, 0, 0]]);
+});
+
+const lostReply = async () => { throw new Error('reply lost'); };
+
+test('an unconfirmed disarm never follows a replacement session or a running shot', async () => {
+  const disarms = pendingDisarms();
+  const armed = { programOwner: 7, programState: 'armed' } as const;
+  const calls: number[] = [];
+  const send = async (operation: number) => { calls.push(operation); return new Uint8Array(); };
+  for (const reading of [{ ...armed, programOwner: 0 }, { ...armed, programOwner: 8 },
+    { ...armed, programState: 'running' }, { ...armed, programState: 'idle' }] as const) {
+    await disarms.end('A', 7, lostReply);
+    await disarms.reconcile('A', reading, send);
+    await disarms.reconcile('A', armed, send);
+  }
+  await disarms.end('A', 7, lostReply);
+  disarms.rearm('A', 7);
+  await disarms.reconcile('A', armed, send);
+  assert.deepStrictEqual(calls, []);
 });
 
 test('Timed failures distinguish an aborted shot from an unconfirmed save', () => {

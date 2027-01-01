@@ -1,7 +1,7 @@
-import type { MachineSettings, programStates } from '@/ble/machine-settings';
-import type { Session } from '@/context/machine';
+import { machineCommands, type MachineSettings, type programStates } from '@/ble/machine-settings';
 import { doseAmount, doseName, type DoseSettings, doseValue, weighedTarget } from '@/lib/doses';
 import { tenths } from '@/lib/format';
+import type { MachineRequest } from '@/lib/machine-commands';
 
 // The steps of one program-by-weight shot as the page lists them.
 export const programSteps = ['Arm', 'Tare', 'Shot', 'Measure drip', 'Save', 'Done'] as const;
@@ -34,7 +34,7 @@ export function programStep(state: ProgramState, phase: Phase) {
 // What the page knows about the latest session. The machine keeps its last result until the next one, and
 // Home Assistant can arm too, so everything known about one session is dropped when another one starts.
 export type ProgramRun = {
-  baseline?: { request: Session['request']; settings: MachineSettings };
+  baseline?: { request: MachineRequest; settings: MachineSettings };
   // The last weight of the shot and the step it reached, -1 until a dose key starts it.
   last: number | null;
   // Armed by this page and still waiting for a dose key.
@@ -88,14 +88,34 @@ export function supportsWeightLearning(mode: number, hasProgram: boolean, hasSet
   return hasProgram && (mode === 0 || (mode === 2 && hasSettings));
 }
 
-// Reconnects can replace the request function. Cancel only through the current connection
-// to the same machine. The firmware ends only a session that this page armed and that waits for its dose key.
-export function endWeightLearning(
-  armedOn: Session['machineId'],
-  page: number,
-  { machineId, balance }: { balance?: Pick<NonNullable<Session['balance']>, 'end'>; machineId: Session['machineId'] },
-) {
-  if (armedOn && armedOn === machineId) return balance?.end(page);
+// A page can disappear while Bluetooth is down. Keep its disarm until the machine confirms
+// it or a fresh reading shows that the session has ended, started pouring or changed hands.
+export function pendingDisarms() {
+  const pending = new Map<string, { owner: number; sending: boolean }>();
+
+  async function end(id: string, owner: number, request: MachineRequest) {
+    const attempt = { owner, sending: true };
+    pending.set(id, attempt);
+    try {
+      await machineCommands(request).teach('disarm', 0, owner);
+      if (pending.get(id) === attempt) pending.delete(id);
+    } catch {
+      attempt.sending = false;
+    }
+  }
+
+  return {
+    end,
+    rearm(id: string, owner: number) {
+      if (pending.get(id)?.owner === owner) pending.delete(id);
+    },
+    reconcile(id: string, { programOwner, programState }: { programOwner: number; programState: ProgramState }, request: MachineRequest) {
+      const attempt = pending.get(id);
+      if (!attempt || attempt.sending) return;
+      if (programState === 'armed' && programOwner === attempt.owner) return end(id, programOwner, request);
+      pending.delete(id);
+    },
+  };
 }
 
 export function programFailure(step: number, timed: boolean) {
