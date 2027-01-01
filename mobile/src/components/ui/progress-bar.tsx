@@ -10,14 +10,14 @@ const dripColor = '#8EC5FF';
 const trackColor = '#8E8E9340';
 const height = 16;
 
-// Pulses, weight or time towards a target. closed is where the drip starts. Without a label the text next to
-// the bar has to say the same.
-export function ProgressBar({ amount, target, closed, label }: Readonly<{
-  amount: number | null; closed?: number; label?: string; target: number;
+// Pulses, weight or time towards a target. closed is where the drip starts. exact is for a shot that stops right at its
+// target: the bar ends there, without a mark. Without a label the text next to the bar has to say the same.
+export function ProgressBar({ amount, target, closed, exact = false, label }: Readonly<{
+  amount: number | null; closed?: number; exact?: boolean; label?: string; target: number;
 }>) {
   const [width, setWidth] = useState(0);
   const measure = useCallback((e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width), []);
-  const bar = progressParts(amount, target, closed);
+  const bar = progressParts(amount, target, closed, exact ? 1 : undefined);
   return (
     <View
       accessibilityLabel={label}
@@ -36,7 +36,7 @@ export function ProgressBar({ amount, target, closed, label }: Readonly<{
               <Rect color={dripColor} height={8} width={bar.drip * width} x={bar.fill * width} y={4} />
             </Group>
           </Group>
-          <TargetMark from={vec(bar.target * width, 1)} to={vec(bar.target * width, height - 1)} />
+          {!exact && <TargetMark from={vec(bar.target * width, 1)} to={vec(bar.target * width, height - 1)} />}
         </Canvas>
       )}
     </View>

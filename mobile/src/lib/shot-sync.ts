@@ -23,12 +23,16 @@ function settlingSamples({ next, curve, settling }: Window): Sample[] {
 // One instance per selected hardware ID. Each pull uses the current transport.
 export function shotSync(machineId: string, store: Store) {
   const windows = new Map<number, Window>();
+  const lastFinished = new Map<number, { id: bigint; shot: FinishedShot }>();
+  const newestListed = new Map<number, bigint>();
   let namespace: bigint | undefined;
 
   function selectNamespace(next: bigint) {
     if (namespace === next) return false;
     namespace = next;
     windows.clear();
+    lastFinished.clear();
+    newestListed.clear();
     return true;
   }
 
@@ -102,16 +106,21 @@ export function shotSync(machineId: string, store: Store) {
           window.settling.push({ t: now - window.start, grams });
       }
     },
-    // A shot this app watched, until the next one replaces its window.
+    // The last shot of each group that this app watched, until the next one has finished.
     finished(): FinishedShot[] {
-      return [...windows].flatMap(([group, window]) => {
+      for (const [group, window] of windows) {
+        // The window stays on an old shot while live reads fail.
+        if (window.id < (newestListed.get(group) ?? 0n)) continue;
         const last = window.curve.at(-1);
-        if (window.active || window.start === undefined || !last || last.t < minimumShotMs) return [];
-        return [{
+        if (window.active || window.start === undefined || !last || last.t < minimumShotMs) continue;
+        lastFinished.set(group, { id: window.id, shot: {
           key: window.key, group, button: window.button ?? -1, start: window.start, seconds: last.t / 1000,
           curve: [...window.curve, ...settlingSamples(window)],
-        }];
-      });
+        } });
+      }
+      return [...lastFinished].sort(([a], [b]) => a - b).map(([group, { id, shot }]) => (
+        windows.get(group)?.id === id ? shot : { ...shot, ranAgain: true }
+      ));
     },
     async history(request: MachineRequest, signal: AbortSignal) {
       const { namespace, records, fault } = await readShotSummaries(request, signal);
@@ -120,6 +129,13 @@ export function shotSync(machineId: string, store: Store) {
       const bootTimes = new Map<number, number>();
       for (const record of records) {
         if (record.unix) bootTimes.set(record.boot, (record.unix - record.uptime) * 1000);
+      }
+      for (const { group, id } of records) {
+        // The app missed a newer shot, for example while disconnected. IDs only go up.
+        const listed = BigInt(id);
+        if (listed > (newestListed.get(group) ?? 0n)) newestListed.set(group, listed);
+        const last = lastFinished.get(group);
+        if (last && listed > last.id) lastFinished.delete(group);
       }
       for (const record of records) {
         const window = windows.get(record.group);

@@ -16,11 +16,20 @@ export function useShotHistory(
   const [state, setState] = useState<State>();
   const [closed, setClosed] = useState<string[]>([]);
   const watching = useRef<ReturnType<typeof shotSync>>(undefined);
+  const pollNow = useRef<() => void>(undefined);
   const current = useEffectEvent(() => ({ machineId, request, snapshot }));
 
   useEffect(() => {
     if (activity) watching.current?.settle(activity.groups, Date.now());
   }, [activity]);
+
+  // Shows a shot right when it ends, not at the next poll.
+  const pouring = pouringGroups(snapshot);
+  const before = useRef(pouring);
+  useEffect(() => {
+    if (before.current & ~pouring) pollNow.current?.();
+    before.current = pouring;
+  }, [pouring]);
 
   useEffect(() => {
     if (!machineId) return;
@@ -28,6 +37,8 @@ export function useShotHistory(
     const abort = new AbortController();
     const { signal } = abort;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let polling = false;
+    let again = false;
     let scanAt = 0;
     let scanDelay = 2000;
     let lastRequest: MachineRequest | undefined;
@@ -56,11 +67,25 @@ export function useShotHistory(
       return { delay, issue };
     }
 
+    // Without an issue, the last one stays.
+    function show(sync: ReturnType<typeof shotSync>, live: LiveShot[], issue?: string) {
+      if (signal.aborted) return;
+      const finished = sync.finished();
+      setState((old) => {
+        if (old?.machineId !== id) return old;
+        const next = issue ?? old.issue;
+        if (live.length === 0 && old.live.length === 0 && finished.length === 0 && old.finished.length === 0 && next === old.issue) return old;
+        return { ...old, live, finished, issue: next };
+      });
+    }
+
     async function pollMachineHistory(sync: ReturnType<typeof shotSync>, request?: MachineRequest, snapshot?: Snapshot) {
       if (!request) return { delay: 1000, issue: '', live: [] };
 
       const pages = await pollLivePages(sync, request, snapshot);
       let { issue } = pages;
+      // The scan below takes several reads. A finished shot doesn't wait for it.
+      show(sync, liveShots(sync.windows, snapshot));
       if (Date.now() >= scanAt) {
         try {
           const result = await sync.history(request, signal);
@@ -77,6 +102,8 @@ export function useShotHistory(
     }
 
     async function poll() {
+      polling = true;
+      again = false;
       let delay = 1000;
       try {
         const store = await openShotHistory();
@@ -103,16 +130,7 @@ export function useShotHistory(
         }
         const update = await pollMachineHistory(sync, request, snapshot);
         delay = update.delay;
-        const { live } = update;
-        const finished = sync.finished();
-        if (!signal.aborted) {
-          const issue = fault ? 'The machine could not read all of its saved shots.' : update.issue;
-          setState((old) => {
-            if (old?.machineId !== id) return old;
-            if (live.length === 0 && old.live.length === 0 && finished.length === 0 && old.finished.length === 0 && issue === old.issue) return old;
-            return { ...old, live, finished, issue };
-          });
-        }
+        show(sync, update.live, fault ? 'The machine could not read all of its saved shots.' : update.issue);
       } catch {
         loaded = false;
         if (!signal.aborted) setState((old) => ({
@@ -120,13 +138,21 @@ export function useShotHistory(
           live: [], finished: [], issue: 'Could not load shot history on this phone. The app will retry.',
         }));
       } finally {
-        if (!signal.aborted) timer = setTimeout(() => void poll(), delay);
+        polling = false;
+        if (!signal.aborted) timer = setTimeout(() => void poll(), again ? 0 : delay);
       }
     }
 
+    pollNow.current = () => {
+      again = true;
+      if (polling) return;
+      clearTimeout(timer);
+      void poll();
+    };
     void poll();
     return () => {
       abort.abort();
+      pollNow.current = undefined;
       watching.current = undefined;
       unsubscribe?.();
       clearTimeout(timer);
@@ -153,6 +179,13 @@ export function useShotHistory(
     issue: selected?.issue ?? '',
     remove,
   };
+}
+
+// The groups that run a shot or flush, one bit each.
+function pouringGroups(snapshot?: Snapshot) {
+  let bits = 0;
+  for (const [i, { extracting, cycle }] of (snapshot?.groups ?? []).entries()) if (extracting && !cycle) bits |= 1 << i;
+  return bits;
 }
 
 function liveShots(windows: ReturnType<typeof shotSync>['windows'], snapshot?: Snapshot): LiveShot[] {
