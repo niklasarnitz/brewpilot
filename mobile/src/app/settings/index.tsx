@@ -2,12 +2,11 @@ import { use } from 'react';
 import { Pressable, ScrollView } from 'react-native';
 import type { Href } from 'expo-router';
 import { networkStatus } from '@/ble/protocol';
-import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { TabHeader } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { LinkRow, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
-import { MachineContext, supportsCommands } from '@/context/machine';
+import { MachineContext } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
 
 type Page = { title: string; value: string; href: Href; highlight?: boolean };
@@ -20,11 +19,10 @@ const machineRows: Page[] = [
 ];
 
 export default function Settings() {
-  const session = use(MachineContext)!;
-  const { board, updating, firmware, snapshot, machineId, mqtt, setRequest } = session;
+  const { board, updating, firmware, snapshot, machineId, mqtt, setRequest } = use(MachineContext)!;
   const locked = !!updating;
-  const modern = supportsCommands(session);
-  const rows = modern ? [...machineRows] : [];
+  // Also while reconnecting: Diagnostics leads to the logs.
+  const rows = [...machineRows];
   if (mqtt)
     rows.push({
       title: 'Wi-Fi & MQTT',
@@ -63,16 +61,13 @@ export default function Settings() {
           </Text>
         )}
       </Card>
-      {rows.length > 0 && (
-        <Card className="py-0.5">
-          <Rows>
-            {rows.map(({ title, value, href, highlight }) => (
-              <LinkRow key={title} label={title} value={value} href={href} tone={highlight ? 'accent' : 'muted'} />
-            ))}
-          </Rows>
-        </Card>
-      )}
-      {!modern && <ExportDiagnostics />}
+      <Card className="py-0.5">
+        <Rows>
+          {rows.map(({ title, value, href, highlight }) => (
+            <LinkRow key={title} label={title} value={value} href={href} tone={highlight ? 'accent' : 'muted'} />
+          ))}
+        </Rows>
+      </Card>
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ disabled: locked }}

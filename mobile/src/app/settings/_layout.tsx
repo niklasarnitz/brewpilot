@@ -12,6 +12,8 @@ export default function SettingsLayout() {
       <Stack.Screen name="cleaning" options={{ title: 'Cleaning' }} />
       <Stack.Screen name="usage" options={{ title: 'Usage' }} />
       <Stack.Screen name="diagnostics" options={{ title: 'Diagnostics' }} />
+      <Stack.Screen name="fault-totals" options={{ title: 'Fault totals' }} />
+      <Stack.Screen name="logs" options={{ title: 'Live logs' }} />
       <Stack.Screen name="network" options={{ title: 'Wi-Fi & MQTT' }} />
       <Stack.Screen name="firmware" options={{ title: 'Firmware' }} />
     </Stack>

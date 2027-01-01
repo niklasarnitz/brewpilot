@@ -54,7 +54,7 @@ function ProgramByWeight() {
   const { settings, balance } = session;
   const byWeight = settings?.mode === 1;
   const ready = !byWeight && !!settings?.scale;
-  const reason = writeBlock({ online: !!balance && !balance.monitorLost, busy: isBusy(session) });
+  const reason = writeBlock({ online: !!balance && !balance.monitorLost, updating: !!session.updating, busy: isBusy(session) });
   const detail = byWeight ? notInBrewByWeight : 'Weigh one shot to set a key. No scale needed afterwards.';
   return (
     <>

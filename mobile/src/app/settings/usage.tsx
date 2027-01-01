@@ -6,9 +6,9 @@ import { CommandPage, type CommandForm } from '@/components/machine/command-page
 import { Card } from '@/components/ui/card';
 import { Choice } from '@/components/ui/choice';
 import { Notice } from '@/components/ui/notice';
-import { Row, Rows } from '@/components/ui/row';
+import { Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
-import { WriteAction } from '@/components/ui/write-action';
+import { WriteAction, WriteRow } from '@/components/ui/write-action';
 import { MachineContext } from '@/context/machine';
 import { doseName, spokenDose } from '@/lib/doses';
 import { formatCount, formatDuration } from '@/lib/format';
@@ -31,15 +31,13 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Usag
   const twoGroups = hasTwoGroups(snapshot);
   const areas = ['Machine', ...active.map((group) => twoGroups ? `Group ${group}` : 'Group')];
   const [area, setArea] = useState(0);
-  const [counter, setCounter] = useState(0);
   const group = active[area - 1];
   const ids = group ? groupCounters : machineCounters;
   // The first four of a group count its dose keys, the fifth Continuous.
   const labels = ids.map((id, i) => group && i < 4 ? doseName(settings, i) : id);
   const values = group ? counts.groups[group - 1] : counts.machine;
-  // The picker shows no key symbol, and two keys can have the same name.
-  const options = ids.map((id, i) => labels[i] === id ? id : `${labels[i]} (${id})`);
-  const selected = options[counter];
+  // The question shows no key symbol, and two keys can have the same name.
+  const names = ids.map((id, i) => labels[i] === id ? id : `${labels[i]} (${id})`);
 
   const reset = (target: CounterReset, label: string, impact: string) => ({
     waiting: 'Resetting…',
@@ -54,19 +52,19 @@ function Counters({ blocked, data: { counts, settings }, run }: CommandForm<Usag
       {counts.concurrent && <Notice message="Cleaning and brewing are active at the same time." />}
       <Card className="gap-3">
         <Text variant="headline">Usage counters</Text>
-        <Choice label="Show counters for" options={areas} value={area} onChange={(value) => { setArea(value); setCounter(0); }} />
+        <Choice label="Show counters for" options={areas} value={area} onChange={setArea} />
+        <Text variant="detail" tone="muted">Tap a counter to reset it.</Text>
         <Rows>
           {ids.map((id, index) => (
-            <Row key={`${group ?? 0}:${id}`} label={labels[index]}
+            <WriteRow key={`${group ?? 0}:${id}`} label={labels[index]}
               icon={group && index < 5 ? <KeySymbol button={index} /> : undefined}
               spoken={group && index < 5 ? spokenDose(labels[index], index) : undefined}
-              value={timeCounters.includes(id) ? formatDuration(Number(values[index] / 1000n)) : formatCount(values[index])} />
+              value={timeCounters.includes(id) ? formatDuration(Number(values[index] / 1000n)) : formatCount(values[index])}
+              hint="Resets this counter after a confirmation"
+              {...reset(group ? { scope: 'groupCounter', group, counter: index } : { scope: 'machineCounter', counter: index },
+                group && !twoGroups ? names[index] : `${areas[area]}: ${names[index]}`, 'No other counter changes.')} />
           ))}
         </Rows>
-        <Choice label="Counter to reset" options={options} value={counter} onChange={setCounter} blocked={blocked} />
-        <WriteAction destructive label="Reset selected counter"
-          {...reset(group ? { scope: 'groupCounter', group, counter } : { scope: 'machineCounter', counter },
-            group && !twoGroups ? selected : `${areas[area]}: ${selected}`, 'No other counter changes.')} />
         {!!group && <WriteAction destructive label={`Reset ${areas[area].toLowerCase()} usage`}
           {...reset({ scope: 'group', group }, `${areas[area].toLowerCase()} usage`,
             `The cleaning count${twoGroups ? ', other group,' : ''} and machine totals stay unchanged.`)} />}

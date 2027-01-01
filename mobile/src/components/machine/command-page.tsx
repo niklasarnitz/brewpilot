@@ -1,4 +1,4 @@
-import { type ComponentProps, type ComponentType, use, useCallback, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, type ComponentType, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { machineCommands, type MachineCommands, MachineInputError } from '@/ble/machine-settings';
 import { Action } from '@/components/ui/action';
@@ -28,6 +28,12 @@ export type CommandForm<T> = Readonly<{
 type PageProps<T> = Readonly<{
   load: (commands: MachineCommands) => Promise<T>;
   content: ComponentType<CommandForm<T>>;
+  // What works without the machine, shown as long as nothing could be read.
+  offline?: ReactNode;
+  // Reads again when it changes.
+  reloadOn?: number;
+  // Without buttons, a busy machine does not matter.
+  readOnly?: boolean;
 }>;
 
 export function CommandPage<T>(props: PageProps<T>) {
@@ -52,7 +58,7 @@ function writeIssue(error: unknown): string {
   return 'Change not confirmed. Review the current values before trying again.';
 }
 
-function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
+function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, readOnly }: PageProps<T>) {
   const session = use(MachineContext)!;
   const online = supportsCommands(session) && !session.reconnecting;
   const request = online && session.machineId ? session.request : undefined;
@@ -92,9 +98,13 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
       setStatus(undefined);
     };
   }, [refresh]));
+  // Only while the page is open. Opening it reads anyway.
+  useEffect(() => {
+    if (operation.current) void refresh();
+  }, [refresh, reloadOn]);
 
   const reason = writeBlock({
-    online: !!commands, busy: isBusy(session), programOpen: isProgramOpen(session),
+    online: !!commands, updating: !!session.updating, busy: !readOnly && isBusy(session), programOpen: !readOnly && isProgramOpen(session),
     writing: status === 'writing', reading: status === 'reading',
   });
   const pending = status === 'reading' || status === 'writing' || status === 'saving';
@@ -102,7 +112,12 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
   // True once the machine confirmed the change and its values were read back.
   async function write(change: Write, saving: boolean) {
     const owner = operation.current;
-    if (reason || !owner || owner.busy || commands !== owner.commands || owner.data !== loaded?.data) return false;
+    if (reason) return false;
+    // The page can read again while a question is open. What it asked about may have changed since.
+    if (!owner || owner.busy || commands !== owner.commands || owner.data !== loaded?.data) {
+      setIssue({ message: 'This change was not sent. Check the current values and try again.', saving });
+      return false;
+    }
     owner.busy = true;
     const attempt = ++writeVersion.current;
     setStatus(saving ? 'saving' : 'writing');
@@ -160,6 +175,7 @@ function SelectedMachinePage<T>({ load, content: Content }: PageProps<T>) {
           save={(change) => write(change, true)}
         />
       )}
+      {!loaded && (!commands || !!session.updating) && offline}
       <BlockHint reason={reason} />
     </SettingsScroll>
   );

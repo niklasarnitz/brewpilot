@@ -1,4 +1,4 @@
-import { diagnosticCodes, type DiagnosticEvent, type MachineHealth } from '@/ble/machine-settings';
+import { diagnosticCodes, type DiagnosticEvent, type DiagnosticTotal, type MachineHealth } from '@/ble/machine-settings';
 import { formatCount, formatDate, formatDuration } from '@/lib/format';
 
 const settings = [
@@ -11,6 +11,12 @@ const codesWithoutTotal: Record<number, string> = { 18: 'Wi-Fi update failed' };
 
 function settingName(index: number, twoGroups: boolean) {
   return index === 4 && !twoGroups ? 'Calibration' : settings[index];
+}
+
+// The settings, groups or slots a fault affects now, one bit each. A failed save of the cleaning settings
+// stays set until other values are saved, so it may be long over.
+export function activeContexts(code: number, active: number) {
+  return code === 1 ? active & ~(1 << 3) : active;
 }
 
 // A fault that lasts, with the settings it affects. active has a bit for each.
@@ -29,6 +35,8 @@ export function eventTitle(event: DiagnosticEvent, twoGroups: boolean) {
     ? `Group ${event.context}: ${title}` : title;
 }
 
+const unbroken = (text: string) => text.replaceAll(' ', '\u00a0');
+
 export function stampLabel({ boot, uptimeSeconds, unixSeconds }: DiagnosticEvent['at']) {
   if (unixSeconds) return formatDate(unixSeconds * 1000);
   const label = boot ? `Boot ${boot}` : 'Unknown boot';
@@ -40,7 +48,24 @@ export function flowLabel({ pulses, sampleMs, lastEdgeMs }: MachineHealth['flow'
   const count = `${formatCount(pulses)} pulses`;
   if (!pulses) return count;
   const age = Number(BigInt.asUintN(32, sampleMs - BigInt(lastEdgeMs)));
-  return `${count} · last ${formatDuration(age / 1000)} ago`;
+  return `${count} · ${unbroken(`${formatDuration(age / 1000, 1)} ago`)}`;
+}
+
+// The faults since the last clear: active ones first, then the latest first. The place in totals is the code.
+// A fault that outlasts a clear is active without a count.
+export function occurredFaults(totals: readonly DiagnosticTotal[]) {
+  return totals.map((total, code) => ({ ...total, code, active: activeContexts(code, total.active) }))
+    .filter(({ count, active }) => count || active)
+    .sort((a, b) => Number(!!b.active) - Number(!!a.active)
+      || b.last.boot - a.last.boot || b.last.uptimeSeconds - a.last.uptimeSeconds);
+}
+
+// "Active now · First: 22 Dec 09:12 · Last: Today 11:12", or only the time of a single one.
+export function occurrenceLabel({ active, count, first, last }: DiagnosticTotal) {
+  // A date stays on one line. The time since a start is too long for that.
+  const time = (at: DiagnosticTotal['first']) => at.unixSeconds ? unbroken(stampLabel(at)) : stampLabel(at);
+  const times = count > 1 ? [`First: ${time(first)}`, `Last: ${time(last)}`] : count ? [time(last)] : [];
+  return [...(active ? ['Active now'] : []), ...times].join(' · ');
 }
 
 export function eventKey({ at, code, context, measurement, source, severity, firmware }: DiagnosticEvent) {

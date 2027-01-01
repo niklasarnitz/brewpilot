@@ -145,13 +145,13 @@ function ConnectedMachine({ session, firmware }: Readonly<{ session: Session; fi
   return (
     <MachineContext value={{ ...session, firmware, check }}>
       <Banner />
-      <Tabs hasLogs={session.hasLogs} programShot={isProgramShot(session.balance?.programState)}
+      <Tabs programShot={isProgramShot(session.balance?.programState)}
         updateReady={!!firmware.release && !session.updating} />
     </MachineContext>
   );
 }
 
-function Tabs({ hasLogs, programShot, updateReady }: Readonly<{ hasLogs: boolean; programShot: boolean; updateReady: boolean }>) {
+function Tabs({ programShot, updateReady }: Readonly<{ programShot: boolean; updateReady: boolean }>) {
   const { accent } = useColors();
   // Unsaved input holds the tabs back. A tap on another one then only reports the press, and the guard asks.
   // A tap on the open tab again is never disabled, but must not close the page either.
@@ -177,10 +177,6 @@ function Tabs({ hasLogs, programShot, updateReady }: Readonly<{ hasLogs: boolean
       <NativeTabs.Trigger name="history" disabled={held}>
         <NativeTabs.Trigger.Icon sf="clock.arrow.circlepath" md="history" />
         <NativeTabs.Trigger.Label>History</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="logs" hidden={!hasLogs} disabled={held}>
-        <NativeTabs.Trigger.Icon sf="terminal.fill" md="terminal" />
-        <NativeTabs.Trigger.Label>Logs</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="settings" disabled={held} disablePopToTop={held}>
         <NativeTabs.Trigger.Icon sf="gearshape.fill" md="settings" />
