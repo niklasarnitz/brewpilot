@@ -23,7 +23,7 @@ function settlingSamples({ next, curve, settling }: Window): Sample[] {
 // One instance per selected hardware ID. Each pull uses the current transport.
 export function shotSync(machineId: string, store: Store) {
   const windows = new Map<number, Window>();
-  const lastFinished = new Map<number, FinishedShot>();
+  const lastFinished = new Map<number, { id: bigint; shot: FinishedShot }>();
   let namespace: bigint | undefined;
 
   function selectNamespace(next: bigint) {
@@ -104,18 +104,18 @@ export function shotSync(machineId: string, store: Store) {
           window.settling.push({ t: now - window.start, grams });
       }
     },
-    // The last shot of each group that this app watched, until it has watched the next one to its end.
+    // The last shot of each group that this app watched, until the next one has finished.
     finished(): FinishedShot[] {
       for (const [group, window] of windows) {
         const last = window.curve.at(-1);
         if (window.active || window.start === undefined || !last || last.t < minimumShotMs) continue;
-        lastFinished.set(group, {
+        lastFinished.set(group, { id: window.id, shot: {
           key: window.key, group, button: window.button ?? -1, start: window.start, seconds: last.t / 1000,
           curve: [...window.curve, ...settlingSamples(window)],
-        });
+        } });
       }
-      return [...lastFinished.values()].map((shot) => (
-        windows.get(shot.group)?.key === shot.key ? shot : { ...shot, ranAgain: true }
+      return [...lastFinished].sort(([a], [b]) => a - b).map(([group, { id, shot }]) => (
+        windows.get(group)?.id === id ? shot : { ...shot, ranAgain: true }
       ));
     },
     async history(request: MachineRequest, signal: AbortSignal) {
@@ -125,6 +125,11 @@ export function shotSync(machineId: string, store: Store) {
       const bootTimes = new Map<number, number>();
       for (const record of records) {
         if (record.unix) bootTimes.set(record.boot, (record.unix - record.uptime) * 1000);
+      }
+      for (const { group, id } of records) {
+        // The app missed a newer shot, for example while disconnected. IDs only go up.
+        const last = lastFinished.get(group);
+        if (last && BigInt(id) > last.id) lastFinished.delete(group);
       }
       for (const record of records) {
         const window = windows.get(record.group);

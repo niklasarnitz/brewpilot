@@ -330,6 +330,37 @@ test('a weighed curve continues to the settled weight and stays until the next s
   assert.deepStrictEqual(sync.finished().map(({ key, ranAgain }) => [key, ranAgain]), [[keyFor(9n), undefined]]);
 });
 
+test('the last shot goes once the machine lists a newer one that the app missed', async () => {
+  const db = new DatabaseSync(':memory:');
+  onTestFinished(() => db.close());
+  const sync = shotSync('hardware-a', await createShotHistory(adapter(db)));
+  const { signal } = new AbortController();
+  const watch = async (id: bigint, group: number) => {
+    await sync.livePage(async () => livePage(id, true, 0n, 2n, [0, 5500]), group, signal);
+    await sync.livePage(async () => livePage(id, false, 2n, 3n, [5750]), group, signal);
+  };
+  const history = (...ids: bigint[]) => sync.history(async () => summaries(20, ids), signal);
+  const keys = () => sync.finished().map(({ key }) => key);
+
+  await watch(7n, 2);
+  assert.deepStrictEqual(keys(), [keyFor(7n)]);
+  await watch(8n, 1);
+  assert.deepStrictEqual(keys(), [keyFor(8n), keyFor(7n)]); // By group, not by time.
+  await history(8n, 7n);
+  assert.deepStrictEqual(keys(), [keyFor(8n), keyFor(7n)]);
+
+  // Group 1 ran shot 9 while the app was disconnected.
+  const missed = [new MachineCommandRejected(4), livePage(9n, false, 0n, 2n, [0, 6000])];
+  await sync.livePage(async () => {
+    const page = missed.shift();
+    assert.isDefined(page);
+    if (page instanceof Error) throw page;
+    return page;
+  }, 1, signal);
+  await history(9n, 7n);
+  assert.deepStrictEqual(keys(), [keyFor(7n)]);
+});
+
 test('reject malformed history pages and live cursors', async () => {
   const { signal } = new AbortController();
   await expect(readShotSummaries(async () => summaries(0), signal)).rejects.toThrow(/history page/);
