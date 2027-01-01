@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { DeletedShot, Sample, Shot } from '@/lib/shots';
 
-// The transport supplies an opaque firmware ID for both the capture and the summary.
+// The capture and the summary share the same firmware ID.
 export type IdentifiedShot = Omit<Shot, 'key'> & { curve?: Sample[]; id: string; start?: number };
 export type ShotCapture = { button?: number; curve: Sample[]; group?: number; id: string; start?: number };
 type Entry = IdentifiedShot | ShotCapture;
@@ -58,7 +58,7 @@ function mergeEntry(saved: Entry | undefined, incoming: Entry): Entry {
   const start = saved?.start ?? incoming.start;
   if (!('outcome' in incoming)) {
     if (!saved || !('outcome' in saved)) return {
-      ...incoming, button: saved?.button ?? incoming.button, start, curve: curve ?? incoming.curve,
+      ...incoming, group: saved?.group ?? incoming.group, button: saved?.button ?? incoming.button, start, curve: curve ?? incoming.curve,
     };
     const time = saved.time ?? (start === undefined ? null : start + saved.duration * 100);
     return { ...saved, start, time, estimatedTime: saved.estimatedTime || (saved.time === null && time !== null) || undefined, curve };
@@ -117,7 +117,7 @@ const idOf = ({ key }: StoredShot) => BigInt(key.slice(key.lastIndexOf(':') + 1)
 
 // The app watched the unnumbered shots, but never got their numbers. Tells between which numbered ones each can belong:
 // above index after and up to index until. IDs follow the start of the shots and numbers their end. Shots of one group
-// never overlap, so a shot ended before the next one of its group started. An unknown group gives no end bound.
+// never overlap, and a reboot ends all groups, even when the capture's group is unknown.
 function placeUnnumbered(numbered: readonly StoredShot[], unnumbered: readonly StoredShot[]) {
   if (unnumbered.length === 0) return [];
   const ids = new Map([...numbered, ...unnumbered].map((shot) => [shot, idOf(shot)]));
@@ -125,7 +125,8 @@ function placeUnnumbered(numbered: readonly StoredShot[], unnumbered: readonly S
   const nextOf = new Map<number, bigint>();
   for (const [shot, id] of [...ids].sort(([, a], [, b]) => Number(b > a) - Number(b < a))) {
     const next = shot.group ? nextOf.get(shot.group) : undefined;
-    if (next !== undefined) ended.set(shot, next);
+    const nextBoot = ((id >> 32n) + 1n) << 32n;
+    ended.set(shot, next !== undefined && next < nextBoot ? next : nextBoot);
     nextOf.set(shot.group, id);
   }
   // Whether a ended before b started.

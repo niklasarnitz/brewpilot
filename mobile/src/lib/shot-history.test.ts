@@ -303,6 +303,7 @@ test('a weighed curve continues to the settled weight and stays until the next s
   await poll(7n, false, 3, []);
   const [saved] = await store.load('hardware-a');
   assert.strictEqual(saved.key, shot.key);
+  assert.strictEqual(saved.group, shot.group);
   const curve = await store.curve('hardware-a', saved.key);
   assert.deepStrictEqual(curve, sync.finished()[0].curve);
   assert.deepStrictEqual(curve?.map(({ index }) => index), ['0', '1', '2', '3', '4', '5']);
@@ -623,6 +624,16 @@ test('a shot the app watched without getting its number is not missing', () => {
   assert.deepStrictEqual(gaps(...numbered(namespace, [4, 7], [4, 0, 'watched'], [5, 11], [5, 0, 'watched'])), [[11, 2]]);
 });
 
+test('a watched shot on another group cannot fill a gap entirely before or after its boot', () => {
+  const [first, third] = numbered(namespace, [5, 21], [5, 23]);
+  for (const boot of [4, 6]) {
+    const [capture] = numbered(namespace, [boot, 0, 'watched']);
+    const watched = { ...capture, boot: null, group: 2 };
+    assert.deepStrictEqual(gaps(first, third, watched), [[23, 1]]);
+    assert.deepStrictEqual(gaps(first, third, { ...watched, deleted: true }), [[23, 1]]);
+  }
+});
+
 // Shots in the order they finished: ID, number (null if only watched) and group.
 const finishedAs = (...shots: [id: number, seq: number | null, group: number, what?: 'deleted'][]) => shots.map(([id, seq, group, what]): StoredShot => (
   what ? { key: keyFor(BigInt(id)), deleted: true, boot: 4, group, seq } : { ...summary, key: keyFor(BigInt(id)), seq, group, time: id }
@@ -652,6 +663,7 @@ test.each([1, undefined])('a deleted unnumbered shot keeps its group %s through 
   const first = { ...summary, id: '2', group: 2, seq: 1 };
   const third = { ...summary, id: '3', group: 2, seq: 3 };
   await store.merge('hardware-a', namespace, [capture, first, third]);
+  await store.merge('hardware-a', namespace, [{ id: capture.id, curve: [{ t: 6000, grams: 9, pulses: 30, settling: true }] }]);
   await store.remove('hardware-a', keyFor(capture.id));
   store = await createShotHistory(adapter(db));
   let rows = await store.load('hardware-a');

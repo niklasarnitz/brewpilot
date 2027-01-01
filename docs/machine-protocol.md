@@ -95,6 +95,8 @@ A taught weight describes the amount in its own record, not the current target. 
 
 Treat the history namespace, shot IDs and sample indices as unsigned 64-bit values, never JavaScript `number`. Firmware stores a random nonzero namespace before serving sync. The namespace survives normal reboots. It changes after a full NVS erase and when the firmware drops [damaged shot numbering](#stored-data). Until the stored value is confirmed, ops 5 and 6 return Storage with no body; dispensing is unaffected. Deduplicate by factory machine ID, history namespace and shot ID. Discard the in-progress cursor and rediscover the window if the namespace changes between pages; keep previous namespaces' local history separate. The live index starts at zero and is independent of the history cursor. Use expected ID zero to discover a group's current window. Subsequent requests must echo that ID; a different active/most recent shot returns stale. Advance by the number of samples returned, not by the reported end. A first returned index greater than requested means the ring lost that prefix. The ring holds 128 samples, roughly 32 seconds at 250 ms cadence. An empty window has ID zero. Weight `-32768` means no usable fresh reading for that group. If the boot number is temporarily unavailable, new shots get no ID, but stored history stays readable.
 
+The high 32 bits of a shot ID hold the boot number. The low 32 bits count shot starts within that boot. Shots on different groups can finish out of order, but none can span a reboot.
+
 ### Shot record
 
 Op 5 returns this 30-byte record per shot.
