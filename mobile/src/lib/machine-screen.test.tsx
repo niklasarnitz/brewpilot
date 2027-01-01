@@ -33,7 +33,7 @@ type FinishedShot = Session['finishedShots'][number];
 function show(shot: Partial<FinishedShot>) {
   const finished: FinishedShot = { button: 0, closed: false, curve: [], group: 1, key: '1:1', seconds: 25, start: 0, ...shot };
   const session: Partial<ContextType<typeof MachineContext>> = {
-    snapshot, pulls: [], live: [], shots: [], finishedShots: [finished], closeFinishedShot: () => {},
+    snapshot, pulls: [], washes: [], live: [], shots: [], finishedShots: [finished], closeFinishedShot: () => {},
     check: { faults: {}, additions: 0, recheck: () => {} },
   };
   return renderToStaticMarkup(<MachineContext value={session as ContextType<typeof MachineContext>}><Dashboard /></MachineContext>);

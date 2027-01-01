@@ -104,10 +104,12 @@ test('cleaning encodes a masked edit and a separate confirmed replacement', asyn
     return Uint8Array.of(...frame.slice(0, 10), 0);
   });
   const commands = machineCommands(request);
-  await commands.setCleaning({ cycles: 255 });
+  await commands.setCleaning({ cycles: 10 });
   assert.deepStrictEqual(frames, [golden]);
   assert.throws(() => void commands.setCleaning({}), MachineInputError);
-  assert.throws(() => void commands.setCleaning({ cycles: 256 }), MachineInputError);
+  assert.throws(() => void commands.setCleaning({ cycles: 11 }), MachineInputError);
+  assert.throws(() => void commands.setCleaning({ pumpMs: 20_001 }), MachineInputError);
+  assert.throws(() => void commands.setCleaning({ pauseMs: 20_001 }), MachineInputError);
 });
 
 test('scale assignment reads preserve group order and reject malformed identities or flags', () => {
@@ -227,7 +229,7 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   await commands.setTargets(0x78563412, [65_536, 0, 3000, 0xFFFFFFFF]);
   await commands.setName(3, 'é');
   await commands.setName(1, ' '.repeat(3));
-  await commands.setCleaning({ pumpMs: 10_000, pauseMs: 0, cycles: 255, reminderEvery: 0 });
+  await commands.setCleaning({ pumpMs: 10_000, pauseMs: 0, cycles: 10, reminderEvery: 0 });
   const address = [0x56, 0x34, 0x12, 0xEF, 0xCD, 0xAB];
   assert.strictEqual(formatScaleAddress(address), 'AB:CD:EF:12:34:56');
   await commands.setScale({ address, addressType: 1, driver: 2 });
@@ -242,7 +244,7 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   await commands.setMachineName('  ');
   assert.deepStrictEqual(calls, [
     [7, hex('785634120201')], [8, hex('12345678 00000100 00000000 b80b0000 ffffffff')], [9, hex('03c3a9')], [9, hex('01')],
-    [10, hex('0f 10270000 00000000 ff000000 00000000')], [11, hex('563412efcdab0102')],
+    [10, hex('0f 10270000 00000000 0a000000 00000000')], [11, hex('563412efcdab0102')],
     [12, hex('00020801')], [12, hex('01000401')], [12, hex('02020001')], [12, hex('03010001')], [12, hex('04000001')],
     [13, hex('01')], [15, hex('d8030000')], [24, hex('436166c3a9')], [24, hex('')],
   ]);

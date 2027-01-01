@@ -12,7 +12,10 @@ auto values(const cleaning::Settings &settings)
 }
 } // namespace
 
-bool cleaning::Settings::valid() const { return pumpMs != 0 && cycles != 0 && cycles <= UINT8_MAX; }
+bool cleaning::Settings::valid() const
+{
+    return pumpMs != 0 && pumpMs <= maxPhaseMs && pauseMs <= maxPhaseMs && cycles != 0 && cycles <= maxCycles;
+}
 
 CleaningControl::CleaningControl(PreferenceHelper &preferences) : preferences(preferences) {}
 

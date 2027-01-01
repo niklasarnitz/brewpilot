@@ -47,7 +47,7 @@ The app shows a scale only while one is in use: in Brew by Weight and during Pro
 
 ## Cleaning and usage survive reboot
 
-Groups can backflush simultaneously or alongside a shot on another group. Warn in app/HA during concurrent cleaning and brewing. Retain physical start combinations and Continuous cancellation, including pauses. Share configurable pump time, pause and cycle count across groups (defaults 10 s, 5 s, 5 cycles). Apply only validity and representation limits.
+Groups can backflush simultaneously or alongside a shot on another group. Warn in app/HA during concurrent cleaning and brewing. Retain physical start combinations and Continuous cancellation, including pauses. Share configurable pump time, pause and cycle count across groups (defaults 10 s, 5 s, 5 cycles). Allow at most 20 s for each of the two times and 10 cycles.
 
 | Scope | Independent counters on the ESP32 |
 | --- | --- |
@@ -56,7 +56,7 @@ Groups can backflush simultaneously or alongside a shot on another group. Warn i
 
 Count actual dispensing, including short doses, manual stops and dose-learning shots. Exclude backflush and programming-entry flushes from beverage counts. Count physical use in wear metrics, counting shared pump time only once. Renaming or reprogramming never resets usage.
 
-Enable a per-group cleaning warning at 100 qualifying shots by default. Count shots lasting at least five seconds. Allow changing or disabling the interval. Show the warning, count and interval in app/HA. The app shows a due cleaning on the Machine tab, with the group on machines with two. Only a completed cleaning program or explicit cleaning reset clears that group’s count. No cleaning timestamp or diagnostic slot.
+Enable a per-group cleaning warning at 50 qualifying shots by default. Count shots lasting at least five seconds. Allow changing or disabling the interval. Show the warning, count and interval in app/HA. The app shows a due cleaning on the Machine tab, with the group on machines with two. Only a completed cleaning program or explicit cleaning reset clears that group’s count. No cleaning timestamp or diagnostic slot.
 
 Allow independent, group and machine resets in app and HA. A single reset never adjusts a parent total. Disable HA reset buttons by default and reject retained reset commands. Batch usage writes after ten shots or five minutes with changes, whichever comes first, at the next idle opportunity. Abrupt power loss can lose pending increments.
 
@@ -79,6 +79,8 @@ Remember multiple machines by immutable hardware ID. Reconnect to the last selec
 The app enters times in seconds and accepts every millisecond the machine can store, so showing and saving a learned time never rounds it. It shortens large numbers and long durations for reading. The diagnostic report keeps the raw values. The app names a group only on machines with two groups.
 
 A running shot shows its progress to the target as one bar, by pulses, weight or time, whichever ends it. The bar has a mark at the target and room for overshoot. Continuous and a dose being learned have no target and no bar.
+
+A running backflush shows its whole program as one bar, with flushes and pauses, and the time until it ends. The machine sends no times, so the app counts from the last flush or pause it saw begin. Until it has seen one, it shows no time. Without updates, the bar fills the current flush or pause and waits at its end.
 
 Settings in the app save the same way on every page. Save appears only after a real change and confirms with "Saved" once the machine confirmed the values. Leaving a page with unsaved input asks: Save, Discard or Stay. Save leaves only if it succeeded, and is not offered while the machine is busy, disconnected, another change is running or a value is invalid. If the app can't reconnect, it stops after a few attempts and returns to the start screen. While a page holds unsaved input, it stays open instead, and a message above the tabs offers a retry. Reading new values or reconnecting never replaces unsaved input, with two exceptions: changing the dose mode drops unsaved dose targets, and a typed password is dropped if its network or broker changed elsewhere. An unconfirmed write is reported and not repeated. If only the amount of a dose was saved and not its name, the page says so and keeps the name as unsaved input. While the machine is busy, input stays possible and blocked buttons are explained. Program by Weight blocks changes too, from Arm until its result is saved. Resets, pairing and mode changes are not input and apply at once.
 

@@ -52,4 +52,6 @@ test('seconds accept a point or a comma, up to three decimals and the range of t
   assert.strictEqual(parseSeconds('0', 1), undefined);
   assert.strictEqual(parseSeconds('0.000', 1), undefined);
   assert.strictEqual(parseSeconds('0.001', 1), 1);
+  assert.strictEqual(parseSeconds('20', 1, 20_000), 20_000);
+  assert.strictEqual(parseSeconds('20.001', 1, 20_000), undefined);
 });

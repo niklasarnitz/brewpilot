@@ -26,7 +26,7 @@ The encrypted read/notify characteristic `6E400012-B5A3-F393-E0A9-E50E24DCCA9E` 
 | 1 | u8 | Bits 0–7: boiler filling, pump requested, hot water running, group 1 dispensing, group 2 dispensing, group 1 installed, group 2 installed, flow meters installed |
 | 2, 3 | u8 each | Active key of group 1 and 2: 0 left single, 1 left double, 2 right single, 3 right double, 4 Continuous, 5 Continuous held, 6 backflush (also in pauses), 7 none |
 | 4 | u8 | Bits 0–4: being programmed (0 nothing, 1 group 1, 2 group 2, 3 hot water). Bits 5–7: no flow in group 1, no flow in group 2, boiler filling too long |
-| 5, 6 | u8 each | Backflush cycle of group 1 and 2: 1–255 including the pause after it, otherwise 0 |
+| 5, 6 | u8 each | Backflush cycle of group 1 and 2: 1–10 including the pause after it, otherwise 0 |
 | 7 | u8 | Model: 1 S27, 2 M29 |
 | 8, 10 | u16 each | Pulses since the shot started and target, group 1 |
 | 12, 14 | u16 each | The same for group 2 |
@@ -72,7 +72,7 @@ Dose fault 2 means wait and re-read Settings after idle recovery. The opaque dos
 
 After an uncertain hot water or scale write, edits to that record return a storage error until idle readback. Hot water reports zero while its duration is uncertain. The same goes for the machine name while it can't be read, and op 23 returns a storage error. A reported scale can still be the previous one, but cannot start a weight dose until verified.
 
-Cleaning state `0` is reliable, including defaults for an absent or dropped `CLEANING` record. Op 10 requires this state. Its nonzero mask selects fields with bits 0–3 in payload order; unselected words are ignored. State `2` means storage is temporarily unavailable, including after an uncertain write. Op 10 cannot save then; wait for idle recovery and read Settings again. The read values are then runtime fallbacks, not confirmed stored values. Cycles are 1–255, pump time must be positive, and reminder interval 0 disables reminders.
+Cleaning state `0` is reliable, including defaults for an absent or dropped `CLEANING` record. Op 10 requires this state. Its nonzero mask selects fields with bits 0–3 in payload order; unselected words are ignored. State `2` means storage is temporarily unavailable, including after an uncertain write. Op 10 cannot save then; wait for idle recovery and read Settings again. The read values are then runtime fallbacks, not confirmed stored values. Cycles are 1–10, pump time is 1–20000 ms, pause is 0–20000 ms, and reminder interval 0 disables reminders.
 
 Diagnostics events (op 4 kind 0) are a mutable index scan. Insertion at capacity or a clear can shift the events between reads without changing the count. The app retries once from index zero if it detects a shift or clear. Matching by stamp and event contents is best effort because identical occurrences have no distinct IDs. History (op 5) also scans a changing ring; rescan from slot zero and deduplicate by durable identity rather than slot.
 

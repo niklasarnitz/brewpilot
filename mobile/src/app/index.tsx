@@ -19,7 +19,7 @@ import { placeScales, scaleReading } from '@/lib/scales';
 
 export default function Dashboard() {
   const session = useSession();
-  const { snapshot, balance, check, reconnecting, offline, pulls, live, finishedShots, closeFinishedShot, shots, settings } = session;
+  const { snapshot, balance, check, reconnecting, offline, pulls, washes, live, finishedShots, closeFinishedShot, shots, settings } = session;
   const targetWeights = settings?.doseState === 'loaded' && settings.mode === 1 ? settings.targets : undefined;
   const largeText = useLargeText();
   if (!snapshot) return null;
@@ -72,7 +72,7 @@ export default function Dashboard() {
               learning={programming || (balance?.mode !== 1 && !!balance && balance.groups[i].phase !== 'idle')}
               meters={meters} number={number} programming={programming} pull={showTime ? pull : undefined}
               recorded={pull && !running ? recordedSeconds(pull, number, finishedShots, shots) : undefined}
-              scale={reading(scales.groups[i])} settings={settings} twoGroups={twoGroups} />
+              scale={reading(scales.groups[i])} settings={settings} twoGroups={twoGroups} wash={washes[i]} />
           );
         })}
       </View>

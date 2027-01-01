@@ -214,7 +214,7 @@ static void testDetails(const char *device)
     snapshot.teaMs = 731;
     snapshot.usage.groups[0][size_t(usage::Group::Interrupted)] = 19;
     snapshot.settings.pauseMs = 0;
-    snapshot.settings.cycles = 255;
+    snapshot.settings.cycles = 10;
     snapshot.cleaning.sinceCleaning[0] = 101;
     snapshot.cleaning.reminder[0] = true;
     snapshot.cleaning.concurrentBrewing = true;
@@ -239,7 +239,7 @@ static void testDetails(const char *device)
     for (auto expected : {R"("usage_pump_ms":18446744073709551615)", R"("usage_group1_interrupted":19)", R"("usage_group1_shots":)", R"("usage_hot_water":)",
                           R"("usage_uptime_ms":60000)", R"("hot_water_ms":731)",
                           R"("group1_since_cleaning":101)", R"("group1_cleaning_due":"ON")", R"("cleaning_concurrent":"ON")",
-                          R"("cleaning_cycles":255)", R"("cleaning_pause_ms":0)", R"("wifi_rssi":-72)", R"("nvs_free":24)",
+                          R"("cleaning_cycles":10)", R"("cleaning_pause_ms":0)", R"("wifi_rssi":-72)", R"("nvs_free":24)",
                           R"("probe_raw":274)", R"("scale":"06:05:04:03:02:01/1/1")", R"("dose_mode":"Timed")",
                           R"("timed_left_single":null)", R"("timed_left_double":23456)", R"("name_left_single":"Left single")",
                           R"("name_left_double":"Café \"Nord\"\\\u000a")"})
@@ -319,6 +319,9 @@ static void testDetails(const char *device)
     assert(renamed.count(std::string("homeassistant/sensor/") + device + "/group2_scale_weight/config") == (groupCount == 2));
     assert(renamed.at(base + "/confirm_mode_timed/config").find(R"("payload_press":"example-ticket:4294967295")") != std::string::npos);
     assert(renamed.at(base + "/reset_usage/config").find(R"("payload_press":"example-ticket:PRESS")") != std::string::npos);
+    for (auto [key, range] : {std::pair{"cleaning_pump_ms", R"("min":1,"max":20000,)"},
+                              {"cleaning_pause_ms", R"("min":0,"max":20000,)"}, {"cleaning_cycles", R"("min":1,"max":10,)"}})
+        assert(renamed.at(std::string("homeassistant/number/") + device + "/" + key + "/config").find(range) != std::string::npos);
     assert(original.size() == renamed.size());
     size_t resets = 0;
     for (const auto &[topic, config] : renamed)
@@ -389,8 +392,9 @@ int main()
         assert(parse(key, value).kind == Kind::None);
 
     assert(is(parse("cleaning_pause_ms", "0"), Kind::Cleaning, 1, 0));
-    assert(is(parse("cleaning_pump_ms", "4294967295"), Kind::Cleaning, 0, UINT32_MAX));
-    assert(is(parse("cleaning_cycles", "255"), Kind::Cleaning, 2, 255));
+    assert(is(parse("cleaning_pause_ms", "20000"), Kind::Cleaning, 1, 20000));
+    assert(is(parse("cleaning_pump_ms", "20000"), Kind::Cleaning, 0, 20000));
+    assert(is(parse("cleaning_cycles", "10"), Kind::Cleaning, 2, 10));
     assert(is(parse("cleaning_reminder_every", "0"), Kind::Cleaning, 3, 0));
     assert(is(parse("program_weight", "38.7"), Kind::ProgramWeight, 0, 387));
     assert(is(parse("timed_right_single", "27777"), Kind::TimedDose, 2, 27777));
@@ -417,7 +421,8 @@ int main()
         assert(parse("scale", bad).kind == Kind::None);
     for (const auto *key : {"hot_water", "start", "stop", "pump", "group1_backflush", "reset_usage_group10"})
         assert(parse(key, "PRESS").kind == Kind::None);
-    for (const auto &[key, value] : {std::pair{"cleaning_pump_ms", "0"}, {"cleaning_cycles", "256"},
+    for (const auto &[key, value] : {std::pair{"cleaning_pump_ms", "0"}, {"cleaning_pump_ms", "20001"},
+                                     {"cleaning_pause_ms", "20001"}, {"cleaning_cycles", "11"},
                                      {"program_weight", "100.1"}, {"reset_usage", "press"}, {"timed_right_single", "0"}})
         assert(parse(key, value).kind == Kind::None);
     for (const auto &name : {std::string(""), std::string(32, 'x'),

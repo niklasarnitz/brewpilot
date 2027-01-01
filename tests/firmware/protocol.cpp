@@ -81,8 +81,8 @@ void wireCleaning()
     request.size = (sizeof(golden) - 1) / 2;
     for (size_t i = 0; i < request.size; ++i)
         request.bytes[i] = std::stoi(std::string(golden + i * 2, 2), nullptr, 16);
-    require(client.send(request).bytes[headerSize] == uint8_t(Result::Ok) && volumes.cleaning.settings().cycles == 255,
-            "app's masked cleaning command reaches firmware with the full cycle count");
+    require(client.send(request).bytes[headerSize] == uint8_t(Result::Ok) && volumes.cleaning.settings().cycles == 10,
+            "app's masked cleaning command reaches firmware with the largest cycle count");
     client.id = 1;
     auto edit = words({0, 321, 0, 0});
     edit.insert(edit.begin(), 0);
@@ -91,7 +91,7 @@ void wireCleaning()
     client.call(Op::SetCleaning, edit, Result::Invalid);
     edit[0] = 2;
     client.call(Op::SetCleaning, edit);
-    require(state() == 0 && volumes.cleaning.settings().pauseMs == 321 && volumes.cleaning.settings().cycles == 255,
+    require(state() == 0 && volumes.cleaning.settings().pauseMs == 321 && volumes.cleaning.settings().cycles == 10,
             "a second partial edit preserves the first edit and ignores unselected values");
 
     const auto saved = testBlobs.at("CLEANING");

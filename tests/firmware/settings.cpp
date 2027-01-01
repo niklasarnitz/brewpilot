@@ -484,7 +484,7 @@ void teaRecovery()
             diagnostics::journal.clear();
         }
         else
-            require(m.volumes.cleaning.edit(4, {8000, 123, 17, 12}, false) == CommandResult::StorageError,
+            require(m.volumes.cleaning.edit(4, {8000, 123, 7, 12}, false) == CommandResult::StorageError,
                     "cleaning edits wait for the storage read");
         m.tick(Event::NONE, Event::NONE, false, 4999);
         require(m.volumes.tea.duration() == before, "failed recovery waits another five seconds");

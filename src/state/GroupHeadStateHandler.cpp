@@ -367,8 +367,7 @@ void GroupHeadStateHandler::handleAutoBackflush(uint32_t now)
         return;
     }
 
-    // Consume elapsed time between adjacent loop passes. A phase lasting UINT32_MAX ms
-    // can finish after the clock wraps past its start without missing the deadline.
+    // Consume elapsed time between adjacent loop passes, so the clock may wrap during a phase.
     const uint32_t elapsed = now - washSampledAt;
     washSampledAt = now;
     if (elapsed < washRemainingMs)

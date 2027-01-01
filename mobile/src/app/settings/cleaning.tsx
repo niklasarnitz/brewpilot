@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { type Cleaning as CleaningValues, type MachineCommands, parseUnsigned } from '@/ble/machine-settings';
+import { cleaningLimits, type Cleaning as CleaningValues, type MachineCommands, parseUnsigned } from '@/ble/machine-settings';
 import { hasTwoGroups } from '@/ble/protocol';
 import { type CommandForm, CommandPage } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
@@ -28,9 +28,9 @@ export default function Cleaning() {
 
 // Ranges as in the machine protocol.
 const parsers: Record<keyof CleaningValues, (text: string) => number | undefined> = {
-  pumpMs: (text) => parseSeconds(text, 1),
-  pauseMs: (text) => parseSeconds(text),
-  cycles: (text) => parseUnsigned(text, 1, 255),
+  pumpMs: (text) => parseSeconds(text, 1, cleaningLimits.phaseMs),
+  pauseMs: (text) => parseSeconds(text, 0, cleaningLimits.phaseMs),
+  cycles: (text) => parseUnsigned(text, 1, cleaningLimits.cycles),
   reminderEvery: (text) => parseUnsigned(text),
 };
 const parse = (key: keyof CleaningValues, text: string) => parsers[key](text);
@@ -80,7 +80,7 @@ function CleaningContent(form: CommandForm<CleaningData>) {
       <Save {...form.saver}
         blocked={form.saver.blocked ?? (unavailable ? 'Cleaning settings are temporarily unavailable.' : undefined)}
         changed={changed.length > 0} discard={edits.discard}
-        invalid={edits.valid ? undefined : 'Enter a pump time above 0 and 1 to 255 cycles. Times allow up to three decimals, the rest whole numbers.'}
+        invalid={edits.valid ? undefined : 'Enter a pump time above 0, a pump time and pause of at most 20 s, and 1 to 10 cycles. Times allow up to three decimals, the rest whole numbers.'}
         save={save} />
     </>
   );
