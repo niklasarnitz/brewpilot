@@ -166,6 +166,16 @@ module.exports = defineConfig([
           message: 'Set the spacing of a vertical stack with VStack, or spacing on a Card.',
         },
         {
+          // The same classes kept in a variable first.
+          selector: `VariableDeclarator > Literal.init[value=/${gap}/]:not([value=/flex-row/])`,
+          message: 'Set the spacing of a vertical stack with VStack, or spacing on a Card.',
+        },
+        {
+          // no-restricted-imports misses Animated.FlatList.
+          selector: ':matches(MemberExpression, JSXMemberExpression)[property.name=/^(FlatList|SectionList|VirtualizedList)$/]',
+          message: 'Use List from @/components/ui/list.',
+        },
+        {
           selector: "MemberExpression:matches([property.name='toSorted'], [property.value='toSorted'])",
           message: 'Hermes has no toSorted. Use [...items].sort(…).',
         },
