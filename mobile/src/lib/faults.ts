@@ -13,10 +13,10 @@ export type ActiveFaults = Readonly<Record<number, number>>;
 
 // Everything that is wrong with the machine right now.
 export function currentFaults({ snapshot, settings, balance, active }: Readonly<{
-  snapshot: Snapshot;
-  settings?: Pick<MachineSettings, 'doseState'>;
-  balance?: Pick<NonNullable<Session['balance']>, 'mode' | 'monitorLost' | 'groups'>;
   active: ActiveFaults;
+  balance?: Pick<NonNullable<Session['balance']>, 'groups' | 'mode' | 'monitorLost'>;
+  settings?: Pick<MachineSettings, 'doseState'>;
+  snapshot: Snapshot;
 }>) {
   const { groups, boilerFillWarning } = snapshot;
   const twoGroups = hasTwoGroups(snapshot);
@@ -28,14 +28,14 @@ export function currentFaults({ snapshot, settings, balance, active }: Readonly<
     faults.push(`${dosesUnavailable}.`);
   if (groups.some((group) => group.cycle) && groups.some((group) => group.extracting && !group.cycle))
     faults.push('Cleaning and brewing are active at the same time.');
-  groups.forEach((group, i) => {
+  for (const [i, group] of groups.entries()) {
     const name = twoGroups ? `Group ${i + 1}: ` : '';
     if (group.noFlow)
       faults.push(`${name}No flow detected for 15 seconds. Check the shot or press STOP on the machine.`);
     const scale = balance?.mode === 1 && !balance.monitorLost ? balance.groups[i] : undefined;
     if (group.extracting && scale?.phase === 'running' && scale.link !== 3)
       faults.push(`${name}Scale signal lost. Water keeps running. Watch the cup and press STOP on the machine.`);
-  });
+  }
   for (const code of lastingCodes) {
     let contexts = activeContexts(code, active[code] ?? 0);
     if (code === 0 && unavailable) contexts &= ~1; // The line above already says it.

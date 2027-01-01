@@ -38,17 +38,20 @@
     "eslint-config-expo": "~58.0.4",
     "eslint-plugin-better-tailwindcss": "^4.12.0",
     "eslint-plugin-no-relative-import-paths": "^1.7.3",
+    "eslint-plugin-perfectionist": "^5.14.0",
+    "eslint-plugin-unicorn": "^65.0.1",
     "prettier-plugin-tailwindcss": "^0.5.11",
     "tailwindcss": "^3.4.17",
     "tsx": "^4.23.16",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.75.0"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "lint": "expo lint",
+    "lint": "expo lint --no-cache",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test",
     "check": "npm run lint && npm run typecheck && npm test"

@@ -1,23 +1,24 @@
-import { use, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  FlatList,
-  Platform,
-  Pressable,
-  View,
   type ListRenderItem,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { confirmChange } from '@/lib/confirm-change';
+import type { LogLine } from '@/ble/machine-connection';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
 import { Filter } from '@/components/ui/choice';
 import { Field } from '@/components/ui/field';
+import { List, type ListRef } from '@/components/ui/list';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
-import type { LogLine } from '@/ble/machine-connection';
+import { VStack } from '@/components/ui/vstack';
+import { useSession } from '@/context/machine';
+import { confirmChange } from '@/lib/confirm-change';
 import { filterLogs } from '@/lib/log-filters';
 
 // Scrolled this little, only the padding below the newest line is hidden.
@@ -28,11 +29,11 @@ const edges = Platform.OS === 'ios' ? ['bottom'] as const : [];
 
 const lineKey = ({ id }: LogLine) => String(id);
 const renderLine: ListRenderItem<LogLine> = ({ item }) => (
-  <Text selectable variant="detail" className="font-mono">
-    <Text variant="detail" tone="muted" className="font-mono">
+  <Text className="font-mono" selectable variant="detail">
+    <Text className="font-mono" tone="muted" variant="detail">
       {item.time}{' '}
     </Text>
-    <Text variant="detail" tone="accent" className="font-mono">
+    <Text className="font-mono" tone="accent" variant="detail">
       {item.source}{' '}
     </Text>
     {item.text}
@@ -40,93 +41,92 @@ const renderLine: ListRenderItem<LogLine> = ({ item }) => (
 );
 
 export default function Logs() {
-  const { lines, clear } = use(MachineContext)!;
+  const { lines, clear } = useSession();
   // The lines from when the user scrolled away from the newest one, so that reading older ones is not disturbed.
   const [held, setHeld] = useState<LogLine[]>();
   const [paused, setPaused] = useState<LogLine[]>();
   const [source, setSource] = useState('');
   const [search, setSearch] = useState('');
-  const list = useRef<FlatList<LogLine>>(null);
+  const list = useRef<ListRef<LogLine>>(null);
   const buffer = held ?? paused ?? lines;
   const sources = useMemo(() => {
     const names = [...new Set(buffer.map((line) => line.source).filter(Boolean))];
     return ['', ...names.sort((left, right) => left.localeCompare(right))];
   }, [buffer]);
   const sourceIndex = Math.max(0, sources.indexOf(source));
-  // Newest first, because the list is inverted: it starts and stays at the newest line without scrolling.
-  const shown = useMemo(() => filterLogs(buffer, sources[sourceIndex], search).reverse(), [buffer, sources, sourceIndex, search]);
+  // Newest first, as a feed takes it.
+  const shown = useMemo(() => filterLogs(buffer, sources[sourceIndex], search).toReversed(), [buffer, sources, sourceIndex, search]);
 
-  function hold({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) {
+  const hold = useCallback(({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
     const atEnd = nativeEvent.contentOffset.y <= endSlack;
     setHeld((old) => atEnd ? undefined : old ?? buffer);
-  }
-  function jump() {
+  }, [buffer]);
+  const jump = useCallback(() => {
     setHeld(undefined);
     list.current?.scrollToOffset({ offset: 0, animated: false });
-  }
-  function togglePause() {
+  }, []);
+  const togglePause = useCallback(() => {
     setPaused(paused ? undefined : buffer);
     if (paused) jump();
-  }
-  function find(text: string) {
+  }, [buffer, jump, paused]);
+  const find = useCallback((text: string) => {
     setHeld(undefined);
     setSearch(text);
-  }
-  function choose(index: number) {
+  }, []);
+  const choose = useCallback((index: number) => {
     setHeld(undefined);
     setSource(sources[index]);
-  }
-  function confirmClear() {
+  }, [sources]);
+  const confirmClear = useCallback(() => {
     confirmChange('Clear logs?', 'This removes the lines shown in the app.', 'Clear', () => {
       setPaused(undefined);
       setHeld(undefined);
       clear();
     });
-  }
+  }, [clear]);
 
   return (
-    <SafeAreaView edges={edges} className="flex-1 gap-3 bg-page px-4 pt-4 ios:px-5">
-      <Card className="gap-3">
-        <Field accessibilityLabel="Search logs" placeholder="Search logs" autoCorrect={false} onChangeText={find} />
-        <View className="flex-row">
-          <Filter label="Subsystem" options={['All', ...sources.slice(1)]} value={sourceIndex} onChange={choose} />
+    <SafeAreaView className="flex-1 bg-page px-4 pt-4 ios:px-5" edges={edges}>
+      <VStack className="flex-1">
+        <Card spacing={3}>
+          <Field accessibilityLabel="Search logs" autoCorrect={false} onChangeText={find} placeholder="Search logs" />
+          <View className="flex-row">
+            <Filter label="Subsystem" onChange={choose} options={['All', ...sources.slice(1)]} value={sourceIndex} />
+          </View>
+        </Card>
+        <View className="flex-row flex-wrap items-center justify-between gap-2">
+          <Action label={paused ? 'Resume' : 'Pause'} run={togglePause} />
+          <Action destructive label="Clear" off={buffer.length === 0 && lines.length === 0} run={confirmClear} />
+          <ExportDiagnostics />
         </View>
-      </Card>
-      <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <Action label={paused ? 'Resume' : 'Pause'} run={togglePause} />
-        <Action destructive label="Clear" off={!buffer.length && !lines.length} run={confirmClear} />
-        <ExportDiagnostics />
-      </View>
-      <View className="mb-3 flex-1">
-        <FlatList
-          // A new search starts at the newest line again.
-          key={`${source}:${search}`}
-          ref={list}
-          inverted
-          className="flex-1 rounded-3xl bg-card"
-          // Inverted, the end is the top: few lines start there.
-          contentContainerClassName="grow justify-end gap-2 p-4"
-          data={shown}
-          keyExtractor={lineKey}
-          // Enough to fill the screen at once.
-          initialNumToRender={40}
-          onScroll={hold}
-          keyboardShouldPersistTaps="handled"
-          ListEmptyComponent={<Text tone="muted">{buffer.length ? 'No matching logs.' : 'Waiting for machine logs…'}</Text>}
-          renderItem={renderLine}
-        />
-        {!!held && shown.length > 0 && (
-          <Pressable
-            accessibilityRole="button"
-            onPress={jump}
-            className="absolute bottom-4 self-center rounded-full bg-accent px-4 py-2 active:opacity-70"
-          >
-            <Text variant="detail" className="font-semibold text-page">
-              Jump to latest
-            </Text>
-          </Pressable>
-        )}
-      </View>
+        <View className="mb-3 flex-1">
+          <List
+            // A new search starts at the newest line again.
+            key={`${source}:${search}`}
+            ref={list}
+            data={shown}
+            // Enough to fill the screen at once.
+            initialNumToRender={40}
+            keyboardShouldPersistTaps="handled"
+            keyExtractor={lineKey}
+            kind="feed"
+            ListEmptyComponent={<Text tone="muted">{buffer.length > 0 ? 'No matching logs.' : 'Waiting for machine logs…'}</Text>}
+            onScroll={hold}
+            renderItem={renderLine}
+          />
+          {!!held && shown.length > 0 && (
+            <Pressable
+              accessibilityRole="button"
+              className="absolute bottom-4 self-center rounded-full bg-accent px-4 py-2 active:opacity-70"
+              onPress={jump}
+            >
+              <Text className="font-semibold text-page" variant="detail">
+                Jump to latest
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      </VStack>
     </SafeAreaView>
   );
 }

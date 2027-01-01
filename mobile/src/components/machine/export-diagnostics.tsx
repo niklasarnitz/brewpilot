@@ -1,19 +1,19 @@
-import { use, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Share } from 'react-native';
 import { machineCommands, readDiagnosticTotals, readEvents } from '@/ble/machine-settings';
 import { Action } from '@/components/ui/action';
-import { MachineContext, supportsCommands } from '@/context/machine';
+import { supportsCommands, useSession } from '@/context/machine';
 import { diagnosticReport } from '@/lib/diagnostic-report';
 
 export function ExportDiagnostics() {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const [sharing, setSharing] = useState<{ machineId: typeof session.machineId }>();
   const active = useRef<typeof sharing>(undefined);
   const latest = useRef(session);
   useEffect(() => { latest.current = session; }, [session]);
   useEffect(() => () => { active.current = undefined; }, [session.machineId]);
 
-  async function share() {
+  const share = useCallback(async () => {
     if (active.current) return;
     const owner = { machineId: session.machineId };
     active.current = owner;
@@ -31,7 +31,7 @@ export function ExportDiagnostics() {
         title: 'BrewPilot diagnostic report',
         message: diagnosticReport({
           board, snapshot, balance, mqtt, settings, health, counters, events, totals,
-          lines: hasLogs || lines.length ? lines : undefined,
+          lines: hasLogs || lines.length > 0 ? lines : undefined,
         }),
       });
     } catch {
@@ -40,8 +40,8 @@ export function ExportDiagnostics() {
       if (active.current === owner) active.current = undefined;
       setSharing((current) => current === owner ? undefined : current);
     }
-  }
+  }, [session]);
 
   const preparing = !!sharing && sharing.machineId === session.machineId;
-  return <Action label={preparing ? 'Preparing report…' : 'Export report'} off={preparing || session.reconnecting} run={() => void share()} />;
+  return <Action label={preparing ? 'Preparing report…' : 'Export report'} off={preparing || session.reconnecting} run={share} />;
 }

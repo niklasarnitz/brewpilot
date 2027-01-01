@@ -5,7 +5,7 @@ import { transferProgress, updateRequest, uploadFirmware } from '@/ble/ota';
 const service = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 const control = '6e400008-b5a3-f393-e0a9-e50e24dcca9e';
 const data = '6e400009-b5a3-f393-e0a9-e50e24dcca9e';
-const image = Uint8Array.from({ length: 12000 }, (_, i) => i % 251);
+const image = Uint8Array.from({ length: 12_000 }, (_, i) => i % 251);
 const signature = Uint8Array.from({ length: 64 }, (_, i) => 100 + i);
 
 function status(phase, result = 0, received = 0, size = image.length) {
@@ -60,35 +60,35 @@ test('waits for receiving, caps payloads, retries from the board offset and veri
     status(1),
     status(2),
     status(2, 0, 3556),
-    status(2, 0, 11684),
-    status(3, 10, 12000),
+    status(2, 0, 11_684),
+    status(3, 10, 12_000),
   );
   await m.run();
-  assert.deepEqual(m.commands, [[3, 0xe0, 0x2e, 0, 0, ...signature]]);
+  assert.deepEqual(m.commands, [[3, 0xE0, 0x2E, 0, 0, ...signature]]);
   assert.deepEqual(m.reads, [0, 0, 16, 32, 33]);
   assert.deepEqual(m.packets, [
     ...Array.from({ length: 16 }, (_, i) => [508 * i, 508]),
     ...Array.from({ length: 16 }, (_, i) => [3556 + 508 * i, 508]),
-    [11684, 316],
+    [11_684, 316],
   ]);
   assert.deepEqual(
     m.progress.map((p) => p.fraction ?? p.phase),
-    [3556 / 12000, 11684 / 12000, 'installed'],
+    [3556 / 12_000, 11_684 / 12_000, 'installed'],
   );
 });
 
 test('uses negotiated MTU and never treats a complete write as installation', async () => {
-  const m = machine(status(2), status(2, 0, 8188), status(3, 0, 12000));
+  const m = machine(status(2), status(2, 0, 8188), status(3, 0, 12_000));
   m.device.mtu = 185;
   await assert.rejects(m.run(), /not confirmed/);
   assert.deepEqual(m.reads, [0, 46, 68]);
   assert.deepEqual(m.packets, [
     ...Array.from({ length: 67 }, (_, i) => [178 * i, 178]),
-    [11926, 74],
+    [11_926, 74],
   ]);
   assert.deepEqual(
     m.progress.map((p) => p.fraction),
-    [8188 / 12000],
+    [8188 / 12_000],
   );
   assert.deepEqual(m.commands.at(-1), [2]);
 });
@@ -109,7 +109,7 @@ test('rejects board failures, malformed status and unrelated sessions before sen
 });
 
 test('bounds retries without acknowledged progress', async () => {
-  const m = machine(...Array(10).fill(status(2)));
+  const m = machine(...Array.from({ length: 10 }, () => status(2)));
   m.device.mtu = 23;
   await assert.rejects(m.run(), /stalled/);
   assert.deepEqual(m.reads, [0, 48, 96, 144, 192, 240, 288]);
@@ -145,7 +145,7 @@ test('times out even if a native control write never returns', async (t) => {
     return new Promise(() => {});
   };
   const upload = m.run();
-  t.mock.timers.tick(10000);
+  t.mock.timers.tick(10_000);
   await assert.rejects(upload, /timed out/);
   assert.deepEqual(m.commands, [[2]]);
 });

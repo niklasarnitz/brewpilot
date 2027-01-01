@@ -47,7 +47,7 @@ export function commandSession(hello: Uint8Array, exchange: (frame: Uint8Array) 
     throw new Error('Invalid machine session');
   let nextId = 1;
   return async (operation, payload) => {
-    if (nextId > 0xffffffff) throw new Error('Machine session expired');
+    if (nextId > 0xFFFFFFFF) throw new Error('Machine session expired');
     const id = nextId++;
     const frame = new Uint8Array(requestHeader + payload.length);
     frame[0] = version;
@@ -76,7 +76,7 @@ export function pendingBleReply(bytes: Uint8Array, frame: Uint8Array) {
   return reply.result === 6 && reply.id === id && reply.operation === frame[1];
 }
 
-type Link = { request: MachineRequest; failed: () => void };
+type Link = { failed: () => void; request: MachineRequest };
 
 // A router lives for one selection. Reconnecting replaces its link, never its machine ID.
 export function createCommandRouter(machineId: string) {
@@ -98,7 +98,7 @@ export function createCommandRouter(machineId: string) {
     request(operation: number, payload: Uint8Array) {
       if (!Number.isInteger(operation) || operation < 1 || operation > 255 || payload.length > requestLimit - requestHeader)
         return Promise.reject(new Error('Invalid machine command'));
-      const bytes = payload.slice();
+      const bytes = new Uint8Array(payload);
       const readOnly = reads.has(operation);
       const run = tail.then(async () => {
         const current = link;

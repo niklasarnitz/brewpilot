@@ -1,6 +1,6 @@
-import { use, useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, View } from 'react-native';
 import { router, Stack, useFocusEffect, usePreventRemove } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Pressable, View } from 'react-native';
 import { machineCommands, parseTarget } from '@/ble/machine-settings';
 import { errorText, hasTwoGroups } from '@/ble/protocol';
 import { DoseName } from '@/components/dose-name';
@@ -13,7 +13,7 @@ import { Notice } from '@/components/ui/notice';
 import { ProgressBar } from '@/components/ui/progress-bar';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
-import { MachineContext, supportsCommands, type Session } from '@/context/machine';
+import { type Session, supportsCommands, useSession } from '@/context/machine';
 import { armBlock } from '@/lib/activities';
 import { doseName, spokenDose, weighedTenths } from '@/lib/doses';
 import { tenths } from '@/lib/format';
@@ -21,14 +21,14 @@ import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-com
 import { holdScale } from '@/lib/open-scale';
 import {
   armRun, canArmWeight, closesAt, doneStep, endWeightLearning, followRun, isProgramShot, learnedDose, notInBrewByWeight,
-  programFailure, programStep, programSteps, shotCorrection, startRun, supportsWeightLearning, type ProgramRun,
+  programFailure, type ProgramRun, programStep, programSteps, shotCorrection, startRun, supportsWeightLearning,
 } from '@/lib/program-progress';
 import { programScales } from '@/lib/scales';
 
 // Each step of the shot: done, the one in progress, failed or still ahead.
-function Steps({ step, busy, failed }: Readonly<{ step: number; busy: boolean; failed: boolean }>) {
+function Steps({ step, busy, failed }: Readonly<{ busy: boolean; failed: boolean; step: number }>) {
   return (
-    <Card className="gap-2">
+    <Card spacing={2}>
       {programSteps.map((name, i) => {
         const done = i < step || (i === doneStep && step === doneStep && !failed);
         const current = i === step && !done;
@@ -58,25 +58,25 @@ function Steps({ step, busy, failed }: Readonly<{ step: number; busy: boolean; f
 function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: number }>) {
   const weight = grams === null ? 'No weight' : `${grams.toFixed(1)} grams`;
   return (
-    <ProgressBar amount={grams === null ? null : grams * 10} target={target} closed={closesAt(target)}
-      label={`${weight} of ${tenths(target)}`} />
+    <ProgressBar amount={grams === null ? null : grams * 10} closed={closesAt(target)} label={`${weight} of ${tenths(target)}`}
+      target={target} />
   );
 }
 
 function SessionScale({ balance, starting }: Readonly<{ balance: Session['balance']; starting: boolean }>) {
-  const { snapshot, check } = use(MachineContext)!;
+  const { snapshot, check } = useSession();
   const { readings, missing } = programScales(balance, {
     twoGroups: hasTwoGroups(snapshot), separate: check.assignments && !!check.assignments.secondary, starting,
   });
   return (
-    <Card className="gap-3">
+    <Card spacing={3}>
       {readings.map(({ name, ...reading }) => (
         <View key={name ?? 'scale'}>
           {name && <Text className="font-medium">{name}</Text>}
           <ScaleStatus {...reading} />
         </View>
       ))}
-      {missing && !isProgramShot(balance?.programState) && <Text variant="detail" tone="muted">{missing}</Text>}
+      {missing && !isProgramShot(balance?.programState) && <Text tone="muted" variant="detail">{missing}</Text>}
     </Card>
   );
 }
@@ -105,8 +105,8 @@ type Command = 'arm' | 'cancel';
 // Compares the settings from before arming with a fresh read to name the key and its new amount.
 function SavedDose({ armed, last, baseline, request }: Readonly<{
   armed?: number;
-  last: number | null;
   baseline?: ProgramRun['baseline'];
+  last: number | null;
   request: Session['request'];
 }>) {
   const [result, setResult] = useState<{ dose?: ReturnType<typeof learnedDose> }>();
@@ -124,8 +124,8 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
   const final = last === null ? undefined : Math.round(last * 10);
   const reading = !result && baseline?.request === request;
   return (
-    <Card className="gap-2">
-      {dose ? <DoseName className="font-medium" button={dose.button} name={dose.title} /> : <Text className="font-medium">Dose saved</Text>}
+    <Card spacing={2}>
+      {dose ? <DoseName button={dose.button} className="font-medium" name={dose.title} /> : <Text className="font-medium">Dose saved</Text>}
       {dose && <Text variant="detail">{dose.change}</Text>}
       {armed !== undefined && last !== null && (
         <>
@@ -142,7 +142,7 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
         </>
       )}
       {!dose && (
-        <Text variant="detail" tone="muted">
+        <Text tone="muted" variant="detail">
           {reading ? 'Reading the saved dose…' : 'Check Doses for the saved amount.'}
         </Text>
       )}
@@ -150,23 +150,42 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
   );
 }
 
+type Remembered = Readonly<{ button: number; name: string; weight: string }>;
+
+function RememberedDose({ button, name, weight, off, fill }: Readonly<{ fill: (weight: string) => void; off: boolean }> & Remembered) {
+  const press = useCallback(() => fill(weight), [fill, weight]);
+  return (
+    <Pressable accessibilityLabel={`Use ${weight} g, ${spokenDose(name, button)}`} accessibilityRole="button"
+      accessibilityState={{ disabled: off }} className="min-h-12 flex-row items-center justify-between gap-3 active:opacity-60"
+      disabled={off} onPress={press}>
+      <DoseName button={button} name={name} />
+      <Text className="shrink-0" tone={off ? 'muted' : 'accent'}>{`Use\u00A0${weight}\u00A0g`}</Text>
+    </Pressable>
+  );
+}
+
 function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, connected, sending, arming, blocked, arm }: Readonly<{
-  value: string;
-  onChange: (value: string) => void;
-  remembered: { button: number; name: string; weight: string }[];
+  arm: (target: number) => void;
   armed?: number;
   armedOnMachine: boolean;
-  connected: boolean;
-  sending: boolean;
   arming: boolean;
   blocked: boolean;
-  arm: (target: number) => void;
+  connected: boolean;
+  onChange: (value: string) => void;
+  remembered: Remembered[];
+  sending: boolean;
+  value: string;
 }>) {
   const target = parseTarget(value, 1) ?? 0;
   const invalid = !target;
   const ready = armedOnMachine && armed === target;
   // The field is uncontrolled, so a remembered weight remounts it.
   const [fills, setFills] = useState(0);
+  const fill = useCallback((weight: string) => {
+    onChange(weight);
+    setFills((count) => count + 1);
+  }, [onChange]);
+  const press = useCallback(() => arm(target), [arm, target]);
 
   // Editing the field never changes the target already armed on the machine.
   function hint() {
@@ -187,43 +206,37 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
   }
 
   if (!connected) return (
-    <Text variant="detail" tone="muted">
+    <Text tone="muted" variant="detail">
       Turn on an Acaia, Bookoo or Felicita Arc near the machine, set it to grams and disconnect
       it from other apps.
     </Text>
   );
   return (
-    <Card className="gap-3">
+    <Card spacing={3}>
       <NumberField
         key={fills}
-        label="Target weight (g)"
         accessibilityLabel="Target weight in grams"
         decimal
-        editable={!sending}
         defaultValue={value}
+        editable={!sending}
+        label="Target weight (g)"
         onChangeText={onChange}
       />
-      {remembered.map(({ button, name, weight }) => (
-        <Pressable key={button} accessibilityRole="button" accessibilityLabel={`Use ${weight} g, ${spokenDose(name, button)}`}
-          accessibilityState={{ disabled: sending }} disabled={sending}
-          onPress={() => { onChange(weight); setFills((count) => count + 1); }}
-          className="min-h-12 flex-row items-center justify-between gap-3 active:opacity-60">
-          <DoseName button={button} name={name} />
-          <Text tone={sending ? 'muted' : 'accent'} className="shrink-0">{`Use\u00a0${weight}\u00a0g`}</Text>
-        </Pressable>
-      ))}
-      <Text variant="detail" tone={invalid ? 'error' : 'muted'}>{hint()}</Text>
+      {remembered.map((dose) => <RememberedDose key={dose.button} {...dose} fill={fill} off={sending} />)}
+      <Text tone={invalid ? 'error' : 'muted'} variant="detail">{hint()}</Text>
       {armedOnMachine && (
-        <Text variant="detail" tone="muted">Disarms after two minutes without a dose key.</Text>
+        <Text tone="muted" variant="detail">Disarms after two minutes without a dose key.</Text>
       )}
-      <Action primary label={label()} off={blocked || sending || invalid || ready} run={() => arm(target)} />
+      <Action label={label()} off={blocked || sending || invalid || ready} primary run={press} />
     </Card>
   );
 }
 
+const goBack = () => router.back();
+
 // One weighed shot teaches a dose key its pulses or valve-open time.
 export default function ProgramByWeight() {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const balance = session.balance;
   const machineState = balance?.programState ?? 'idle';
   const phase = balance?.phase;
@@ -247,7 +260,8 @@ export default function ProgramByWeight() {
   const { target: armed, baseline, last, reached } = followed;
   const timed = baseline?.settings.mode === 2;
   // The machine keeps an earlier result. Without one of this visit the page starts over.
-  const state = machineState === 'saved' || machineState === 'failed' ? (followed.result ? machineState : 'idle') : machineState;
+  const ended = machineState === 'saved' || machineState === 'failed';
+  const state = ended && !followed.result ? 'idle' : machineState;
   const latest = useRef({ session, blocked, own: followed.own });
   const mounted = useRef(false);
   const inFlight = useRef<Command>(undefined);
@@ -256,7 +270,7 @@ export default function ProgramByWeight() {
     latest.current = { session, blocked, own: followed.own };
   });
 
-  async function send(command: Command, targetTenths = 0) {
+  const send = useCallback(async (command: Command, targetTenths = 0) => {
     const current = latest.current;
     const { balance, request, machineId } = current.session;
     const canceling = command === 'cancel';
@@ -284,18 +298,20 @@ export default function ProgramByWeight() {
       if (settings) sent = (unsure) => setRun((old) => armRun(old, targetTenths, { settings, request }, unsure));
       await balance.program(command, targetTenths);
       if (sameConnection()) sent?.();
-    } catch (e) {
+    } catch (error) {
       // The machine may have armed without its reply getting through.
-      if (e instanceof UncertainMachineWrite) sent?.(true);
-      const refused = e instanceof MachineCommandRejected && e.result === 1;
+      if (error instanceof UncertainMachineWrite) sent?.(true);
+      const refused = error instanceof MachineCommandRejected && error.result === 1;
       if (canceling) setError(cancelWarning);
       else setError(refused ? 'Not armed: the machine is busy or its keypad is being programmed. Try again when that is finished.'
-        : errorText(e, 'Not confirmed. Check your connection to the machine.'));
+        : errorText(error, 'Not confirmed. Check your connection to the machine.'));
     } finally {
       inFlight.current = undefined;
       setPending(undefined);
     }
-  }
+  }, []);
+  const arm = useCallback((target: number) => { void send('arm', target); }, [send]);
+  const cancel = useCallback(() => { void send('cancel'); }, [send]);
 
   useEffect(() => {
     mounted.current = true;
@@ -318,10 +334,10 @@ export default function ProgramByWeight() {
     return [{ button: i, name: doseName(settings, i), weight: tenths(weight) }];
   }) : [];
 
-  function programAnother() {
+  const programAnother = useCallback(() => {
     setError('');
     setRun((old) => startRun(old.seen));
-  }
+  }, []);
 
   function stepHint() {
     if (progress.step === 1) return 'Taring the scale…';
@@ -339,52 +355,52 @@ export default function ProgramByWeight() {
       <Stack.Screen options={{ headerBackVisible: !shot, gestureEnabled: !shot }} />
       <SessionScale balance={balance} starting={!opened} />
       {!shot && !supported && (
-        <Text variant="detail" tone="muted">
+        <Text tone="muted" variant="detail">
           {balance?.mode === 1 ? notInBrewByWeight : 'Waiting for the machine connection…'}
         </Text>
       )}
       {!shot && supported && <BlockHint reason={reason} />}
       {state !== 'idle' && (
         <Steps
-          step={state === 'failed' ? Math.max(1, reached) : progress.step}
           busy={progress.busy}
           failed={state === 'failed'}
+          step={state === 'failed' ? Math.max(1, reached) : progress.step}
         />
       )}
 
       {supported && (state === 'idle' || state === 'armed') && (
-        <TargetWeight value={value} onChange={setValue} remembered={remembered} armed={armed} armedOnMachine={state === 'armed'}
-          connected={connected} sending={sending} arming={pending === 'arm'} blocked={!canArmWeight(balance, blocked)}
-          arm={(target) => void send('arm', target)} />
+        <TargetWeight arm={arm} armed={armed} armedOnMachine={state === 'armed'} arming={pending === 'arm'}
+          blocked={!canArmWeight(balance, blocked)} connected={connected} onChange={setValue} remembered={remembered}
+          sending={sending} value={value} />
       )}
-      {state === 'armed' && <Action label={cancelLabel} off={sending} run={() => void send('cancel')} />}
+      {state === 'armed' && <Action label={cancelLabel} off={sending} run={cancel} />}
 
       {shot && (
-        <Card className="gap-3">
+        <Card spacing={3}>
           <View className="flex-row items-baseline justify-between">
             <Text className="font-medium">{programSteps[progress.step]}</Text>
-            <Text variant="title" className="font-semibold tabular-nums">
+            <Text className="font-semibold tabular-nums" variant="title">
               {last === null ? '– g' : `${last.toFixed(1)} g`}
             </Text>
           </View>
           {armed !== undefined && <WeightBar grams={last} target={armed} />}
-          <Text variant="detail" tone="muted">
+          <Text tone="muted" variant="detail">
             {stepHint()}
           </Text>
-          {state === 'running' && <Action label={cancelLabel} off={sending} run={() => void send('cancel')} />}
+          {state === 'running' && <Action label={cancelLabel} off={sending} run={cancel} />}
         </Card>
       )}
 
       {state === 'saved' && (
-        <SavedDose armed={armed} last={last} baseline={baseline} request={session.request} />
+        <SavedDose armed={armed} baseline={baseline} last={last} request={session.request} />
       )}
 
       {state === 'failed' && (
-        <Card className="gap-2">
+        <Card spacing={2}>
           <Text className="font-medium" tone="error">
             {timed && reached === 4 ? 'Save not confirmed' : 'Not saved'}
           </Text>
-          <Text variant="detail" tone="muted">
+          <Text tone="muted" variant="detail">
             {programFailure(reached, timed)}
           </Text>
         </Card>
@@ -394,7 +410,7 @@ export default function ProgramByWeight() {
 
       {finished && (
         <>
-          <Action primary label="Done" run={() => router.back()} />
+          <Action label="Done" primary run={goBack} />
           <Action label="Program another dose" run={programAnother} />
         </>
       )}

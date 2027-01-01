@@ -1,4 +1,3 @@
-import { use } from 'react';
 import { View } from 'react-native';
 import { buttons, hasTwoGroups } from '@/ble/protocol';
 import { FinishedShot } from '@/components/machine/finished-shot';
@@ -9,7 +8,7 @@ import { TabPage } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { LinkRow, Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { useLargeText } from '@/hooks/use-large-text';
 import { activitiesFor } from '@/lib/activities';
 import { cleaningDue } from '@/lib/cleaning';
@@ -20,19 +19,19 @@ import { placeScales, scaleReading } from '@/lib/scales';
 import { weightsOf } from '@/lib/shots';
 
 export default function Dashboard() {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const { snapshot, balance, check, reconnecting, pulls, live, finishedShots, closeFinishedShot, shots, settings } = session;
   const targetWeights = settings?.doseState === 'loaded' && settings.mode === 1 ? settings.targets : undefined;
   const largeText = useLargeText();
-  const state = snapshot!;
-  const { groups, tea, filling, meters } = state;
-  const activities = activitiesFor(state);
-  const twoGroups = hasTwoGroups(state);
+  if (!snapshot) return null;
+  const { groups, tea, filling, meters } = snapshot;
+  const activities = activitiesFor(snapshot);
+  const twoGroups = hasTwoGroups(snapshot);
   const status = reconnecting ? 'Reconnecting…' : activities.join(' · ') || 'Idle';
-  const activityTone = activities.length ? 'live' : 'muted';
+  const activityTone = activities.length > 0 ? 'live' : 'muted';
   const lastShots = finishedShots.filter(({ closed, curve }) => !closed && weightsOf(curve).length > 0);
-  const faults = reconnecting ? [] : currentFaults({ snapshot: state, settings, balance, active: check.faults });
-  const due = cleaningDue(state, check.counters);
+  const faults = reconnecting ? [] : currentFaults({ snapshot, settings, balance, active: check.faults });
+  const due = cleaningDue(snapshot, check.counters);
   const paired = !!settings?.scale;
   const scales = placeScales(balance?.groups ?? [], {
     mode: balance?.mode ?? 0, twoGroups, separate: paired ? check.assignments && !!check.assignments.secondary : false,
@@ -46,16 +45,14 @@ export default function Dashboard() {
         {status}
       </Text>
       {faults.length > 0 && (
-        <Card className="gap-2" accessibilityLiveRegion="polite">
-          <Text variant="headline" tone="error">Machine warnings</Text>
-          {faults.map((fault) => (
-            <Text key={fault} variant="detail" selectable>{fault}</Text>
-          ))}
+        <Card accessibilityLiveRegion="polite" spacing={2}>
+          <Text tone="error" variant="headline">Machine warnings</Text>
+          {faults.map((fault) => <Text key={fault} selectable variant="detail">{fault}</Text>)}
         </Card>
       )}
       {due.length > 0 && (
         <Card className="py-2">
-          <LinkRow label="Cleaning due" detail={due.join('\n')} tone="error" href="/settings/cleaning" withAnchor />
+          <LinkRow detail={due.join('\n')} href="/settings/cleaning" label="Cleaning due" tone="error" withAnchor />
         </Card>
       )}
       <View className={largeText ? 'gap-3' : 'flex-row gap-3'}>
@@ -67,31 +64,33 @@ export default function Dashboard() {
           const shot = [...live, ...finishedShots].find(({ group }) => group === number);
           const pull = pulls[i] ?? (running ? live.find(({ group }) => group === number) : undefined);
           const showTime = !!pull && (running ? !reconnecting : !lastShots.some(({ group }) => group === number));
-          const programming = state.programming === `Group ${number}`;
+          const programming = snapshot.programming === `Group ${number}`;
           return (
-            <GroupCard key={number} group={g} number={number} twoGroups={twoGroups} programming={programming}
+            <GroupCard key={number} button={g.settling && g.button === 'None' ? buttons[shot?.button ?? -1] ?? 'None' : g.button}
+              group={g}
               // Outside Brew by weight, a group only weighs for Program by weight.
               learning={programming || (balance?.mode !== 1 && !!balance && balance.groups[i].phase !== 'idle')}
-              button={g.settling && g.button === 'None' ? buttons[shot?.button ?? -1] ?? 'None' : g.button}
-              settings={settings} scale={reading(scales.groups[i])} meters={meters} pull={showTime ? pull : undefined}
-              recorded={pull && !running ? recordedSeconds(pull, number, finishedShots, shots) : undefined} />
+              meters={meters} number={number} programming={programming} pull={showTime ? pull : undefined}
+              recorded={pull && !running ? recordedSeconds(pull, number, finishedShots, shots) : undefined}
+              scale={reading(scales.groups[i])} settings={settings} twoGroups={twoGroups} />
           );
         })}
       </View>
       {sharedScale && <Card><ScaleStatus {...sharedScale} /></Card>}
       <Card className="py-2.5">
         <Rows>
-          <Row label="Boiler" value={filling ? 'Filling' : 'Idle'} tone={filling ? 'accent' : 'muted'} />
-          <Row label="Hot water" value={tea ? 'Dispensing' : 'Idle'} tone={tea ? 'accent' : 'muted'} />
+          <Row label="Boiler" tone={filling ? 'accent' : 'muted'} value={filling ? 'Filling' : 'Idle'} />
+          <Row label="Hot water" tone={tea ? 'accent' : 'muted'} value={tea ? 'Dispensing' : 'Idle'} />
         </Rows>
       </Card>
       {live.map((shot) => (
-        <LiveShot key={shot.group} shot={shot} name={doseName(settings, shot.button)} twoGroups={twoGroups}
-          targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} />
+        <LiveShot key={shot.group} name={doseName(settings, shot.button)} shot={shot}
+          targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} twoGroups={twoGroups} />
       ))}
       {lastShots.map((shot) => (
-        <FinishedShot key={shot.key} shot={shot} record={shots.find(({ key }) => key === shot.key)}
-          name={doseName(settings, shot.button)} twoGroups={twoGroups} targetWeight={targetWeights?.[shot.button] ?? 0} close={closeFinishedShot} />
+        <FinishedShot key={shot.key} close={closeFinishedShot} name={doseName(settings, shot.button)}
+          record={shots.find(({ key }) => key === shot.key)} shot={shot} targetWeight={targetWeights?.[shot.button] ?? 0}
+          twoGroups={twoGroups} />
       ))}
     </TabPage>
   );

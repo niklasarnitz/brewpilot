@@ -4,16 +4,16 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 const repo = 'niklasarnitz/brewpilot';
 
 export type Board = {
-  machine: 'rancilio-s27' | 'la-cimbali-m29-select';
-  pcb: string;
   firmware: string;
-  protocol: number;
   id?: string;
+  machine: 'la-cimbali-m29-select' | 'rancilio-s27';
   name?: string;
+  pcb: string;
+  protocol: number;
 };
 
 export function decodeInfo(bytes: Uint8Array): Board {
-  const info = JSON.parse(new TextDecoder().decode(bytes));
+  const info = JSON.parse(new TextDecoder().decode(bytes)) as Partial<Record<keyof Board, unknown>> | null;
   if (
     (info?.machine !== 'rancilio-s27' && info?.machine !== 'la-cimbali-m29-select') ||
     (info.id !== undefined && typeof info.id !== 'string') ||
@@ -23,27 +23,27 @@ export function decodeInfo(bytes: Uint8Array): Board {
     typeof info.firmware !== 'string' ||
     !/^[\w.+-]+$/.test(info.firmware) ||
     !Number.isInteger(info.protocol) ||
-    info.protocol < 1
+    Number(info.protocol) < 1
   )
     throw new Error('Invalid machine information');
-  return info;
+  return info as Board;
 }
 
 export type Release = {
-  version: string;
-  notes: string;
-  url: string;
   digest: string;
-  size: number;
+  notes: string;
   signatureUrl: string;
+  size: number;
+  url: string;
+  version: string;
 };
 export const signatureSize = 64;
 type GithubRelease = {
-  tag_name: string;
+  assets: { digest: string; name: string; size: number; state: string }[];
+  body: string | null;
   draft: boolean;
   prerelease: boolean;
-  body: string | null;
-  assets: { name: string; state: string; digest: string; size: number }[];
+  tag_name: string;
 };
 
 function compare(a: string, b: string) {
@@ -105,7 +105,7 @@ async function githubReleases(signal: AbortSignal) {
       { signal },
     );
     if (!response.ok) throw new Error('Could not check GitHub releases.');
-    const batch: GithubRelease[] = await response.json();
+    const batch = await response.json() as GithubRelease[];
     releases.push(...batch);
     if (batch.length < 100) return releases;
   }
@@ -115,7 +115,7 @@ export function verifyImage(board: Board, release: Release, image: Uint8Array) {
   const target = `BrewPilot image: machine=${board.machine} pcb=${board.pcb}`;
   if (
     image.length !== release.size ||
-    image[0] !== 0xe9 ||
+    image[0] !== 0xE9 ||
     new TextDecoder().decode(image.subarray(0x120, 0x160)) !== target.padEnd(64, '\0') ||
     `sha256:${bytesToHex(sha256(image))}` !== release.digest
   )

@@ -29,12 +29,12 @@ export function sharesLabel(machine: Machine, known: readonly Machine[]) {
 export function gattAuthorizationRejected(error: unknown) {
   if (typeof error !== 'object' || error === null) return false;
   // ATT insufficient authentication, authorization, key size, or encryption; Android GATT_AUTH_FAIL.
-  return ('attErrorCode' in error && [5, 8, 12, 15].some((code) => code === error.attErrorCode))
+  return ('attErrorCode' in error && typeof error.attErrorCode === 'number' && [5, 8, 12, 15].includes(error.attErrorCode))
     || ('androidErrorCode' in error && error.androidErrorCode === 0x89);
 }
 
 export function pairingRejected(error: unknown) {
   // ATT insufficient authentication, key size, or encryption.
   return typeof error === 'object' && error !== null && 'attErrorCode' in error
-    && [5, 12, 15].some((code) => code === error.attErrorCode);
+    && typeof error.attErrorCode === 'number' && [5, 12, 15].includes(error.attErrorCode);
 }

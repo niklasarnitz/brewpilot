@@ -1,9 +1,9 @@
 import type { Snapshot } from '@/ble/protocol';
-import { minimumShotMs, type FinishedShot, type Shot } from '@/lib/shots';
+import { type FinishedShot, minimumShotMs, type Shot } from '@/lib/shots';
 
-type Groups = Pick<Snapshot['groups'][number], 'extracting' | 'cycle'>[];
-export type Pull = { start: number; end?: number }; // Unix ms on the phone. A running pull has no end.
-export type Pulls = { groups: Groups; pulls: (Pull | undefined)[]; at: number };
+type Groups = Pick<Snapshot['groups'][number], 'cycle' | 'extracting'>[];
+export type Pull = { end?: number; start: number }; // Unix ms on the phone. A running pull has no end.
+export type Pulls = { at: number; groups: Groups; pulls: (Pull | undefined)[] };
 
 const maximumGapMs = 1000; // The machine sends its status every 250 ms.
 const keepMs = 60_000;

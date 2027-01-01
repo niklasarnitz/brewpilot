@@ -1,18 +1,18 @@
 import type { Board } from '@/ble/firmware';
+import type { LogLine } from '@/ble/machine-connection';
 import type { DiagnosticEvent, DiagnosticTotal, MachineCounters, MachineHealth, MachineSettings } from '@/ble/machine-settings';
 import type { decodeNetwork, Snapshot } from '@/ble/protocol';
-import type { LogLine } from '@/ble/machine-connection';
 
 type DiagnosticInput = {
-  board?: Board;
-  snapshot?: Snapshot;
   balance?: { link: number; monitorLost?: boolean };
-  mqtt?: { link: ReturnType<typeof decodeNetwork>['link'] | 'applying' | null } | null;
-  lines?: readonly LogLine[];
-  settings?: MachineSettings;
-  health?: MachineHealth;
+  board?: Board;
   counters?: MachineCounters;
   events?: readonly DiagnosticEvent[];
+  health?: MachineHealth;
+  lines?: readonly LogLine[];
+  mqtt?: { link: 'applying' | ReturnType<typeof decodeNetwork>['link'] | null } | null;
+  settings?: MachineSettings;
+  snapshot?: Snapshot;
   totals?: readonly (DiagnosticTotal | undefined)[];
 };
 
@@ -142,7 +142,7 @@ export function diagnosticReport(input: DiagnosticInput) {
     settings: settings ? {
       doseMode: settings.mode,
       doseState: settings.doseState,
-      targets: settings.doseState === 'loaded' ? Array.from(settings.targets) : undefined,
+      targets: settings.doseState === 'loaded' ? [...settings.targets] : undefined,
       cleaningState: settings.cleaningState,
       backflushCycles: cleaning?.cycles,
       pumpMs: cleaning?.pumpMs,
@@ -168,7 +168,7 @@ export function diagnosticReport(input: DiagnosticInput) {
       groups: counters.groups.map((group) => group.map(String)),
       machine: counters.machine.map(String),
       sinceCleaning: counters.sinceCleaning.map(String),
-      reminders: Array.from(counters.reminders),
+      reminders: [...counters.reminders],
       concurrent: counters.concurrent,
     },
     events: events?.map(({ at, measurement, code, context, source, severity, firmware }) => ({

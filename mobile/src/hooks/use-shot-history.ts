@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import type { decodeScaleActivity } from '@/ble/machine-settings';
 import { buttons, type Snapshot } from '@/ble/protocol';
-import type { FinishedShot, LiveShot } from '@/lib/shots';
+import type { MachineRequest } from '@/lib/machine-commands';
 import { applyShotChanges, listShots, type StoredShot } from '@/lib/shot-history';
 import { openShotHistory } from '@/lib/shot-store';
-import type { decodeScaleActivity } from '@/ble/machine-settings';
-import type { MachineRequest } from '@/lib/machine-commands';
 import { shotSync } from '@/lib/shot-sync';
+import type { FinishedShot, LiveShot } from '@/lib/shots';
 
-type State = { machineId: string; stored: StoredShot[]; live: LiveShot[]; finished: FinishedShot[]; issue: string };
+type State = { finished: FinishedShot[]; issue: string; live: LiveShot[]; machineId: string; stored: StoredShot[] };
 
 // The selected hardware ID outlives a command link or a pause for OTA.
 export function useShotHistory(
@@ -59,7 +59,8 @@ export function useShotHistory(
     async function pollMachineHistory(sync: ReturnType<typeof shotSync>, request?: MachineRequest, snapshot?: Snapshot) {
       if (!request) return { delay: 1000, issue: '', live: [] };
 
-      let { delay, issue } = await pollLivePages(sync, request, snapshot);
+      const pages = await pollLivePages(sync, request, snapshot);
+      let { issue } = pages;
       if (Date.now() >= scanAt) {
         try {
           const result = await sync.history(request, signal);
@@ -72,7 +73,7 @@ export function useShotHistory(
           issue = 'Could not sync shot history. The app will retry.';
         }
       }
-      return { delay, issue, live: liveShots(sync.windows, snapshot) };
+      return { delay: pages.delay, issue, live: liveShots(sync.windows, snapshot) };
     }
 
     async function poll() {
@@ -108,7 +109,7 @@ export function useShotHistory(
           const issue = fault ? 'The machine could not read all of its saved shots.' : update.issue;
           setState((old) => {
             if (old?.machineId !== id) return old;
-            if (!live.length && !old.live.length && !finished.length && !old.finished.length && issue === old.issue) return old;
+            if (live.length === 0 && old.live.length === 0 && finished.length === 0 && old.finished.length === 0 && issue === old.issue) return old;
             return { ...old, live, finished, issue };
           });
         }
@@ -138,20 +139,24 @@ export function useShotHistory(
   const readCurve = useCallback(async (key: string) => (
     machineId ? (await openShotHistory()).curve(machineId, key) : undefined
   ), [machineId]);
+  const closeFinished = useCallback((key: string) => setClosed((old) => [...old, key]), []);
+  const remove = useMemo(() => (
+    machineId ? async (id: string) => (await openShotHistory()).remove(machineId, id) : undefined
+  ), [machineId]);
   return {
     shots,
     missing,
     readCurve,
     live: request ? selected?.live ?? [] : [],
     finished: (selected?.finished ?? []).map((shot) => ({ ...shot, closed: closed.includes(shot.key) })),
-    closeFinished: (key: string) => setClosed((old) => [...old, key]),
+    closeFinished,
     issue: selected?.issue ?? '',
-    remove: machineId ? async (id: string) => (await openShotHistory()).remove(machineId, id) : undefined,
+    remove,
   };
 }
 
 function liveShots(windows: ReturnType<typeof shotSync>['windows'], snapshot?: Snapshot): LiveShot[] {
-  return Array.from(windows).flatMap(([group, window]) => {
+  return [...windows].flatMap(([group, window]) => {
     const state = snapshot?.groups[group - 1];
     if (!window.active || window.start === undefined || !state?.extracting || state.cycle) return [];
     const last = window.curve.at(-1);

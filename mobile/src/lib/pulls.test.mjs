@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { recordedSeconds, trackPulls } from '@/lib/pulls';
 
 const idle = { extracting: false, cycle: 0 };
@@ -8,9 +8,9 @@ const wash = { extracting: true, cycle: 1 };
 // Repeats each step's groups every 250 ms until the next step, as the machine does.
 function run(...steps) {
   let state;
-  steps.forEach(([from, ...groups], i) => {
+  for (const [i, [from, ...groups]] of steps.entries()) {
     for (let at = from; at < (steps[i + 1]?.[0] ?? from + 1); at += 250) state = trackPulls(state, groups, at);
-  });
+  }
   return state.pulls;
 }
 

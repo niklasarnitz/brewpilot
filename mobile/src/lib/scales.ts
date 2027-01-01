@@ -4,7 +4,7 @@ import { scaleLinks } from '@/ble/protocol';
 type Observation = ReturnType<typeof decodeScaleActivity>['groups'][number];
 
 // What a scale shows: its weight and its connection.
-export function scaleReading(scale?: Pick<Observation, 'link' | 'grams'> & { monitorLost?: boolean }, paired = true) {
+export function scaleReading(scale?: Pick<Observation, 'grams' | 'link'> & { monitorLost?: boolean }, paired = true) {
   if (!scale || scale.monitorLost) return { label: 'Scale updates unavailable', grams: null, lost: false };
   if (!paired) return { label: 'No scale paired. Pair one under Settings, Scale.', grams: null, lost: false };
   const { link, grams } = scale;
@@ -15,7 +15,7 @@ export function scaleReading(scale?: Pick<Observation, 'link' | 'grams'> & { mon
 // Program by weight. Both groups report a shared scale, so it belongs to the group weighing with it and is
 // returned as shared in between. separate is undefined until the app knows whether group 2 has its own.
 export function placeScales(groups: readonly Observation[], { mode, twoGroups, separate }: {
-  mode: number; twoGroups: boolean; separate?: boolean;
+  mode: number; separate?: boolean; twoGroups: boolean;
 }): { groups: (Observation | undefined)[]; shared?: Observation } {
   const used = groups.map((scale) => mode === 1 || scale.link !== 0 ? scale : undefined);
   if (!twoGroups) return { groups: used.slice(0, 1) };
@@ -28,7 +28,7 @@ export function placeScales(groups: readonly Observation[], { mode, twoGroups, s
 // scale. So with two scales both show, also one that is not connected, and missing says what that means.
 export function programScales(
   scale: { groups: Observation[]; monitorLost?: boolean } | undefined,
-  { twoGroups, separate, starting }: { twoGroups: boolean; separate?: boolean; starting: boolean },
+  { twoGroups, separate, starting }: { separate?: boolean; starting: boolean; twoGroups: boolean },
 ) {
   const monitorLost = scale?.monitorLost;
   const read = (observation?: Observation) => {
@@ -41,7 +41,7 @@ export function programScales(
   const other = groups.findIndex(({ link }) => link !== 3);
   return {
     readings: groups.map((observation, i) => ({ name: `Group ${i + 1}`, ...read(observation) })),
-    missing: !monitorLost && ready >= 0 && other >= 0
+    missing: !monitorLost && ready !== -1 && other !== -1
       ? `Group ${other + 1} has no scale connected. Only group ${ready + 1} can program a dose.` : undefined,
   };
 }

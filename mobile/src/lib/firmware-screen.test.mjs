@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import React from 'react';
-import * as jsxRuntime from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
+import * as jsxRuntime from 'react/jsx-runtime';
 import ts from 'typescript';
 import * as protocol from '@/ble/protocol';
 import * as identity from '@/lib/machine-identity';
@@ -25,7 +25,7 @@ function requireNative(name) {
     case 'react/jsx-runtime': return jsxRuntime;
     case 'react-native': return {
       View: childrenOnly, ScrollView: childrenOnly,
-      Pressable: ({ accessibilityLabel, onPress, children }) => button(accessibilityLabel ?? renderToStaticMarkup(children).replace(/<[^>]*>/g, ''), onPress, children),
+      Pressable: ({ accessibilityLabel, onPress, children }) => button(accessibilityLabel ?? renderToStaticMarkup(children).replaceAll(/<[^>]*>/g, ''), onPress, children),
       Linking: { openSettings: () => { settingsOpened++; } },
     };
     case 'react-native-reanimated': {
@@ -35,7 +35,7 @@ function requireNative(name) {
     case 'expo-router': return { router: { push: (href) => pushed.push(href) }, Stack: { Screen: ({ options }) => jsxRuntime.jsx('div', {
       'data-header': String(options.headerShown), 'data-gesture': String(options.gestureEnabled),
     }) } };
-    case '@/context/machine': return { MachineContext: context };
+    case '@/context/machine': return { useSession: () => React.use(context) };
     case '@/ble/protocol': return protocol;
     case '@/components/steam': return { Steam: () => null };
     case '@/components/machine/machine-card': return machineCard;
@@ -43,6 +43,7 @@ function requireNative(name) {
     case '@/lib/machine-identity': return identity;
     case '@/components/ui/card': return { Card: 'section' };
     case '@/components/ui/close-button': return closeButton;
+    case '@/components/ui/vstack': return { VStack: childrenOnly };
     case '@/components/ui/image': return { Image: () => null };
     case '@/components/ui/notice': return { Notice };
     case '@/components/ui/settings-scroll': return { SettingsScroll: childrenOnly };
@@ -173,10 +174,11 @@ test('the machine card names the model only once and opens the name page', () =>
 
 const machines = [{ id: '0001ABCDEF23', name: 'Kitchen' }, { id: '0001ABCDEF24', name: 'Bar' }];
 
+const show = (props) => renderToStaticMarkup(React.createElement(Connect, {
+  notice: '', installNotice: '', restored: true, nearby: [], remembered: [], ...props,
+}));
+
 test('the start screen lists machines by name, with IDs only for equal names', () => {
-  const show = (props) => renderToStaticMarkup(React.createElement(Connect, {
-    notice: '', installNotice: '', restored: true, nearby: [], remembered: [], ...props,
-  }));
   const idle = { saved: machines[0], remembered: machines };
   assert.match(show(idle), /Kitchen.*Reconnect.*Search for other machines.*Bar/);
   assert.doesNotMatch(show(idle), /0001ABC/);

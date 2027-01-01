@@ -8,7 +8,7 @@ export const programSteps = ['Arm', 'Tare', 'Shot', 'Measure drip', 'Save', 'Don
 export const doneStep = programSteps.length - 1;
 
 type ProgramState = (typeof programStates)[number];
-type Phase = 'idle' | 'taring' | 'running' | 'settling' | undefined;
+type Phase = 'idle' | 'running' | 'settling' | 'taring' | undefined;
 
 // While the shot pours or its result is saved, its page must stay open.
 export const isProgramShot = (state?: ProgramState) => state === 'running' || state === 'saving';
@@ -34,19 +34,19 @@ export function programStep(state: ProgramState, phase: Phase) {
 // What the page knows about the latest session. The machine keeps its last result until the next one, and
 // Home Assistant can arm too, so everything known about one session is dropped when another one starts.
 export type ProgramRun = {
-  seen?: ProgramState;
-  // Armed by this page, which then ends the session when it closes.
-  own: boolean;
-  // The reply to Arm was lost. The first reading after the reconnect shows if the machine armed.
-  unsure?: boolean;
-  // Known only if armed by this page, with the dose settings from before the shot.
-  target?: number;
-  baseline?: { settings: MachineSettings; request: Session['request'] };
+  baseline?: { request: Session['request']; settings: MachineSettings };
   // The last weight of the shot and the step it reached, -1 until a dose key starts it.
   last: number | null;
+  // Armed by this page, which then ends the session when it closes.
+  own: boolean;
   reached: number;
   // It ended on this page.
   result: boolean;
+  seen?: ProgramState;
+  // Known only if armed by this page, with the dose settings from before the shot.
+  target?: number;
+  // The reply to Arm was lost. The first reading after the reconnect shows if the machine armed.
+  unsure?: boolean;
 };
 const newRun: ProgramRun = { own: false, last: null, reached: -1, result: false };
 export const startRun = (seen?: ProgramState): ProgramRun => ({ ...newRun, seen });
@@ -55,7 +55,7 @@ export const armRun = ({ seen }: ProgramRun, target: number, baseline?: ProgramR
   ({ ...newRun, seen, own: true, unsure, target, baseline });
 
 // Returns the same run if nothing changed. Call it only with live readings.
-export function followRun(run: ProgramRun, { state, phase, grams }: { state: ProgramState; phase: Phase; grams: number | null }): ProgramRun {
+export function followRun(run: ProgramRun, { state, phase, grams }: { grams: number | null; phase: Phase; state: ProgramState }): ProgramRun {
   let next = run;
   if (run.unsure) {
     next = { ...run, unsure: false };
@@ -64,9 +64,10 @@ export function followRun(run: ProgramRun, { state, phase, grams }: { state: Pro
   }
   if (state !== run.seen) {
     // The machine can report the session before it confirms the page's Arm, which then calls armRun.
-    if (state === 'armed' && !run.own) next = startRun(state);
+    const notArmedHere = state === 'armed' && !run.own;
     // A result that was there on the first reading belongs to an earlier visit.
-    else next = { ...next, seen: state, own: state === 'armed', result: !!run.seen && (state === 'saved' || state === 'failed') };
+    const result = !!run.seen && (state === 'saved' || state === 'failed');
+    next = notArmedHere ? startRun(state) : { ...next, seen: state, own: state === 'armed', result };
   }
   if (!isProgramShot(state)) return next;
   // While the result waits to be saved, the scale is free again and shows something else.
@@ -85,7 +86,7 @@ export function supportsWeightLearning(mode: number, hasProgram: boolean, hasSet
 // to the same machine. The firmware ends only an armed session.
 export function endWeightLearning(
   owner: Session['machineId'],
-  { machineId, balance }: { machineId: Session['machineId']; balance?: Pick<NonNullable<Session['balance']>, 'end'> },
+  { machineId, balance }: { balance?: Pick<NonNullable<Session['balance']>, 'end'>; machineId: Session['machineId'] },
 ) {
   if (owner && owner === machineId) return balance?.end();
 }
@@ -106,7 +107,7 @@ export function programFailure(step: number, timed: boolean) {
 }
 
 export function canArmWeight(
-  balance: { link: number; programState: ProgramState; monitorLost?: boolean } | undefined,
+  balance: { link: number; monitorLost?: boolean; programState: ProgramState } | undefined,
   busy: boolean,
 ) {
   return !busy && balance?.link === 3 && !balance.monitorLost && !isProgramShot(balance.programState);
@@ -123,7 +124,7 @@ const same = (a: MachineSettings['weighed'][number], b: MachineSettings['weighed
 export function learnedDose(before: DoseSettings, after: DoseSettings) {
   if (after.doseState !== 'loaded' || after.mode !== before.mode) return undefined;
   const key = after.targets.findIndex((target, i) => target !== before.targets[i] || !same(after.weighed[i], before.weighed[i]));
-  if (key < 0) return undefined;
+  if (key === -1) return undefined;
   const name = doseName(after, key);
   const grams = after.weighed[key].tenths;
   const amount = doseAmount(after.mode, after.targets[key]);

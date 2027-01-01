@@ -1,12 +1,9 @@
 import { toByteArray } from 'base64-js';
 import type { BleManager, Characteristic, Device, State, Subscription } from 'react-native-ble-plx';
-import type { bleInstall } from '@/lib/ble-install';
-import type { createCommandRouter } from '@/lib/machine-commands';
-import { bleAdvertisedId, gattAuthorizationRejected, hardwareId, pairingRejected } from '@/lib/machine-identity';
-import { decodeInfo, verifyImage, type Board, type Release } from '@/ble/firmware';
+import { type Board, decodeInfo, type Release, verifyImage } from '@/ble/firmware';
 import { commandCharacteristic, openBleCommands } from '@/ble/machine-commands';
 import { decodeScaleActivity } from '@/ble/machine-settings';
-import { firmwareControl, firmwareData, uploadFirmware, type UpdateProgress } from '@/ble/ota';
+import { firmwareControl, firmwareData, type UpdateProgress, uploadFirmware } from '@/ble/ota';
 import {
   decode,
   firmwareSupport,
@@ -17,63 +14,66 @@ import {
   networkConfig,
   scaleActivity,
   service,
-  telemetry,
   type Snapshot,
+  telemetry,
 } from '@/ble/protocol';
 import { watchNetwork } from '@/ble/watch-network';
 import { WriteQueue } from '@/ble/write-queue';
+import type { bleInstall } from '@/lib/ble-install';
+import type { createCommandRouter } from '@/lib/machine-commands';
+import { bleAdvertisedId, gattAuthorizationRejected, hardwareId, pairingRejected } from '@/lib/machine-identity';
 
 // Firmware lines read "[SOURCE] [task] message" (src/Log.cpp).
-export type LogLine = { id: number; time: string; source: string; text: string };
+export type LogLine = { id: number; source: string; text: string; time: string };
 const logFormat = /^\[([^\]]+)\] \[[^\]]*\] (.*)$/;
 const pairingFailed = 'Bluetooth pairing did not complete. Reconnect and accept the pairing prompt.';
 
 export type ConnectedBoard = Board & {
+  install?: (release: Release) => Promise<void>;
   name: string;
   updateOnly?: true;
-  install?: (release: Release) => Promise<void>;
 };
 
 type ScaleActivity = ReturnType<typeof decodeScaleActivity>;
 
 type Options = {
-  selection?: { id: string }; // Without one, only scan.
-  platform: { android: boolean; allowed: () => Promise<boolean>; manager: () => BleManager };
-  router?: ReturnType<typeof createCommandRouter>;
   installation: ReturnType<typeof bleInstall>;
   knownName: (id: string) => string | undefined;
   on: {
-    scanning: () => void; // Every second while looking for any machine.
-    seen: (id: string, name: string) => void;
-    hasLogs: (available: boolean) => void;
-    ready: (board: ConnectedBoard) => void; // Before the first status.
-    updateOnly: (board: ConnectedBoard) => void; // Older firmware. No status follows.
-    status: (state: Snapshot, name: string) => void;
     activity: (data: ScaleActivity) => void;
     activityLost: () => void;
+    // The attempt is over. The receiver must abort its signal.
+    failed: (message: string, how: { installed: boolean; retry: boolean }) => void;
+    hasLogs: (available: boolean) => void;
+    installing: (progress?: UpdateProgress & { version: string }) => void;
     lines: (lines: LogLine[]) => void;
     network: Parameters<typeof watchNetwork>[4];
-    installing: (progress?: UpdateProgress & { version: string }) => void;
     notice: (message: string) => void;
-    // The attempt is over. The receiver must abort its signal.
-    failed: (message: string, how: { retry: boolean; installed: boolean }) => void;
+    ready: (board: ConnectedBoard) => void; // Before the first status.
+    scanning: () => void; // Every second while looking for any machine.
+    seen: (id: string, name: string) => void;
+    status: (state: Snapshot, name: string) => void;
+    updateOnly: (board: ConnectedBoard) => void; // Older firmware. No status follows.
   };
+  platform: { allowed: () => Promise<boolean>; android: boolean; manager: () => BleManager };
+  router?: ReturnType<typeof createCommandRouter>;
+  selection?: { id: string }; // Without one, only scan.
 };
 
 type Machine = {
+  board: Board;
+  characteristics: Characteristic[];
   device: Device;
   id: string;
   name: string;
-  board: Board;
-  characteristics: Characteristic[];
 };
 
 type Session = Machine & {
+  initialActivity: ScaleActivity;
+  initialStatus: { requestedAt: number; state: Snapshot };
+  pendingInstall: Options['installation']['pending'];
   router: NonNullable<Options['router']>;
   send: Awaited<ReturnType<typeof openBleCommands>>;
-  pendingInstall: Options['installation']['pending'];
-  initialStatus: { state: Snapshot; requestedAt: number };
-  initialActivity: ScaleActivity;
 };
 
 function find(characteristics: Characteristic[], uuid: string) {
@@ -140,7 +140,7 @@ export class MachineConnection {
     clearTimeout(this.timer);
     clearTimeout(this.activityTimer);
     this.stopScan();
-    this.subscriptions.splice(0).forEach((sub) => sub.remove());
+    for (const sub of this.subscriptions.splice(0)) sub.remove();
     void this.connecting?.cancelConnection().catch(() => {});
     this.detachCommands?.();
   }
@@ -159,7 +159,7 @@ export class MachineConnection {
     if (!(await this.platform.allowed())) return this.fail('Allow Bluetooth access in Settings, then try again.');
     if (!this.active) return;
     const manager = this.manager = this.platform.manager();
-    this.deadline(20000, 'Bluetooth did not start. Check permissions and try again.', true);
+    this.deadline(20_000, 'Bluetooth did not start. Check permissions and try again.', true);
     this.subscriptions.push(manager.onStateChange((state) => this.adapterChanged(manager, state), true));
   }
 
@@ -202,7 +202,7 @@ export class MachineConnection {
   private async connect(device: Device, id: string, advertisedName: string) {
     this.stopScan();
     this.connecting = device;
-    this.deadline(15000, 'Connection timed out. Move closer and try again.', true);
+    this.deadline(15_000, 'Connection timed out. Move closer and try again.', true);
     try {
       await this.open(device, id, advertisedName);
     } catch (error) {
@@ -215,7 +215,7 @@ export class MachineConnection {
   }
 
   private async open(found: Device, id: string, advertisedName: string) {
-    await found.connect({ timeout: 10000 });
+    await found.connect({ timeout: 10_000 });
     if (!this.active) return;
     this.subscriptions.push(found.onDisconnected(() => this.disconnected()));
     const device = await found.discoverAllServicesAndCharacteristics();
@@ -398,7 +398,7 @@ export class MachineConnection {
     if (error || !data?.value)
       return this.on.notice('Log stream stopped. Reconnect to resume logging.');
     const batch = read(toByteArray(data.value));
-    if (!batch.length) return;
+    if (batch.length === 0) return;
     const time = new Date().toTimeString().slice(0, 8);
     this.on.lines(batch.map((line) => parseLogLine(time, line)));
   }
@@ -430,7 +430,7 @@ export class MachineConnection {
     const downloads = new AbortController();
     const stop = () => downloads.abort();
     this.signal.addEventListener('abort', stop);
-    const timeout = setTimeout(stop, 60000);
+    const timeout = setTimeout(stop, 60_000);
     try {
       const image = await download(release.url, downloads.signal);
       verifyImage(board, release, image);
@@ -445,7 +445,7 @@ export class MachineConnection {
       await uploadFirmware(connection, image, (progress) => this.uploadProgressed(progress, version, startedAt),
         this.signal, signature);
       this.installed = true;
-      if (this.active) this.deadline(30000, 'Firmware installed. Reconnect after the machine restarts.', true);
+      if (this.active) this.deadline(30_000, 'Firmware installed. Reconnect after the machine restarts.', true);
     } finally {
       clearTimeout(timeout);
       this.signal.removeEventListener('abort', stop);

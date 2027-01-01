@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import {
   decode,
   decodeNetwork,
@@ -7,12 +7,12 @@ import {
   decodeNetworkTlsIssue,
   defaultMqttPort,
   firmwareSupport,
-  mqttPortDraft,
-  networkPayload,
-  saveNetwork,
   logReader,
   matchingNetworkPasswords,
+  mqttPortDraft,
+  networkPayload,
   networkSettings,
+  saveNetwork,
 } from '@/ble/protocol';
 
 const network = {
@@ -61,7 +61,7 @@ test('network: UTF-8 fields, port order, nulls and byte limits', () => {
 test('network: kept passwords and the readable configuration', () => {
   assert.deepEqual(
     [...networkPayload({ ...network, username: 'u', wifiPassword: null, mqttPassword: null })],
-    [2, 91, 7, ...Buffer.from('Café\0'), 0xff, 0, ...Buffer.from('mqtt.local\0u\0'), 0xff, 0],
+    [2, 91, 7, ...Buffer.from('Café\0'), 0xFF, 0, ...Buffer.from('mqtt.local\0u\0'), 0xFF, 0],
   );
   assert.deepEqual(
     decodeNetworkConfig(Uint8Array.of(1, 2, 91, 7, ...Buffer.from('Café\0ha\0u\0'))),
@@ -89,7 +89,7 @@ test('network: kept passwords and the readable configuration', () => {
 test('network: provisioning sends only explicit plain or TLS payloads', () => {
   assert.deepEqual(
     [...networkPayload({ ...network, mode: 'wifi', mqttPassword: null, wifiPassword: null })],
-    [2, 0, 0, ...Buffer.from('Café\0'), 0xff, 0, 0, 0, 0],
+    [2, 0, 0, ...Buffer.from('Café\0'), 0xFF, 0, 0, 0, 0],
   );
   assert.deepEqual(
     [...networkPayload({ ...network, mode: 'plain' })],
@@ -180,7 +180,7 @@ test('network: sequential chunks, exact boundary, request rollover and delayed a
 });
 
 test('simultaneous extraction and paused cleaning, little-endian counts', () => {
-  const frame = Uint8Array.of(2, 0xea, 3, 6, 1, 0, 4, 2, 1, 2, 2, 3, 0, 0, 0, 0, 5, 0, 1, 0);
+  const frame = Uint8Array.of(2, 0xEA, 3, 6, 1, 0, 4, 2, 1, 2, 2, 3, 0, 0, 0, 0, 5, 0, 1, 0);
   assert.deepEqual(decode(frame), {
     model: 'La Cimbali M29 Select',
     filling: false,
@@ -189,7 +189,7 @@ test('simultaneous extraction and paused cleaning, little-endian counts', () => 
     tea: false,
     meters: true,
     programming: 'Group 1',
-    uptime: 65541,
+    uptime: 65_541,
     groups: [
       {
         enabled: true,
@@ -228,7 +228,7 @@ test('full-cycle status carries both groups past the legacy ten-cycle limit', ()
 });
 
 test('status warning bits are independent of the programming target', () => {
-  const frame = Uint8Array.of(2, 0xf9, 0, 1, 0xc2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  const frame = Uint8Array.of(2, 0xF9, 0, 1, 0xC2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   const state = decode(frame);
   assert.equal(state.programming, 'Group 2');
   assert.equal(state.boilerFillWarning, true);
@@ -251,7 +251,7 @@ test('network: untouched saved passwords become the keep marker, edited ones are
   assert.deepEqual(networkSettings(draft, kept).mqttPassword, null);
   assert.deepEqual(
     [...networkPayload(networkSettings(draft, kept))],
-    [2, 91, 7, ...Buffer.from('Café\0'), 0xff, 0, ...Buffer.from('mqtt.local\0u\0'), 0xff, 0],
+    [2, 91, 7, ...Buffer.from('Café\0'), 0xFF, 0, ...Buffer.from('mqtt.local\0u\0'), 0xFF, 0],
   );
   // Typed passwords win; a removed saved password is sent empty.
   const typed = networkSettings({ ...draft, wifiPassword: 'longenough' }, kept);

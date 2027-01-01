@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { View } from 'react-native';
-import { Canvas, Group, Rect, RoundedRect, rect, rrect, vec } from '@shopify/react-native-skia';
+import { Canvas, Group, Rect, rect, RoundedRect, rrect, vec } from '@shopify/react-native-skia';
+import { useCallback, useState } from 'react';
+import { type LayoutChangeEvent, View } from 'react-native';
 import { TargetMark } from '@/components/ui/target-mark';
 import { progressParts } from '@/lib/progress';
 
@@ -13,26 +13,27 @@ const height = 16;
 // Pulses, weight or time towards a target. closed is where the drip starts. Without a label the text next to
 // the bar has to say the same.
 export function ProgressBar({ amount, target, closed, label }: Readonly<{
-  amount: number | null; target: number; closed?: number; label?: string;
+  amount: number | null; closed?: number; label?: string; target: number;
 }>) {
   const [width, setWidth] = useState(0);
+  const measure = useCallback((e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width), []);
   const bar = progressParts(amount, target, closed);
   return (
     <View
+      accessibilityLabel={label}
       accessible={!!label}
       aria-hidden={!label}
-      accessibilityLabel={label}
       className="h-4"
-      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      onLayout={measure}
     >
       {width > 0 && (
         <Canvas style={{ width, height }}>
-          <RoundedRect x={0} y={4} width={width} height={8} r={4} color={trackColor} />
+          <RoundedRect color={trackColor} height={8} r={4} width={width} x={0} y={4} />
           <Group clip={rrect(rect(0, 4, width, 8), 4, 4)}>
             {/* A shape as long as the track, ending at the amount, rounds the end at any length. */}
             <Group clip={rrect(rect((bar.fill + bar.drip - 1) * width, 4, width, 8), 4, 4)}>
-              <Rect x={0} y={4} width={bar.fill * width} height={8} color={fillColor} />
-              <Rect x={bar.fill * width} y={4} width={bar.drip * width} height={8} color={dripColor} />
+              <Rect color={fillColor} height={8} width={bar.fill * width} x={0} y={4} />
+              <Rect color={dripColor} height={8} width={bar.drip * width} x={bar.fill * width} y={4} />
             </Group>
           </Group>
           <TargetMark from={vec(bar.target * width, 1)} to={vec(bar.target * width, height - 1)} />

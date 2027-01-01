@@ -1,16 +1,16 @@
-import { use, useCallback } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { useCallback } from 'react';
 import { machineCommands } from '@/ble/machine-settings';
 import { Disconnect } from '@/components/machine/disconnect';
 import { MachineCard } from '@/components/machine/machine-card';
 import { TabPage } from '@/components/machine/tab-header';
 import { Card } from '@/components/ui/card';
 import { LinkRow, Rows } from '@/components/ui/row';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { networkSummary } from '@/lib/network';
 
 export default function Settings() {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const { board, connected, updating, firmware, mqtt, nameRead, request, setRequest } = session;
   const online = connected && !updating;
   // Another phone or Home Assistant may have changed the name.
@@ -25,18 +25,18 @@ export default function Settings() {
       <MachineCard session={session} />
       <Card className="py-0.5">
         <Rows>
-          <LinkRow label="Scale" href="/settings/scale" />
-          <LinkRow label="Cleaning" href="/settings/cleaning" />
-          <LinkRow label="Usage" href="/settings/usage" />
+          <LinkRow href="/settings/scale" label="Scale" />
+          <LinkRow href="/settings/cleaning" label="Cleaning" />
+          <LinkRow href="/settings/usage" label="Usage" />
           {/* The values follow once they are read. */}
-          <LinkRow label="Wi-Fi & MQTT" value={mqtt === null ? 'Not available' : network} href="/settings/network" />
-          <LinkRow label="Firmware" value={nextFirmware ? `Update ${nextFirmware}` : board?.firmware}
-            tone={nextFirmware ? 'accent' : 'muted'} href="/settings/firmware" />
+          <LinkRow href="/settings/network" label="Wi-Fi & MQTT" value={mqtt === null ? 'Not available' : network} />
+          <LinkRow href="/settings/firmware" label="Firmware"
+            tone={nextFirmware ? 'accent' : 'muted'} value={nextFirmware ? `Update ${nextFirmware}` : board?.firmware} />
           {/* Also while reconnecting: it leads to the logs. */}
-          <LinkRow label="Diagnostics" href="/settings/diagnostics" />
+          <LinkRow href="/settings/diagnostics" label="Diagnostics" />
         </Rows>
       </Card>
-      <Disconnect setRequest={setRequest} off={!!updating} />
+      <Disconnect off={!!updating} setRequest={setRequest} />
     </TabPage>
   );
 }

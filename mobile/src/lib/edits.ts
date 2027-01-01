@@ -1,4 +1,4 @@
-type Field = Readonly<{ stored: string; draft: string; version: number; dropped?: boolean }>;
+type Field = Readonly<{ draft: string; dropped?: boolean; stored: string; version: number }>;
 
 // The text of a page's fields next to what the machine stores.
 export type Edits<K extends string> = Readonly<Record<K, Field>>;

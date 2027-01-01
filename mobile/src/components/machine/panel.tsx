@@ -3,11 +3,11 @@ import { buttons, Snapshot } from '@/ble/protocol';
 import { Text } from '@/components/ui/text';
 
 // A sketch of the group head: the button rail, the portafilter and the spout.
-export function Panel({ group, dual }: Readonly<{ group: Snapshot['groups'][number]; dual: boolean }>) {
+export function Panel({ group, dual }: Readonly<{ dual: boolean; group: Snapshot['groups'][number] }>) {
   const active = buttons.indexOf(group.button);
   const order = dual ? [0, 1, 4, 2, 3] : [0, 1, 2, 3, 4];
   return (
-    <View accessible accessibilityLabel={`Active button: ${group.button}`} className="items-center py-1">
+    <View accessibilityLabel={`Active button: ${group.button}`} accessible className="items-center py-1">
       <View className="w-full max-w-52 flex-row gap-0.5 rounded-md border border-muted p-1">
         {order.map((i) => {
           const lit = i === active || (i === 4 && active === 5);
@@ -17,9 +17,9 @@ export function Panel({ group, dual }: Readonly<{ group: Snapshot['groups'][numb
               className={`h-7 flex-1 items-center justify-center rounded border ${lit ? 'border-accent bg-accent' : 'border-muted'}`}
             >
               <Text
+                className={lit ? 'text-page' : undefined}
                 maxFontSizeMultiplier={1.2}
                 variant={i === 4 ? 'body' : 'caption'}
-                className={lit ? 'text-page' : undefined}
               >
                 {i === 4 ? '∞' : i + 1}
               </Text>

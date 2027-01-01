@@ -1,14 +1,14 @@
 export type GuardedPage = Readonly<{
-  changed: boolean;
-  // A write runs. Leaving waits for it.
-  saving: boolean;
   // Why saving is not possible now.
   blocked?: string;
-  save: () => Promise<boolean>; // True once the machine confirmed.
+  changed: boolean;
   discard: () => void;
+  save: () => Promise<boolean>; // True once the machine confirmed.
+  // A write runs. Leaving waits for it.
+  saving: boolean;
 }>;
 
-type Question = Readonly<{ blocked?: string; stay: () => void; discard: () => void; save?: () => void }>;
+type Question = Readonly<{ blocked?: string; discard: () => void; save?: () => void; stay: () => void }>;
 
 const holdsBack = ({ changed, saving }: GuardedPage) => changed || saving;
 
@@ -24,7 +24,7 @@ export function createLeaveGuard(ask: (question: Question) => void) {
   function update(change: () => void) {
     const before = active();
     change();
-    if (active() !== before) listeners.forEach((listener) => listener());
+    if (active() !== before) for (const listener of listeners) listener();
   }
 
   // Leaves afterwards if that was asked for meanwhile, but only after a confirmed write.
@@ -46,7 +46,7 @@ export function createLeaveGuard(ask: (question: Question) => void) {
 
   return {
     active,
-    subscribe(listener: () => void) {
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },

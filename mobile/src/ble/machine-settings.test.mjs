@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  commandSession, createCommandRouter, MachineCommandRejected, UncertainMachineWrite,
-} from '@/lib/machine-commands';
-import {
-  decodeSettings, decodeHealth, decodeCounters, decodeEvent, decodeDiagnosticTotal, decodeScaleAssignments, MachineInputError,
-  machineCommands, formatScaleAddress, sameScale, parseTarget, readEvents, readDiagnosticTotals, decodeScaleActivity,
+  decodeCounters, decodeDiagnosticTotal, decodeEvent, decodeHealth, decodeScaleActivity, decodeScaleAssignments, decodeSettings,
+  formatScaleAddress, machineCommands, MachineInputError, parseTarget, readDiagnosticTotals, readEvents, sameScale,
   selectScaleObservation,
 } from '@/ble/machine-settings';
 import { eventTitle, faultTitle } from '@/lib/diagnostic-events';
+import {
+  commandSession, createCommandRouter, MachineCommandRejected, UncertainMachineWrite,
+} from '@/lib/machine-commands';
 
 const hex = (value) => Buffer.from(value.replaceAll(' ', ''), 'hex');
 const text = (value) => [Buffer.byteLength(value), ...Buffer.from(value)];
@@ -24,7 +24,7 @@ test('the firmware activity stream keeps each group’s phase and signed weight'
   const activity = decodeScaleActivity(golden);
   assert.deepEqual(activity, {
     programState: 'saved',
-    groups: [{ link: 3, phase: 'taring', grams: -2.3 }, { link: 3, phase: 'settling', grams: 1690906 },],
+    groups: [{ link: 3, phase: 'taring', grams: -2.3 }, { link: 3, phase: 'settling', grams: 1_690_906 },],
   });
   const withheld = Uint8Array.from(golden);
   new DataView(withheld.buffer).setInt32(4, -0x80000000, true);
@@ -64,12 +64,12 @@ test('workflow commands distinguish cancel from screen exit and encode the entir
 test('settings decode named timed targets and one scale without losing zero or maximum targets', () => {
   assert.deepEqual(decodeSettings(settings), {
     revision: 0x12345678, mode: 2, doseState: 'loaded',
-    targets: [0x01234567, 0, 400, 0xffffffff], names: ['é', '', 'x', ''],
-    cleaningState: 'ready', cleaning: { pumpMs: 10000, pauseMs: 0, cycles: 255, reminderEvery: 100 }, teaMs: 1200,
-    scale: { address: [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab], addressType: 1, driver: 2 },
+    targets: [0x01234567, 0, 400, 0xFFFFFFFF], names: ['é', '', 'x', ''],
+    cleaningState: 'ready', cleaning: { pumpMs: 10_000, pauseMs: 0, cycles: 255, reminderEvery: 100 }, teaMs: 1200,
+    scale: { address: [0x56, 0x34, 0x12, 0xEF, 0xCD, 0xAB], addressType: 1, driver: 2 },
     weighed: [
-      { amount: 2500, tenths: 420, flow: 16000 }, { amount: 0, tenths: 0, flow: 0 },
-      { amount: 0xffffffff, tenths: 0xffff, flow: 0xffffffff }, { amount: 0, tenths: 0, flow: 0 },
+      { amount: 2500, tenths: 420, flow: 16_000 }, { amount: 0, tenths: 0, flow: 0 },
+      { amount: 0xFFFFFFFF, tenths: 0xFFFF, flow: 0xFFFFFFFF }, { amount: 0, tenths: 0, flow: 0 },
     ],
   });
   const noScale = Buffer.concat([withScale.subarray(0, -8).with(withScale.length - 9, 0), weighed]);
@@ -82,7 +82,7 @@ test('settings decode named timed targets and one scale without losing zero or m
   assert.throws(() => decodeSettings(withScale));
   assert.throws(() => decodeSettings(noScale.subarray(0, -1)));
   assert.throws(() => decodeSettings(settings.with(5, 3)));
-  assert.throws(() => decodeSettings(settings.with(24, 0xff)));
+  assert.throws(() => decodeSettings(settings.with(24, 0xFF)));
   assert.throws(() => decodeSettings(Uint8Array.of(...settings, 0)));
 });
 
@@ -101,7 +101,7 @@ test('cleaning encodes a masked edit and a separate confirmed replacement', asyn
 });
 
 test('scale assignment reads preserve group order and reject malformed identities or flags', () => {
-  const primary = { address: [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab], addressType: 1, driver: 2 };
+  const primary = { address: [0x56, 0x34, 0x12, 0xEF, 0xCD, 0xAB], addressType: 1, driver: 2 };
   const secondary = { address: [7, 8, 9, 10, 11, 12], addressType: 3, driver: 0 };
   const reply = hex('01 563412efcdab0102 01 0708090a0b0c0300');
   assert.deepEqual(decodeScaleAssignments(reply), { primary, secondary });
@@ -120,7 +120,7 @@ test('a found scale can be paired with the identity the machine reported', async
     return op === 22 ? Uint8Array.of(2, ...hex('563412efcdab0101'), ...text('BOOKOO_SC 1'), ...hex('563412efcdab0002'), ...text('')) : new Uint8Array();
   });
   const [bookoo, unnamed] = await commands.searchScales();
-  assert.deepEqual(bookoo, { address: [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab], addressType: 1, driver: 1, name: 'BOOKOO_SC 1' });
+  assert.deepEqual(bookoo, { address: [0x56, 0x34, 0x12, 0xEF, 0xCD, 0xAB], addressType: 1, driver: 1, name: 'BOOKOO_SC 1' });
   await commands.setScale(bookoo);
   await commands.removeScales();
   assert.deepEqual(calls, [[22, hex('')], [11, hex('563412efcdab0101')], [11, hex('')]]);
@@ -160,18 +160,18 @@ test('health respects signed sensor values, omitted probes and unsigned 64-bit f
   );
   assert.deepEqual(decodeHealth(health), {
     firmware: 'v1.2.3', board: '0.3', model: 'rancilio-s27', uptimeSeconds: 11, boot: 13,
-    freeHeap: 66048, minimumHeap: 131328, resetReason: 4, loopUs: 103, maxLoopUs: 152, rssi: -74,
+    freeHeap: 66_048, minimumHeap: 131_328, resetReason: 4, loopUs: 103, maxLoopUs: 152, rssi: -74,
     storage: { used: 3, free: 5, total: 8 }, probe: { status: -2, raw: -157 },
-    flow: [{ sampleMs: 9007199254740993n, pulses: 30, lastEdgeMs: 60 }, { sampleMs: 2n, pulses: 5, lastEdgeMs: 6 }],
+    flow: [{ sampleMs: 9_007_199_254_740_993n, pulses: 30, lastEdgeMs: 60 }, { sampleMs: 2n, pulses: 5, lastEdgeMs: 6 }],
   });
-  assert.equal(decodeHealth(health.with(health.length - 41, 0)).probe, undefined);
+  assert.equal(decodeHealth(health.with(-41, 0)).probe, undefined);
   assert.throws(() => decodeHealth(health.subarray(0, -1)));
 });
 
 test('counters preserve physical group order, full unsigned precision and cleaning flags', () => {
   const bytes = Buffer.alloc(218);
   const numbers = Array.from({ length: 27 }, (_, i) => 0x20000000000001n + BigInt(i));
-  numbers.forEach((value, i) => bytes.writeBigUInt64LE(value, 1 + 8 * i));
+  for (const [i, value] of numbers.entries()) bytes.writeBigUInt64LE(value, 1 + 8 * i);
   bytes[217] = 6;
   assert.deepEqual(decodeCounters(bytes), {
     reliable: false, groups: [numbers.slice(0, 10), numbers.slice(10, 20)], machine: numbers.slice(20, 25),
@@ -205,18 +205,18 @@ test('the machine name is read with its length', async () => {
   const commands = (reply) => machineCommands(async (op) => { assert.equal(op, 23); return reply; });
   assert.equal(await commands(hex('05436166c3a9')).machineName(), 'Café');
   await assert.rejects(commands(hex('05436166')).machineName());
-  await assert.rejects(commands(Uint8Array.of(33, ...Array(33).fill(65))).machineName());
+  await assert.rejects(commands(Uint8Array.of(33, ...Array.from({ length: 33 }, () => 65))).machineName());
 });
 
 test('writes include revision, exact confirmation bytes and independent reset scopes', async () => {
   const calls = [];
   const commands = machineCommands(async (op, payload) => { calls.push([op, Buffer.from(payload)]); return new Uint8Array(); });
   await commands.setMode(0x12345678, 2);
-  await commands.setTargets(0x78563412, [65536, 0, 3000, 0xffffffff]);
+  await commands.setTargets(0x78563412, [65_536, 0, 3000, 0xFFFFFFFF]);
   await commands.setName(3, 'é');
-  await commands.setName(1, '   ');
-  await commands.setCleaning({ pumpMs: 10000, pauseMs: 0, cycles: 255, reminderEvery: 0 });
-  const address = [0x56, 0x34, 0x12, 0xef, 0xcd, 0xab];
+  await commands.setName(1, ' '.repeat(3));
+  await commands.setCleaning({ pumpMs: 10_000, pauseMs: 0, cycles: 255, reminderEvery: 0 });
+  const address = [0x56, 0x34, 0x12, 0xEF, 0xCD, 0xAB];
   assert.equal(formatScaleAddress(address), 'AB:CD:EF:12:34:56');
   await commands.setScale({ address, addressType: 1, driver: 2 });
   await commands.reset({ scope: 'groupCounter', group: 2, counter: 8 });
@@ -245,9 +245,9 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   assert.equal(parseTarget('', 2), 0);
   assert.equal(parseTarget('4294967296', 0), undefined);
   assert.equal(parseTarget('27.5', 0), undefined);
-  assert.equal(parseTarget('27,34', 2), 27340);
+  assert.equal(parseTarget('27,34', 2), 27_340);
   assert.equal(parseTarget('0', 2), undefined);
-  assert.equal(parseTarget('4294967.295', 2), 0xffffffff);
+  assert.equal(parseTarget('4294967.295', 2), 0xFFFFFFFF);
   assert.equal(parseTarget('4294967.296', 2), undefined);
 });
 
@@ -265,7 +265,7 @@ test('settings read back the current revision after rejection and the applied va
         current = current.with(0, 0x79);
         throw new MachineCommandRejected(4);
       }
-      current = Buffer.from(current.with(0, 0x7a).with(4, 0)).fill(0, 6, 22);
+      current = Buffer.from(current.with(0, 0x7A).with(4, 0)).fill(0, 6, 22);
       throw new Error('Reply lost after applying the change');
     },
   });
@@ -285,7 +285,7 @@ test('settings read back the current revision after rejection and the applied va
     },
   });
   const recovered = await commands.settings();
-  assert.equal(recovered.revision, 0x1234567a);
+  assert.equal(recovered.revision, 0x1234567A);
   assert.equal(recovered.mode, 0);
   assert.deepEqual(recovered.targets, [0, 0, 0, 0]);
   assert.deepEqual(sent, [
@@ -333,7 +333,7 @@ test('diagnostic totals keep later codes after a failed read and a latch with no
 });
 
 test('new settings faults and scale events retain their firmware IDs in diagnostic labels', () => {
-  assert.equal(faultTitle(0, 0x0c00), 'Unreadable settings: Shot history namespace, LAN identity');
+  assert.equal(faultTitle(0, 0x0C00), 'Unreadable settings: Shot history namespace, LAN identity');
   assert.equal(eventTitle({ code: 0, context: 10, source: 0 }, true), 'Unreadable settings: Shot history namespace');
   assert.equal(eventTitle({ code: 1, context: 11, source: 0 }, true), 'Settings save failed: LAN identity');
   assert.equal(eventTitle({ code: 16, context: 2, source: 4 }, true), 'Group 2: Scale readings lost');

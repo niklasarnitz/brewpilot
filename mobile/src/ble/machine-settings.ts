@@ -1,6 +1,6 @@
 // Machine-command OK payloads only; the transport owns pairing, framing and request IDs.
 import { parseSeconds } from '@/lib/format';
-import { op, type MachineRequest } from '@/lib/machine-commands';
+import { type MachineRequest, op } from '@/lib/machine-commands';
 
 export const groupCounters = [
   'Left single', 'Left double', 'Right single', 'Right double', 'Continuous',
@@ -67,7 +67,7 @@ class Reader {
 }
 
 export type ScaleIdentity = { address: number[]; addressType: number; driver: number };
-export type Cleaning = { pumpMs: number; pauseMs: number; cycles: number; reminderEvery: number };
+export type Cleaning = { cycles: number; pauseMs: number; pumpMs: number; reminderEvery: number };
 
 export type FoundScale = ScaleIdentity & { name: string };
 
@@ -195,12 +195,12 @@ export type DiagnosticTotal = ReturnType<typeof decodeDiagnosticTotal>;
 export class MachineInputError extends Error {}
 
 export type CounterReset =
-  | { scope: 'groupCounter'; group: number; counter: number }
-  | { scope: 'machineCounter'; counter: number }
-  | { scope: 'group' | 'cleaning'; group: number }
+  | { counter: number; group: number; scope: 'groupCounter' }
+  | { counter: number; scope: 'machineCounter' }
+  | { group: number; scope: 'cleaning' | 'group' }
   | { scope: 'usage' };
 
-export function parseUnsigned(text: string, min = 0, max = 0xffffffff) {
+export function parseUnsigned(text: string, min = 0, max = 0xFFFFFFFF) {
   const value = text.trim();
   const number = Number(value);
   return /^\d+$/.test(value) && number >= min && number <= max ? number : undefined;
@@ -218,19 +218,19 @@ export function parseTarget(text: string, mode: number) {
 }
 
 export function formatScaleAddress(address: readonly number[]) {
-  return Array.from(address).reverse().map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(':');
+  return [...address].toReversed().map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(':');
 }
 
 export function validName(name: string) {
   for (const character of name) {
-    const code = character.codePointAt(0)!;
+    const code = character.codePointAt(0) ?? 0;
     if (code < 32 || code === 127) return false;
   }
   return new TextEncoder().encode(name).length <= 32;
 }
 
 function word(value: number) {
-  if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new MachineInputError('Enter a valid whole number.');
+  if (!Number.isInteger(value) || value < 0 || value > 0xFFFFFFFF) throw new MachineInputError('Enter a valid whole number.');
   return [value & 255, (value >>> 8) & 255, (value >>> 16) & 255, value >>> 24];
 }
 
@@ -273,14 +273,14 @@ const cleaningFields = ['pumpMs', 'pauseMs', 'cycles', 'reminderEvery'] as const
 
 function cleaningWords(values: Partial<Cleaning>) {
   const { pumpMs, pauseMs, cycles, reminderEvery } = values;
-  return [...word(pumpMs === undefined ? 0 : ordinal(pumpMs, 1, 0xffffffff)), ...word(pauseMs ?? 0),
+  return [...word(pumpMs === undefined ? 0 : ordinal(pumpMs, 1, 0xFFFFFFFF)), ...word(pauseMs ?? 0),
     ...word(cycles === undefined ? 0 : ordinal(cycles, 1, 255)), ...word(reminderEvery ?? 0)];
 }
 
 export function machineCommands(request: MachineRequest) {
   const read = (op: number, bytes: number[] = []) => request(op, Uint8Array.from(bytes));
   const write = async (op: number, bytes: number[]) => {
-    if ((await read(op, bytes)).length !== 0) invalid();
+    if ((await read(op, bytes)).length > 0) invalid();
   };
   return {
     settings: async () => decodeSettings(await read(op.settings)),
@@ -319,7 +319,7 @@ export function machineCommands(request: MachineRequest) {
     // Without an own name, the one the machine advertises.
     machineName: async () => decodeName(await read(op.machineName)),
     setMachineName: (name: string) => write(op.setMachineName, [...nameBytes(name)]),
-    setTea: (teaMs: number) => write(op.setTea, word(ordinal(teaMs, 1, 0xffffffff))),
+    setTea: (teaMs: number) => write(op.setTea, word(ordinal(teaMs, 1, 0xFFFFFFFF))),
   };
 }
 

@@ -4,11 +4,11 @@ import { createLiveActivity, type LiveActivityEnvironment } from 'expo-widgets';
 
 // start is Unix ms because props travel as JSON. duration replaces the running timer after the shot.
 export type ShotActivityProps = {
-  title: string;
-  start: number;
-  weight: string;
   detail: string;
   duration?: string;
+  start: number;
+  title: string;
+  weight: string;
 };
 
 // Runs in the widget extension: everything it uses must be declared inside the function.
@@ -58,7 +58,7 @@ const ShotActivity = (props: ShotActivityProps, environment: LiveActivityEnviron
     ),
     compactLeading: time(15),
     compactTrailing: weight(15),
-    minimal: <Image systemName="cup.and.saucer.fill" color={tint} />,
+    minimal: <Image color={tint} systemName="cup.and.saucer.fill" />,
     expandedLeading: (
       <VStack alignment="leading" modifiers={[padding({ leading: 8 })]}>
         <Text modifiers={[font({ size: 13 }), foregroundStyle(muted)]}>{title}</Text>

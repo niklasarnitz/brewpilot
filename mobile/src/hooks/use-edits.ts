@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { changedFields, discardEdits, fillField, mergeStored, typeField, type Owners, type Parse } from '@/lib/edits';
+import { changedFields, discardEdits, fillField, mergeStored, type Owners, type Parse, typeField } from '@/lib/edits';
 
 // Holds what is typed on a page against the stored values. While those are unavailable, the last ones stay.
 export function useEdits<K extends string>(stored: Readonly<Record<K, string>>, parse: Parse<K>, unavailable = false,

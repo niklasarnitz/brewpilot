@@ -1,6 +1,6 @@
-import { use, useCallback, useEffect, useState } from 'react';
-import { Alert, View } from 'react-native';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, View } from 'react-native';
 import { hasTwoGroups } from '@/ble/protocol';
 import { ShotResult } from '@/components/shot-result';
 import { Action } from '@/components/ui/action';
@@ -8,17 +8,17 @@ import { Card } from '@/components/ui/card';
 import { Row, Rows } from '@/components/ui/row';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
 import { doseName } from '@/lib/doses';
 import { shotDetails, shotTime } from '@/lib/shot-format';
-import { weightsOf, type Sample, type Shot } from '@/lib/shots';
+import { type Sample, type Shot, weightsOf } from '@/lib/shots';
 
-type Read = { shot: Shot; curve?: Sample[]; status: 'loading' | 'loaded' | 'failed' };
+type Read = { curve?: Sample[]; shot: Shot; status: 'failed' | 'loaded' | 'loading' };
 
 export default function ShotDetail() {
   const { key, machineId: routeMachineId } = useLocalSearchParams<{ key: string; machineId?: string }>();
-  const { shots, machineId } = use(MachineContext)!;
+  const { shots, machineId } = useSession();
   const shot = machineId && machineId === routeMachineId ? shots.find((s) => s.key === key) : undefined;
   if (shot) return <Details key={key} shot={shot} />;
   return (
@@ -31,7 +31,7 @@ export default function ShotDetail() {
 // The list has no curves. A changed shot is a new object, so a curve that is still growing is read again.
 // Until then the shot stays as it was, because a new duration with the old curve would look like missing samples.
 function useCurve(shot: Shot) {
-  const { readShotCurve } = use(MachineContext)!;
+  const { readShotCurve } = useSession();
   const [state, setState] = useState<Read>({ shot, status: 'loading' });
   useEffect(() => {
     let active = true;
@@ -46,13 +46,13 @@ function useCurve(shot: Shot) {
 
 function curveHint({ shot, curve, status }: Read) {
   if (status === 'failed') return 'Could not load the curve. Open the shot again to retry.';
-  if (!shot.byWeight || (curve && weightsOf(curve).length)) return '';
+  if (!shot.byWeight || (curve && weightsOf(curve).length > 0)) return '';
   if (status === 'loading') return 'Loading curve…';
   return 'No weight curve. The app has to be connected during the shot to record one.';
 }
 
 function Details({ shot: latest }: Readonly<{ shot: Shot }>) {
-  const { settings, snapshot, removeShot } = use(MachineContext)!;
+  const { settings, snapshot, removeShot } = useSession();
   const read = useCurve(latest);
   const { shot, curve, status } = read;
   const hint = curveHint(read);
@@ -67,8 +67,8 @@ function Details({ shot: latest }: Readonly<{ shot: Shot }>) {
   return (
     <SettingsScroll>
       <Stack.Screen options={{ title: shotTime(shot, hasTwoGroups(snapshot)) }} />
-      <ShotResult shot={shot} name={doseName(settings, shot.button)} curve={curve}>
-        {!!hint && <Text variant="detail" tone={status === 'failed' ? 'error' : 'muted'}>{hint}</Text>}
+      <ShotResult curve={curve} name={doseName(settings, shot.button)} shot={shot}>
+        {!!hint && <Text tone={status === 'failed' ? 'error' : 'muted'} variant="detail">{hint}</Text>}
       </ShotResult>
       <Card className="py-2.5">
         <Rows>

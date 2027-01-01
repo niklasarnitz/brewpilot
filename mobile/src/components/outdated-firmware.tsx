@@ -10,8 +10,8 @@ import type { useFirmware } from '@/hooks/use-firmware';
 
 // Replaces the tabs while the machine runs firmware that this app can only update.
 export function OutdatedFirmware({ session, firmware }: Readonly<{
-  session: Session;
   firmware: ReturnType<typeof useFirmware>;
+  session: Session;
 }>) {
   const { board, updating, reconnecting, notice, installNotice, dismissNotice, dismissInstallNotice, setRequest } = session;
   if (updating) return <Installation progress={updating} version={updating.version} />;
@@ -22,12 +22,12 @@ export function OutdatedFirmware({ session, firmware }: Readonly<{
         This app does not support the installed firmware. You can only install an update here. The keypad on the
         machine keeps working.
       </Text>
-      <MachineCard session={session} onlyUpdate />
+      <MachineCard onlyUpdate session={session} />
       {reconnecting && (
-        <Text accessibilityLiveRegion="polite" variant="detail" tone="muted">Connection lost. Reconnecting…</Text>
+        <Text accessibilityLiveRegion="polite" tone="muted" variant="detail">Connection lost. Reconnecting…</Text>
       )}
-      <Notice message={notice} dismissLabel="Dismiss machine message" onDismiss={dismissNotice} />
-      <Notice message={installNotice} dismissLabel="Dismiss firmware update result" onDismiss={dismissInstallNotice} />
+      <Notice dismissLabel="Dismiss machine message" message={notice} onDismiss={dismissNotice} />
+      <Notice dismissLabel="Dismiss firmware update result" message={installNotice} onDismiss={dismissInstallNotice} />
       <BluetoothFirmware board={board} firmware={firmware} />
       <Disconnect setRequest={setRequest} />
     </SettingsScroll>

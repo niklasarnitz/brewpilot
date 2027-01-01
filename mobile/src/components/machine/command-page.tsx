@@ -1,12 +1,12 @@
-import { type ComponentProps, type ComponentType, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { type ComponentProps, type ComponentType, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { machineCommands, type MachineCommands, MachineInputError } from '@/ble/machine-settings';
 import { Action } from '@/components/ui/action';
 import { BlockHint } from '@/components/ui/block-hint';
 import { Notice } from '@/components/ui/notice';
 import { Save } from '@/components/ui/save';
 import { SettingsScroll } from '@/components/ui/settings-scroll';
-import { MachineContext, supportsCommands } from '@/context/machine';
+import { supportsCommands, useSession } from '@/context/machine';
 import { isBusy, isProgramActive, writeBlock } from '@/lib/activities';
 import { PartlySaved } from '@/lib/doses';
 import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-commands';
@@ -14,29 +14,29 @@ import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-com
 type Write = (commands: MachineCommands) => Promise<void>;
 
 export type CommandForm<T> = Readonly<{
-  data: T;
-  commands: MachineCommands;
   blocked: boolean;
+  commands: MachineCommands;
+  data: T;
   // For actions that write at once. Both return true once the machine confirmed.
   run: (write: Write) => Promise<boolean>;
   // For input, together with the Save component.
   save: (write: Write) => Promise<boolean>;
-  saver: Pick<ComponentProps<typeof Save>, 'blocked' | 'issue' | 'saving' | 'saved'>;
+  saver: Pick<ComponentProps<typeof Save>, 'blocked' | 'issue' | 'saved' | 'saving'>;
 }>;
 
 type PageProps<T> = Readonly<{
-  load: (commands: MachineCommands) => Promise<T>;
   content: ComponentType<CommandForm<T>>;
+  load: (commands: MachineCommands) => Promise<T>;
   // What works without the machine, shown as long as nothing could be read.
   offline?: ReactNode;
-  // Reads again when it changes.
-  reloadOn?: number;
   // Without buttons, a busy machine does not matter.
   readOnly?: boolean;
+  // Reads again when it changes.
+  reloadOn?: number;
 }>;
 
 export function CommandPage<T>(props: PageProps<T>) {
-  const { machineId } = use(MachineContext)!;
+  const { machineId } = useSession();
   return <SelectedMachinePage key={machineId} {...props} />;
 }
 
@@ -58,16 +58,16 @@ function writeIssue(error: unknown): string {
 }
 
 function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, readOnly }: PageProps<T>) {
-  const session = use(MachineContext)!;
+  const session = useSession();
   const online = supportsCommands(session) && !session.reconnecting;
   const request = online && session.machineId ? session.request : undefined;
   const commands = useMemo(() => request && machineCommands(request), [request]);
   const [loaded, setLoaded] = useState<{ commands: MachineCommands; data: T }>();
-  const [status, setStatus] = useState<'reading' | 'writing' | 'saving' | 'saved'>();
+  const [status, setStatus] = useState<'reading' | 'saved' | 'saving' | 'writing'>();
   const [readFailed, setReadFailed] = useState(false);
   const [issue, setIssue] = useState<{ message: string; saving: boolean }>();
   const writeVersion = useRef(0);
-  const operation = useRef<{ commands: MachineCommands; busy: boolean; data?: T }>(null);
+  const operation = useRef<{ busy: boolean; commands: MachineCommands; data?: T }>(null);
   const store = useCallback((owner: NonNullable<typeof operation.current>, data: T) => {
     if (operation.current !== owner) return;
     owner.data = data;
@@ -105,14 +105,16 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
     online: !!commands, updating: !!session.updating, busy: !readOnly && isBusy(session), programActive: !readOnly && isProgramActive(session),
     writing: status === 'writing', reading: status === 'reading',
   });
-  const pending = status === 'reading' || status === 'writing' || status === 'saving';
+  const pending = !!status && status !== 'saved';
 
+  const { recheck } = session.check;
+  const data = loaded?.data;
   // True once the machine confirmed the change and its values were read back.
-  async function write(change: Write, saving: boolean) {
+  const write = useCallback(async (change: Write, saving: boolean) => {
     const owner = operation.current;
     if (reason) return false;
     // The page can read again while a question is open. What it asked about may have changed since.
-    if (!owner || owner.busy || commands !== owner.commands || owner.data !== loaded?.data) {
+    if (!owner || owner.busy || commands !== owner.commands || owner.data !== data) {
       setIssue({ message: 'This change was not sent. Check the current values and try again.', saving });
       return false;
     }
@@ -123,7 +125,7 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
     let confirmed = true;
     try {
       await change(commands);
-      session.check.recheck();
+      recheck();
     } catch (error) {
       confirmed = false;
       // Keep the warning for this machine even if reconnecting replaces the request function.
@@ -144,7 +146,9 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
     owner.busy = false;
     setStatus(saving && confirmed ? 'saved' : undefined);
     return confirmed;
-  }
+  }, [commands, data, load, reason, recheck, store]);
+  const run = useCallback((change: Write) => write(change, false), [write]);
+  const save = useCallback((change: Write) => write(change, true), [write]);
 
   const readIssue = loaded ? 'Could not confirm the current values.' : 'Could not read the machine.';
   return (
@@ -153,23 +157,23 @@ function SelectedMachinePage<T>({ load, content: Content, offline, reloadOn, rea
       {readFailed && !!commands && (
         <>
           <Notice message={readIssue} />
-          <Action label="Try again" off={pending} run={() => void refresh()} />
+          <Action label="Try again" off={pending} run={refresh} />
         </>
       )}
       {/* Stays while reconnecting, so unsaved input is kept. */}
       {loaded && (
         <Content
-          data={loaded.data}
-          commands={loaded.commands}
           blocked={pending || readFailed || !!reason}
-          run={(change) => write(change, false)}
+          commands={loaded.commands}
+          data={loaded.data}
+          run={run}
+          save={save}
           saver={{
             blocked: reason ?? (readFailed ? readIssue : undefined),
             issue: issue?.saving ? issue.message : undefined,
             saving: status === 'saving',
             saved: status === 'saved',
           }}
-          save={(change) => write(change, true)}
         />
       )}
       {!loaded && (!commands || !!session.updating) && offline}

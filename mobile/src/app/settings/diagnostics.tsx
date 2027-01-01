@@ -1,18 +1,19 @@
-import { use, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import {
-  type DiagnosticEvent, type MachineCommands, type MachineHealth, diagnosticSources, readEvents,
+  type DiagnosticEvent, diagnosticSources, type MachineCommands, type MachineHealth, readEvents,
 } from '@/ble/machine-settings';
 import { hasTwoGroups } from '@/ble/protocol';
-import { CommandPage, type CommandForm } from '@/components/machine/command-page';
+import { type CommandForm, CommandPage } from '@/components/machine/command-page';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { Card } from '@/components/ui/card';
 import { Filter } from '@/components/ui/choice';
 import { Notice } from '@/components/ui/notice';
 import { LinkRow, Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { WriteAction } from '@/components/ui/write-action';
-import { MachineContext } from '@/context/machine';
+import { useSession } from '@/context/machine';
 import { eventKey, eventTitle, flowLabel, stampLabel } from '@/lib/diagnostic-events';
 import { formatCount, formatDuration } from '@/lib/format';
 
@@ -25,10 +26,10 @@ async function load(commands: MachineCommands) {
 }
 
 export default function Diagnostics() {
-  const { check } = use(MachineContext)!;
+  const { check } = useSession();
   return (
-    <CommandPage load={load} content={DiagnosticContent} reloadOn={check.additions}
-      offline={<><Links /><ExportDiagnostics /></>} />
+    <CommandPage content={DiagnosticContent} load={load} offline={<><Links /><ExportDiagnostics /></>}
+      reloadOn={check.additions} />
   );
 }
 
@@ -36,36 +37,37 @@ function Links() {
   return (
     <Card className="py-0.5">
       <Rows>
-        <LinkRow label="Live logs" href="/settings/logs" />
-        <LinkRow label="Fault totals" href="/settings/fault-totals" />
+        <LinkRow href="/settings/logs" label="Live logs" />
+        <LinkRow href="/settings/fault-totals" label="Fault totals" />
       </Rows>
     </Card>
   );
 }
 
 function DiagnosticContent({ data, blocked, run }: CommandForm<Awaited<ReturnType<typeof load>>>) {
+  const clear = useCallback(() => run((commands) => commands.clearDiagnostics()), [run]);
   return (
     <>
       {data.health ? <Health health={data.health} /> : <Notice message="Machine health is unavailable." />}
       <Links />
       <Journal events={data.events} />
       <ExportDiagnostics />
-      <WriteAction destructive label="Clear diagnostic history" waiting="Clearing…" off={blocked || !data.events}
+      <WriteAction
         confirm={{
           title: 'Clear diagnostic history?',
           message: 'This clears stored events and counts. Current faults remain active; live logs are unchanged.',
           label: 'Clear history',
         }}
-        write={() => run((commands) => commands.clearDiagnostics())} />
+        destructive label="Clear diagnostic history" off={blocked || !data.events} waiting="Clearing…" write={clear} />
     </>
   );
 }
 
 function Health({ health }: Readonly<{ health: MachineHealth }>) {
-  const { snapshot } = use(MachineContext)!;
+  const { snapshot } = useSession();
   const { storage, probe, flow } = health;
   const twoGroups = hasTwoGroups(snapshot);
-  const rows: [string, string | number][] = [
+  const rows: [string, number | string][] = [
     ['Uptime', formatDuration(health.uptimeSeconds)],
     ['Pump', snapshot?.pump ? 'Running' : 'Off'], ['Boot', health.boot], ['Reset reason', health.resetReason],
     ['Free / minimum heap', `${kilobytes(health.freeHeap)} / ${kilobytes(health.minimumHeap)} KB`],
@@ -77,7 +79,7 @@ function Health({ health }: Readonly<{ health: MachineHealth }>) {
       ? [[twoGroups ? `Flow meter, group ${i + 1}` : 'Flow meter', flowLabel(item)]] : []),
   ];
   return (
-    <Card className="gap-1 pb-2">
+    <Card className="pb-2" spacing={1}>
       <Text variant="headline">Machine health</Text>
       <Rows>
         {rows.map(([label, value]) => <Row key={label} label={label} value={value} />)}
@@ -87,18 +89,18 @@ function Health({ health }: Readonly<{ health: MachineHealth }>) {
 }
 
 function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
-  const twoGroups = hasTwoGroups(use(MachineContext)!.snapshot);
+  const twoGroups = hasTwoGroups(useSession().snapshot);
   const [severity, setSeverity] = useState(0);
   const [source, setSource] = useState(0);
   const shown = events?.filter((event) => (!severity || severity - 1 === event.severity) && (!source || source - 1 === event.source));
   // The journal can contain identical records. Distinguish only those duplicates by occurrence.
   const occurrences = new Map<string, number>();
   return (
-    <Card className="gap-3">
+    <Card spacing={3}>
       <Text variant="headline">Diagnostic history</Text>
       <View className="flex-row flex-wrap gap-3">
-        <Filter label="Severity" options={['All', 'Warnings', 'Errors']} value={severity} onChange={setSeverity} />
-        <Filter label="Subsystem" options={['All', ...diagnosticSources]} value={source} onChange={setSource} />
+        <Filter label="Severity" onChange={setSeverity} options={['All', 'Warnings', 'Errors']} value={severity} />
+        <Filter label="Subsystem" onChange={setSource} options={['All', ...diagnosticSources]} value={source} />
       </View>
       {!shown?.length && <Text tone="muted">{events ? 'No matching warnings or errors.' : 'Diagnostic history is unavailable.'}</Text>}
       {shown?.toReversed().map((event) => {
@@ -106,13 +108,13 @@ function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
         const count = occurrences.get(key) ?? 0;
         occurrences.set(key, count + 1);
         return (
-          <View key={`${key}:${count}`} className="gap-1 border-t-hairline border-line pt-3">
+          <VStack key={`${key}:${count}`} className="border-t-hairline border-line pt-3" spacing={1}>
             <Text tone={event.severity ? 'error' : 'text'}>{eventTitle(event, twoGroups)}</Text>
-            <Text variant="detail" tone="muted">
+            <Text tone="muted" variant="detail">
               {event.severity ? 'Error' : 'Warning'} · {diagnosticSources[event.source] ?? 'Machine'} · {stampLabel(event.at)}
             </Text>
-            <Text variant="detail" tone="muted">Measurement {event.measurement}{event.firmware ? ` · ${event.firmware}` : ''}</Text>
-          </View>
+            <Text tone="muted" variant="detail">Measurement {event.measurement}{event.firmware ? ` · ${event.firmware}` : ''}</Text>
+          </VStack>
         );
       })}
     </Card>

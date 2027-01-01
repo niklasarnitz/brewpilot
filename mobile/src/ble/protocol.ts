@@ -40,7 +40,7 @@ export function decodeNetworkTlsIssue(bytes: Uint8Array) {
   return bytes.length === 1 ? tlsIssues[bytes[0]] : undefined;
 }
 
-export type NetworkMode = 'wifi' | 'plain' | 'tls';
+export type NetworkMode = 'plain' | 'tls' | 'wifi';
 
 export function defaultMqttPort(mode: NetworkMode) {
   return mode === 'tls' ? '8883' : '1883';
@@ -53,13 +53,13 @@ export function mqttPortDraft(port: string, mode: NetworkMode) {
 
 // A null password keeps the one saved on the machine.
 export type NetworkSettings = {
-  mode: NetworkMode;
-  ssid: string;
-  wifiPassword: string | null;
   host: string;
-  port: string;
-  username: string;
+  mode: NetworkMode;
   mqttPassword: string | null;
+  port: string;
+  ssid: string;
+  username: string;
+  wifiPassword: string | null;
 };
 
 // Everything saved except the passwords, which only report whether they are set.
@@ -73,7 +73,7 @@ export function decodeNetworkConfig(bytes: Uint8Array) {
   let offset = 4;
   for (let i = 0; i < 3; i++) {
     const end = bytes.indexOf(0, offset);
-    if (end < 0) throw new Error('Invalid network settings');
+    if (end === -1) throw new Error('Invalid network settings');
     fields.push(decoder.decode(bytes.subarray(offset, end)));
     offset = end + 1;
   }
@@ -86,7 +86,7 @@ export function decodeNetworkConfig(bytes: Uint8Array) {
 }
 
 export function matchingNetworkPasswords(
-  draft: Pick<NetworkSettings, 'mode' | 'ssid' | 'host' | 'port' | 'username'>,
+  draft: Pick<NetworkSettings, 'host' | 'mode' | 'port' | 'ssid' | 'username'>,
   saved?: ReturnType<typeof decodeNetworkConfig>,
 ) {
   return {
@@ -106,13 +106,13 @@ function validBrokerHost(host: string) {
 // The form's text and which saved passwords it still holds. A held password that was not
 // retyped becomes null, which networkPayload sends as the keep marker (a lone 0xFF byte).
 export function networkSettings(
-  draft: Omit<NetworkSettings, 'wifiPassword' | 'mqttPassword'> & {
-    wifiPassword: string;
+  draft: Omit<NetworkSettings, 'mqttPassword' | 'wifiPassword'> & {
     mqttPassword: string;
+    wifiPassword: string;
   },
-  kept: { wifiPassword: boolean; mqttPassword: boolean },
+  kept: { mqttPassword: boolean; wifiPassword: boolean },
 ): NetworkSettings {
-  const secret = (key: 'wifiPassword' | 'mqttPassword') =>
+  const secret = (key: 'mqttPassword' | 'wifiPassword') =>
     kept[key] && !draft[key] ? null : draft[key];
   return {
     ...draft,
@@ -131,7 +131,7 @@ export function networkPayload(settings: NetworkSettings | null) {
   if (!ssid) throw new Error('Enter the Wi-Fi network name.');
   if (mode !== 'wifi' && !validBrokerHost(host))
     throw new Error('Enter a broker hostname or IPv4 address without a scheme or port.');
-  if (mode !== 'wifi' && (!/^\d+$/.test(port) || +port < 1 || +port > 65535))
+  if (mode !== 'wifi' && (!/^\d+$/.test(port) || +port < 1 || +port > 65_535))
     throw new Error('Enter a port from 1 to 65535.');
   if (mqttPassword && !username) throw new Error('Enter a username for the MQTT password.');
 
@@ -148,7 +148,7 @@ export function networkPayload(settings: NetworkSettings | null) {
     ['MQTT password', mqttPassword, 128],
   ] as const) {
     if (value === null) {
-      bytes.push(0xff, 0);
+      bytes.push(0xFF, 0);
       continue;
     }
     const field = encoder.encode(value);
@@ -200,7 +200,7 @@ export function decodeShotRecord(view: DataView, at: number) {
     pulses: u16(20),
     targetPulses: u16(22),
     targetWeight: u16(24),
-    weight: weight === -32768 ? null : weight,
+    weight: weight === -32_768 ? null : weight,
     correction: view.getInt16(at + 28, true),
   };
 }
@@ -239,8 +239,9 @@ export const buttons = [
 const targets = ['Off', 'Group 1', 'Group 2', 'Hot water'];
 
 export function decode(bytes: Uint8Array) {
-  const [version, flags, first, second, targetAndWarnings, , , model] = bytes;
-  const target = targetAndWarnings & 0x1f;
+  const [version, flags, first, second, targetAndWarnings] = bytes;
+  const model = bytes[7];
+  const target = targetAndWarnings & 0x1F;
   if (
     bytes.length !== 20 ||
     version !== 2 ||

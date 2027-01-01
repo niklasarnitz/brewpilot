@@ -11,7 +11,7 @@ function installFailure(expected: string, running?: string) {
     : `Could not confirm that ${expected} booted. Check the running firmware version.`;
 }
 
-type Attempt = Readonly<{ id: string; version: string; transferStartedAt: number }>;
+type Attempt = Readonly<{ id: string; transferStartedAt: number; version: string }>;
 
 // A restart outlives both the BLE connection and the automatic selection retries.
 export function bleInstall(settle: (failure: string) => void) {
@@ -34,7 +34,7 @@ export function bleInstall(settle: (failure: string) => void) {
     wait(attempt: Attempt) {
       cancel();
       pending = attempt;
-      timer = setTimeout(() => finish(attempt), 90000);
+      timer = setTimeout(() => finish(attempt), 90_000);
     },
     cancel,
     exhausted(id: string) {

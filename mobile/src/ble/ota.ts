@@ -40,30 +40,32 @@ function status(value: string | null, size: number, sent: number) {
   return { phase, received };
 }
 
+const noop = () => {};
+
 // Bound individual native calls too: a stalled write must not prevent cancellation.
 async function bounded<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  let cancel: () => void;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancel = noop;
   const stop = new Promise<never>((_, reject) => {
     cancel = () => reject(new Error('Update cancelled'));
     signal?.addEventListener('abort', cancel);
     if (signal?.aborted) cancel();
     timer = setTimeout(
       () => reject(new Error('Bluetooth update timed out')),
-      signal ? 10000 : 1000,
+      signal ? 10_000 : 1000,
     );
   });
   try {
     return await Promise.race([operation, stop]);
   } finally {
-    clearTimeout(timer!);
-    signal?.removeEventListener('abort', cancel!);
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
 export type UpdateProgress =
-  | { phase: 'download' | 'waiting' | 'installed' }
-  | { phase: 'transfer'; fraction: number; seconds?: number };
+  | { fraction: number; phase: 'transfer'; seconds?: number }
+  | { phase: 'download' | 'installed' | 'waiting' };
 
 export function transferProgress(received: number, size: number, elapsedMs: number) {
   // Use the board's durable offset, so retries cost time without counting twice.
@@ -77,7 +79,7 @@ export function transferProgress(received: number, size: number, elapsedMs: numb
 
 // [3][u32 size][64-byte ECDSA signature of the image's SHA-256].
 export function updateRequest(size: number, signature: Uint8Array) {
-  if (!Number.isInteger(size) || size < 1 || size > 0xffffffff)
+  if (!Number.isInteger(size) || size < 1 || size > 0xFFFFFFFF)
     throw new Error('Invalid firmware image');
   if (signature?.length !== 64)
     throw new Error('Firmware signature is missing or invalid. Nothing was installed.');

@@ -3,7 +3,7 @@ import { formatCount, formatDate, tenths } from '@/lib/format';
 import type { Shot } from '@/lib/shots';
 
 // When a shot ended, and on which group if the machine has two.
-export function shotTime({ time, estimatedTime, group }: Pick<Shot, 'time' | 'estimatedTime' | 'group'>, twoGroups: boolean, now?: Date) {
+export function shotTime({ time, estimatedTime, group }: Pick<Shot, 'estimatedTime' | 'group' | 'time'>, twoGroups: boolean, now?: Date) {
   const date = time === null ? 'Time unknown' : formatDate(time, now);
   return `${date}${estimatedTime ? ' (estimated)' : ''}${twoGroups && group ? ` · Group ${group}` : ''}`;
 }
@@ -32,7 +32,7 @@ export function shotOutcome(shot: Shot) {
 }
 
 // The target of a finished shot, above its weight or pulses. Empty without one.
-export function shotTarget({ targetWeight, targetPulses, weight }: Pick<Shot, 'targetWeight' | 'targetPulses' | 'weight'>) {
+export function shotTarget({ targetWeight, targetPulses, weight }: Pick<Shot, 'targetPulses' | 'targetWeight' | 'weight'>) {
   if (targetWeight) return `Target ${tenths(targetWeight)} g`;
   return targetPulses ? `Target ${formatCount(targetPulses)}${weight === null ? '' : ' pulses'}` : '';
 }

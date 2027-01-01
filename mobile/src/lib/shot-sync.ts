@@ -1,15 +1,15 @@
 import { MachineCommandRejected, type MachineRequest } from '@/lib/machine-commands';
+import { type createShotHistory, storedId } from '@/lib/shot-history';
 import { readLiveSamples, readShotSummaries } from '@/lib/shot-protocol';
-import { storedId, type createShotHistory } from '@/lib/shot-history';
-import { minimumShotMs, type FinishedShot, type Sample } from '@/lib/shots';
+import { type FinishedShot, minimumShotMs, type Sample } from '@/lib/shots';
 
-type Store = Pick<Awaited<ReturnType<typeof createShotHistory>>, 'merge' | 'discardCapture'>;
+type Store = Pick<Awaited<ReturnType<typeof createShotHistory>>, 'discardCapture' | 'merge'>;
 type Window = {
-  id: bigint; key: string; next: bigint; active: boolean; button?: number; start?: number; curve: Sample[];
+  active: boolean; button?: number; curve: Sample[]; id: bigint; key: string; next: bigint; saved: number;
   // Scale readings after the valve closed, and how many of them the store has.
-  settling: { t: number; grams: number }[]; saved: number;
+  settling: { grams: number; t: number }[]; start?: number;
 };
-type Observation = { phase: string; grams: number | null };
+type Observation = { grams: number | null; phase: string };
 
 // The machine stops sampling when the valve closes. Number the readings after it from there.
 function settlingSamples({ next, curve, settling }: Window): Sample[] {
@@ -61,11 +61,11 @@ export function shotSync(machineId: string, store: Store) {
     const more = page.next < page.end;
     // A completed or backlogged ring does not say when these samples were taken.
     const start = continuing?.start ??
-      (page.active && !more && delta.length ? Date.now() - elapsed : undefined);
+      (page.active && !more && delta.length > 0 ? Date.now() - elapsed : undefined);
     const closed = page.id !== 0n && !page.active && (!continuing || continuing.active);
-    if (page.id && !page.active && !more && elapsed < minimumShotMs && (closed || delta.length)) {
+    if (page.id && !page.active && !more && elapsed < minimumShotMs && (closed || delta.length > 0)) {
       await store.discardCapture(machineId, page.namespace, page.id.toString());
-    } else if (delta.length) {
+    } else if (delta.length > 0) {
       const id = page.id.toString();
       await store.merge(machineId, page.namespace, [{ id, group, button, start, curve: delta }]);
     }
@@ -96,15 +96,15 @@ export function shotSync(machineId: string, store: Store) {
     livePage,
     // Continue a curve with the scale's readings until the weight settles.
     settle(groups: readonly Observation[], now: number) {
-      groups.forEach(({ phase, grams }, i) => {
+      for (const [i, { phase, grams }] of groups.entries()) {
         const window = windows.get(i + 1);
         if (phase === 'settling' && grams !== null && window?.start !== undefined)
           window.settling.push({ t: now - window.start, grams });
-      });
+      }
     },
     // A shot this app watched, until the next one replaces its window.
     finished(): FinishedShot[] {
-      return Array.from(windows).flatMap(([group, window]) => {
+      return [...windows].flatMap(([group, window]) => {
         const last = window.curve.at(-1);
         if (window.active || window.start === undefined || !last || last.t < minimumShotMs) return [];
         return [{

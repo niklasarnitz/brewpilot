@@ -1,11 +1,12 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { programStates } from '@/ble/machine-settings';
 import { decode } from '@/ble/protocol';
 import { activitiesFor, armBlock, groupsInUse, isProgramActive, writeBlock } from '@/lib/activities';
 
+const programming = (flags, target) => activitiesFor(decode(Buffer.from([2, flags, 7, 7, target, 0, 0, 1, ...Buffer.alloc(12)])));
+
 test('programming names the group only on a machine with two', () => {
-  const programming = (flags, target) => activitiesFor(decode(Buffer.from([2, flags, 7, 7, target, 0, 0, 1, ...Buffer.alloc(12)])));
   assert.deepEqual(programming(0x20, 1), ['Programming dose']);
   assert.deepEqual(programming(0x60, 1), ['Programming group 1']);
   assert.deepEqual(programming(0x60, 2), ['Programming group 2']);
@@ -23,17 +24,19 @@ test('the reason for blocked buttons names the connection first, then the machin
   assert.equal(writeBlock({ online: true, busy: false }), undefined);
 });
 
+const active = (balance) => isProgramActive({ balance });
+
 test('Program by weight blocks changes from Arm until its result is saved, not while its page is open', () => {
-  const active = (balance) => isProgramActive({ balance });
   assert.deepEqual(programStates.filter((programState) => active({ programState })), ['armed', 'running', 'saving']);
   assert.equal(active({ programState: 'armed', monitorLost: true }), false);
   assert.equal(active(undefined), false);
 });
 
+const session = (flags, target) => ({
+  balance: {}, snapshot: decode(Buffer.from([2, flags, 7, 7, target, 0, 0, 1, ...Buffer.alloc(12)])),
+});
+
 test('a refused Arm names keypad programming, else the general reason', () => {
-  const session = (flags, target) => ({
-    balance: {}, snapshot: decode(Buffer.from([2, flags, 7, 7, target, 0, 0, 1, ...Buffer.alloc(12)])),
-  });
   assert.equal(armBlock(session(0x20, 0)), undefined);
   assert.match(armBlock(session(0x20, 1)), /keypad is being programmed/);
   assert.match(armBlock(session(0x20, 3)), /keypad is being programmed/);
@@ -42,10 +45,11 @@ test('a refused Arm names keypad programming, else the general reason', () => {
   assert.match(armBlock({ ...session(0x20, 1), balance: { monitorLost: true } }), /connection/);
 });
 
+const phases = (...names) => ({ groups: names.map((phase) => ({ phase })) });
+
 test('a group is in use from its tare to its final weight, or for a whole backflush', () => {
   const idle = { extracting: false, cycle: 0 };
   const pouring = { extracting: true, cycle: 0 };
-  const phases = (...names) => ({ groups: names.map((phase) => ({ phase })) });
   assert.equal(groupsInUse(), 0);
   assert.equal(groupsInUse([idle, idle], phases('idle', 'idle')), 0);
   assert.equal(groupsInUse([pouring, idle]), 1);

@@ -1,5 +1,3 @@
-import { useEffect } from 'react';
-import { View } from 'react-native';
 import {
   Canvas,
   Fill,
@@ -9,6 +7,8 @@ import {
   useClock,
   useImage,
 } from '@shopify/react-native-skia';
+import { useCallback, useEffect } from 'react';
+import { type LayoutChangeEvent, View } from 'react-native';
 import { Easing, useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated';
 
 // Bend the same moving plume into an arc. At a full turn, overlap the ends
@@ -70,10 +70,10 @@ half4 main(float2 xy) {
   float2 edge = abs(xy/size-.5);
   a *= 1.-smoothstep(.44,.5,max(edge.x,edge.y));
   return half4(half3(a),1.);
-}`)!;
+}`);
 
 export function Steam({ active, found }: Readonly<{ active: boolean; found?: string }>) {
-  const image = useImage(require('../../assets/steam.webp'));
+  const image = useImage(require('../../assets/steam.webp') as number);
   const clock = useClock();
   const size = useSharedValue({ width: 1, height: 1 });
   const bend = useSharedValue(0);
@@ -92,18 +92,13 @@ export function Steam({ active, found }: Readonly<{ active: boolean; found?: str
     bend: bend.get(),
     drop: drop.get(),
   }));
+  const measure = useCallback(({ nativeEvent: { layout: { width, height } } }: LayoutChangeEvent) => {
+    size.set({ width, height });
+  }, [size]);
   return (
-    <View
-      className="absolute inset-0"
-      pointerEvents="none"
-      onLayout={({
-        nativeEvent: {
-          layout: { width, height },
-        },
-      }) => size.set({ width, height })}
-    >
+    <View className="absolute inset-0" onLayout={measure} pointerEvents="none">
       <Canvas style={{ flex: 1 }}>
-        {image && (
+        {image && vapor && (
           <Fill>
             <Shader source={vapor} uniforms={uniforms}>
               <ImageShader image={image} tx="decal" ty="decal" />

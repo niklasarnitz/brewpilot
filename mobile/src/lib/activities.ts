@@ -23,11 +23,14 @@ export function activitiesFor(snapshot: Snapshot) {
 
 // The groups that tare, dispense, settle or backflush, one bit each. The machine counts a shot when its valve
 // closes, before the status says so. The scale phase lasts from the tare to the final weight without a gap.
-export function groupsInUse(groups: Pick<Snapshot['groups'][number], 'extracting' | 'cycle'>[] = [],
+export function groupsInUse(groups: Pick<Snapshot['groups'][number], 'cycle' | 'extracting'>[] = [],
   balance?: Pick<NonNullable<Session['balance']>, 'groups' | 'monitorLost'>) {
   const phases = balance && !balance.monitorLost ? balance.groups : [];
-  return groups.reduce((bits, { extracting, cycle }, i) =>
-    extracting || cycle || (phases[i] && phases[i].phase !== 'idle') ? bits | (1 << i) : bits, 0);
+  let bits = 0;
+  for (const [i, { extracting, cycle }] of groups.entries()) {
+    if (extracting || cycle || (phases[i] && phases[i].phase !== 'idle')) bits |= 1 << i;
+  }
+  return bits;
 }
 
 // Settings change only while the machine is live and doing nothing.
@@ -47,7 +50,7 @@ const idleHint = 'Available when the machine is idle';
 
 // Why the machine takes no changes now. Every page shows it the same way.
 export function writeBlock({ online, updating = false, busy, programActive = false, writing = false, reading = false }: {
-  online: boolean; updating?: boolean; busy: boolean; programActive?: boolean; writing?: boolean; reading?: boolean;
+  busy: boolean; online: boolean; programActive?: boolean; reading?: boolean; updating?: boolean; writing?: boolean;
 }) {
   if (!online) return 'Waiting for the machine connection…';
   if (updating) return 'Available when the firmware update is finished';

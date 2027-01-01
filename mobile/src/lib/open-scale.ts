@@ -3,7 +3,7 @@ const renewMs = 2000;
 
 // Keeps the scale connected for a page that shows its weight, while the app is in front. Returns how to end it.
 export function holdScale({ open, close, awake, onOpen }: {
-  open: () => Promise<unknown>; close: () => Promise<unknown>; awake: () => boolean; onOpen: () => void;
+  awake: () => boolean; close: () => Promise<unknown>; onOpen: () => void; open: () => Promise<unknown>;
 }) {
   let active = true;
   let timer: ReturnType<typeof setTimeout>;

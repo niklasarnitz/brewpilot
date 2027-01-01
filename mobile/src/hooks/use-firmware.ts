@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { checkReleases, Release } from '@/ble/firmware';
 import type { Session } from '@/context/machine';
 
 type Board = Session['board'];
-type Check = { board: Board; attempt: number; release?: Release; error: string };
+type Check = { attempt: number; board: Board; error: string; release?: Release };
 
 // Results remember which board and attempt they belong to, so a new board or retry
 // shows "checking" without resetting state inside the effect. An install error belongs to
@@ -16,7 +16,7 @@ export function useFirmware(board: Board) {
     if (!board?.install) return;
     let active = true;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const timer = setTimeout(() => controller.abort(), 15_000);
     function finish(error: string, release?: Release) {
       clearTimeout(timer);
       if (active) setResult({ board, attempt, release, error });
@@ -32,14 +32,17 @@ export function useFirmware(board: Board) {
   }, [board, attempt]);
   const current = result?.board === board ? result : undefined;
   const installError = failure && failure.id === board?.id ? failure.message : '';
+  const id = board?.id;
+  const setError = useCallback((message: string) => setFailure({ id, message }), [id]);
+  const check = useCallback(() => {
+    setFailure(undefined);
+    setAttempt(attempt + 1);
+  }, [attempt]);
   return {
     release: current?.release,
     checking: !!board?.install && current?.attempt !== attempt,
     error: installError || (current?.attempt === attempt ? current.error : ''),
-    setError: (message: string) => setFailure({ id: board?.id, message }),
-    check: () => {
-      setFailure(undefined);
-      setAttempt(attempt + 1);
-    },
+    setError,
+    check,
   };
 }

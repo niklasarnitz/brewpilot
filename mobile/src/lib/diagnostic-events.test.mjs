@@ -8,21 +8,22 @@ const event = (uptimeSeconds) => ({
 });
 
 test('an event without a clock time says how long the machine was on', () => {
-  assert.equal(stampLabel({ boot: 4, uptimeSeconds: 11100, unixSeconds: 0 }), 'Boot 4, 3 h 5 min after the start');
+  assert.equal(stampLabel({ boot: 4, uptimeSeconds: 11_100, unixSeconds: 0 }), 'Boot 4, 3 h 5 min after the start');
   assert.equal(stampLabel({ boot: 0, uptimeSeconds: 0, unixSeconds: 0 }), 'Unknown boot, 0 s after the start');
   assert.match(stampLabel({ boot: 4, uptimeSeconds: 30, unixSeconds: Date.now() / 1000 }), /^Today /);
 });
 
 test('a flow meter says how long ago its last pulse was', () => {
-  assert.equal(flowLabel({ pulses: 15820, sampleMs: 11099000n, lastEdgeMs: 9120000 }), '15,820 pulses · 32\u00a0min\u00a0ago');
-  assert.equal(flowLabel({ pulses: 3, sampleMs: 5000n, lastEdgeMs: 5000 }), '3 pulses · 0\u00a0s\u00a0ago');
+  assert.equal(flowLabel({ pulses: 15_820, sampleMs: 11_099_000n, lastEdgeMs: 9_120_000 }), '15,820 pulses · 32\u00A0min\u00A0ago');
+  assert.equal(flowLabel({ pulses: 3, sampleMs: 5000n, lastEdgeMs: 5000 }), '3 pulses · 0\u00A0s\u00A0ago');
   assert.equal(flowLabel({ pulses: 0, sampleMs: 5000n, lastEdgeMs: 0 }), '0 pulses');
   // The machine has been on for more than 2^32 ms.
-  assert.equal(flowLabel({ pulses: 3, sampleMs: 0x100000000n + 2000n, lastEdgeMs: 0xffffffff }), '3 pulses · 2\u00a0s\u00a0ago');
+  assert.equal(flowLabel({ pulses: 3, sampleMs: 0x100000000n + 2000n, lastEdgeMs: 0xFFFFFFFF }), '3 pulses · 2\u00A0s\u00A0ago');
 });
 
+const at = (boot, uptimeSeconds) => ({ boot, uptimeSeconds, unixSeconds: 0 });
+
 test('fault totals list what occurred, active faults first and then the latest', () => {
-  const at = (boot, uptimeSeconds) => ({ boot, uptimeSeconds, unixSeconds: 0 });
   const never = { count: 0, active: 0, first: at(0, 0), last: at(0, 0) };
   const old = { count: 7, active: 0, first: at(1, 5), last: at(2, 900) };
   const recent = { count: 1, active: 0, first: at(3, 10), last: at(3, 10) };
@@ -38,7 +39,7 @@ test('fault totals list what occurred, active faults first and then the latest',
   assert.equal(occurrenceLabel(recent), 'Boot 3, 10 s after the start');
   assert.match(occurrenceLabel(active), /^Active now · First: .* · Last: /);
   assert.equal(occurrenceLabel(cleared), 'Active now');
-  const dated = { ...at(3, 10), unixSeconds: 1700000100 };
+  const dated = { ...at(3, 10), unixSeconds: 1_700_000_100 };
   assert.doesNotMatch(occurrenceLabel({ ...recent, last: dated }), / /);
   assert.match(occurrenceLabel({ ...old, first: dated, last: dated }), /^First: [^ ]+ · Last: [^ ]+$/);
 });

@@ -12,7 +12,7 @@ export function PullTime({ pull, recorded }: Readonly<{ pull: Pull; recorded?: n
   const seconds = recorded ?? counted;
   return (
     <Animated.View style={fade}>
-      <Text accessibilityLabel={`${Math.floor(seconds)} seconds`} variant="headline" className="tabular-nums">
+      <Text accessibilityLabel={`${Math.floor(seconds)} seconds`} className="tabular-nums" variant="headline">
         {seconds.toFixed(1)} s
       </Text>
     </Animated.View>
