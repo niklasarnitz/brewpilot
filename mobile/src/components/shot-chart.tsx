@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { type LayoutChangeEvent, Platform, View } from 'react-native';
 import { TargetMark } from '@/components/ui/target-mark';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { chartAxis, flowOf, type Sample, weightsOf } from '@/lib/shots';
 
 // Skia cannot draw platform colors; these match systemBlue, systemGreen, separator and labels in dark mode.
@@ -88,10 +89,10 @@ export function ShotChart({ curve, seconds, target, weightShown }: Readonly<{
   const targetLegend = target ? `Target ${target.toFixed(1)} g` : '';
   const flowLegend = `Flow · max ${fastest.toFixed(1)} g/s`;
   return (
-    <View
+    <VStack
       accessibilityLabel={[weightLegend, targetLegend, flowLegend].filter(Boolean).join(', ')}
       accessible
-      className="gap-1"
+      spacing={1}
     >
       <View className="flex-row flex-wrap justify-between gap-x-3">
         <Text className="text-chart-weight" variant="caption">{weightLegend}</Text>
@@ -103,6 +104,6 @@ export function ShotChart({ curve, seconds, target, weightShown }: Readonly<{
       {/* A knocked cup reads as a huge flow. Cut it off at 10 g/s so it cannot flatten the rest. */}
       <Plot axis={chartAxis(Math.min(10, fastest), 4, [2, 5])} color={flowColor}
         height={60} points={flow} showTime time={time} />
-    </View>
+    </VStack>
   );
 }

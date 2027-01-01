@@ -4,10 +4,10 @@ import Animated, { FadeIn, useReducedMotion, ZoomIn } from 'react-native-reanima
 import { Steam } from '@/components/steam';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
-import { Column } from '@/components/ui/column';
 import { Image } from '@/components/ui/image';
 import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import type { Session } from '@/context/machine';
 import { machineLabel as label, sharesLabel } from '@/lib/machine-identity';
 
@@ -67,7 +67,7 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
             accessibilityRole="button" className="size-56 items-center justify-center rounded-full active:opacity-70"
             disabled={!scanning} onPress={connect}>
             <Animated.View entering={ZoomIn.delay(280).duration(430)}>
-              <View className="items-center gap-2">
+              <VStack className="items-center" spacing={2}>
                 <Text className="text-center" numberOfLines={2} variant="display">{label(found)}</Text>
                 <Id known={known} machine={found} />
                 {scanning && (
@@ -79,12 +79,12 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
                     </View>
                   </Animated.View>
                 )}
-              </View>
+              </VStack>
             </Animated.View>
           </Pressable>
         )}
       </View>
-      <View className="mb-3.5 gap-2.5">
+      <VStack className="mb-3.5" spacing={2.5}>
         <Text accessibilityRole="header" className="text-white" variant="hero">
           BrewPilot
         </Text>
@@ -97,19 +97,19 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
         </Text>
         {last && <Text>{label(last)}</Text>}
         {last && <Id known={known} machine={last} />}
-      </View>
+      </VStack>
       <Notice dismissLabel="Dismiss connection message" message={notice} onDismiss={dismissNotice} />
       {notice.includes('Settings') && (
         <Action label="Open settings" run={openSettings} />
       )}
       <Notice dismissLabel="Dismiss firmware update result" message={installNotice} onDismiss={dismissInstallNotice} />
-      {scanning && <Column spacing="large">{cards}</Column>}
+      {scanning && cards}
       <Action off={!restored} primary {...primaryAction()} />
       {last && (
-        <View className="gap-2">
+        <VStack spacing={2}>
           <Action label="Search for other machines" run={search} />
-          <Column spacing="small">{cards}</Column>
-        </View>
+          {cards}
+        </VStack>
       )}
     </ScrollView>
   );

@@ -16,6 +16,7 @@ import { Filter } from '@/components/ui/choice';
 import { Field } from '@/components/ui/field';
 import { List, type ListRef } from '@/components/ui/list';
 import { Text } from '@/components/ui/text';
+import { VStack } from '@/components/ui/vstack';
 import { useSession } from '@/context/machine';
 import { confirmChange } from '@/lib/confirm-change';
 import { filterLogs } from '@/lib/log-filters';
@@ -85,45 +86,47 @@ export default function Logs() {
   }, [clear]);
 
   return (
-    <SafeAreaView className="flex-1 gap-3 bg-page px-4 pt-4 ios:px-5" edges={edges}>
-      <Card className="gap-3">
-        <Field accessibilityLabel="Search logs" autoCorrect={false} onChangeText={find} placeholder="Search logs" />
-        <View className="flex-row">
-          <Filter label="Subsystem" onChange={choose} options={['All', ...sources.slice(1)]} value={sourceIndex} />
+    <SafeAreaView className="flex-1 bg-page px-4 pt-4 ios:px-5" edges={edges}>
+      <VStack className="flex-1">
+        <Card spacing={3}>
+          <Field accessibilityLabel="Search logs" autoCorrect={false} onChangeText={find} placeholder="Search logs" />
+          <View className="flex-row">
+            <Filter label="Subsystem" onChange={choose} options={['All', ...sources.slice(1)]} value={sourceIndex} />
+          </View>
+        </Card>
+        <View className="flex-row flex-wrap items-center justify-between gap-2">
+          <Action label={paused ? 'Resume' : 'Pause'} run={togglePause} />
+          <Action destructive label="Clear" off={buffer.length === 0 && lines.length === 0} run={confirmClear} />
+          <ExportDiagnostics />
         </View>
-      </Card>
-      <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <Action label={paused ? 'Resume' : 'Pause'} run={togglePause} />
-        <Action destructive label="Clear" off={buffer.length === 0 && lines.length === 0} run={confirmClear} />
-        <ExportDiagnostics />
-      </View>
-      <View className="mb-3 flex-1">
-        <List
-          // A new search starts at the newest line again.
-          key={`${source}:${search}`}
-          ref={list}
-          data={shown}
-          // Enough to fill the screen at once.
-          initialNumToRender={40}
-          keyboardShouldPersistTaps="handled"
-          keyExtractor={lineKey}
-          kind="feed"
-          ListEmptyComponent={<Text tone="muted">{buffer.length > 0 ? 'No matching logs.' : 'Waiting for machine logs…'}</Text>}
-          onScroll={hold}
-          renderItem={renderLine}
-        />
-        {!!held && shown.length > 0 && (
-          <Pressable
-            accessibilityRole="button"
-            className="absolute bottom-4 self-center rounded-full bg-accent px-4 py-2 active:opacity-70"
-            onPress={jump}
-          >
-            <Text className="font-semibold text-page" variant="detail">
-              Jump to latest
-            </Text>
-          </Pressable>
-        )}
-      </View>
+        <View className="mb-3 flex-1">
+          <List
+            // A new search starts at the newest line again.
+            key={`${source}:${search}`}
+            ref={list}
+            data={shown}
+            // Enough to fill the screen at once.
+            initialNumToRender={40}
+            keyboardShouldPersistTaps="handled"
+            keyExtractor={lineKey}
+            kind="feed"
+            ListEmptyComponent={<Text tone="muted">{buffer.length > 0 ? 'No matching logs.' : 'Waiting for machine logs…'}</Text>}
+            onScroll={hold}
+            renderItem={renderLine}
+          />
+          {!!held && shown.length > 0 && (
+            <Pressable
+              accessibilityRole="button"
+              className="absolute bottom-4 self-center rounded-full bg-accent px-4 py-2 active:opacity-70"
+              onPress={jump}
+            >
+              <Text className="font-semibold text-page" variant="detail">
+                Jump to latest
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      </VStack>
     </SafeAreaView>
   );
 }

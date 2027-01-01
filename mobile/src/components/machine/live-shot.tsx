@@ -14,7 +14,7 @@ export function LiveShot({ shot, name, twoGroups, targetWeight }: Readonly<{
 }>) {
   if (weightsOf(shot.curve).length === 0) return null;
   return (
-    <Card className="gap-3">
+    <Card spacing={3}>
       <View className="flex-row flex-wrap items-center gap-2">
         {twoGroups && <Text tone="accent" variant="detail">Group {shot.group} ·</Text>}
         <DoseName button={shot.button} name={name} tone="accent" variant="detail" />
