@@ -1,7 +1,7 @@
 import { use } from 'react';
 import { ScrollView, View } from 'react-native';
 import type { MachineSettings } from '@/ble/machine-settings';
-import { buttons, type Snapshot } from '@/ble/protocol';
+import { buttons, hasTwoGroups, type Snapshot } from '@/ble/protocol';
 import { FinishedShot } from '@/components/machine/finished-shot';
 import { LiveShot } from '@/components/machine/live-shot';
 import { Panel } from '@/components/machine/panel';
@@ -13,7 +13,9 @@ import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { MachineContext } from '@/context/machine';
 import { useLargeText } from '@/hooks/use-large-text';
-import { activitiesFor } from '@/lib/activities';
+import { activitiesFor, programmingTarget } from '@/lib/activities';
+import { doseName } from '@/lib/doses';
+import { formatDuration } from '@/lib/format';
 import { pulseCount } from '@/lib/shot-format';
 
 type Group = Snapshot['groups'][number];
@@ -25,13 +27,13 @@ function groupStatus(group: Group, cycles?: number) {
   return group.taring ? 'Taring' : 'Idle';
 }
 
-function groupDetail(group: Group, names?: readonly string[]) {
+function groupDetail(group: Group, settings?: MachineSettings) {
   if (group.cycle) return group.extracting ? 'Flushing' : 'Paused';
   if (group.button === 'None') return 'No dose';
-  return names?.[buttons.indexOf(group.button)] || group.button;
+  return doseName(settings, buttons.indexOf(group.button));
 }
 
-function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: MachineSettings['doseState']) {
+function machineWarnings({ boilerFillWarning, groups }: Snapshot, twoGroups: boolean, doseState?: MachineSettings['doseState']) {
   const warnings: string[] = [];
   if (boilerFillWarning)
     warnings.push('The boiler has been filling for 2 minutes. Check the water supply.');
@@ -41,7 +43,7 @@ function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: Ma
     warnings.push('Cleaning and brewing are active at the same time.');
   groups.forEach((group, i) => {
     if (group.noFlow)
-      warnings.push(`Group ${i + 1}: No flow detected for 15 seconds. Check the shot or press STOP on the machine.`);
+      warnings.push(`${twoGroups ? `Group ${i + 1}: ` : ''}No flow detected for 15 seconds. Check the shot or press STOP on the machine.`);
   });
   return warnings;
 }
@@ -49,13 +51,13 @@ function machineWarnings({ boilerFillWarning, groups }: Snapshot, doseState?: Ma
 export default function Dashboard() {
   const session = use(MachineContext)!;
   const { snapshot, balance, reconnecting, pulls, live, finishedShots, closeFinishedShot, shots, settings } = session;
-  const names = settings?.doseState === 'loaded' ? settings.names.map((name) => name.trim()) : undefined;
   const targetWeights = settings?.doseState === 'loaded' && settings.mode === 1 ? settings.targets : undefined;
   const largeText = useLargeText();
   const state = snapshot!;
-  const { groups, tea, filling, programming, pump, meters, uptime } = state;
+  const { groups, tea, filling, pump, meters, uptime } = state;
   const activities = activitiesFor(state);
-  const dual = groups.every((g) => g.enabled);
+  const twoGroups = hasTwoGroups(state);
+  const programming = programmingTarget(state);
   const rows = [
     ['Pump', pump ? 'Running' : 'Off', pump],
     ['Boiler fill', filling ? 'Filling' : 'Idle', filling],
@@ -64,7 +66,7 @@ export default function Dashboard() {
   ] as const;
   const status = reconnecting ? 'Reconnecting…' : activities.join(' · ') || 'Idle';
   const activityTone = activities.length ? 'live' : 'muted';
-  const warnings = machineWarnings(state, settings?.doseState);
+  const warnings = machineWarnings(state, twoGroups, settings?.doseState);
   return (
     <ScrollView
       className="bg-page"
@@ -78,7 +80,7 @@ export default function Dashboard() {
           {status}
         </Text>
         <Text variant="detail" tone="muted">
-          Up {Math.floor(uptime / 3600)}h {Math.floor(uptime / 60) % 60}m
+          Up {formatDuration(uptime)}
         </Text>
       </View>
       {!reconnecting && warnings.length > 0 && (
@@ -97,10 +99,8 @@ export default function Dashboard() {
           return (
             g.enabled && (
               <Card key={i} className="flex-1 gap-1.5">
-                <Text variant="detail" tone="muted">
-                  Group {i + 1}
-                </Text>
-                <Panel group={g} dual={dual} />
+                {twoGroups && <Text variant="detail" tone="muted">Group {i + 1}</Text>}
+                <Panel group={g} dual={twoGroups} />
                 {/* One line, so that the label cannot push the time below it. */}
                 <View className="flex-row items-end gap-2">
                   <Text variant="headline" tone={g.extracting ? 'accent' : 'text'} numberOfLines={1} className="flex-1">
@@ -110,7 +110,7 @@ export default function Dashboard() {
                 </View>
                 <View className="min-h-6 flex-row items-start gap-2">
                   <Text variant="detail" tone="muted" className="flex-1 pt-0.5">
-                    {groupDetail(g, names)}
+                    {groupDetail(g, settings)}
                   </Text>
                   {showTime && <PullTime key={pull.start} pull={pull} />}
                 </View>
@@ -134,14 +134,14 @@ export default function Dashboard() {
         })}
       </View>
       {live.map((shot) => (
-        <LiveShot key={shot.group} shot={shot} doseName={names?.[shot.button]}
+        <LiveShot key={shot.group} shot={shot} name={doseName(settings, shot.button)} twoGroups={twoGroups}
           targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} />
       ))}
       {finishedShots.map((shot) => (
         <FinishedShot key={shot.key} shot={shot} record={shots.find(({ key }) => key === shot.key)}
-          doseName={names?.[shot.button]} targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} close={closeFinishedShot} />
+          name={doseName(settings, shot.button)} twoGroups={twoGroups} targetWeight={(targetWeights?.[shot.button] ?? 0) / 10} close={closeFinishedShot} />
       ))}
-      {balance && <ScaleCard balance={balance} />}
+      {balance && <ScaleCard balance={balance} twoGroups={twoGroups} />}
       <Card className="py-0.5">
         <Rows>
           {rows.map(([label, value, on]) => (

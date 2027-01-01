@@ -1,6 +1,7 @@
 import { use } from 'react';
 import { View } from 'react-native';
 import { type Cleaning as CleaningValues, type MachineCommands, parseUnsigned } from '@/ble/machine-settings';
+import { hasTwoGroups } from '@/ble/protocol';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
 import { NumberField } from '@/components/ui/field';
@@ -11,6 +12,7 @@ import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
+import { formatCount, parseSeconds, secondsText } from '@/lib/format';
 
 async function load(commands: MachineCommands) {
   const settings = await commands.settings();
@@ -26,8 +28,8 @@ export default function Cleaning() {
 
 // Ranges as in the machine protocol.
 const parsers: Record<keyof CleaningValues, (text: string) => number | undefined> = {
-  pumpMs: (text) => parseUnsigned(text, 1),
-  pauseMs: (text) => parseUnsigned(text),
+  pumpMs: (text) => parseSeconds(text, 1),
+  pauseMs: (text) => parseSeconds(text),
   cycles: (text) => parseUnsigned(text, 1, 255),
   reminderEvery: (text) => parseUnsigned(text),
 };
@@ -36,10 +38,11 @@ const parse = (key: keyof CleaningValues, text: string) => parsers[key](text);
 function CleaningContent(form: CommandForm<CleaningData>) {
   const { cleaningState, cleaning } = form.data.settings;
   const { saving } = form.saver;
+  const twoGroups = hasTwoGroups(use(MachineContext)!.snapshot);
   const unavailable = cleaningState === 'unavailable';
   const edits = useEdits({
-    pumpMs: String(cleaning.pumpMs),
-    pauseMs: String(cleaning.pauseMs),
+    pumpMs: secondsText(cleaning.pumpMs),
+    pauseMs: secondsText(cleaning.pauseMs),
     cycles: String(cleaning.cycles),
     reminderEvery: String(cleaning.reminderEvery),
   }, parse, unavailable);
@@ -57,25 +60,25 @@ function CleaningContent(form: CommandForm<CleaningData>) {
       ) : (
         <Card className="gap-3">
           <Text variant="headline">Backflush program</Text>
-          <Text variant="detail" tone="muted">These timings apply to both groups. Start and stop backflushing on the machine.</Text>
-          <NumberField key={edits.id('pumpMs')} label="Pump time (ms)" {...edits.input('pumpMs')} editable={!saving} />
-          <NumberField key={edits.id('pauseMs')} label="Pause time (ms)" {...edits.input('pauseMs')} editable={!saving} />
+          <Text variant="detail" tone="muted">{twoGroups && 'Applies to both groups. '}Start and stop backflushing on the machine.</Text>
+          <NumberField key={edits.id('pumpMs')} label="Pump time (s)" decimal {...edits.input('pumpMs')} editable={!saving} />
+          <NumberField key={edits.id('pauseMs')} label="Pause (s)" decimal {...edits.input('pauseMs')} editable={!saving} />
           <NumberField key={edits.id('cycles')} label="Wash cycles" {...edits.input('cycles')} editable={!saving} />
         </Card>
       )}
       <Card className="gap-3">
         <Text variant="headline">Cleaning reminder</Text>
         {!unavailable && (
-          <NumberField key={edits.id('reminderEvery')} label="Extractions per group" {...edits.input('reminderEvery')} editable={!saving} />
+          <NumberField key={edits.id('reminderEvery')} label="Remind after (shots)" {...edits.input('reminderEvery')} editable={!saving} />
         )}
         <SinceBackflush {...form} />
         {!unavailable && (
-          <Text variant="detail" tone="muted">Only extractions of at least five seconds count. Enter 0 to disable the reminder.</Text>
+          <Text variant="detail" tone="muted">Only shots of 5 s or more count{twoGroups && ', separately for each group'}. 0 turns the reminder off.</Text>
         )}
       </Card>
       <Save {...form.saver} changed={edits.changed.length > 0} save={save} discard={edits.discard}
         blocked={form.saver.blocked ?? (unavailable ? 'Cleaning settings are temporarily unavailable.' : undefined)}
-        invalid={edits.valid ? undefined : 'Enter whole numbers, a positive pump time, and 1 to 255 cycles.'} />
+        invalid={edits.valid ? undefined : 'Enter a pump time above 0 and 1 to 255 cycles. Times allow up to three decimals, the rest whole numbers.'} />
     </>
   );
 }
@@ -83,7 +86,7 @@ function CleaningContent(form: CommandForm<CleaningData>) {
 function SinceBackflush({ data: { counts }, blocked, run }: CommandForm<CleaningData>) {
   const { snapshot } = use(MachineContext)!;
   const active = snapshot?.groups.flatMap((group, i) => group.enabled ? [i + 1] : []) ?? [];
-  if (!counts) return <Notice message="Could not read the extractions since the last backflush. Pull down to try again." />;
+  if (!counts) return <Notice message="Could not read the shots since the last backflush. Pull down to try again." />;
   const single = active.length === 1;
   return (
     <>
@@ -104,7 +107,7 @@ function GroupCount({ group, single, count, due, blocked, run }: Readonly<{
   return (
     <View className="gap-1">
       <Row label={`${single ? 'Since last backflush' : `Group ${group}`}${due ? ' · Cleaning due' : ''}`}
-        value={count.toString()} tone={due ? 'error' : 'muted'} />
+        value={`${formatCount(count)} ${count === 1n ? 'shot' : 'shots'}`} tone={due ? 'error' : 'muted'} />
       <WriteAction destructive label={`Reset ${target}`} waiting="Resetting…" off={blocked}
         confirm={{ title: `Reset ${target}?`, message: 'Usage counters stay unchanged. The reset saves when the machine is idle.', label: 'Reset' }}
         write={() => run((commands) => commands.reset({ scope: 'cleaning', group }))} />

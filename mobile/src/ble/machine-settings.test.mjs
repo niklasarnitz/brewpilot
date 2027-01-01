@@ -230,7 +230,12 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   assert.equal(parseTarget('25,3', 1), 253);
   assert.equal(parseTarget('100.1', 1), undefined);
   assert.equal(parseTarget('', 2), 0);
-  assert.equal(parseTarget('4294967296', 2), undefined);
+  assert.equal(parseTarget('4294967296', 0), undefined);
+  assert.equal(parseTarget('27.5', 0), undefined);
+  assert.equal(parseTarget('27,34', 2), 27340);
+  assert.equal(parseTarget('0', 2), undefined);
+  assert.equal(parseTarget('4294967.295', 2), 0xffffffff);
+  assert.equal(parseTarget('4294967.296', 2), undefined);
 });
 
 test('settings read back the current revision after rejection and the applied value after a lost reply', async () => {
@@ -315,14 +320,21 @@ test('diagnostic totals keep later codes after a failed read and a latch with no
 });
 
 test('new settings faults and scale events retain their firmware IDs in diagnostic labels', () => {
-  assert.deepEqual(settingsFaults(0x0c00).current, ['Shot history namespace', 'LAN identity']);
-  assert.equal(eventTitle({ code: 0, context: 10, source: 0 }), 'Unreadable settings: Shot history namespace');
-  assert.equal(eventTitle({ code: 1, context: 11, source: 0 }), 'Settings save failed: LAN identity');
-  assert.equal(eventTitle({ code: 16, context: 2, source: 4 }), 'Group 2: Scale readings lost');
-  assert.equal(eventTitle({ code: 17, context: 1, source: 4 }), 'Group 1: Cup removed from scale');
-  assert.equal(eventTitle({ code: 18, context: 0, source: 1 }), 'Wi-Fi update failed');
+  assert.deepEqual(settingsFaults(0x0c00, true).current, ['Shot history namespace', 'LAN identity']);
+  assert.equal(eventTitle({ code: 0, context: 10, source: 0 }, true), 'Unreadable settings: Shot history namespace');
+  assert.equal(eventTitle({ code: 1, context: 11, source: 0 }, true), 'Settings save failed: LAN identity');
+  assert.equal(eventTitle({ code: 16, context: 2, source: 4 }, true), 'Group 2: Scale readings lost');
+  assert.equal(eventTitle({ code: 17, context: 1, source: 4 }, true), 'Group 1: Cup removed from scale');
+  assert.equal(eventTitle({ code: 18, context: 0, source: 1 }, true), 'Wi-Fi update failed');
+});
+
+test('a machine with one group does not name it', () => {
+  assert.deepEqual(settingsFaults(1 << 4, false).current, ['Calibration']);
+  assert.deepEqual(settingsFaults(1 << 4, true).current, ['Group 1 calibration']);
+  assert.equal(eventTitle({ code: 0, context: 4, source: 0 }, false), 'Unreadable settings: Calibration');
+  assert.equal(eventTitle({ code: 17, context: 1, source: 4 }, false), 'Cup removed from scale');
 });
 
 test('an event code the app does not know is shown by its number', () => {
-  assert.equal(eventTitle({ code: 255, context: 0, source: 0 }), 'Machine event 255');
+  assert.equal(eventTitle({ code: 255, context: 0, source: 0 }, true), 'Machine event 255');
 });

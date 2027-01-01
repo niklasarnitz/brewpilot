@@ -4,6 +4,7 @@ import {
   type DiagnosticEvent, type MachineCommands, type MachineHealth, diagnosticCodes, diagnosticSources,
   machineCommands, readEvents,
 } from '@/ble/machine-settings';
+import { hasTwoGroups } from '@/ble/protocol';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { ExportDiagnostics } from '@/components/machine/export-diagnostics';
 import { Card } from '@/components/ui/card';
@@ -13,7 +14,10 @@ import { Row, Rows } from '@/components/ui/row';
 import { Text } from '@/components/ui/text';
 import { WriteAction } from '@/components/ui/write-action';
 import { MachineContext } from '@/context/machine';
-import { eventKey, eventTitle, stampLabel } from '@/lib/diagnostic-events';
+import { eventKey, eventTitle, flowLabel, stampLabel } from '@/lib/diagnostic-events';
+import { formatCount, formatDuration } from '@/lib/format';
+
+const kilobytes = (bytes: number) => formatCount(Math.round(bytes / 1024));
 
 async function load(commands: MachineCommands) {
   const health = await commands.health().catch(() => undefined);
@@ -46,16 +50,17 @@ function DiagnosticContent({ data, blocked, run, readVersion }: CommandForm<Awai
 function Health({ health }: Readonly<{ health: MachineHealth }>) {
   const { snapshot } = use(MachineContext)!;
   const { storage, probe, flow } = health;
+  const twoGroups = hasTwoGroups(snapshot);
   const rows: [string, string | number][] = [
-    ['Firmware', health.firmware], ['PCB', health.board], ['Uptime', `${health.uptimeSeconds} s`],
+    ['Firmware', health.firmware], ['PCB', health.board], ['Uptime', formatDuration(health.uptimeSeconds)],
     ['Boot', health.boot], ['Reset reason', health.resetReason],
-    ['Free / minimum heap', `${health.freeHeap} / ${health.minimumHeap} B`],
-    ['Loop / max work', `${health.loopUs} / ${health.maxLoopUs} µs`],
+    ['Free / minimum heap', `${kilobytes(health.freeHeap)} / ${kilobytes(health.minimumHeap)} KB`],
+    ['Loop / max work', `${formatCount(health.loopUs)} / ${formatCount(health.maxLoopUs)} µs`],
     ['Wi-Fi signal', health.rssi ? `${health.rssi} dBm` : 'Not connected'],
-    ['NVS entries', storage ? `${storage.used} used · ${storage.free} free · ${storage.total} total` : 'Unavailable'],
+    ['NVS entries', storage ? `${storage.used} used · ${storage.free} free` : 'Unavailable'],
     ['Boiler probe', probe ? `Raw ${probe.raw} · status ${probe.status}` : 'Not sampled'],
     ...flow.flatMap<[string, string]>((item, i) => snapshot?.groups[i]?.enabled
-      ? [[`Group ${i + 1} flow`, `${item.pulses} pulses · sample ${item.sampleMs} ms · last edge ${item.lastEdgeMs} ms`]] : []),
+      ? [[twoGroups ? `Flow meter, group ${i + 1}` : 'Flow meter', flowLabel(item)]] : []),
   ];
   return (
     <Card className="gap-1 pb-2">
@@ -68,6 +73,7 @@ function Health({ health }: Readonly<{ health: MachineHealth }>) {
 }
 
 function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
+  const twoGroups = hasTwoGroups(use(MachineContext)!.snapshot);
   const [severity, setSeverity] = useState(0);
   const [source, setSource] = useState(0);
   const shown = events?.filter((event) => (!severity || severity - 1 === event.severity) && (!source || source - 1 === event.source));
@@ -87,7 +93,7 @@ function Journal({ events }: Readonly<{ events?: DiagnosticEvent[] }>) {
         occurrences.set(key, count + 1);
         return (
           <View key={`${key}:${count}`} className="gap-1 border-t-hairline border-line pt-3">
-            <Text tone={event.severity ? 'error' : 'text'}>{eventTitle(event)}</Text>
+            <Text tone={event.severity ? 'error' : 'text'}>{eventTitle(event, twoGroups)}</Text>
             <Text variant="detail" tone="muted">
               {event.severity ? 'Error' : 'Warning'} · {diagnosticSources[event.source] ?? 'Machine'} · {stampLabel(event.at)}
             </Text>
@@ -124,7 +130,7 @@ function Totals({ readVersion }: Readonly<{ readVersion: number }>) {
       <Choice label="Diagnostic code" options={diagnosticCodes} value={code} onChange={setCode} />
       {total ? (
         <>
-          <Text>{total.count} occurrences{total.active ? ' · Active now' : ''}</Text>
+          <Text>{formatCount(total.count)} {total.count === 1 ? 'occurrence' : 'occurrences'}{total.active ? ' · Active now' : ''}</Text>
           {!!total.count && <Text variant="detail" tone="muted">First: {stampLabel(total.first)}{`\n`}Last: {stampLabel(total.last)}</Text>}
         </>
       ) : <Text variant="detail" tone="muted">{current ? 'Count unavailable. Pull down to try again.' : 'Reading count…'}</Text>}

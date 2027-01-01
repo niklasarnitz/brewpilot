@@ -1,9 +1,10 @@
 import { use, useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { Canvas, Group, Rect, RoundedRect, rect, rrect } from '@shopify/react-native-skia';
 import { router, Stack, usePreventRemove } from 'expo-router';
 import { machineCommands, type MachineSettings } from '@/ble/machine-settings';
-import { buttons, errorText } from '@/ble/protocol';
+import { errorText } from '@/ble/protocol';
+import { DoseName } from '@/components/dose-name';
 import { ScaleStatus } from '@/components/machine/scale-status';
 import { Action } from '@/components/ui/action';
 import { BlockHint } from '@/components/ui/block-hint';
@@ -14,7 +15,7 @@ import { SettingsScroll } from '@/components/ui/settings-scroll';
 import { Text } from '@/components/ui/text';
 import { MachineContext, supportsCommands, type Session } from '@/context/machine';
 import { isBusy, writeBlock } from '@/lib/activities';
-import { weighedTenths } from '@/lib/doses';
+import { doseName, spokenDose, weighedTenths } from '@/lib/doses';
 import {
   canArmWeight, closesAt, doneStep, endWeightLearning, learnedDose, programFailure, programStep,
   programSteps, shotCorrection, supportsWeightLearning, weightBar,
@@ -56,7 +57,7 @@ const dripColor = '#30D158';
 const trackColor = '#8E8E9340';
 const markColor = '#8E8E93';
 
-// One bar for the pour and the drip: the cup until the valve closes, then the drip up to and past the target.
+// One bar for the shot and the drip: the cup until the valve closes, then the drip up to and past the target.
 function WeightBar({ grams, target }: Readonly<{ grams: number | null; target: number }>) {
   const [width, setWidth] = useState(0);
   const height = 16;
@@ -112,7 +113,7 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
   const reading = !result && baseline?.request === request;
   return (
     <Card className="gap-2">
-      <Text className="font-medium">{dose?.title ?? 'Dose saved'}</Text>
+      {dose ? <DoseName className="font-medium" button={dose.button} name={dose.title} /> : <Text className="font-medium">Dose saved</Text>}
       {dose && <Text variant="detail">{dose.change}</Text>}
       {armed !== undefined && last !== null && (
         <>
@@ -130,7 +131,7 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
       )}
       {!dose && (
         <Text variant="detail" tone="muted">
-          {reading ? 'Reading the saved dose…' : 'Check Dose settings for the saved amount.'}
+          {reading ? 'Reading the saved dose…' : 'Check Doses & hot water for the saved amount.'}
         </Text>
       )}
     </Card>
@@ -140,7 +141,7 @@ function SavedDose({ armed, last, baseline, request }: Readonly<{
 function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, connected, sending, arming, blocked, arm }: Readonly<{
   value: string;
   onChange: (value: string) => void;
-  remembered: { label: string; value: string }[];
+  remembered: { button: number; name: string; weight: string }[];
   armed?: number;
   armedOnMachine: boolean;
   connected: boolean;
@@ -192,9 +193,14 @@ function TargetWeight({ value, onChange, remembered, armed, armedOnMachine, conn
         defaultValue={value}
         onChangeText={onChange}
       />
-      {remembered.map((option, i) => (
-        <Action key={i} label={option.label} off={sending}
-          run={() => { onChange(option.value); setFills((count) => count + 1); }} />
+      {remembered.map(({ button, name, weight }) => (
+        <Pressable key={button} accessibilityRole="button" accessibilityLabel={`Use ${weight} g, ${spokenDose(name, button)}`}
+          accessibilityState={{ disabled: sending }} disabled={sending}
+          onPress={() => { onChange(weight); setFills((count) => count + 1); }}
+          className="min-h-12 flex-row items-center justify-between gap-3 active:opacity-60">
+          <DoseName button={button} name={name} />
+          <Text tone={sending ? 'muted' : 'accent'}>Use {weight} g</Text>
+        </Pressable>
       ))}
       <Text variant="detail" tone={invalid ? 'error' : 'muted'}>{hint()}</Text>
       {armedOnMachine && (
@@ -307,13 +313,13 @@ export default function ProgramByWeight() {
   const remembered = settings?.doseState === 'loaded' ? settings.weighed.flatMap((weighed, i) => {
     const weight = Math.round(weighedTenths(weighed, settings.targets[i]) ?? 0);
     if (weight < 10 || weight > 1000) return [];
-    return [{ label: `${settings.names[i].trim() || buttons[i]} · ${tenths(weight)} g`, value: tenths(weight) }];
+    return [{ button: i, name: doseName(settings, i), weight: tenths(weight) }];
   }) : [];
 
   function stepHint() {
     if (progress.step === 1) return 'Taring the scale…';
     if (progress.step === 2) {
-      const pouring = armed === undefined ? 'Pouring.'
+      const pouring = armed === undefined ? 'The shot is running.'
         : `Closes at ${tenths(closesAt(armed))} g; the drip carries it to about ${tenths(armed)} g.`;
       return `${pouring} Tap Cancel or press STOP on the machine.`;
     }

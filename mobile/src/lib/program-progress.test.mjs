@@ -13,8 +13,8 @@ test('program steps follow the session state and the scale phase', () => {
   assert.equal(step('open'), 'Arm');
   assert.deepEqual(programStep('armed'), { step: 1, busy: false });
   assert.equal(step('running', 'taring'), 'Tare');
-  assert.equal(step('running', 'running'), 'Pour');
-  assert.equal(step('running'), 'Pour');
+  assert.equal(step('running', 'running'), 'Shot');
+  assert.equal(step('running'), 'Shot');
   // Saving still weighs the drip until the group releases the scale.
   assert.equal(step('saving', 'settling'), 'Measure drip');
   assert.equal(step('saving'), 'Measure drip');
@@ -63,7 +63,7 @@ test('Timed failures distinguish an aborted shot from an unconfirmed save', () =
   assert.match(programFailure(3, true), /keeps its previous amount/);
   assert.doesNotMatch(programFailure(3, true), /settle|flow was measured/);
   assert.match(programFailure(3, false), /no flow was measured/);
-  assert.match(programFailure(4, true), /Check Dose settings/);
+  assert.match(programFailure(4, true), /Check Doses & hot water/);
   assert.doesNotMatch(programFailure(4, true), /keeps its previous amount/);
 });
 
@@ -113,7 +113,7 @@ test('the result names the key whose target or weighed record changed, from full
   reply.writeUInt32LE(70031, 14);
   weigh(2, 70031, 420, 600);
   assert.deepEqual(learnedDose(timed, await commands.settings()), {
-    title: 'Right single saved for 42.0 g', change: '70.03 s (before: 12.34)',
+    button: 2, title: 'Right single saved for 42.0 g', change: '70.031 s (before: 12.34)',
     mode: 2, weighed: { amount: 70031, tenths: 420, flow: 600 },
   });
   assert.equal(learnedDose(await commands.settings(), await commands.settings()), undefined);
@@ -130,14 +130,14 @@ test('the result names the key whose target or weighed record changed, from full
   named.writeUInt16LE(420, 55);
   named.writeUInt32LE(16000, 57);
   assert.deepEqual(learnedDose(before, await volumetric.settings()), {
-    title: 'ABC saved for 42.0 g', change: '2497 pulses',
+    button: 0, title: 'ABC saved for 42.0 g', change: '2497 pulses',
     mode: 0, weighed: { amount: 2497, tenths: 420, flow: 16000 },
   });
   // The same amount saved again still names the key through its weighed record.
   const again = await volumetric.settings();
   named.writeUInt16LE(421, 55);
   assert.deepEqual(learnedDose(again, await volumetric.settings()), {
-    title: 'ABC saved for 42.1 g', change: '2497 pulses (before: 2497)',
+    button: 0, title: 'ABC saved for 42.1 g', change: '2497 pulses (before: 2497)',
     mode: 0, weighed: { amount: 2497, tenths: 421, flow: 16000 },
   });
   for (const [mode, state] of [[0, 1], [0, 2], [2, 0]]) {
@@ -156,7 +156,7 @@ test('the correction compares the saved dose with what the shot itself used', ()
   assert.equal(shotCorrection({ mode: 0, weighed: { amount: 50, tenths: 420, flow: 1000000 } }, 430),
     'This shot ended at 43.0 g after 51 pulses. The saved dose is 1 pulse less.');
   assert.equal(shotCorrection({ mode: 2, weighed: { amount: 28000, tenths: 420, flow: 1500 } }, 438),
-    'This shot ended at 43.8 g after 29.20 s. The saved dose is 1.20 s less.');
+    'This shot ended at 43.8 g after 29.2 s. The saved dose is 1.2 s less.');
   // Without a measured flow or a difference there is nothing to compare.
   assert.equal(shotCorrection({ mode: 0, weighed: { amount: 0, tenths: 0, flow: 0 } }, 438), undefined);
   assert.equal(shotCorrection(pulses, 420), undefined);

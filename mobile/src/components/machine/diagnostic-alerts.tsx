@@ -2,6 +2,7 @@ import { use, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, View } from 'react-native';
 import { router } from 'expo-router';
 import { type DiagnosticEvent, machineCommands, readEvents } from '@/ble/machine-settings';
+import { hasTwoGroups } from '@/ble/protocol';
 import { MachineContext, supportsCommands } from '@/context/machine';
 import { Text } from '@/components/ui/text';
 import { leaveGuard } from '@/hooks/use-leave-guard';
@@ -12,6 +13,7 @@ export function DiagnosticAlerts() {
   const { request, machineId, reconnecting, updating } = session;
   const recent = useRef<{ machineId: string; events: DiagnosticEvent[] }>(null);
   const [observed, setObserved] = useState<{ machineId: string; mask?: number; events?: DiagnosticEvent[] }>();
+  const twoGroups = hasTwoGroups(session.snapshot);
   const ready = supportsCommands(session) && !reconnecting && !updating;
   useEffect(() => {
     if (!machineId || !ready) return;
@@ -34,7 +36,7 @@ export function DiagnosticAlerts() {
         const errors = newEvents(previous, events).filter((event) => event.severity === 1);
         if (errors.length) {
           Alert.alert(errors.length === 1 ? 'Machine error' : 'Machine errors',
-            [...new Set(errors.map(eventTitle))].join('\n'), [
+            [...new Set(errors.map((event) => eventTitle(event, twoGroups)))].join('\n'), [
               { text: 'Dismiss', style: 'cancel' },
               { text: 'Diagnostics', onPress: () => leaveGuard.leave(() => router.push('/settings/diagnostics', { withAnchor: true })) },
             ]);
@@ -48,9 +50,9 @@ export function DiagnosticAlerts() {
 
     void check();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [request, machineId, ready]);
+  }, [request, machineId, ready, twoGroups]);
   const state = observed?.machineId === machineId ? observed : undefined;
-  const { current, recorded } = settingsFaults(state?.mask ?? 0, state?.events);
+  const { current, recorded } = settingsFaults(state?.mask ?? 0, twoGroups, state?.events);
   if (!current.length && !recorded.length) return null;
   return (
     <View accessibilityLiveRegion="polite" className="gap-1 bg-card px-4 py-2.5 ios:px-5">

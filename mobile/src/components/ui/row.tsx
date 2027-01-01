@@ -1,4 +1,4 @@
-import { Children, type ComponentProps, type PropsWithChildren, useCallback } from 'react';
+import { Children, type ComponentProps, type PropsWithChildren, type ReactNode, useCallback } from 'react';
 import { Pressable, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import { Chevron } from '@/components/ui/chevron';
@@ -18,11 +18,12 @@ export function Rows({ children }: PropsWithChildren) {
   );
 }
 
-// A label with its value. An error colors both.
-export function Row({ label, value, tone = 'muted' }: RowProps) {
+// A label with its value. An error colors both. Screen readers get spoken instead of the label.
+export function Row({ icon, label, spoken, value, tone = 'muted' }: RowProps & Readonly<{ icon?: ReactNode; spoken?: string }>) {
   return (
     <View className="flex-row items-center gap-3 py-1.5">
-      <Text tone={tone === 'error' ? 'error' : 'text'} className="min-w-20 flex-1">{label}</Text>
+      {icon}
+      <Text tone={tone === 'error' ? 'error' : 'text'} accessibilityLabel={spoken} className="min-w-20 flex-1">{label}</Text>
       <Text selectable tone={tone} className="shrink text-right tabular-nums">{value}</Text>
     </View>
   );

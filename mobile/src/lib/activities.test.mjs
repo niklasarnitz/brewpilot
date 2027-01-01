@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeBlock } from '@/lib/activities';
+import { decode } from '@/ble/protocol';
+import { activitiesFor, writeBlock } from '@/lib/activities';
+
+test('programming names the group only on a machine with two', () => {
+  const programming = (flags, target) => activitiesFor(decode(Buffer.from([2, flags, 7, 7, target, 0, 0, 1, ...Buffer.alloc(12)])));
+  assert.deepEqual(programming(0x20, 1), ['Programming dose']);
+  assert.deepEqual(programming(0x60, 1), ['Programming group 1']);
+  assert.deepEqual(programming(0x60, 2), ['Programming group 2']);
+  assert.deepEqual(programming(0x20, 3), ['Programming hot water']);
+  assert.deepEqual(programming(0x20, 0), []);
+});
 
 test('the reason for blocked buttons names the connection first, then the machine, then a write or read', () => {
   assert.match(writeBlock({ online: false, busy: true, reading: true }), /connection/);

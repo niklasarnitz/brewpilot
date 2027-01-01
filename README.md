@@ -45,7 +45,7 @@ Don’t see your machine? [Tell us about it](#want-to-add-your-machine).
 
 The scale talks directly to the controller. You don’t need your phone during the shot. BrewPilot supports compatible Acaia models, Bookoo scales advertising as `BOOKOO_SC` and the Felicita Arc.
 
-**Brew by weight** uses the scale for every shot. Put your cup on the scale and press a dose button. BrewPilot tares the scale and stops the extraction automatically.
+**Brew by weight** uses the scale for every shot. Put your cup on the scale and press a dose button. BrewPilot tares the scale and stops the shot automatically.
 
 **Program by weight** lets you put the scale away afterwards. BrewPilot uses one weighed shot to learn how much water to dispense. Future shots repeat that volume, so the weight in the cup can change if you adjust your grind.
 
@@ -57,7 +57,7 @@ The scale talks directly to the controller. You don’t need your phone during t
 
 ## Companion app
 
-The iOS and Android app connects over Bluetooth. Watch both groups during a shot, review extraction charts and change the dose assigned to a button. The controller remembers the last 20 recorded shots even when your phone is disconnected.
+The iOS and Android app connects over Bluetooth. Watch both groups during a shot, review shot charts and change the dose assigned to a button. The controller remembers the last 20 recorded shots even when your phone is disconnected.
 
 | Machine | Shot history | Program by weight |
 | :---: | :---: | :---: |
@@ -129,7 +129,7 @@ For volumetric brewing, select **Volumetric** and use the machine’s keypad:
 3. Release **Continuous** and press the dose button you want to program.
 4. Press **Continuous** on the same group when you reach the desired amount. This stops the shot and saves the dose.
 
-For [brewing by weight](docs/firmware.md#scales), set your scale to grams and disconnect it from other devices. Open **Settings → Scale assignment**, tap **Search for scales**, then **Pair**. Select **Brew by weight** and set a target for a dose button.
+For [brewing by weight](docs/firmware.md#scales), set your scale to grams and disconnect it from other devices. Open **Settings → Scale**, tap **Search for scales**, then **Pair**. Select **Brew by weight** and set a target for a dose button.
 
 ## Firmware updates
 

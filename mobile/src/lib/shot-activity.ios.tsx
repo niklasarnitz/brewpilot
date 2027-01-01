@@ -4,7 +4,7 @@ import { createLiveActivity, type LiveActivityEnvironment } from 'expo-widgets';
 
 // start is Unix ms because props travel as JSON. duration replaces the running timer after the shot.
 export type ShotActivityProps = {
-  group: number;
+  title: string;
   start: number;
   weight: string;
   detail: string;
@@ -41,7 +41,7 @@ const ShotActivity = (props: ShotActivityProps, environment: LiveActivityEnviron
       {props.weight}
     </Text>
   );
-  const title = `Group ${props.group}${props.duration ? ' · Done' : ''}`;
+  const title = `${props.title}${props.duration ? ' · Done' : ''}`;
   return {
     banner: (
       <HStack modifiers={[padding({ all: 16 })]}>

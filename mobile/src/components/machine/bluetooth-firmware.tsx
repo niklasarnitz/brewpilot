@@ -59,7 +59,7 @@ export function BluetoothFirmware({ board, firmware, blocked }: Readonly<{
       {board?.install && !release && (
         <Action
           primary
-          label={checking ? 'Checking…' : `${checkLabel} over Bluetooth`}
+          label={checking ? 'Checking…' : checkLabel}
           off={checking}
           run={check}
         />

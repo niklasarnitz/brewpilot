@@ -20,6 +20,7 @@ import {
 } from 'react-native-reanimated';
 import type { UpdateProgress } from '@/ble/ota';
 import { Text } from '@/components/ui/text';
+import { formatDuration } from '@/lib/format';
 
 // Skia cannot draw platform colors, so the dial uses the dark-mode system blue and green.
 const accent = '#0a84ff';
@@ -92,9 +93,7 @@ function progressFraction(progress: UpdateProgress) {
 function timeRemaining(progress: UpdateProgress) {
   if (progress.phase === 'installed') return 'Waiting for restart…';
   if (progress.phase !== 'transfer' || !progress.seconds) return 'Estimating time remaining…';
-  const { seconds } = progress;
-  const eta = seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
-  return `About ${eta} left`;
+  return `About ${formatDuration(progress.seconds)} left`;
 }
 
 export function Installation({ progress, version }: Readonly<{ progress: UpdateProgress; version: string }>) {

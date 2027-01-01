@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { View } from 'react-native';
-import { buttons } from '@/ble/protocol';
+import { DoseName } from '@/components/dose-name';
 import { ShotChart } from '@/components/shot-chart';
 import { Card } from '@/components/ui/card';
 import { CloseButton } from '@/components/ui/close-button';
@@ -8,10 +8,11 @@ import { Text } from '@/components/ui/text';
 import { weightsOf, type FinishedShot as Finished, type Shot } from '@/lib/shots';
 
 // The machine's summary arrives once the weight has settled. Until then the scale's last reading stands in.
-export function FinishedShot({ shot, record, doseName, targetWeight, close }: Readonly<{
+export function FinishedShot({ shot, record, name, twoGroups, targetWeight, close }: Readonly<{
   shot: Finished;
   record?: Shot;
-  doseName?: string;
+  name: string;
+  twoGroups: boolean;
   targetWeight: number; // Grams.
   close: (key: string) => void;
 }>) {
@@ -22,9 +23,10 @@ export function FinishedShot({ shot, record, doseName, targetWeight, close }: Re
   return (
     <Card className="gap-3">
       <View className="flex-row items-center justify-between gap-3">
-        <Text variant="detail" tone="muted" className="flex-1">
-          Last shot · Group {shot.group} · {doseName || buttons[shot.button] || 'Shot'}
-        </Text>
+        <View className="flex-1 flex-row flex-wrap items-center gap-2">
+          <Text variant="detail" tone="muted">Last shot ·{twoGroups && ` Group ${shot.group} ·`}</Text>
+          <DoseName button={shot.button} name={name} variant="detail" tone="muted" />
+        </View>
         <CloseButton label="Close chart" onPress={onClose} />
       </View>
       <View className="flex-row flex-wrap items-end justify-between gap-3">

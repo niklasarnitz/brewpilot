@@ -8,7 +8,7 @@ All settings and history live in 20 KiB of NVS, shared with Wi-Fi and the Blueto
 
 - **A save replaces exactly one key.** After a power cut, NVS returns either the complete old or the complete new value. Never erase a valid record first, and never spread one change over two keys.
 - **"Missing", "unreadable" and "temporarily unavailable" are different.** Missing means defaults. Unreadable means the read worked but the content doesn't fit, for example after a format change. That record is deleted, see [stored data](machine-protocol.md#stored-data). Unavailable means the open or read failed, so the firmware retries every five seconds while idle and keeps the last good values.
-- If a write fails and the result is unknown, only operations that depend on that record wait for an idle readback. An uncertain scale assignment blocks weight starts, not timed or volumetric pours. If the network is still waiting for its startup settings, it waits for readback rather than connecting with possibly replaced credentials.
+- If a write fails and the result is unknown, only operations that depend on that record wait for an idle readback. An uncertain scale assignment blocks weight starts, not timed or volumetric shots. If the network is still waiting for its startup settings, it waits for readback rather than connecting with possibly replaced credentials.
 - Continuous works in every storage state.
 
 | Record | Content | Written |
@@ -16,7 +16,7 @@ All settings and history live in 20 KiB of NVS, shared with Wi-Fi and the Blueto
 | `DOSE_CFG` | Mode, targets, names, corrections, taught weights | On every edit. Learned corrections at most once a minute while idle |
 | `CLEANING` | Pump time, pause, cycles, reminder interval | On every edit |
 | `SCALE_ID` | One shared scale, or a pair on the M29 | On assignment |
-| `USAGE` | Usage and cleaning counters | After ten extractions or five minutes, while idle |
+| `USAGE` | Usage and cleaning counters | After ten shots or five minutes, while idle |
 | `DIAG` | Last 20 events and totals per code | At most once a minute, while idle. Failed writes back off up to five minutes |
 | Shot slots | Last 20 shot summaries | One slot per loop pass once all valves are closed |
 | Network settings, machine name | Connection settings and display name | On every idle edit |
@@ -35,16 +35,16 @@ Live samples stay in RAM: the last 128 per group, one every 250 ms plus one each
 
 ## What counts as what
 
-- A group pour counts when its valve closes, however short it was. Shot history starts at five seconds, and so does the cleaning reminder count.
-- Stopping a preset early or aborting a weighed pour counts as an interruption. Stopping Continuous or ending keypad learning doesn't.
+- A shot counts when its valve closes, however short it was. Shot history starts at five seconds, and so does the cleaning reminder count.
+- Stopping a preset early or aborting a weighed shot counts as an interruption. Stopping Continuous or ending keypad learning doesn't.
 - Canceled tares, programming flushes and backflush are not beverages, but they do count as wear.
 - Pump time counts once, even if a group and the boiler need the pump together.
 
 ## Doses
 
-- A pour keeps the target it started with. Edits only affect the next one.
+- A shot keeps the target it started with. Edits only affect the next one.
 - Timed doses and timed learning measure the time the valve is actually open.
-- When a dose or mode changes, a key already held down doesn't start a pour. All keys of the group have to be released first.
+- When a dose or mode changes, a key already held down doesn't start a shot. All keys of the group have to be released first.
 - If both groups press a dose key for a shared scale in the same loop pass, group 1 wins.
 
 ### Weight correction
@@ -70,7 +70,7 @@ The window is part of `DOSE_CFG`, so one write changes a target and clears its w
 An ordinary weight shot holds its valve and its scale until STOP, a fresh reading at the cutoff, or cup removal. These cases must keep working. Check valve, pump, history and learning, not just the reported status:
 
 - No fresh reading before opening: no water. STOP works during the tare.
-- Repeated disconnects while pouring: no stop by time, no new tare, no correction learned.
+- Repeated disconnects during a shot: no stop by time, no new tare, no correction learned.
 - Recovery below, at and above the cutoff: only a fresh reading from the assigned scale counts, never an old one.
 - STOP while offline, or in the same pass as the reconnect: a late reading never reopens the valve.
 - Disconnect during programming: water stops, the old dose stays.
