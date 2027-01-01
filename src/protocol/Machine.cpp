@@ -356,11 +356,13 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
         return Result::Ok;
     case Operation::Teach:
     {
-        if (size != 3)
+        if (size != 7)
             return Result::Invalid;
         ++in;
         const auto weight = bytes::get<uint16_t>(in);
-        if (data[0] != 2 && weight)
+        const auto owner = bytes::get<uint32_t>(in);
+        const bool owned = data[0] == 2 || data[0] == 3;
+        if ((data[0] != 2 && weight) || owned != bool(owner))
             return Result::Invalid;
         auto &scale = machine.settings.scale;
         switch (data[0])
@@ -371,9 +373,9 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
             scale.open();
             return Result::Ok;
         case 2:
-            return Result(dose.arm(weight, teachingBlocked(machine.access)));
+            return Result(dose.arm(weight, teachingBlocked(machine.access), owner));
         case 3:
-            scale.disarm();
+            scale.disarm(owner);
             return Result::Ok;
         case 4:
             scale.close();

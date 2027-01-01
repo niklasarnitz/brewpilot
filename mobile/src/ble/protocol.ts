@@ -10,7 +10,7 @@ export const scaleActivity = '6e40000e-b5a3-f393-e0a9-e50e24dcca9e';
 export const machineCommands = '6e40000f-b5a3-f393-e0a9-e50e24dcca9e';
 export const networkTlsIssue = '6e400011-b5a3-f393-e0a9-e50e24dcca9e';
 
-export const newestProtocol = 7;
+export const newestProtocol = 8;
 // First protocol with the update request in ota.ts. Raise it when that request or the transfer changes:
 // older firmware then needs USB.
 export const oldestUpdatableProtocol = 2;

@@ -16,20 +16,20 @@ import { doseName } from '@/lib/doses';
 import { currentFaults } from '@/lib/faults';
 import { recordedSeconds } from '@/lib/pulls';
 import { placeScales, scaleReading } from '@/lib/scales';
-import { weightsOf } from '@/lib/shots';
 
 export default function Dashboard() {
   const session = useSession();
-  const { snapshot, balance, check, reconnecting, pulls, live, finishedShots, closeFinishedShot, shots, settings } = session;
+  const { snapshot, balance, check, reconnecting, offline, pulls, live, finishedShots, closeFinishedShot, shots, settings } = session;
   const targetWeights = settings?.doseState === 'loaded' && settings.mode === 1 ? settings.targets : undefined;
   const largeText = useLargeText();
   if (!snapshot) return null;
   const { groups, tea, filling, meters } = snapshot;
   const activities = activitiesFor(snapshot);
   const twoGroups = hasTwoGroups(snapshot);
-  const status = reconnecting ? 'Reconnecting…' : activities.join(' · ') || 'Idle';
+  const outage = offline ? 'Not connected' : 'Reconnecting…';
+  const status = reconnecting ? outage : activities.join(' · ') || 'Idle';
   const activityTone = activities.length > 0 ? 'live' : 'muted';
-  const lastShots = finishedShots.filter(({ closed, curve }) => !closed && weightsOf(curve).length > 0);
+  const lastShots = finishedShots.filter(({ closed }) => !closed);
   const faults = reconnecting ? [] : currentFaults({ snapshot, settings, balance, active: check.faults });
   const due = cleaningDue(snapshot, check.counters);
   const paired = !!settings?.scale;

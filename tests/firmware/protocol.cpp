@@ -216,32 +216,54 @@ void wireSettings(Client &client)
     client.f.volumes.scale.endSearch();
 
     client.call(Op::ScaleActivity, {0}, Result::Invalid);
-    for (const Bytes &invalid : {Bytes{1, 0}, Bytes{5, 0, 0}, Bytes{1, 181, 0}})
-        client.call(Op::Teach, invalid, Result::Invalid);
+    // The owner's bytes differ, so that a lost one shows.
+    const auto teach = [&](uint8_t command, uint8_t weight = 0, uint32_t owner = 0, Result result = Result::Ok) {
+        Bytes payload{command, weight, 0};
+        for (const auto byte : words({owner}))
+            payload.push_back(byte);
+        client.call(Op::Teach, payload, result);
+    };
+    constexpr uint32_t page = 0xf2345678, otherPage = 0xf2345679;
+    const auto teaching = [&] { return client.call(Op::ScaleActivity)[1]; };
+    client.call(Op::Teach, {1, 0, 0}, Result::Invalid);
+    teach(5, 0, 0, Result::Invalid);
+    teach(1, 181, 0, Result::Invalid);
+    teach(1, 0, page, Result::Invalid);
+    teach(2, 181, 0, Result::Invalid);
+    teach(3, 0, 0, Result::Invalid);
     client.call(Op(20), {1, 1}, Result::Invalid); // Flow meter calibration, up to protocol 4.
     for (const auto access : {CommandAccess::Programming, CommandAccess::Operation})
     {
         client.access = access;
-        client.call(Op::Teach, {2, 181, 0}, Result::Busy);
-        client.call(Op::Teach, {1, 0, 0});
+        teach(2, 181, page, Result::Busy);
+        teach(1);
         require(client.f.volumes.scaleEnabled() && !client.f.state.programming.busy(), "a busy machine still shows the scale");
-        client.call(Op::Teach, {4, 0, 0});
+        teach(4);
         require(!client.f.volumes.scaleEnabled(), "close releases the scale");
     }
     client.access = CommandAccess::Free;
-    require(client.call(Op::ScaleActivity).size() == 14, "workflow activity has a fixed shape");
-    client.call(Op::Teach, {2, 181, 0});
+    require(client.call(Op::ScaleActivity).size() == 18, "workflow activity has a fixed shape");
+    teach(2, 181, page);
     client.access = CommandAccess::WeightSession;
     client.call(Op::SetTea, words({3000}), Result::Busy);
-    client.call(Op::Teach, {2, 200, 0});
-    client.call(Op::Teach, {4, 0, 0});
-    require(client.call(Op::ScaleActivity)[1] == 1, "the app can change its armed target, and close leaves the session armed");
-    client.call(Op::Teach, {3, 0, 0});
-    require(client.call(Op::ScaleActivity)[1] == 0, "disarm releases an armed teaching session");
-    client.call(Op::Teach, {2, 181, 0});
+    teach(2, 200, page);
+    teach(4);
+    const auto armed = client.call(Op::ScaleActivity);
+    require(armed[1] == 1 && Bytes(armed.begin() + 14, armed.end()) == words({page}),
+            "the app can change its armed target, close leaves the session armed, and the activity says who armed");
+    teach(3, 0, otherPage);
+    require(teaching() == 1, "disarm leaves a session armed by another page");
+    teach(3, 0, page);
+    require(teaching() == 0, "disarm releases the page's armed session");
+    client.access = CommandAccess::Free;
+    teach(2, 181, page);
+    client.f.volumes.scale.disarm();
+    client.f.volumes.dose.arm(500, false);
+    teach(3, 0, page);
+    require(teaching() == 1 && client.f.volumes.scale.armedWeight() == 500, "a page left late leaves Home Assistant's session armed");
     client.access = CommandAccess::Operation;
-    client.call(Op::Teach, {0, 0, 0});
-    require(client.call(Op::ScaleActivity)[1] == 0, "the app can cancel its session while water runs");
+    teach(0);
+    require(teaching() == 0, "the app can cancel its session while water runs");
     client.access = CommandAccess::Free;
 
     testFailOpen = true;
@@ -252,7 +274,7 @@ void wireSettings(Client &client)
     mode = words({client.revision()});
     mode.insert(mode.end(), {0, 1});
     client.call(Op::SetMode, mode, Result::Storage);
-    client.call(Op::Teach, {2, 181, 0}, Result::Storage);
+    teach(2, 181, page, Result::Storage);
     client.call(Op::SetTargets, words({client.revision(), 2, 3, 4, 5}), Result::Storage);
     testBlobs["DOSE_CFG"] = {7};
     dose.load();

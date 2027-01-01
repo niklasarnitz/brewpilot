@@ -52,7 +52,7 @@ const idleHint = 'Available when the machine is idle';
 export function writeBlock({ online, updating = false, busy, programActive = false, writing = false, reading = false }: {
   busy: boolean; online: boolean; programActive?: boolean; reading?: boolean; updating?: boolean; writing?: boolean;
 }) {
-  if (!online) return 'Waiting for the machine connection…';
+  if (!online) return 'Available when the machine is connected';
   if (updating) return 'Available when the firmware update is finished';
   if (programActive) return 'Available when Program by weight is finished or canceled';
   if (busy) return idleHint;

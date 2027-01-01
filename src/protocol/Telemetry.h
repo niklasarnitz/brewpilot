@@ -18,7 +18,7 @@ constexpr uint8_t model = 2;
 constexpr auto modelName = "M29";
 #endif
 
-constexpr unsigned protocol = 7;
+constexpr unsigned protocol = 8;
 
 inline auto factoryId(const uint8_t mac[6])
 {
@@ -64,9 +64,9 @@ struct Snapshot
     bool boilerFillWarning = false;
 };
 
-inline std::array<uint8_t, 14> encodeActivity(const scale::Activity &activity)
+inline std::array<uint8_t, 18> encodeActivity(const scale::Activity &activity)
 {
-    std::array<uint8_t, 14> bytes{2, uint8_t(activity.teaching)};
+    std::array<uint8_t, 18> bytes{3, uint8_t(activity.teaching)};
     auto *out = bytes.data() + 2;
     for (const auto &group : activity.groups)
     {
@@ -74,6 +74,7 @@ inline std::array<uint8_t, 14> encodeActivity(const scale::Activity &activity)
         *out++ = uint8_t(group.phase);
         bytes::put(out, group.tenths);
     }
+    bytes::put(out, activity.owner);
     return bytes;
 }
 

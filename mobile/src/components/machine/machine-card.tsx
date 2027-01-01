@@ -13,7 +13,7 @@ export function MachineCard({ session, onlyUpdate = false }: Readonly<{ onlyUpda
   const { saved, snapshot, board } = session;
   if (!saved) return null;
   // Without an own name, the model is the headline.
-  const model = ownName(saved.name) ? snapshot?.model : undefined;
+  const model = ownName(saved) ? snapshot?.model : undefined;
   return (
     <Card spacing={1}>
       <View className="flex-row items-center gap-3">

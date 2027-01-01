@@ -21,7 +21,7 @@ test('programming names the group only on a machine with two', () => {
 });
 
 test('the reason for blocked buttons names the connection first, then the machine, then a write or read', () => {
-  assert.match(writeBlock({ online: false, busy: true, reading: true }) ?? '', /connection/);
+  assert.match(writeBlock({ online: false, busy: true, reading: true }) ?? '', /is connected$/);
   assert.strictEqual(writeBlock({ online: true, busy: true, writing: true }), 'Available when the machine is idle');
   assert.match(writeBlock({ online: true, busy: true, programActive: true, reading: true }) ?? '', /Program by weight is finished/);
   assert.match(writeBlock({ online: true, updating: true, busy: true, reading: true }) ?? '', /firmware update/);
@@ -48,7 +48,7 @@ test('a refused Arm names keypad programming, else the general reason', () => {
   assert.match(armBlock(session(0x20, 3)) ?? '', /keypad is being programmed/);
   assert.strictEqual(armBlock(session(0x21, 0)), 'Available when the machine is idle');
   assert.match(armBlock({ ...session(0x20, 1), updating: { phase: 'download', version: '1.0.0' } }) ?? '', /firmware update/);
-  assert.match(armBlock({ ...session(0x20, 1), balance: asBalance({ monitorLost: true }) }) ?? '', /connection/);
+  assert.match(armBlock({ ...session(0x20, 1), balance: asBalance({ monitorLost: true }) }) ?? '', /is connected$/);
 });
 
 // Only the phase and the monitor state count here, so the other scale fields get neutral values.

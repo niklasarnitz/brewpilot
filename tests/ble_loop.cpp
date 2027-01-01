@@ -180,7 +180,7 @@ void checkInitialConnection(NimBLEConnInfo &peer)
     NimBLEConnInfo guest{0x235, false};
     auto &publicInfo = characteristic("6E400005");
     const auto info = publicInfo.read(guest);
-    assert(std::string(info.begin(), info.end()) == std::string(R"({"protocol":7,"machine":")") + machineId +
+    assert(std::string(info.begin(), info.end()) == std::string(R"({"protocol":8,"machine":")") + machineId +
            R"(","pcb":")" BREWPILOT_PCB_REV R"(","firmware":")" BREWPILOT_FIRMWARE_VERSION
            R"(","id":"12A004BC00FE"})");
     NimBLEDevice::advertising.name = "Front counter";
@@ -189,7 +189,7 @@ void checkInitialConnection(NimBLEConnInfo &peer)
 
     assert((status().read(peer) == Bytes{2, 0x5A, 2, 4, 0xA1, 3, 5, model,
                                          0x34, 0x12, 0xFF, 0xFF, 0x11, 0x47, 0x21, 0x82, 4, 3, 2, 1}));
-    assert((activity().read(peer) == Bytes{2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+    assert((activity().read(peer) == Bytes{3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
 }
 
 void machineCommands(NimBLEConnInfo &peer)
@@ -275,7 +275,8 @@ void liveConnection()
     second.machine.two.cycle = 255;
     second.activity = {scale::Program::Saved,
                        {{{scale::Link::Ready, scale::Phase::Taring, -23},
-                         {scale::Link::Ready, scale::Phase::Settling, 0x01020304}}}};
+                         {scale::Link::Ready, scale::Phase::Settling, 0x01020304}}},
+                       0xf2345678};
     fake::at(10, [&first] {
         Published none;
         assert(!latestSnapshot(none));

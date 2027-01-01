@@ -86,10 +86,10 @@ test('Program by weight shows one unnamed scale for one group or a shared scale'
 });
 
 test('the shot takes its weight from the group that runs it, not from the other scale', () => {
-  let run = startRun('armed');
+  let run = startRun({ state: 'armed', own: false });
   const follow = (state: (typeof programStates)[number], groups: Observation[]) => {
     const { phase, grams } = selectScaleObservation({ groups });
-    run = followRun(run, { state, phase, grams });
+    run = followRun(run, { state, own: false, phase, grams });
     return run.last;
   };
   const other = { ...ready, grams: 180 };

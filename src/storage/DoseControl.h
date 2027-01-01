@@ -48,7 +48,7 @@ public:
     CommandResult clearTarget(Preset preset, bool busy);
     CommandResult setTargets(DoseMode mode, const DoseValues &values, bool busy = false);
     // Program the next pressed key by weight. The target is in tenths of a gram.
-    CommandResult arm(uint16_t weight, bool busy);
+    CommandResult arm(uint16_t weight, bool busy, uint32_t owner = 0);
     // The keypad or teaching session owns the reservation until this write completes.
     // A dose learned on the keypad has no weight and drops the one an earlier shot taught.
     void queueLearnedTarget(Preset preset, uint64_t value, const WeighedDose &weighed = {});

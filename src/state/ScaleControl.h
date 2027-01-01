@@ -108,6 +108,7 @@ private:
     // and the result to reach flash.
     scale::Program session = scale::Program::Idle;
     uint32_t sessionAt = 0;
+    uint32_t sessionOwner = 0;
     uint16_t teachingTarget = 0; // Tenths of a gram.
     Learned sessionResult{};
 
@@ -139,11 +140,12 @@ public:
     void open();
     void close();
     // Reserve programming for the next dose key, or change the target of the armed session.
-    CommandResult arm(uint16_t weight);
+    // The owner tells apart who armed: a number chosen by the app, 0 for Home Assistant.
+    CommandResult arm(uint16_t weight, uint32_t owner = 0);
     // Ends an armed or running session.
     CommandResult cancel();
-    // Ends only a session that waits for its dose key.
-    void disarm();
+    // Ends only a session that waits for its dose key, and with an owner only one it armed.
+    void disarm(std::optional<uint32_t> owner = std::nullopt);
     scale::Program teachingState() const;
     scale::Activity activity(bool enabled) const;
     bool enabled() const;

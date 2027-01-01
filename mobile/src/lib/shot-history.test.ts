@@ -54,8 +54,8 @@ const nextNamespace = namespace + 1n;
 const keyFor = (id: bigint | string, ns = namespace) => `${ns}:${id}`;
 const storeKey = (shot: IdentifiedShot) => ({ ...shot, key: keyFor(shot.id) });
 const listed = (shots: readonly StoredShot[]) => shots.filter((shot): shot is Shot => !('deleted' in shot));
-const deleted = (id: bigint | string, seq: number | null, ns = namespace): DeletedShot =>
-  ({ key: keyFor(id, ns), deleted: true, boot: seq === null ? null : 4, seq });
+const deleted = (id: bigint | string, seq: number | null, group = 1): DeletedShot =>
+  ({ key: keyFor(id), deleted: true, boot: seq === null ? null : 4, group: seq === null ? 0 : group, seq });
 // A row that must be there and not deleted.
 function shotIn(row?: StoredShot) {
   assert.ok(row && !('deleted' in row));
@@ -398,7 +398,7 @@ test('erase with reused IDs restarts every cursor and isolates prior curves and 
   assert.deepStrictEqual((await store.curve('hardware-a', keyFor(a)))?.map(({ t }) => t), [0, 5250]);
   assert.deepStrictEqual((await store.curve('hardware-a', keyFor(a, nextNamespace)))?.map(({ t }) => t), [0, 5500, 6000]);
   assert.strictEqual(shotIn(rows.get(keyFor(b, nextNamespace))).outcome, 0);
-  assert.deepStrictEqual(rows.get(keyFor(b)), deleted(b, 20));
+  assert.deepStrictEqual(rows.get(keyFor(b)), deleted(b, 20, 2));
 });
 
 test('committed deltas from concurrent groups, a late summary and deletion agree with a full load', async () => {
@@ -464,7 +464,7 @@ test('a reopened capture merges a retained suffix, uses its observed time and ca
   view.setUint16(28, 74, true);
   await sync.history(async () => page, signal);
   rows = await store.load('hardware-a');
-  assert.deepStrictEqual(rows[1], deleted(b, 20)); // It was deleted before the machine had numbered it.
+  assert.deepStrictEqual(rows[1], deleted(b, 20, 2)); // It was deleted before the machine had numbered it.
   assert.strictEqual(rows.length, 2);
   assert.strictEqual(shotIn(rows[0]).time, start + 7400);
   assert.strictEqual(shotIn(rows[0]).estimatedTime, true);
@@ -576,6 +576,58 @@ test('deleted shots are not missing, and a gap needs a listed shot on both sides
 test('a shot the app watched without getting its number is not missing', () => {
   assert.deepStrictEqual(gaps(...numbered(namespace, [4, 7], [4, 0, 'watched'], [5, 9])), []);
   assert.deepStrictEqual(gaps(...numbered(namespace, [4, 7], [4, 0, 'watched'], [5, 11], [5, 0, 'watched'])), [[11, 2]]);
+});
+
+// Shots in the order they finished: ID, number (null if only watched) and group.
+const finishedAs = (...shots: [id: number, seq: number | null, group: number, what?: 'deleted'][]) => shots.map(([id, seq, group, what]): StoredShot => (
+  what ? { key: keyFor(BigInt(id)), deleted: true, boot: 4, group, seq } : { ...summary, key: keyFor(BigInt(id)), seq, group, time: id }
+));
+
+test('a watched shot fills the gap where it finished, also if shots of the other group started in between', () => {
+  // A long shot ended after a later one.
+  assert.deepStrictEqual(gaps(...finishedAs([2, 1, 2], [1, null, 1], [3, 3, 2])), []);
+  assert.deepStrictEqual(gaps(...finishedAs([2, 1, 2, 'deleted'], [4, 2, 2], [1, null, 1], [5, 4, 1])), []);
+  // A short one ended before an earlier one.
+  assert.deepStrictEqual(gaps(...finishedAs([1, 1, 1], [3, null, 2], [2, 3, 1])), []);
+  // It fills only one gap, and never one it cannot have been in.
+  assert.deepStrictEqual(gaps(...finishedAs([2, 1, 2], [1, null, 1], [3, 3, 2], [4, 5, 2])), [[5, 1]]);
+  assert.deepStrictEqual(gaps(...finishedAs([1, null, 1], [2, 1, 1], [3, 3, 1])), [[3, 1]]);
+  assert.deepStrictEqual(gaps(...finishedAs([1, 1, 1], [2, 3, 1], [3, null, 1])), [[3, 1]]);
+  // A gap below the first listed shot does not use it up.
+  assert.deepStrictEqual(gaps(...finishedAs([2, 1, 2, 'deleted'], [4, 3, 2], [1, null, 1], [5, 5, 2])), []);
+  // The first watched shot fits both gaps, the other one only the first.
+  assert.deepStrictEqual(gaps(...finishedAs([2, 1, 2], [1, null, 1], [3, null, 2], [4, 3, 2], [5, 5, 2])), []);
+});
+
+test.each([1, undefined])('a deleted unnumbered shot keeps its group %s through reload and a late summary', async (group) => {
+  const db = new DatabaseSync(':memory:');
+  onTestFinished(() => db.close());
+  let store = await createShotHistory(adapter(db));
+  const capture: ShotCapture = { id: '1', group, curve: [{ t: 5500, grams: 8, pulses: 30 }] };
+  const first = { ...summary, id: '2', group: 2, seq: 1 };
+  const third = { ...summary, id: '3', group: 2, seq: 3 };
+  await store.merge('hardware-a', namespace, [capture, first, third]);
+  await store.remove('hardware-a', keyFor(capture.id));
+  store = await createShotHistory(adapter(db));
+  let rows = await store.load('hardware-a');
+  assert.deepStrictEqual(rows.find(({ key }) => key === keyFor(capture.id)), {
+    key: keyFor(capture.id), deleted: true, boot: null, group: group ?? 0, seq: null,
+  });
+  assert.deepStrictEqual([...listShots(rows).missing], []);
+  assert.deepStrictEqual(listShots(rows).shots.map(({ seq }) => seq), [3, 1]);
+
+  // A capture replay must neither revive the shot nor prevent a later summary from numbering it.
+  await store.merge('hardware-a', namespace, [{ ...capture, group: undefined }]);
+  rows = await store.load('hardware-a');
+  assert.strictEqual(rows.find(({ key }) => key === keyFor(capture.id))?.group, group ?? 0);
+  assert.deepStrictEqual([...listShots(rows).missing], []);
+  await store.merge('hardware-a', namespace, [{ ...summary, id: capture.id, group: 1, seq: 2 }]);
+  store = await createShotHistory(adapter(db));
+  rows = await store.load('hardware-a');
+  assert.deepStrictEqual(rows.find(({ key }) => key === keyFor(capture.id)), deleted(capture.id, 2));
+  assert.deepStrictEqual([...listShots(rows).missing], []);
+  assert.deepStrictEqual(listShots(rows).shots.map(({ seq }) => seq), [3, 1]);
+  assert.strictEqual(await store.curve('hardware-a', keyFor(capture.id)), undefined);
 });
 
 test('numbers that start again or repeat never make a gap', () => {

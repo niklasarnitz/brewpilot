@@ -172,7 +172,7 @@ scale::Program ScaleControl::teachingState() const { return session; }
 void ScaleControl::open() { openedAt = millis(); }
 void ScaleControl::close() { openedAt.reset(); }
 
-CommandResult ScaleControl::arm(uint16_t weight)
+CommandResult ScaleControl::arm(uint16_t weight, uint32_t owner)
 {
     using scale::Program;
     // A session shot comes first until its result is saved.
@@ -185,6 +185,7 @@ CommandResult ScaleControl::arm(uint16_t weight)
     session = Program::Armed;
     teachingTarget = weight;
     sessionAt = millis();
+    sessionOwner = owner;
     return CommandResult::Ok;
 }
 
@@ -199,9 +200,9 @@ CommandResult ScaleControl::cancel()
     return CommandResult::Ok;
 }
 
-void ScaleControl::disarm()
+void ScaleControl::disarm(std::optional<uint32_t> owner)
 {
-    if (session == scale::Program::Armed)
+    if (session == scale::Program::Armed && owner.value_or(sessionOwner) == sessionOwner)
         cancel();
 }
 
@@ -365,7 +366,7 @@ scale::Observation ScaleControl::observe(int group, uint32_t now, bool enabled) 
 
 scale::Activity ScaleControl::activity(bool enabled) const
 {
-    scale::Activity result{session, {}};
+    scale::Activity result{session, {}, sessionOwner};
     const uint32_t now = millis();
     for (int group = 1; group <= int(groupCount); ++group)
         result.groups[group - 1] = observe(group, now, enabled);

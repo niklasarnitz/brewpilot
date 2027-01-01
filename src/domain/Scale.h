@@ -90,5 +90,7 @@ struct Activity
 {
     Program teaching = Program::Idle;
     std::array<Observation, 2> groups{};
+    // The number the app armed with, 0 for Home Assistant. It stays until the next arm.
+    uint32_t owner = 0;
 };
 } // namespace scale

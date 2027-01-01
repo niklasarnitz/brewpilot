@@ -1,7 +1,7 @@
-import type { MachineSettings, programStates } from '@/ble/machine-settings';
-import type { Session } from '@/context/machine';
+import { machineCommands, type MachineSettings, type programStates } from '@/ble/machine-settings';
 import { doseAmount, doseName, type DoseSettings, doseValue, weighedTarget } from '@/lib/doses';
 import { tenths } from '@/lib/format';
+import type { MachineRequest } from '@/lib/machine-commands';
 
 // The steps of one program-by-weight shot as the page lists them.
 export const programSteps = ['Arm', 'Tare', 'Shot', 'Measure drip', 'Save', 'Done'] as const;
@@ -34,40 +34,46 @@ export function programStep(state: ProgramState, phase: Phase) {
 // What the page knows about the latest session. The machine keeps its last result until the next one, and
 // Home Assistant can arm too, so everything known about one session is dropped when another one starts.
 export type ProgramRun = {
-  baseline?: { request: Session['request']; settings: MachineSettings };
+  baseline?: { request: MachineRequest; settings: MachineSettings };
   // The last weight of the shot and the step it reached, -1 until a dose key starts it.
   last: number | null;
-  // Armed by this page, which then ends the session when it closes.
+  // Armed by this page and still waiting for a dose key.
   own: boolean;
   reached: number;
   // It ended on this page.
   result: boolean;
-  seen?: ProgramState;
+  seen?: { own: boolean; state: ProgramState };
   // Known only if armed by this page, with the dose settings from before the shot.
   target?: number;
   // The reply to Arm was lost. The first reading after the reconnect shows if the machine armed.
   unsure?: boolean;
 };
 const newRun: ProgramRun = { own: false, last: null, reached: -1, result: false };
-export const startRun = (seen?: ProgramState): ProgramRun => ({ ...newRun, seen });
+export const startRun = (seen?: ProgramRun['seen']): ProgramRun => ({ ...newRun, seen });
 
 export const armRun = ({ seen }: ProgramRun, target: number, baseline?: ProgramRun['baseline'], unsure = false): ProgramRun =>
   ({ ...newRun, seen, own: true, unsure, target, baseline });
 
-// Returns the same run if nothing changed. Call it only with live readings.
-export function followRun(run: ProgramRun, { state, phase, grams }: { grams: number | null; phase: Phase; state: ProgramState }): ProgramRun {
+// Returns the same run if nothing changed. Call it only with live readings. own says that this page armed the reported session.
+export function followRun(run: ProgramRun, { state, own, phase, grams }: {
+  grams: number | null; own: boolean; phase: Phase; state: ProgramState;
+}): ProgramRun {
+  const { seen } = run;
+  const changed = state !== seen?.state || own !== seen.own;
   let next = run;
   if (run.unsure) {
     next = { ...run, unsure: false };
-    // Unchanged: not armed, or still armed for the weight from before.
-    if (state === run.seen) next = state === 'armed' ? { ...next, target: undefined } : startRun(state);
+    // Unchanged: not armed, or still armed by this page, maybe for the weight from before.
+    if (!changed) next = own && state === 'armed' ? { ...next, target: undefined } : startRun(seen);
   }
-  if (state !== run.seen) {
-    // The machine can report the session before it confirms the page's Arm, which then calls armRun.
-    const notArmedHere = state === 'armed' && !run.own;
+  if (changed) {
+    const armed = state === 'armed';
+    // Another session than the run's. The machine can also report the page's own one before it confirms Arm, which
+    // then calls armRun.
+    const other = run.own ? !own : armed || own !== seen?.own;
     // A result that was there on the first reading belongs to an earlier visit.
-    const result = !!run.seen && (state === 'saved' || state === 'failed');
-    next = notArmedHere ? startRun(state) : { ...next, seen: state, own: state === 'armed', result };
+    const result = !!seen && (state === 'saved' || state === 'failed');
+    next = { ...(other ? startRun() : next), seen: { state, own }, own: armed && !other, result };
   }
   if (!isProgramShot(state)) return next;
   // While the result waits to be saved, the scale is free again and shows something else.
@@ -82,13 +88,34 @@ export function supportsWeightLearning(mode: number, hasProgram: boolean, hasSet
   return hasProgram && (mode === 0 || (mode === 2 && hasSettings));
 }
 
-// Reconnects can replace the request function. Cancel only through the current connection
-// to the same machine. The firmware ends only an armed session.
-export function endWeightLearning(
-  owner: Session['machineId'],
-  { machineId, balance }: { balance?: Pick<NonNullable<Session['balance']>, 'end'>; machineId: Session['machineId'] },
-) {
-  if (owner && owner === machineId) return balance?.end();
+// A page can disappear while Bluetooth is down. Keep its disarm until the machine confirms
+// it or a fresh reading shows that the session has ended, started pouring or changed hands.
+export function pendingDisarms() {
+  const pending = new Map<string, { owner: number; sending: boolean }>();
+
+  async function end(id: string, owner: number, request: MachineRequest) {
+    const attempt = { owner, sending: true };
+    pending.set(id, attempt);
+    try {
+      await machineCommands(request).teach('disarm', 0, owner);
+      if (pending.get(id) === attempt) pending.delete(id);
+    } catch {
+      attempt.sending = false;
+    }
+  }
+
+  return {
+    end,
+    rearm(id: string, owner: number) {
+      if (pending.get(id)?.owner === owner) pending.delete(id);
+    },
+    reconcile(id: string, { programOwner, programState }: { programOwner: number; programState: ProgramState }, request: MachineRequest) {
+      const attempt = pending.get(id);
+      if (!attempt || attempt.sending) return;
+      if (programState === 'armed' && programOwner === attempt.owner) return end(id, programOwner, request);
+      pending.delete(id);
+    },
+  };
 }
 
 export function programFailure(step: number, timed: boolean) {

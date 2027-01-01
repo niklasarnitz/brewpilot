@@ -1,10 +1,12 @@
 import { afterEach, test, vi } from 'vitest';
+import { changedFields, discardEdits, type Edits, mergeStored, typeField } from '@/lib/edits';
 import { createLeaveGuard, type GuardedPage } from '@/lib/leave-guard';
 import { assert } from '@/test/assert';
 
 afterEach(() => { vi.useRealTimers(); });
 
 type Question = Parameters<Parameters<typeof createLeaveGuard>[0]>[0];
+const parse = (_key: string, value: string) => value;
 
 function setup(state: Partial<GuardedPage> = {}) {
   const log: string[] = [];
@@ -59,6 +61,27 @@ test('Save leaves only once the machine confirmed', async () => {
   failed.guard.show('page', { ...failed.page, save: async () => true });
   await failed.guard.save('page');
   assert.deepStrictEqual(failed.log, ['discard']);
+});
+
+test('a confirmed network save clears typed passwords through discard; a failed save keeps them', async () => {
+  for (const confirmed of [true, false]) {
+    const stored = { ssid: 'Home', wifiPassword: '', mqttPassword: '' };
+    let edits: Edits<keyof typeof stored> = mergeStored(undefined, stored, parse);
+    edits = typeField<keyof typeof stored>(edits, 'wifiPassword', 'wifi-secret');
+    edits = typeField<keyof typeof stored>(edits, 'mqttPassword', 'broker-secret');
+    let discards = 0;
+    const { guard } = setup({
+      save: async () => confirmed,
+      discard() { edits = discardEdits(edits); discards++; },
+    });
+    await guard.save('page');
+    assert.strictEqual(edits.wifiPassword.draft, confirmed ? '' : 'wifi-secret');
+    assert.strictEqual(edits.mqttPassword.draft, confirmed ? '' : 'broker-secret');
+    assert.deepStrictEqual(changedFields(edits, parse), confirmed ? [] : ['wifiPassword', 'mqttPassword']);
+    assert.strictEqual(discards, confirmed ? 1 : 0);
+    assert.strictEqual(edits.wifiPassword.version, confirmed ? 1 : 0);
+    assert.strictEqual(edits.mqttPassword.version, confirmed ? 1 : 0);
+  }
 });
 
 test('Save is not offered while it is impossible, and not sent if that changes meanwhile', async () => {

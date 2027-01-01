@@ -81,6 +81,41 @@ test('settings are shown even if the first status read fails', async () => {
   assert.deepStrictEqual([link, config.ssid, configFailed], [null, '', false]);
 });
 
+test('a retained form gets fresh endpoints only after reading the new connection’s settings', async () => {
+  const controller = new AbortController();
+  onTestFinished(() => controller.abort());
+  const configRead = Promise.withResolvers<Characteristic>();
+  const published = Promise.withResolvers<undefined>();
+  const previous: NetworkStatus = {
+    config: { ssid: 'Home', host: '', port: 0, username: '', tls: false, wifiPassword: true, mqttPassword: false },
+    configFailed: false, unavailable: 'reading', link: null,
+    reload: vi.fn(async () => {}), save: vi.fn(async () => ''),
+  };
+  let state = previous;
+  const device: NetworkDevice = {
+    async readCharacteristicForService(_service, characteristic) {
+      return characteristic === networkConfig ? await configRead.promise : encode([1, 7, 0, 0]);
+    },
+    async writeCharacteristicWithResponseForService() { throw new Error('unexpected write'); },
+  };
+  watchNetwork(device, controller.signal, (job) => job(), () => false, (update) => {
+    const next = typeof update === 'function' ? update(state) : update;
+    assert.exists(next);
+    state = next;
+    published.resolve(undefined);
+  });
+  await settle();
+  assert.strictEqual(state, previous);
+  assert.strictEqual(state.unavailable, 'reading');
+
+  configRead.resolve(encode(home));
+  await published.promise;
+  assert.strictEqual(state.unavailable, undefined);
+  assert.strictEqual(state.configFailed, false);
+  assert.notStrictEqual(state.reload, previous.reload);
+  assert.notStrictEqual(state.save, previous.save);
+});
+
 test('a save counts only once its settings were read back', async () => {
   const { message } = await saveThenRead(() => {});
   assert.strictEqual(message, '');

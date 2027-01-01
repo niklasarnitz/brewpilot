@@ -9,11 +9,6 @@ import { useSession } from '@/context/machine';
 import { useEdits } from '@/hooks/use-edits';
 import { ownName } from '@/lib/machine-identity';
 
-function parse(_: 'name', text: string) {
-  const name = text.trim();
-  return validName(name) ? ownName(name) : undefined;
-}
-
 export default function MachineName() {
   const { nameRead } = useSession();
   const load = useCallback(async (commands: MachineCommands) => nameRead(await commands.machineName()), [nameRead]);
@@ -23,7 +18,11 @@ export default function MachineName() {
 function NameContent({ save: write, saver }: CommandForm<void>) {
   // From the session, where every read of the name ends up.
   const { saved, snapshot } = useSession();
-  const edits = useEdits({ name: ownName(saved?.name) }, parse);
+  const parse = useCallback((_: 'name', text: string) => {
+    const name = text.trim();
+    return saved && validName(name) ? ownName({ ...saved, name }) : undefined;
+  }, [saved]);
+  const edits = useEdits({ name: saved ? ownName(saved) : '' }, parse);
   const name = parse('name', edits.text('name'));
 
   const save = useCallback(() => write(async (commands) => {

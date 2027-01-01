@@ -12,6 +12,8 @@ export type NetworkStatus = {
   reload: () => Promise<void>;
   save: (payload: Uint8Array) => Promise<string>; // Empty once saved and read back, otherwise what went wrong.
   tlsIssue?: string;
+  // Retain the form across reconnects, but do not use the previous connection's endpoints.
+  unavailable?: 'missing' | 'reading';
 };
 
 const notConfirmed = 'Save not confirmed. Check Bluetooth pairing and reconnect.';

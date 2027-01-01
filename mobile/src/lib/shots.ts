@@ -28,8 +28,8 @@ export type Shot = {
   weight: number | null;
 };
 
-// Keeps the number of a shot the user deleted, so that it doesn't count as missing.
-export type DeletedShot = Pick<Shot, 'boot' | 'key' | 'seq'> & { deleted: true };
+// Keeps the number of a shot the user deleted, so that it doesn't count as missing. Group 0 is unknown.
+export type DeletedShot = Pick<Shot, 'boot' | 'group' | 'key' | 'seq'> & { deleted: true };
 
 // A shot running right now as reported by the controller. start is Unix ms.
 export type LiveShot = {
@@ -42,8 +42,8 @@ export type LiveShot = {
   target: number;
 };
 
-// The last shot of a group that the app watched. start is Unix ms. If a scale weighed it, its card stays until
-// the user closes it or the next shot starts.
+// The last shot of a group that the app watched. start is Unix ms. Its card stays until the user closes it or the next
+// shot starts.
 export type FinishedShot = {
   button: number;
   closed?: boolean;

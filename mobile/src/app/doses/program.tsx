@@ -20,7 +20,7 @@ import { tenths } from '@/lib/format';
 import { MachineCommandRejected, UncertainMachineWrite } from '@/lib/machine-commands';
 import { holdScale } from '@/lib/open-scale';
 import {
-  armRun, canArmWeight, closesAt, doneStep, endWeightLearning, followRun, isProgramShot, learnedDose, notInBrewByWeight,
+  armRun, canArmWeight, closesAt, doneStep, followRun, isProgramShot, learnedDose, notInBrewByWeight,
   programFailure, type ProgramRun, programStep, programSteps, shotCorrection, startRun, supportsWeightLearning,
 } from '@/lib/program-progress';
 import { programScales } from '@/lib/scales';
@@ -253,21 +253,27 @@ export default function ProgramByWeight() {
   const progress = programStep(machineState, phase);
   const connected = balance?.link === 3 && !balance.monitorLost;
   const live = connected ? balance.grams : null;
-  const [run, setRun] = useState(() => startRun(balance?.programState));
+  // Tells sessions armed here from those armed in Home Assistant or on another phone. 0 is Home Assistant.
+  const [page] = useState(() => 1 + Math.floor(Math.random() * 0xFFFFFFFF));
+  const [run, setRun] = useState(() => startRun(balance && { state: balance.programState, own: false }));
   // Derived from the previous render, as React recommends instead of an effect.
-  const followed = balance && !balance.monitorLost ? followRun(run, { state: machineState, phase, grams: live }) : run;
+  const followed = balance && !balance.monitorLost ? followRun(run, {
+    state: machineState, own: balance.programOwner === page, phase, grams: live,
+  }) : run;
   if (followed !== run) setRun(followed);
   const { target: armed, baseline, last, reached } = followed;
   const timed = baseline?.settings.mode === 2;
   // The machine keeps an earlier result. Without one of this visit the page starts over.
   const ended = machineState === 'saved' || machineState === 'failed';
   const state = ended && !followed.result ? 'idle' : machineState;
-  const latest = useRef({ session, blocked, own: followed.own });
-  const mounted = useRef(false);
+  const latest = useRef({ session, blocked });
+  // Each time the page is in front. Another tab covers it without unmounting it.
+  const visit = useRef<object>(undefined);
+  const hasArmed = useRef(false);
   const inFlight = useRef<Command>(undefined);
   const owner = useRef(session.machineId);
   useEffect(() => {
-    latest.current = { session, blocked, own: followed.own };
+    latest.current = { session, blocked };
   });
 
   const send = useCallback(async (command: Command, targetTenths = 0) => {
@@ -281,7 +287,8 @@ export default function ProgramByWeight() {
       return;
     }
     if (!canceling && !canArmWeight(balance, current.blocked)) return;
-    const sameConnection = () => mounted.current && latest.current.session.request === request &&
+    const started = visit.current;
+    const sameConnection = () => !!started && visit.current === started && latest.current.session.request === request &&
       latest.current.session.balance?.program === balance.program;
     inFlight.current = command;
     setPending(command);
@@ -296,7 +303,8 @@ export default function ProgramByWeight() {
         throw new Error('The machine or scale changed. Wait until it is ready and try again.');
       }
       if (settings) sent = (unsure) => setRun((old) => armRun(old, targetTenths, { settings, request }, unsure));
-      await balance.program(command, targetTenths);
+      if (!canceling) hasArmed.current = true;
+      await balance.program(command, targetTenths, canceling ? 0 : page);
       if (sameConnection()) sent?.();
     } catch (error) {
       // The machine may have armed without its reply getting through.
@@ -309,20 +317,22 @@ export default function ProgramByWeight() {
       inFlight.current = undefined;
       setPending(undefined);
     }
-  }, []);
+  }, [page]);
   const arm = useCallback((target: number) => { void send('arm', target); }, [send]);
   const cancel = useCallback(() => { void send('cancel'); }, [send]);
 
-  useEffect(() => {
-    mounted.current = true;
+  useFocusEffect(useCallback(() => {
+    visit.current = {};
     const machineId = owner.current;
     // Leaving before a dose key was pressed ends the session armed here, not one armed in Home Assistant.
-    // end() queues behind a write still in flight and checks the machine's own state.
+    // end() queues behind a write still in flight, and the machine checks who armed and that no shot runs.
     return () => {
-      mounted.current = false;
-      if (latest.current.own || inFlight.current === 'arm') void endWeightLearning(machineId, latest.current.session)?.catch(() => {});
+      visit.current = undefined;
+      const current = latest.current.session;
+      if (hasArmed.current && machineId === current.machineId) current.balance?.end(page);
+      hasArmed.current = false;
     };
-  }, []);
+  }, [page]));
 
   const cancelLabel = pending === 'cancel' ? 'Canceling…' : 'Cancel';
   const finished = state === 'saved' || state === 'failed';

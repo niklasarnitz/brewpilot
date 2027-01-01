@@ -70,7 +70,8 @@ static protocol::Request commandFrame(Operation operation, std::initializer_list
 
 static void teach(uint8_t command, uint16_t weight = 0)
 {
-    machineRequest = commandFrame(Operation::Teach, {command, uint8_t(weight), uint8_t(weight >> 8)});
+    const uint8_t owner = command == 2 || command == 3 ? 7 : 0;
+    machineRequest = commandFrame(Operation::Teach, {command, uint8_t(weight), uint8_t(weight >> 8), owner, 0, 0, 0});
 }
 
 static protocol::Request doseTargets(const DoseControl &dose, DoseValues targets)

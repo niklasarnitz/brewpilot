@@ -23,16 +23,16 @@ test('the firmware activity stream keeps each group’s phase and signed weight'
   const golden = hex(JSON.parse(readFileSync(fixture, 'utf8')) as string);
   const activity = decodeScaleActivity(golden);
   assert.deepStrictEqual(activity, {
-    programState: 'saved',
+    programState: 'saved', programOwner: 0xF2345678,
     groups: [{ link: 3, phase: 'taring', grams: -2.3 }, { link: 3, phase: 'settling', grams: 1_690_906 },],
   });
   const withheld = Uint8Array.from(golden);
   new DataView(withheld.buffer).setInt32(4, -0x80000000, true);
   assert.strictEqual(decodeScaleActivity(withheld).groups[0].grams, null);
-  assert.strictEqual(golden.length, 14);
+  assert.strictEqual(golden.length, 18);
   assert.throws(() => decodeScaleActivity(golden.subarray(0, -1)));
   assert.throws(() => decodeScaleActivity(Uint8Array.of(...golden, 0)));
-  assert.throws(() => decodeScaleActivity(golden.with(0, 1)));
+  assert.throws(() => decodeScaleActivity(golden.with(0, 2)));
   assert.throws(() => decodeScaleActivity(golden.with(1, 6)));
 });
 
@@ -59,12 +59,15 @@ test('workflow commands distinguish cancel from screen exit and encode the entir
     calls.push([operation, ...bytes]);
     return new Uint8Array();
   });
-  await api.teach('arm', 711);
+  await api.teach('arm', 711, 0xF2345678);
   await api.teach('cancel');
-  await api.teach('disarm');
+  await api.teach('disarm', 0, 0xF2345678);
   await api.teach('open');
   await api.teach('close');
-  assert.deepStrictEqual(calls, [[19, 2, 199, 2], [19, 0, 0, 0], [19, 3, 0, 0], [19, 1, 0, 0], [19, 4, 0, 0]]);
+  assert.deepStrictEqual(calls, [
+    [19, 2, 199, 2, 0x78, 0x56, 0x34, 0xF2], [19, 0, 0, 0, 0, 0, 0, 0], [19, 3, 0, 0, 0x78, 0x56, 0x34, 0xF2],
+    [19, 1, 0, 0, 0, 0, 0, 0], [19, 4, 0, 0, 0, 0, 0, 0],
+  ]);
   assert.strictEqual('calibrate' in api, false);
 });
 

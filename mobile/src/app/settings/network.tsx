@@ -33,6 +33,10 @@ const wifiKeys: readonly Key[] = ['ssid', 'wifiPassword'];
 const brokerKeys: readonly Key[] = ['host', 'port', 'username', 'mqttPassword'];
 // A typed password must not end up with another network or broker.
 const passwordOwners = { wifiPassword: ['ssid'], mqttPassword: ['mode', 'host', 'port', 'username'] } as const;
+const unavailable = {
+  missing: 'Wi-Fi is not available on the machine right now. Restarting the machine may help.',
+  reading: 'Reading network settings…',
+};
 
 // Passwords are never read back, so they start empty.
 function storedFields(config: Mqtt['config']) {
@@ -60,8 +64,7 @@ function createFocus() {
 
 export default function NetworkSettings() {
   const { mqtt, connected } = useSession();
-  const missing = mqtt === null
-    ? 'Wi-Fi is not available on the machine right now. Restarting the machine may help.' : 'Reading network settings…';
+  const missing = mqtt === null ? unavailable.missing : unavailable.reading;
   if (!mqtt) return (
     <SettingsScroll>
       <Text tone="muted">{connected ? missing : 'Waiting for the machine connection…'}</Text>
@@ -76,7 +79,8 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const stored = storedFields(config);
   // A blank port stands for the default one.
   const edits = useEdits(stored,
-    (key, text) => key === 'port' ? text || defaultMqttPort(stored.mode as NetworkMode) : text, configFailed, passwordOwners);
+    (key, text) => key === 'port' ? text || defaultMqttPort(stored.mode as NetworkMode) : text,
+    configFailed || !!mqtt.unavailable, passwordOwners);
   const { text, fill, discard } = edits;
   const mode = edits.text('mode') as NetworkMode;
   const [reveal, setReveal] = useState(false);
@@ -86,8 +90,8 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
   const saving = status === 'saving';
   const writing = status === 'writing';
   const locked = saving || writing;
-  const pending = locked || status === 'reading';
-  const reason = writeBlock({
+  const pending = locked || status === 'reading' || !!mqtt.unavailable;
+  const reason = mqtt.unavailable ? unavailable[mqtt.unavailable] : writeBlock({
     online: session.connected && !session.reconnecting, updating: !!session.updating, busy: isBusy(session),
     programActive: isProgramActive(session), writing, reading: status === 'reading',
   });
@@ -136,14 +140,9 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
     setStatus(kind);
     const message = await send(bytes);
     setIssue(message);
-    // The typed passwords are no longer needed: they are stored on the machine now.
-    if (kind === 'saving' && !message) {
-      fill('wifiPassword', '');
-      fill('mqttPassword', '');
-    }
     setStatus(kind === 'saving' && !message ? 'saved' : undefined);
     return !message;
-  }, [fill, pending, send]);
+  }, [pending, send]);
 
   const save = useCallback(async () => !!payload && write(payload, 'saving'), [payload, write]);
   const forget = useCallback(() => leaveGuard.run(async () => {
