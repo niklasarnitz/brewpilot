@@ -80,6 +80,11 @@ test('a wash keeps its start through a gap, unless a new program began', () => {
   assert.deepStrictEqual(trackPulls(seen, [{ extracting: true, cycle: 2 }], 20_000).washes, start);
   assert.deepStrictEqual(trackPulls(seen, [idle], 20_000).washes, [undefined]);
   assert.deepStrictEqual(trackPulls(track([1000, idle], [1250, wash], [11_250, rest]), [wash], 20_000).washes, [undefined]);
+  // A phase takes at most 20 s. After more, the same or a later one is from a new program.
+  assert.deepStrictEqual(trackPulls(seen, [wash], 21_250).washes, start);
+  assert.deepStrictEqual(trackPulls(seen, [wash], 23_000).washes, [undefined]);
+  assert.deepStrictEqual(trackPulls(seen, [{ extracting: true, cycle: 2 }], 61_250).washes, start);
+  assert.deepStrictEqual(trackPulls(seen, [{ extracting: true, cycle: 2 }], 63_000).washes, [undefined]);
 });
 
 test('an ended pull takes the duration of its own record only', () => {

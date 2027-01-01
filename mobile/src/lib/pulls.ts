@@ -1,3 +1,4 @@
+import { cleaningLimits } from '@/ble/machine-settings';
 import type { Snapshot } from '@/ble/protocol';
 import { type FinishedShot, minimumShotMs, type Shot } from '@/lib/shots';
 
@@ -9,6 +10,12 @@ export type Pulls = { at: number; groups: Groups; pulls: (Pull | undefined)[]; w
 
 const maximumGapMs = 1000; // The machine sends its status every 250 ms.
 const keepMs = 60_000;
+
+// Whether a flush or pause seen earlier can belong to the program that runs now: each phase since then has a longest time.
+function sameProgram(seen: Wash, { cycle, extracting }: Groups[number], at: number) {
+  const phases = 2 * (cycle - seen.cycle) + Number(seen.extracting) - Number(extracting) + 1;
+  return at - seen.start <= phases * cleaningLimits.phaseMs + maximumGapMs;
+}
 
 // The running pull of each group, or its last one for a minute, and the wash of its backflush. The status carries
 // no times, so a start or an end counts only if the app saw the group change without a gap in the updates.
@@ -25,13 +32,15 @@ export function trackPulls(previous: Pulls | undefined, groups: Groups, at: numb
     if (pull.end !== undefined) return at - pull.end < keepMs ? pull : undefined;
     return last && at - pull.start >= minimumShotMs ? { ...pull, end: at } : undefined;
   });
-  const washes = groups.map(({ cycle, extracting }, i) => {
+  const washes = groups.map((group, i) => {
+    const { cycle, extracting } = group;
     const before = previous?.groups[i];
     if (!cycle || !before) return undefined;
-    const seen = previous.washes[i];
+    const wash = previous.washes[i];
+    const seen = wash && (last || sameProgram(wash, group, at)) ? wash : undefined;
     if (before.cycle === cycle && before.extracting === extracting) return seen;
     if (last) return { cycle, extracting, start: at };
-    // After a gap, an earlier one still times the same program. A step back means a new program.
+    // After a gap, an earlier one still times the same program. A step back or too much time means a new program.
     const later = before.cycle < cycle || (before.cycle === cycle && before.extracting);
     return later ? seen : undefined;
   });
