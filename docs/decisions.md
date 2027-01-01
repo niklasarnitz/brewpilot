@@ -19,7 +19,7 @@ Why BrewPilot works the way the [specification](specification.md) describes, and
 | The app uses only Bluetooth | A local HTTPS server [needed too much memory](https://github.com/niklasarnitz/brewpilot/issues/112). |
 | MQTT verifies TLS against public authorities | No private authorities and no pinning. Plain MQTT needs an explicit choice on a trusted network. A TLS failure never falls back to plain. |
 | Home Assistant can request an update | It never installs by itself, and there is no beta channel and no downgrade. Automatic rollback stays essential. Retained commands must never repeat a reset or an update. |
-| Long history lives on the phone | That limits flash use on the ESP32. The diagnostic report is not a configuration backup. |
+| Long history lives on the phone | That limits flash use on the ESP32. The app shows a gap if it was away for more than the machine's last 20 shots. The diagnostic report is not a configuration backup. |
 
 ## What we don't build
 

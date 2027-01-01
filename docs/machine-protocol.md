@@ -94,7 +94,7 @@ Op 5 returns this 30-byte record per shot.
 
 | Offset | Type | Content |
 | --- | --- | --- |
-| 0 | u32 | Sequence number, starting at 1 |
+| 0 | u32 | Sequence number, starting at 1 and one higher for each shot. The app counts missing shots by it. A shot lost to a power cut before it was saved leaves its number to the next one, so the count is a minimum. |
 | 4 | u32 | Unix time at the end of the shot, 0 without a clock |
 | 8 | u16 | Boot number |
 | 10 | u32 | Seconds since start at the end of the shot |

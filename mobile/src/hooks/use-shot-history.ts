@@ -1,13 +1,13 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { buttons, type Snapshot } from '@/ble/protocol';
-import type { FinishedShot, LiveShot, Shot } from '@/lib/shots';
-import { applyShotChanges } from '@/lib/shot-history';
+import type { FinishedShot, LiveShot } from '@/lib/shots';
+import { applyShotChanges, listShots, type StoredShot } from '@/lib/shot-history';
 import { openShotHistory } from '@/lib/shot-store';
 import type { decodeScaleActivity } from '@/ble/machine-settings';
 import type { MachineRequest } from '@/lib/machine-commands';
 import { shotSync } from '@/lib/shot-sync';
 
-type State = { machineId: string; shots: Shot[]; live: LiveShot[]; finished: FinishedShot[]; issue: string };
+type State = { machineId: string; stored: StoredShot[]; live: LiveShot[]; finished: FinishedShot[]; issue: string };
 
 // The selected hardware ID outlives a command link or a pause for OTA.
 export function useShotHistory(
@@ -84,13 +84,13 @@ export function useShotHistory(
         watching.current = sync;
         unsubscribe ??= store.subscribe((owner, changes) => {
           if (owner !== id || signal.aborted || !loaded) return;
-          setState((old) => old?.machineId === id ? { ...old, shots: applyShotChanges(old.shots, changes) } : old);
+          setState((old) => old?.machineId === id ? { ...old, stored: applyShotChanges(old.stored, changes) } : old);
         });
         if (!loaded) {
-          const shots = await store.load(id);
+          const stored = await store.load(id);
           signal.throwIfAborted();
           loaded = true;
-          setState({ machineId: id, shots, live: [], finished: [], issue: '' });
+          setState({ machineId: id, stored, live: [], finished: [], issue: '' });
         }
         const latest = current();
         const { snapshot } = latest;
@@ -115,7 +115,7 @@ export function useShotHistory(
       } catch {
         loaded = false;
         if (!signal.aborted) setState((old) => ({
-          machineId: id, shots: old?.machineId === id ? old.shots : [],
+          machineId: id, stored: old?.machineId === id ? old.stored : [],
           live: [], finished: [], issue: 'Could not load shot history on this phone. The app will retry.',
         }));
       } finally {
@@ -133,10 +133,17 @@ export function useShotHistory(
   }, [machineId]);
 
   const selected = machineId !== undefined && state?.machineId === machineId ? state : undefined;
+  const stored = selected?.stored;
+  const { shots, missing } = useMemo(() => listShots(stored ?? []), [stored]);
+  const readCurve = useCallback(async (key: string) => (
+    machineId ? (await openShotHistory()).curve(machineId, key) : undefined
+  ), [machineId]);
   return {
-    shots: selected?.shots ?? [],
+    shots,
+    missing,
+    readCurve,
     live: request ? selected?.live ?? [] : [],
-    finished: (selected?.finished ?? []).filter(({ key }) => !closed.includes(key)),
+    finished: (selected?.finished ?? []).map((shot) => ({ ...shot, closed: closed.includes(shot.key) })),
     closeFinished: (key: string) => setClosed((old) => [...old, key]),
     issue: selected?.issue ?? '',
     remove: machineId ? async (id: string) => (await openShotHistory()).remove(machineId, id) : undefined,

@@ -3,8 +3,8 @@ import Animated, { useAnimatedStyle, useDerivedValue, withTiming } from 'react-n
 import { Text } from '@/components/ui/text';
 import type { Pull } from '@/lib/pulls';
 
-// Counts while the pull runs. Its end only stops and dims the time, so the number stays where it was.
-export function PullTime({ pull: { start, end } }: Readonly<{ pull: Pull }>) {
+// Counts while the pull runs. Its end only stops and dims the time, until the machine sends the one it recorded.
+export function PullTime({ pull: { start, end }, recorded }: Readonly<{ pull: Pull; recorded?: number }>) {
   const [now, setNow] = useState(Date.now);
   const ended = end !== undefined;
   useEffect(() => {
@@ -14,7 +14,7 @@ export function PullTime({ pull: { start, end } }: Readonly<{ pull: Pull }>) {
   }, [ended]);
   const opacity = useDerivedValue(() => withTiming(ended ? 0.7 : 1, { duration: 600 }));
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  const seconds = Math.max(0, (end ?? now) - start) / 1000;
+  const seconds = recorded ?? Math.max(0, (end ?? now) - start) / 1000;
   return (
     <Animated.View style={fade}>
       <Text accessibilityLabel={`${Math.floor(seconds)} seconds`} variant="headline" className="tabular-nums">

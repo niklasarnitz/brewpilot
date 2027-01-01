@@ -311,6 +311,8 @@ export function useMachine() {
     settingsFresh,
     balance: currentBalance,
     shots: shotHistory.shots,
+    missingShots: shotHistory.missing,
+    readShotCurve: shotHistory.readCurve,
     historyIssue: shotHistory.issue,
     removeShot: shotHistory.remove,
     pulls: pulls?.pulls ?? [],

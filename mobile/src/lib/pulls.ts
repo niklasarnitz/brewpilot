@@ -1,5 +1,5 @@
 import type { Snapshot } from '@/ble/protocol';
-import { minimumShotMs } from '@/lib/shots';
+import { minimumShotMs, type FinishedShot, type Shot } from '@/lib/shots';
 
 type Groups = Pick<Snapshot['groups'][number], 'extracting' | 'cycle'>[];
 export type Pull = { start: number; end?: number }; // Unix ms on the phone. A running pull has no end.
@@ -24,4 +24,12 @@ export function trackPulls(previous: Pulls | undefined, groups: Groups, at: numb
     return last && at - pull.start >= minimumShotMs ? { ...pull, end: at } : undefined;
   });
   return { groups, pulls, at };
+}
+
+// The machine's own duration of a pull in seconds, once it has sent it. Two shots of a group start at least
+// one shot apart, so the start tells whether the app watched this pull or still has the one before.
+export function recordedSeconds({ start }: Pull, group: number, finished: readonly FinishedShot[], shots: readonly Shot[]) {
+  const watched = finished.find((shot) => shot.group === group && Math.abs(shot.start - start) < minimumShotMs);
+  const record = watched && shots.find(({ key }) => key === watched.key);
+  return record && !record.incomplete ? record.duration / 10 : undefined;
 }
