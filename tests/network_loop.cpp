@@ -221,10 +221,10 @@ void testCommandBurst()
     Command command;
     setCommandAccess(CommandAccess::Free);
     broker.event(nullptr, nullptr, MQTT_EVENT_ANY, nullptr);
-    sendCommandTopic("brewpilot/test/cleaning_cycles/set", "255", true);
-    sendCommandTopic("brewpilot/test/cleaning_cycles/set", "255", false, true);
-    sendCommandTopic("brewpilot/test/cleaning_cycles/state", "255");
-    sendSetting("cleaning_cycles", "256");
+    sendCommandTopic("brewpilot/test/cleaning_cycles/set", "10", true);
+    sendCommandTopic("brewpilot/test/cleaning_cycles/set", "10", false, true);
+    sendCommandTopic("brewpilot/test/cleaning_cycles/state", "10");
+    sendSetting("cleaning_cycles", "11");
     sendSetting("backflush", "8"); // Retired command is ignored even when idle.
     for (auto key : {"reset_usage", "reset_usage_fills", "reset_usage_group1", "reset_usage_group1_pulses",
                      "reset_group1_cleaning", "clear_diagnostics"})
@@ -251,8 +251,8 @@ void testCommandBurst()
         assert(!takeCommand(command));
     sendSetting("timed_right_double", "27435");
     assert(takeCommand(command) && command.kind == Command::Kind::TimedDose && command.index == 3 && command.value == 27435);
-    sendSetting("cleaning_cycles", "255");
-    assert(takeCommand(command) && command.kind == Command::Kind::Cleaning && command.index == 2 && command.value == 255);
+    sendSetting("cleaning_cycles", "10");
+    assert(takeCommand(command) && command.kind == Command::Kind::Cleaning && command.index == 2 && command.value == 10);
     for (int i = 0; i < 4; ++i)
         sendSetting("cleaning_cycles", "9");
     sendSetting("cleaning_cycles", "10");

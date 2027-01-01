@@ -29,9 +29,9 @@ static_assert(std::size(machineCounters) == size_t(usage::Machine::Count));
 
 struct Range { Label label; uint32_t min, max; const char *unit; };
 constexpr Range cleaningControls[] = {
-    {{"cleaning_pump_ms", "Backflush pump time"}, 1, UINT32_MAX, "ms"},
-    {{"cleaning_pause_ms", "Backflush pause time"}, 0, UINT32_MAX, "ms"},
-    {{"cleaning_cycles", "Backflush cycle count"}, 1, UINT8_MAX, "cycles"},
+    {{"cleaning_pump_ms", "Backflush pump time"}, 1, cleaning::maxPhaseMs, "ms"},
+    {{"cleaning_pause_ms", "Backflush pause time"}, 0, cleaning::maxPhaseMs, "ms"},
+    {{"cleaning_cycles", "Backflush cycle count"}, 1, cleaning::maxCycles, "cycles"},
     {{"cleaning_reminder_every", "Cleaning reminder interval (0 disables)"}, 0, UINT32_MAX, "shots"},
 };
 constexpr Label healthFields[] = {

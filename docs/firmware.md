@@ -84,9 +84,9 @@ Removing the cup stops the water. **If the scale disconnects, the water keeps ru
 | S27 | Hold **dose 1 or Continuous** and press the other within 150 ms |
 | M29 | Press **dose 1 and dose 4** of the same group |
 
-Press **Continuous** to cancel, also during a pause. The default is five cycles of 10 seconds pumping and 5 seconds pause. Change this under **Settings → Cleaning** or in Home Assistant. The app shows on the Machine tab how far the backflush is and when it ends. If it connects during a flush or pause, the time appears with the next one.
+Press **Continuous** to cancel, also during a pause. The default is five cycles of 10 seconds pumping and 5 seconds pause, the maximum is ten cycles with 20 seconds each. Change this under **Settings → Cleaning** or in Home Assistant. The app shows on the Machine tab how far the backflush is and when it ends. If it connects during a flush or pause, the time appears with the next one.
 
-After 100 shots of at least five seconds, a group shows a cleaning reminder, in the app as **Cleaning due** on the Machine tab. Only a complete backflush or an explicit reset clears it. Interval 0 turns the reminder off.
+After 50 shots of at least five seconds, a group shows a cleaning reminder, in the app as **Cleaning due** on the Machine tab. Only a complete backflush or an explicit reset clears it. Interval 0 turns the reminder off.
 
 ## Warnings
 

@@ -47,7 +47,7 @@ The app shows a scale only while one is in use: in Brew by Weight and during Pro
 
 ## Cleaning and usage survive reboot
 
-Groups can backflush simultaneously or alongside a shot on another group. Warn in app/HA during concurrent cleaning and brewing. Retain physical start combinations and Continuous cancellation, including pauses. Share configurable pump time, pause and cycle count across groups (defaults 10 s, 5 s, 5 cycles). Apply only validity and representation limits.
+Groups can backflush simultaneously or alongside a shot on another group. Warn in app/HA during concurrent cleaning and brewing. Retain physical start combinations and Continuous cancellation, including pauses. Share configurable pump time, pause and cycle count across groups (defaults 10 s, 5 s, 5 cycles). Allow at most 20 s for each of the two times and 10 cycles.
 
 | Scope | Independent counters on the ESP32 |
 | --- | --- |
@@ -56,7 +56,7 @@ Groups can backflush simultaneously or alongside a shot on another group. Warn i
 
 Count actual dispensing, including short doses, manual stops and dose-learning shots. Exclude backflush and programming-entry flushes from beverage counts. Count physical use in wear metrics, counting shared pump time only once. Renaming or reprogramming never resets usage.
 
-Enable a per-group cleaning warning at 100 qualifying shots by default. Count shots lasting at least five seconds. Allow changing or disabling the interval. Show the warning, count and interval in app/HA. The app shows a due cleaning on the Machine tab, with the group on machines with two. Only a completed cleaning program or explicit cleaning reset clears that group’s count. No cleaning timestamp or diagnostic slot.
+Enable a per-group cleaning warning at 50 qualifying shots by default. Count shots lasting at least five seconds. Allow changing or disabling the interval. Show the warning, count and interval in app/HA. The app shows a due cleaning on the Machine tab, with the group on machines with two. Only a completed cleaning program or explicit cleaning reset clears that group’s count. No cleaning timestamp or diagnostic slot.
 
 Allow independent, group and machine resets in app and HA. A single reset never adjusts a parent total. Disable HA reset buttons by default and reject retained reset commands. Batch usage writes after ten shots or five minutes with changes, whichever comes first, at the next idle opportunity. Abrupt power loss can lose pending increments.
 

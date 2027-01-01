@@ -1380,7 +1380,7 @@ void checkPanelDebounceAndBusyEdits()
     networkCommand = acceptanceCleaningCommand();
     machineRequest = doseTargets(machineSettings.dose, {10, 20, 30, 40});
     loop();
-    require(machineSettings.cleaning.settings().cycles != 255 && commandResult() == Result::Busy && storedDoses(3, 4, 5, 6),
+    require(machineSettings.cleaning.settings().cycles != 10 && commandResult() == Result::Busy && storedDoses(3, 4, 5, 6),
             "an active dose must reject network cleaning and BLE target changes");
     sendCommands({{Kind::Target, 0, 150}, {Kind::Dose, 0, 55}});
     require(published().mode == DoseMode::Volumetric &&
@@ -1456,7 +1456,7 @@ void checkCommandSessions()
     const auto previousCycles = machineSettings.cleaning.settings().cycles;
     networkCommand = acceptanceCleaningCommand();
     loop();
-    require(machineSettings.cleaning.settings().cycles == previousCycles && previousCycles != 255,
+    require(machineSettings.cleaning.settings().cycles == previousCycles && previousCycles != 10,
             "a cleaning command cannot change the count while programming owns the panel");
     machineRequest = {{protocol::version, uint8_t(protocol::Operation::SetTea), 17, 0, 0, 0, 1, 0, 0, 0, 12, 3}, 14};
     loop();
@@ -1517,7 +1517,7 @@ void checkCommandSessions()
 void checkIdleEditsAndOta(MachineSettings &reboot)
 {
     reboot.setup();
-    require(machineSettings.cleaning.settings().cycles == 255 && reboot.cleaning.settings().cycles == 255,
+    require(machineSettings.cleaning.settings().cycles == 10 && reboot.cleaning.settings().cycles == 10,
             "the HA cycle edit reaches RAM and flash without truncation when idle");
     machineRequest = doseTargets(machineSettings.dose, {10, 20, 30, 40});
     loop();
@@ -1978,7 +1978,7 @@ void checkDetailsStorage(PreferenceHelper &bootStore)
 
     const auto savedCleaning = testBlobs.at("CLEANING");
     const auto previousCycles = machineSettings.cleaning.settings().cycles;
-    networkCommand = {network::Command::Kind::Cleaning, 2, 29};
+    networkCommand = {network::Command::Kind::Cleaning, 2, 9};
     testFailOpen = true;
     sampleDetails = true;
     loop();
@@ -2116,7 +2116,7 @@ void trafficDuringStop()
         return request;
     };
     auto queueWrites = [&](uint8_t id) {
-        machineRequest = cleaning(61, id, 217);
+        machineRequest = cleaning(61, id, 9);
         // Exercise HA parsing and dispatch after the MQTT ingress boundary.
         networkCommand = acceptanceCleaningCommand();
         require(networkCommand.kind == network::Command::Kind::Cleaning, "HA parses the cycle change");
@@ -2167,19 +2167,19 @@ void trafficDuringStop()
     writesRejected();
     releasePanel();
 
-    machineRequest = cleaning(61, 3, 217);
+    machineRequest = cleaning(61, 3, 9);
     loop();
     require(machineReply.bytes[10] == uint8_t(Result::Duplicate), "busy consumed the request ID");
-    machineRequest = cleaning(61, 4, 183);
+    machineRequest = cleaning(61, 4, 8);
     loop();
-    require(machineReply.bytes[10] == uint8_t(Result::Ok) && machineSettings.cleaning.settings().cycles == 183 &&
+    require(machineReply.bytes[10] == uint8_t(Result::Ok) && machineSettings.cleaning.settings().cycles == 8 &&
                 machineSettings.cleaning.settings().pumpMs == 10000 && machineSettings.cleaning.settings().pauseMs == 5000 &&
                 machineSettings.cleaning.settings().reminderEvery == 100,
             "the same write succeeds with a fresh ID once idle");
     machineRequest = cleaning(61, 5, 3);
     loop();
     require(machineReply.bytes[10] == uint8_t(Result::Ok), "restore succeeds once idle");
-    machineRequest = cleaning(61, 3, 217);
+    machineRequest = cleaning(61, 3, 9);
     loop();
     require(machineReply.bytes[10] == uint8_t(Result::Stale) && machineSettings.tea.duration() == 617 &&
                 machineSettings.cleaning.settings().cycles == 3,

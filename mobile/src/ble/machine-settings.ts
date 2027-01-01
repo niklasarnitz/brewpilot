@@ -73,6 +73,8 @@ class Reader {
 
 export type ScaleIdentity = { address: number[]; addressType: number; driver: number };
 export type Cleaning = { cycles: number; pauseMs: number; pumpMs: number; reminderEvery: number };
+// The most that the machine accepts. phaseMs is for the pump time and the pause each.
+export const cleaningLimits = { cycles: 10, phaseMs: 20_000 };
 
 export type FoundScale = ScaleIdentity & { name: string };
 
@@ -279,8 +281,9 @@ const cleaningFields = ['pumpMs', 'pauseMs', 'cycles', 'reminderEvery'] as const
 
 function cleaningWords(values: Partial<Cleaning>) {
   const { pumpMs, pauseMs, cycles, reminderEvery } = values;
-  return [...word(pumpMs === undefined ? 0 : ordinal(pumpMs, 1, 0xFFFFFFFF)), ...word(pauseMs ?? 0),
-    ...word(cycles === undefined ? 0 : ordinal(cycles, 1, 255)), ...word(reminderEvery ?? 0)];
+  return [...word(pumpMs === undefined ? 0 : ordinal(pumpMs, 1, cleaningLimits.phaseMs)),
+    ...word(ordinal(pauseMs ?? 0, 0, cleaningLimits.phaseMs)),
+    ...word(cycles === undefined ? 0 : ordinal(cycles, 1, cleaningLimits.cycles)), ...word(reminderEvery ?? 0)];
 }
 
 export function machineCommands(request: MachineRequest) {

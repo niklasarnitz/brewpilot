@@ -3,6 +3,8 @@
 
 namespace
 {
+using cleaning::maxCycles;
+using cleaning::maxPhaseMs;
 using usage::Group;
 
 void pour(StateMachineFixture &m, uint32_t duration, int group = 1)
@@ -19,7 +21,7 @@ void cleaningSettings()
     StateMachineFixture m;
     auto &v = m.volumes;
     auto &store = m.preferences;
-    constexpr cleaning::Settings custom{8000, 123, 17, 12};
+    constexpr cleaning::Settings custom{8000, 123, 7, 12};
     constexpr cleaning::Settings newer{33, 240, 2, 0};
     const auto expect = [](const MachineSettings &volumes, const cleaning::Settings &expected) {
         const auto &actual = volumes.cleaning.settings();
@@ -30,8 +32,9 @@ void cleaningSettings()
     v.setup();
     expect(v, {});
     require(v.cleaning.storage() == RecordState::Ready && !testBlobs.count("CLEANING"), "a confirmed absent record uses defaults without saving");
-    for (const auto invalid : {cleaning::Settings{0, 123, 17, 12}, {8000, 123, 0, 12}, {8000, 123, 256, 12}})
-        require(v.cleaning.edit(15, invalid, false) == CommandResult::Invalid, "invalid pump time or cycle count does not save");
+    for (const auto invalid : {cleaning::Settings{0, 123, 7, 12}, {20001, 123, 7, 12}, {8000, 20001, 7, 12},
+                               {8000, 123, 0, 12}, {8000, 123, 11, 12}})
+        require(v.cleaning.edit(15, invalid, false) == CommandResult::Invalid, "a pump time, pause or cycle count outside its limits does not save");
     require(v.cleaning.edit(15, custom, true) == CommandResult::Busy && !testBlobs.count("CLEANING"),
             "busy and invalid writes do not create a record");
     require(v.cleaning.edit(15, custom, false) == CommandResult::Ok, "firmware saves the complete set of changed fields");
@@ -96,7 +99,8 @@ void cleaningSettings()
     expect(reboot, {8000, 123, 2, 12});
 
     for (auto damaged : {std::string(1, '\0'), original + '\0', std::string(4, '\0') + original.substr(4),
-                         original.substr(0, 4) + std::string(4, '\0') + original.substr(8), std::string{}})
+                         original.substr(0, 4) + std::string(4, '\0') + original.substr(8),
+                         original.substr(0, 12) + '\x0b' + original.substr(13), std::string{}})
     {
         testStorage["CLEANING"] = damaged.size();
         testBlobs["CLEANING"] = damaged;
@@ -105,10 +109,10 @@ void cleaningSettings()
         corrupt.setup();
         expect(corrupt, {});
         require(corrupt.cleaning.storage() == RecordState::Ready && !testStorage.count("CLEANING"),
-                "corrupt settings are dropped for the defaults");
+                "corrupt settings and ones outside the limits are dropped for the defaults");
         require(corrupt.cleaning.edit(4, newer, false) == CommandResult::Ok, "and can be edited again");
         corrupt.setup();
-        expect(corrupt, {10000, 5000, 2, 100});
+        expect(corrupt, {10000, 5000, 2, 50});
     }
 
     testBlobs.erase("CLEANING"); // A scalar under the same key can also look absent to a blob read.
@@ -160,36 +164,37 @@ void cleaningTiming()
 {
     StateMachineFixture m;
     auto &c = m.handler.usageCounters();
-    require(m.volumes.cleaning.edit(15, {UINT32_MAX, UINT32_MAX, 2, 100}, false) == CommandResult::Ok,
-            "both phases accept the full millisecond range independently");
+    require(m.volumes.cleaning.edit(15, {maxPhaseMs, maxPhaseMs, 2, 100}, false) == CommandResult::Ok,
+            "both phases accept their maximum independently");
+    testMillis = UINT32_MAX - maxPhaseMs / 2; // The clock wraps during the first flush.
     m.tick(Event::AUTO_BACKFLUSH);
-    m.tick(Event::NONE, Event::NONE, false, UINT32_MAX - 1);
+    m.tick(Event::NONE, Event::NONE, false, maxPhaseMs - 1);
     require(m.state.groupOne.open(), "maximum pump time has not elapsed yet");
     m.tick(Event::NONE, Event::NONE, false, 2);
     require(!m.state.groupOne.open() && m.state.groupOne.washing(), "pump deadline is crossed even past clock rollover");
-    m.tick(Event::NONE, Event::NONE, false, UINT32_MAX - 1);
+    m.tick(Event::NONE, Event::NONE, false, maxPhaseMs - 1);
     require(!m.state.groupOne.open(), "maximum pause has not elapsed yet");
     m.tick(Event::NONE, Event::NONE, false, 1);
     require(m.state.groupOne.open() && m.handler.snapshot().one.cycle == 2, "pause ends exactly at the maximum duration");
-    m.tick(Event::CONTINUOUS, Event::NONE, false, UINT32_MAX);
+    m.tick(Event::CONTINUOUS, Event::NONE, false, maxPhaseMs);
     require(!m.state.groupOne.washing() && c.values().groups[0][size_t(Group::Backflushes)] == 0,
             "STOP wins even on the last cycle's deadline");
 
-    require(m.volumes.cleaning.edit(15, {1, 0, UINT8_MAX, UINT32_MAX}, false) == CommandResult::Ok,
+    require(m.volumes.cleaning.edit(15, {1, 0, maxCycles, UINT32_MAX}, false) == CommandResult::Ok,
             "minimum wet interval, zero pause and maximum cycle and reminder values are representable");
     m.tick(Event::AUTO_BACKFLUSH);
-    for (unsigned cycle = 1; cycle <= UINT8_MAX; ++cycle)
+    for (unsigned cycle = 1; cycle <= maxCycles; ++cycle)
     {
         const auto frame = m.handler.snapshot();
-        require(m.state.groupOne.open() && frame.one.cycle == cycle, "internal cycle telemetry never wraps early");
+        require(m.state.groupOne.open() && frame.one.cycle == cycle, "the cycle telemetry counts every wash");
         require(telemetry::encode(frame, 0)[5] == cycle, "status reports every wash cycle");
         m.tick(Event::NONE, Event::NONE, false, 1);
         require(!m.state.groupOne.open(), "minimum pump time still applies an off frame between cycles");
-        if (cycle < UINT8_MAX)
+        if (cycle < maxCycles)
             m.tick(Event::NONE, Event::NONE, false, 0);
     }
     require(!m.state.groupOne.washing() && c.values().groups[0][size_t(Group::Backflushes)] == 1 &&
-                m.handler.snapshot().one.cycle == 0, "cycle 255 completes once with no trailing pause");
+                m.handler.snapshot().one.cycle == 0, "the last cycle completes once with no trailing pause");
 
     require(m.volumes.cleaning.edit(15, {11, 7, 2, 100}, false) == CommandResult::Ok, "configure a two-cycle wash");
     m.tick(Event::AUTO_BACKFLUSH);
@@ -209,27 +214,27 @@ void cleaningReminders()
     auto &c = m.handler.usageCounters();
     pour(m, 4999);
     require(m.handler.cleaningStatus().sinceCleaning[0] == 0, "4,999 ms does not qualify");
-    for (int n = 0; n < 99; ++n)
+    for (int n = 0; n < 49; ++n)
         pour(m, 5000);
     auto status = m.handler.cleaningStatus();
-    require(status.reminderEvery == 100 && status.sinceCleaning[0] == 99 && !status.reminder[0],
-            "the first 99 qualifying pours do not raise a warning");
+    require(status.reminderEvery == 50 && status.sinceCleaning[0] == 49 && !status.reminder[0],
+            "the first 49 qualifying pours do not raise a warning");
     pour(m, 5000);
     status = m.handler.cleaningStatus();
-    require(status.sinceCleaning[0] == 100 && status.reminder[0] && !status.reminder[1],
-            "only the dispensing group warns at its 100th qualifying pour");
+    require(status.sinceCleaning[0] == 50 && status.reminder[0] && !status.reminder[1],
+            "only the dispensing group warns at its 50th qualifying pour");
     const auto durable = testBlobs.at("USAGE");
     require(m.volumes.cleaning.edit(15, {6, 4, 2, 0}, false) == CommandResult::Ok, "disable reminders");
     pour(m, 5000);
     status = m.handler.cleaningStatus();
-    require(status.sinceCleaning[0] == 101 && !status.reminder[0], "disabling a warning preserves and still counts usage");
+    require(status.sinceCleaning[0] == 51 && !status.reminder[0], "disabling a warning preserves and still counts usage");
     require(m.volumes.cleaning.edit(8, {6, 4, 2, 1}, false) == CommandResult::Ok && m.handler.cleaningStatus().reminder[0],
             "lowering the threshold applies immediately to the existing count");
     m.tick(Event::AUTO_BACKFLUSH);
     m.tick(Event::NONE, Event::NONE, false, 6);
     require(!m.state.groupOne.open() && m.state.groupOne.washing(), "custom pump time ends in a pause");
     m.tick(Event::CONTINUOUS, Event::NONE, false, 4);
-    require(!m.state.groupOne.washing() && m.handler.cleaningStatus().sinceCleaning[0] == 101 &&
+    require(!m.state.groupOne.washing() && m.handler.cleaningStatus().sinceCleaning[0] == 51 &&
                 !c.values().groups[0][size_t(Group::Backflushes)] && testBlobs.at("USAGE") == durable,
             "STOP on the pause deadline cancels the wash without clearing or persisting a count");
 

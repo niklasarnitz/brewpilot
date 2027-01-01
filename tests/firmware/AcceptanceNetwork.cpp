@@ -4,7 +4,7 @@
 
 network::Command acceptanceCleaningCommand()
 {
-    return homeAssistant::command("cleaning_cycles", "255", 3);
+    return homeAssistant::command("cleaning_cycles", "10", 2);
 }
 
 bool acceptanceLegacyNetwork(const network::Packet &packet)

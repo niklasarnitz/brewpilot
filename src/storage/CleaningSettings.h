@@ -5,12 +5,15 @@
 
 namespace cleaning
 {
+inline constexpr uint32_t maxPhaseMs = 20000; // Pump time and pause each.
+inline constexpr uint32_t maxCycles = 10;
+
 struct Settings
 {
     uint32_t pumpMs = 10000;
     uint32_t pauseMs = 5000;
-    uint32_t cycles = 5; // The active cycle fits in one telemetry byte.
-    uint32_t reminderEvery = 100; // Zero disables the warning, not counting.
+    uint32_t cycles = 5;
+    uint32_t reminderEvery = 50; // Zero disables the warning, not counting.
 
     bool valid() const;
 };

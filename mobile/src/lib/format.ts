@@ -44,10 +44,10 @@ export function formatDate(time: number, now = new Date()) {
 // so a value the keypad learned never changes by being shown.
 export const secondsText = (ms: number) => String(ms / 1000);
 
-// Seconds to ms, with a point or a comma. Undefined if it is not a time from min to the machine's largest.
-export function parseSeconds(text: string, min = 0) {
+// Seconds to ms, with a point or a comma. Undefined if it is not a time from min to max ms. The machine stores no more than the default.
+export function parseSeconds(text: string, min = 0, max = 0xFFFFFFFF) {
   const match = /^(\d+)(?:[.,](\d{1,3}))?$/.exec(text.trim());
   if (!match) return undefined;
   const ms = Number(match[1]) * 1000 + Number((match[2] ?? '').padEnd(3, '0'));
-  return ms >= min && ms <= 0xFFFFFFFF ? ms : undefined;
+  return ms >= min && ms <= max ? ms : undefined;
 }
