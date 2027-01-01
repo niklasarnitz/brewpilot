@@ -73,7 +73,7 @@ inline bool discovery(const char *device, const char *displayName, const Publish
         {"filling", "Boiler filling", Kind::Binary},
         {"boiler_fill_warning", "Boiler filling too long", Kind::Problem},
         {"pump", "Pump", Kind::Binary},
-        {"tea", "Hot water", Kind::Binary},
+        {"hot_water", "Hot water", Kind::Binary},
         {"meters", "Flow meters enabled", Kind::Binary},
         {"updating", "Firmware update in progress", Kind::Binary},
         {"programming", "Programming target", Kind::Sensor},
@@ -326,7 +326,7 @@ inline std::string state(const telemetry::Snapshot &machine, DoseMode mode, cons
     if constexpr (GROUP_TWO_ACTIVE)
         writer.binary("group2_no_flow", machine.two.noFlow);
     writer.binary("pump", machine.flags & 2);
-    writer.binary("tea", machine.flags & 4);
+    writer.binary("hot_water", machine.flags & 4);
     writer.binary("meters", machine.flags & 128);
     writer.binary("updating", machine.updatingFirmware);
     writer.label("programming", programming, machine.programming);

@@ -18,7 +18,7 @@ void MachineSettings::logDoses() const
         for (unsigned i = 0; i < settings.targets.size(); ++i)
             appLog("NVS", "%s: %" PRIu32 " %s", labels[i], settings.targets[i], timed ? "ms" : "pulses");
     }
-    appLog("NVS", "Tea Water: %" PRIu32 " ms", tea.duration());
+    appLog("NVS", "Hot water: %" PRIu32 " ms", tea.duration());
 }
 
 void MachineSettings::setup()

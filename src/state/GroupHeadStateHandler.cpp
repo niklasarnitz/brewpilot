@@ -231,14 +231,14 @@ void GroupHeadStateHandler::handleExtraction(FlowMeter::Sample flow)
             return;
         }
         if (isContinuous)
-            appLog("BREW", "Group %d: stopped continuous extraction at %" PRIu32 " pulses", groupNumber, currentPulses);
+            appLog("BREW", "Group %d: stopped continuous shot at %" PRIu32 " pulses", groupNumber, currentPulses);
         else
         {
             ending.interrupted = true;
             if (timed)
-                appLog("BREW", "Group %d: canceled extraction at %" PRIu64 " of %" PRIu32 " ms", groupNumber, elapsed, target);
+                appLog("BREW", "Group %d: canceled shot at %" PRIu64 " of %" PRIu32 " ms", groupNumber, elapsed, target);
             else
-                appLog("BREW", "Group %d: canceled extraction at %" PRIu32 " of %" PRIu32 " pulses", groupNumber, currentPulses, target);
+                appLog("BREW", "Group %d: canceled shot at %" PRIu32 " of %" PRIu32 " pulses", groupNumber, currentPulses, target);
         }
 
         stop();
@@ -334,11 +334,11 @@ void GroupHeadStateHandler::startExtraction(Preset preset, Input input, uint32_t
         group.active = event;
         group.phase = Phase::Pouring;
         if (isContinuous)
-            appLog("BREW", "Group %d: start continuous extraction", groupNumber);
+            appLog("BREW", "Group %d: start continuous shot", groupNumber);
         else if (learning)
             appLog("BREW", "Group %d: learning dose", groupNumber);
         else
-            appLog("BREW", "Group %d: start extraction targeting %" PRIu32 " %s", groupNumber, target, timed ? "ms" : "pulses");
+            appLog("BREW", "Group %d: start shot targeting %" PRIu32 " %s", groupNumber, target, timed ? "ms" : "pulses");
     }
     else
         appLog("NOTICE", "Group %d: dose %u is unset", groupNumber, unsigned(activePreset) + 1);
@@ -379,7 +379,7 @@ void GroupHeadStateHandler::handleAutoBackflush(uint32_t now)
     if (group.phase == Phase::Paused)
     {
         ++washCycle;
-        appLog("BACKFLUSH", "Group %d: pause complete, starting extract phase %d", groupNumber, washCycle);
+        appLog("BACKFLUSH", "Group %d: pause complete, starting pump phase %d", groupNumber, washCycle);
         group.phase = Phase::Washing;
         washRemainingMs = washSettings.pumpMs;
     }
@@ -391,7 +391,7 @@ void GroupHeadStateHandler::handleAutoBackflush(uint32_t now)
     }
     else
     {
-        appLog("BACKFLUSH", "Group %d: extract phase %d complete, starting pause", groupNumber, washCycle);
+        appLog("BACKFLUSH", "Group %d: pump phase %d complete, starting pause", groupNumber, washCycle);
         group.phase = Phase::Paused;
         washRemainingMs = washSettings.pauseMs;
     }

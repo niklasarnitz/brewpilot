@@ -11,6 +11,7 @@ import { bleRecovery } from '@/lib/ble-recovery';
 import { bleInstall } from '@/lib/ble-install';
 import { createCommandRouter, type MachineRequest } from '@/lib/machine-commands';
 import { machineDiscovery } from '@/lib/machine-discovery';
+import { advertisedName } from '@/lib/machine-identity';
 import { trackPulls, type Pulls } from '@/lib/pulls';
 import { useShotHistory } from '@/hooks/use-shot-history';
 
@@ -72,6 +73,24 @@ export function useMachine() {
     endProgram: () => machineCommands(send).teach('disarm'),
   }), [send]);
 
+  const rememberMachine = useCallback((id: string, name?: string) => {
+    const machine = { id, name: name ?? savedMachines.current.get(id)?.name };
+    savedMachines.current.set(id, machine);
+    const machines = [...savedMachines.current.values()];
+    setSaved(machine);
+    setRemembered(machines);
+    void storage.setItemAsync(savedKey, JSON.stringify({ machines, lastSelectedId: id })).catch(() => {
+      setNotice('Could not save this machine for next time.');
+    });
+  }, []);
+  // Other phones and Home Assistant can change the name too.
+  const model = snapshot?.model;
+  const nameRead = useCallback((read: string) => {
+    if (!machineId || !model) return;
+    const name = read.trim() ? read : advertisedName(machineId, model);
+    if (name !== savedMachines.current.get(machineId)?.name) rememberMachine(machineId, name);
+  }, [machineId, model, rememberMachine]);
+
   useEffect(() => installation.cancel, [installation]);
 
   useEffect(() => {
@@ -127,7 +146,7 @@ export function useMachine() {
         for (const { id } of remembered.machines) void storage.deleteItemAsync(`lan-v3.${id}`).catch(() => {});
         setSaved(remembered.machines.find((machine) => machine.id === remembered.lastSelectedId));
       } catch {
-        if (active) setNotice('Could not load your last machine. Scan to connect.');
+        if (active) setNotice('Could not load your last machine. Search to connect.');
       } finally {
         if (active) setRestored(true);
       }
@@ -177,23 +196,11 @@ export function useMachine() {
       if (!selection && open()) setNearby(registry.nearby(performance.now()));
     }
 
-    function rememberMachine(name?: string) {
-      if (!selection) return;
-      const machine = { id: selection.id, name: name ?? savedMachines.current.get(selection.id)?.name };
-      savedMachines.current.set(machine.id, machine);
-      const machines = [...savedMachines.current.values()];
-      setSaved(machine);
-      setRemembered(machines);
-      void storage.setItemAsync(savedKey, JSON.stringify({ machines, lastSelectedId: machine.id })).catch(() => {
-        if (open()) setNotice('Could not save this machine for next time.');
-      });
-    }
-
     function acceptStatus(state: Snapshot, name: string) {
       if (!selection || !open()) return;
       if (!connectedOnce) {
         connectedOnce = true;
-        rememberMachine(name);
+        rememberMachine(selection.id, name);
         setNotice('');
       }
       clearTimeout(outageTimer);
@@ -217,14 +224,14 @@ export function useMachine() {
         ready(board) {
           setBoard(board);
           if (connectedOnce && selection && board.name !== savedMachines.current.get(selection.id)?.name)
-            rememberMachine(board.name);
+            rememberMachine(selection.id, board.name);
           setReady(true);
         },
         updateOnly(board) {
           clearTimeout(outageTimer);
           outageTimer = undefined;
           connectedOnce = true;
-          rememberMachine(board.name);
+          if (selection) rememberMachine(selection.id, board.name);
           setNotice('');
           setReconnecting(false);
           setSettings(undefined);
@@ -277,7 +284,7 @@ export function useMachine() {
       clearTimeout(outageTimer);
       bluetooth.stop();
     };
-  }, [request, installation]);
+  }, [request, installation, rememberMachine]);
 
   const currentBalance = settings && activity && {
     ...selectScaleObservation(activity),
@@ -290,7 +297,9 @@ export function useMachine() {
   };
 
   return {
+    // Also the connected machine, with its current name.
     saved,
+    nameRead,
     remembered,
     restored,
     nearby,

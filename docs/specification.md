@@ -72,7 +72,7 @@ Allow independent, group and machine resets in app and HA. A single reset never 
 
 ## One machine identity spans reconnects
 
-Remember multiple machines by immutable hardware ID. Reconnect to the last selection. Renaming changes display names, never identity or HA entity IDs. The app connects over BLE only. Preserve navigation and shot continuity. Reconcile uncertain writes before retrying them.
+Remember multiple machines by immutable hardware ID. Reconnect to the last selection. The machine stores one name, set in the app or HA. The app remembers it per machine and shows the model without one. It shows the ID in Settings, on the Firmware page and on the start screen if another machine nearby or remembered has the same name. The name is never advertised. Renaming never changes identity or HA entity IDs. The app connects over BLE only. Preserve navigation and shot continuity. Reconcile uncertain writes before retrying them.
 
 The app enters times in seconds and accepts every millisecond the machine can store, so showing and saving a learned time never rounds it. It shortens large numbers and long durations for reading. The diagnostic report keeps the raw values. The app names a group only on machines with two groups.
 
@@ -82,7 +82,7 @@ Settings in the app save the same way on every page. Save appears only after a r
 
 BLE pairing remains open without physical confirmation. Expose only identification and version before authorization. Any nearby phone can pair and gain full access. Never return stored passwords.
 
-Wi-Fi works without MQTT. The app shows both on one page, each with its own state, and saves them together. It keeps a stored password while its field is empty and warns before saving deletes one. Support optional MQTT TLS alongside trusted-network plain MQTT. HA supports status, named doses, settings, scale assignment, programming, cleaning, statistics, diagnostic history and resets. Keep Wi-Fi credentials and phone authorization in the app. No dedicated cloud service.
+Wi-Fi works without MQTT. The app shows both on one page, each with its own state, and saves them together. It keeps a stored password while its field is empty and warns before saving deletes one. Support optional MQTT TLS alongside trusted-network plain MQTT. HA supports status, named doses, settings, scales, programming, cleaning, statistics, diagnostic history and resets. Keep Wi-Fi credentials and phone authorization in the app. No dedicated cloud service.
 
 ## Firmware upgrades require an explicit request
 

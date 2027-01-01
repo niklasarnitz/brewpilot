@@ -6,6 +6,7 @@
 #include <vector>
 
 extern scale::SearchResults scaleResults;
+extern std::string displayedMachineName;
 
 namespace
 {
@@ -107,6 +108,25 @@ void wireCleaning()
             "a cleaning record in another format gives way to the defaults without a command from the app");
     client.call(Op::SetCleaning, edit);
     require(volumes.cleaning.settings().pauseMs == 321, "the settings can be edited right away");
+}
+
+void wireMachineName(Client &client)
+{
+    client.call(Op::MachineName, {}, Result::Storage); // Nothing readable yet.
+    displayedMachineName = "Café";
+    require(client.call(Op::MachineName) == Bytes{5, 'C', 'a', 'f', 0xc3, 0xa9}, "the name is read with its length");
+    client.call(Op::MachineName, {0}, Result::Invalid);
+    displayedMachineName.clear();
+    client.call(Op::SetMachineName, {'B', 'a', 'r'});
+    std::string saved;
+    PreferenceHelper::readMachineName(saved);
+    require(saved == "Bar", "a rename over Bluetooth uses the stored name of Home Assistant");
+    client.access = CommandAccess::Operation;
+    client.call(Op::SetMachineName, {}, Result::Busy);
+    client.access = CommandAccess::Free;
+    client.call(Op::SetMachineName);
+    PreferenceHelper::readMachineName(saved);
+    require(saved.empty(), "an empty name restores the factory name");
 }
 
 void wireSettings(Client &client)
@@ -685,10 +705,11 @@ void machineProtocol()
     require(status(client.send(request)) == Result::Invalid, "zero request ID is reserved");
     for (auto op : {Op::Settings, Op::Health, Op::Counters, Op::Diagnostics, Op::History, Op::Live, Op::SetMode,
                     Op::SetTargets, Op::SetCleaning, Op::SetScale, Op::SetTea, Op::ResetCounters,
-                    Op::ClearDiagnostics, Op::ScaleAssignments, Op(14), Op(17), Op(255)})
+                    Op::ClearDiagnostics, Op::ScaleAssignments, Op::MachineName, Op(14), Op(17), Op(255)})
         client.call(op, {1, 2, 3}, Result::Invalid);
     client.call(Op::SetSecondaryScale, {0}, Result::Invalid); // No primary yet.
     wireSettings(client);
+    wireMachineName(client);
     wireScaleAssignments(client);
     wireQueries(client);
     wireCleaning();

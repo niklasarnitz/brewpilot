@@ -18,7 +18,7 @@ constexpr uint8_t model = 2;
 constexpr auto modelName = "M29";
 #endif
 
-constexpr unsigned protocol = 5;
+constexpr unsigned protocol = 6;
 
 inline auto factoryId(const uint8_t mac[6])
 {

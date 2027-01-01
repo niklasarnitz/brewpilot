@@ -177,7 +177,7 @@ export class MachineConnection {
     if (!this.selection) this.discoveryTimer = setInterval(this.on.scanning, 1000);
     void manager
       .startDeviceScan([service], { allowDuplicates: !this.selection }, (error, device) => this.scanned(error, device))
-      .catch(() => this.fail('Could not start scanning. Check Bluetooth permissions.', true));
+      .catch(() => this.fail('Could not start the search. Check Bluetooth permissions.', true));
   }
 
   private stopScan() {
@@ -188,7 +188,7 @@ export class MachineConnection {
 
   private scanned(error: Error | null, device: Device | null) {
     if (!this.active || !this.scanning) return;
-    if (error) return this.fail('Scan failed. Check Bluetooth permissions and try again.', true);
+    if (error) return this.fail('Search failed. Check Bluetooth permissions and try again.', true);
     const name = device?.localName ?? device?.name;
     const id = bleAdvertisedId(name);
     if (!device || !name || !id) return;
@@ -227,7 +227,7 @@ export class MachineConnection {
     const name = board.name || this.knownName(id) || advertisedName;
     const machine = { device, id, name, board, characteristics };
     if (support === 'update-only') return await this.offerUpdate(machine);
-    if (hardwareId(board.id) !== id) return this.fail('Bluetooth identity changed. Scan for the machine again.');
+    if (hardwareId(board.id) !== id) return this.fail('Bluetooth identity changed. Search for the machine again.');
     const session = await this.openSession(machine, pendingInstall);
     if (session) this.stream(session);
   }
@@ -258,7 +258,7 @@ export class MachineConnection {
   private async offerUpdate({ device, id, name, board, characteristics }: Machine) {
     // Protocol 2 has no ID in its info. The advertised name carries the same factory ID.
     if (board.id !== undefined && hardwareId(board.id) !== id)
-      return this.fail('Bluetooth identity changed. Scan for the machine again.');
+      return this.fail('Bluetooth identity changed. Search for the machine again.');
     if (!find(characteristics, firmwareControl)?.isWritableWithResponse
       || !find(characteristics, firmwareData)?.isWritableWithoutResponse)
       return this.fail('This firmware does not support updates from the app. Install new firmware over USB.');

@@ -30,7 +30,7 @@ void TeaStateHandler::handleState(uint32_t now)
         programming.claim(ProgrammingTarget::TEA))
     {
         isExtractingTeaWater = false;
-        appLog("TEA", "Entered programming; press Tea to start learning");
+        appLog("HOT WATER", "Entered programming; press the hot water key to start learning");
         return;
     }
 
@@ -49,13 +49,13 @@ void TeaStateHandler::handleState(uint32_t now)
 
         else if (elapsed >= duration)
         {
-            appLog("TEA", "Stop extracting");
+            appLog("HOT WATER", "Stop dispensing");
             stop();
         }
     }
     else if (!stopOnly && buttons.tea == ButtonEventType::BUTTON_PRESSED && (setting != 0 || learning))
     {
-        appLog("TEA", "Start extracting");
+        appLog("HOT WATER", "Start dispensing");
         duration = learning ? UINT32_MAX : setting;
         isExtractingTeaWater = true;
         elapsed = 0;

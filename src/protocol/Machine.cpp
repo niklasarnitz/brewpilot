@@ -2,6 +2,7 @@
 
 #include "Health.h"
 #include "ble/ScaleClient.h"
+#include "network/Network.h"
 #include "state/StateHandler.h"
 #include "storage/Diagnostics.h"
 #include <algorithm>
@@ -334,6 +335,8 @@ Result write(const Machine &machine, Operation operation, const uint8_t *data, s
                                       bytes::get<uint32_t>(in), bytes::get<uint32_t>(in)};
         return Result(machine.settings.cleaning.edit(data[0], next, editsBlocked(machine.access)));
     }
+    case Operation::SetMachineName:
+        return Result(network::setDisplayName({reinterpret_cast<const char *>(data), size}, editsBlocked(machine.access)));
     case Operation::SetTea:
         return setTea(machine, data, size);
     case Operation::SetScale:
@@ -389,6 +392,15 @@ Result searchScales(const Machine &machine, Writer out)
     return Result::Ok;
 }
 
+Result machineName(Writer out)
+{
+    const auto name = network::displayedName();
+    if (name.empty())
+        return Result::Storage;
+    out.text(name);
+    return Result::Ok;
+}
+
 Result dispatch(const Machine &machine, const Request &request, uint32_t sessionToken, Writer out)
 {
     const auto operation = Operation(request.bytes[1]);
@@ -432,6 +444,8 @@ Result dispatch(const Machine &machine, const Request &request, uint32_t session
         return Result::Ok;
     case Operation::SearchScales:
         return size ? Result::Invalid : searchScales(machine, out);
+    case Operation::MachineName:
+        return size ? Result::Invalid : machineName(out);
     default:
         return write(machine, operation, data, size, revision);
     }

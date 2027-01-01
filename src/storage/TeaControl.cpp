@@ -64,6 +64,6 @@ bool TeaControl::learnedPending() const { return learnedMs != 0; }
 void TeaControl::persistLearned()
 {
     const bool saved = setDuration(learnedMs, false) == CommandResult::Ok;
-    appLog("TEA", "Tea duration %ssaved; left programming", saved ? "" : "NOT ");
+    appLog("HOT WATER", "Duration %ssaved; left programming", saved ? "" : "NOT ");
     learnedMs = 0;
 }

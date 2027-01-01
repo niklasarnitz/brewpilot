@@ -127,7 +127,14 @@ static bool sampleDetails;
 static homeAssistant::Details details;
 bool network::detailsRequested() { return std::exchange(sampleDetails, false); }
 void network::publishDetails(const homeAssistant::Details &snapshot) { details = snapshot; }
-bool network::setDisplayName(std::string_view name) { return PreferenceHelper::writeMachineName(name); }
+std::string displayedMachineName; // Empty: unreadable, as in the real adapter.
+std::string_view network::displayedName() { return displayedMachineName; }
+CommandResult network::setDisplayName(std::string_view name, bool busy)
+{
+    if (busy)
+        return CommandResult::Busy;
+    return PreferenceHelper::writeMachineName(name) ? CommandResult::Ok : CommandResult::StorageError;
+}
 bool network::takeCommand(network::Command &command)
 {
     busyAtDequeue = commandsBusy;
@@ -242,6 +249,9 @@ void homeAssistantDetails(PreferenceHelper &store)
     require(details.usage.groups[0] == decltype(details.usage.groups)::value_type{} &&
             details.usage.machine[size_t(usage::Machine::Fills)] == fillTotal && details.cleaning.reminder[0],
             "a group usage reset leaves machine totals and cleaning alone");
+    networkCommand = {network::Command::Kind::ResetGroup, 9};
+    loop();
+    require(refused("Reset group usage refused: storage error"), "a counter that was not reset says so in the log");
     command("reset_usage_uptime_ms");
     require(!details.usage.machine[size_t(usage::Machine::UptimeMs)], "machine counters can be reset separately");
     command("reset_usage");
@@ -260,7 +270,7 @@ void homeAssistantDetails(PreferenceHelper &store)
 
     auto &dose = machineSettings.dose;
     const auto oldTargets = dose.settings().targets;
-    command("tea_ms", "731");
+    command("hot_water_ms", "731");
     require(details.teaMs == 731 && testStorage.at("T_M") == 731, "HA stores a duration without opening the water valve");
     std::string storedName;
     using Read = PreferenceHelper::Read;
@@ -305,19 +315,19 @@ void homeAssistantDetails(PreferenceHelper &store)
     command("name_right_double", "Café");
     require(std::string_view(details.doses.names[3].data()) == "Café" && details.doses.targets == oldTargets,
             "naming a dose must not rescale its target");
-    command("scale_assignment", "F6:05:04:03:02:01/1/2");
+    command("scale", "F6:05:04:03:02:01/1/2");
     constexpr scale::Identity expected{{1, 2, 3, 4, 5, 0xf6}, 1, scale::Driver::Felicita};
     require(matches(details.scale, expected), "HA assigns the exact address, type, and driver");
     if constexpr (groupCount == 2)
     {
-        command("secondary_scale_assignment", "15:14:13:12:11:10/0/1");
+        command("secondary_scale", "15:14:13:12:11:10/0/1");
         constexpr scale::Identity second{{0x10, 0x11, 0x12, 0x13, 0x14, 0x15}, 0, scale::Driver::Bookoo};
         require(matches(details.scale, expected) && matches(details.secondaryScale, second),
                 "assigning group two preserves group one's peer");
-        command("scale_assignment", "16:05:04:03:02:01/1/2");
+        command("scale", "16:05:04:03:02:01/1/2");
         auto replacement = expected;
         replacement.address.back() = 0x16;
-        command("secondary_scale_assignment", "16:05:04:03:02:01/1/1");
+        command("secondary_scale", "16:05:04:03:02:01/1/1");
         scale::Identity saved{};
         std::optional<scale::Identity> savedSecond;
         require(store.readScaleIdentity(saved, savedSecond) == PreferenceHelper::Read::Loaded && saved == replacement &&
@@ -343,7 +353,7 @@ void homeAssistantDetails(PreferenceHelper &store)
     machineSettings.programming.release(ProgrammingTarget::TEA);
     if constexpr (groupCount == 2)
     {
-        command("secondary_scale_assignment", "");
+        command("secondary_scale", "");
         require(details.scale && details.scale->address.back() == 0x16 && !details.secondaryScale,
                 "clearing the second assignment keeps the current primary");
     }

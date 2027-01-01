@@ -8,13 +8,13 @@ export const op = {
   settings: 1, health: 2, counters: 3, diagnostics: 4, shotHistory: 5, liveSamples: 6,
   setMode: 7, setTargets: 8, setName: 9, setCleaning: 10, setScale: 11, reset: 12,
   clearDiagnostics: 13, setTea: 15, scaleAssignments: 16,
-  scaleActivity: 18, teach: 19, setSecondaryScale: 21, searchScales: 22,
+  scaleActivity: 18, teach: 19, setSecondaryScale: 21, searchScales: 22, machineName: 23, setMachineName: 24,
 } as const;
 
 export type MachineRequest = (operation: number, payload: Uint8Array) => Promise<Uint8Array>;
 
 const reads = new Set<number>([op.settings, op.health, op.counters, op.diagnostics,
-  op.shotHistory, op.liveSamples, op.scaleAssignments, op.scaleActivity]);
+  op.shotHistory, op.liveSamples, op.scaleAssignments, op.scaleActivity, op.machineName]);
 
 export class MachineCommandRejected extends Error {
   readonly result: number;

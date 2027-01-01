@@ -2,7 +2,7 @@ import { use } from 'react';
 import { Pressable, View } from 'react-native';
 import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
 import { buttons } from '@/ble/protocol';
-import { type MachineCommands, type MachineSettings, parseTarget, validDoseName } from '@/ble/machine-settings';
+import { type MachineCommands, type MachineSettings, parseTarget, validName } from '@/ble/machine-settings';
 import { KeySymbol } from '@/components/dose-name';
 import { CommandPage, type CommandForm } from '@/components/machine/command-page';
 import { Card } from '@/components/ui/card';
@@ -45,7 +45,7 @@ function targetDraft(value: number, mode: number) {
 function parseDose(field: string, text: string) {
   const [kind, mode] = field.split(':');
   if (kind === 'target') return parseTarget(text, Number(mode));
-  if (!validDoseName(text)) return undefined;
+  if (!validName(text)) return undefined;
   return text.trim() ? text : '';
 }
 
@@ -80,7 +80,7 @@ function DoseContent({ data, save: write, saver }: CommandForm<MachineSettings>)
       {unavailable && <Notice message={`${dosesUnavailable}, then pull down to refresh.`} />}
       <Card className="gap-3">
         <TextField key={edits.id('name')} label="Name" placeholder={label} {...edits.input('name')} editable={!off} />
-        <Text variant="detail" tone={validDoseName(edits.text('name')) ? 'muted' : 'error'}>
+        <Text variant="detail" tone={validName(edits.text('name')) ? 'muted' : 'error'}>
           Up to 32 UTF-8 bytes. Leave blank to use {label}.
         </Text>
         <NumberField key={edits.id(targetField)} label={`Amount (${unit[mode]})`} {...edits.input(targetField)} editable={!off} decimal={mode !== 0} />

@@ -11,7 +11,6 @@ import {
   networkPayload,
   saveNetwork,
   logReader,
-  machineName,
   matchingNetworkPasswords,
   networkSettings,
 } from '@/ble/protocol';
@@ -219,8 +218,6 @@ test('simultaneous extraction and paused cleaning, little-endian counts', () => 
   assert.throws(() => decode(frame.slice(0, 19)));
   assert.throws(() => decode(frame.with(0, 3)));
   assert.throws(() => decode(frame.with(3, 8)));
-  assert.ok(machineName.test('BrewPilot-S27-000102ABCDEF'));
-  assert.ok(!machineName.test('BrewPilot-S27-000102ABCDE'));
 });
 
 test('full-cycle status carries both groups past the legacy ten-cycle limit', () => {
@@ -265,10 +262,11 @@ test('network: untouched saved passwords become the keep marker, edited ones are
 });
 
 test('older firmware with the current update request can only be updated', () => {
-  assert.equal(firmwareSupport(5), 'full');
+  assert.equal(firmwareSupport(6), 'full');
+  assert.equal(firmwareSupport(5), 'update-only');
   assert.equal(firmwareSupport(4), 'update-only');
   assert.equal(firmwareSupport(3), 'update-only');
   assert.equal(firmwareSupport(2), 'update-only');
   assert.equal(firmwareSupport(1), 'none');
-  assert.equal(firmwareSupport(6), 'app-outdated');
+  assert.equal(firmwareSupport(7), 'app-outdated');
 });

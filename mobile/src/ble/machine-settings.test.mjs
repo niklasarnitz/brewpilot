@@ -198,6 +198,13 @@ test('journal reads only present slots and decodes aggregate and signed measurem
   assert.deepEqual(seen, [[4, 0, 0], [4, 0, 1]]);
 });
 
+test('the machine name is read with its length', async () => {
+  const commands = (reply) => machineCommands(async (op) => { assert.equal(op, 23); return reply; });
+  assert.equal(await commands(hex('05436166c3a9')).machineName(), 'Café');
+  await assert.rejects(commands(hex('05436166')).machineName());
+  await assert.rejects(commands(Uint8Array.of(33, ...Array(33).fill(65))).machineName());
+});
+
 test('writes include revision, exact confirmation bytes and independent reset scopes', async () => {
   const calls = [];
   const commands = machineCommands(async (op, payload) => { calls.push([op, Buffer.from(payload)]); return new Uint8Array(); });
@@ -216,17 +223,20 @@ test('writes include revision, exact confirmation bytes and independent reset sc
   await commands.reset({ scope: 'usage' });
   await commands.clearDiagnostics();
   await commands.setTea(984);
+  await commands.setMachineName('Café');
+  await commands.setMachineName('  ');
   assert.deepEqual(calls, [
     [7, hex('785634120201')], [8, hex('12345678 00000100 00000000 b80b0000 ffffffff')], [9, hex('03c3a9')], [9, hex('01')],
     [10, hex('0f 10270000 00000000 ff000000 00000000')], [11, hex('563412efcdab0102')],
     [12, hex('00020801')], [12, hex('01000401')], [12, hex('02020001')], [12, hex('03010001')], [12, hex('04000001')],
-    [13, hex('01')], [15, hex('d8030000')],
+    [13, hex('01')], [15, hex('d8030000')], [24, hex('436166c3a9')], [24, hex('')],
   ]);
   assert.throws(() => commands.setName(0, '☕'.repeat(11)), MachineInputError);
   assert.throws(() => commands.setName(0, 'a\nb'), MachineInputError);
+  assert.throws(() => commands.setMachineName('ü'.repeat(16) + 'a'), MachineInputError);
   assert.throws(() => commands.setTea(0), MachineInputError);
   assert.throws(() => commands.reset({ scope: 'cleaning', group: 0 }), MachineInputError);
-  assert.equal(calls.length, 13);
+  assert.equal(calls.length, 15);
   assert.equal(parseTarget('25,3', 1), 253);
   assert.equal(parseTarget('100.1', 1), undefined);
   assert.equal(parseTarget('', 2), 0);

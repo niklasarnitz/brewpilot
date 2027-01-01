@@ -1,12 +1,12 @@
-# Machine protocol 5
+# Machine protocol 6
 
-The public BLE Info characteristic (`6E400005-B5A3-F393-E0A9-E50E24DCCA9E`) advertises protocol 5. Its JSON `id` is the factory eFuse MAC in byte order: 12 uppercase hex characters, no separators, with leading zeros preserved:
+The public BLE Info characteristic (`6E400005-B5A3-F393-E0A9-E50E24DCCA9E`) advertises protocol 6. Its JSON `id` is the factory eFuse MAC in byte order: 12 uppercase hex characters, no separators, with leading zeros preserved:
 
 ```json
-{"protocol":5,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0","id":"0001ABCDEF23"}
+{"protocol":6,"machine":"rancilio-s27","pcb":"0.3","firmware":"v1.2.0","id":"0001ABCDEF23"}
 ```
 
-`pcb` is the board revision from `platformio.ini`. `firmware` comes from the last `fw-v` tag, or is the commit. The ID is independent of the advertised name, display name and phone’s BLE peripheral identifier. The app requires a matching protocol version for everything except the signed Bluetooth firmware update, which it also offers to older firmware from protocol 2 on.
+`pcb` is the board revision from `platformio.ini`. `firmware` comes from the last `fw-v` tag, or is the commit. The ID is independent of the advertised name, machine name and phone’s BLE peripheral identifier. The app requires a matching protocol version for everything except the signed Bluetooth firmware update, which it also offers to older firmware from protocol 2 on.
 
 All other machine reads and writes require an encrypted BLE connection. Open pairing remains available without physical confirmation; it is not an ownership or proximity check. Notifications go only to an encrypted subscriber. Read protected telemetry before subscribing to trigger pairing if needed, even if public Info is unavailable. An early CCCD subscription cannot take over a stream from another peer; if a stream already had a subscriber, subscribe again once the link is encrypted.
 
@@ -23,12 +23,12 @@ The encrypted read/notify characteristic `6E400012-B5A3-F393-E0A9-E50E24DCCA9E` 
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | u8 | Version 2 |
-| 1 | u8 | Bits 0–7: boiler filling, pump requested, tea running, group 1 pouring, group 2 pouring, group 1 installed, group 2 installed, flow meters installed |
+| 1 | u8 | Bits 0–7: boiler filling, pump requested, hot water running, group 1 dispensing, group 2 dispensing, group 1 installed, group 2 installed, flow meters installed |
 | 2, 3 | u8 each | Active key of group 1 and 2: 0 left single, 1 left double, 2 right single, 3 right double, 4 Continuous, 5 Continuous held, 6 backflush (also in pauses), 7 none |
-| 4 | u8 | Bits 0–4: being programmed (0 nothing, 1 group 1, 2 group 2, 3 tea). Bits 5–7: no flow in group 1, no flow in group 2, boiler filling too long |
+| 4 | u8 | Bits 0–4: being programmed (0 nothing, 1 group 1, 2 group 2, 3 hot water). Bits 5–7: no flow in group 1, no flow in group 2, boiler filling too long |
 | 5, 6 | u8 each | Backflush cycle of group 1 and 2: 1–255 including the pause after it, otherwise 0 |
 | 7 | u8 | Model: 1 S27, 2 M29 |
-| 8, 10 | u16 each | Pulses since the pour started and target, group 1 |
+| 8, 10 | u16 each | Pulses since the shot started and target, group 1 |
 | 12, 14 | u16 each | The same for group 2 |
 | 16 | u32 | Seconds since start |
 
@@ -42,7 +42,7 @@ Encode all integers little endian. The request header is `u8 version=2, u8 opera
 
 | Op | Request payload | OK payload |
 | --: | --- | --- |
-| 1 Settings | Empty | Opaque dose revision `u32`, mode `u8` (0 volumetric, 1 weight, 2 timed), dose fault `u8` (0 loaded, 2 temporarily unavailable), four targets `u32`, four length-prefixed names, cleaning storage state `u8`, four cleaning values as in op 10, tea ms `u32`, primary scale present `u8` then its eight identity bytes if present, then per dose what its last Program by Weight shot measured: `u32` amount in pulses or ms, `u16` tenths of a gram, `u32` flow in micrograms per pulse or ms (all zero if not taught by weight) |
+| 1 Settings | Empty | Opaque dose revision `u32`, mode `u8` (0 volumetric, 1 weight, 2 timed), dose fault `u8` (0 loaded, 2 temporarily unavailable), four targets `u32`, four length-prefixed names, cleaning storage state `u8`, four cleaning values as in op 10, hot water ms `u32`, primary scale present `u8` then its eight identity bytes if present, then per dose what its last Program by Weight shot measured: `u32` amount in pulses or ms, `u16` tenths of a gram, `u32` flow in micrograms per pulse or ms (all zero if not taught by weight) |
 | 2 Health | Empty | Length-prefixed firmware, board, model; uptime seconds, boot, free heap, minimum heap, reset reason, loop and max loop µs (`u32` each); RSSI `i16`; storage stats available `u8`, used, free and total NVS entries (`u32` each); probe sampled `u8`, status and raw (`i32` each); two flow tuples `(u64 sample ms, u32 pulses, u32 last edge ms)` |
 | 3 Counters | Empty | Reliable `u8`, group 1 then group 2 counters in `usage::Group` order, machine counters in `usage::Machine` order, then two cleaning counts (all counters `u64`). The final `u8` reports cleaning reminders for groups 1 and 2 (bits 0 and 1) and concurrent cleaning/brewing (bit 2). |
 | 4 Diagnostics | `u8 kind, u8 index` | Kind 0: event count `u8`, then the selected event if present: stamp, measurement `i32`, code, context, source, severity (`u8` each), length-prefixed firmware. Kind 1: count and active-context mask (`u32` each), first and last stamps. Stamp is three `u32`: boot, uptime seconds, Unix seconds (zero if unavailable). |
@@ -55,20 +55,22 @@ Encode all integers little endian. The request header is `u8 version=2, u8 opera
 | 11 Set scale | Primary identity only (preserve secondary), primary identity + `u8 0` (clear secondary), primary identity + `u8 1` + secondary identity (replace both), or empty (remove both) | Empty |
 | 12 Reset counters | `u8 scope, u8 group, u8 counter, u8 confirmation=1` | Empty |
 | 13 Clear diagnostics | `u8 confirmation=1` | Empty |
-| 15 Set tea | `u32 milliseconds` | Empty |
-| 16 Scale assignments | Empty | `u8 primary present`, primary identity if present, `u8 secondary present`, secondary identity if present. This read remains available when the machine blocks settings changes. |
+| 15 Set hot water | `u32 milliseconds` | Empty |
+| 16 Scales | Empty | `u8 primary present`, primary identity if present, `u8 secondary present`, secondary identity if present. This read remains available when the machine blocks settings changes. |
 | 18 Scale activity | Empty | The 14-byte activity frame below |
 | 19 Teach | `u8 command, u16 target tenths`: 0 cancel, 1 open, 2 arm, 3 disarm | Empty |
 | 21 Set secondary scale | M29 only: `u8 0` to clear, or `u8 1` + secondary identity to replace | Empty |
 | 22 Search scales | Empty | `u8 count` (0–6), then for each scale its eight identity bytes and length-prefixed advertised name (printable ASCII, at most 20 bytes) |
+| 23 Machine name | Empty | Length-prefixed name. Without an own name, the advertised one |
+| 24 Set machine name | UTF-8 name to the end of the request. Empty or only spaces for the advertised one | Empty |
 
 Numbers 14, 17 and 20 are retired and return invalid.
 
 Strings carry a `u8` byte length unless stated otherwise. Names are at most 32 UTF-8 bytes and empty clears the name. Targets use pulses, tenths of a gram or milliseconds depending on mode; zero is unset. A confirmed mode change clears targets and corrections while retaining names. Counter scopes 0–4 are one group counter, one machine counter, all counters in a group, one group's cleaning count, and all usage counters excluding cleaning. Unused group and counter fields must be zero. Counter resets and diagnostic clears update RAM and schedule persistence through their existing idle-write policies.
 
-Dose fault 2 means wait and re-read Settings after idle recovery. The opaque dose revision belongs to the session that read it. After reconnecting, fetch Settings again and ask for a new confirmation before submitting a stale edit. Name, cleaning, tea and scale assignment writes have no revision and use last-writer-wins semantics. Editing a name does not change the mode/target revision.
+Dose fault 2 means wait and re-read Settings after idle recovery. The opaque dose revision belongs to the session that read it. After reconnecting, fetch Settings again and ask for a new confirmation before submitting a stale edit. Name, cleaning, hot water and scale writes have no revision and use last-writer-wins semantics. Editing a name does not change the mode/target revision.
 
-After an uncertain tea or scale write, edits to that record return a storage error until idle readback. Tea reports zero while its duration is uncertain. A reported scale assignment can still be the previous one, but cannot start a weight dose until verified.
+After an uncertain hot water or scale write, edits to that record return a storage error until idle readback. Hot water reports zero while its duration is uncertain. The same goes for the machine name while it can't be read, and op 23 returns a storage error. A reported scale can still be the previous one, but cannot start a weight dose until verified.
 
 Cleaning state `0` is reliable, including defaults for an absent or dropped `CLEANING` record. Op 10 requires this state. Its nonzero mask selects fields with bits 0–3 in payload order; unselected words are ignored. State `2` means storage is temporarily unavailable, including after an uncertain write. Op 10 cannot save then; wait for idle recovery and read Settings again. The read values are then runtime fallbacks, not confirmed stored values. Cycles are 1–255, pump time must be positive, and reminder interval 0 disables reminders.
 
@@ -100,12 +102,12 @@ Op 5 returns this 30-byte record per shot.
 | 10 | u32 | Seconds since start at the end of the shot |
 | 14, 15 | u8 each | Group 1 or 2, key as in the status |
 | 16 | u8 | Outcome: 0 target reached, 1 stopped, 2 aborted |
-| 17 | u8 | Bit 0: by weight. Bit 1: learning pour |
+| 17 | u8 | Bit 0: by weight. Bit 1: learning shot |
 | 18, 20, 22, 24 | u16 each | Duration in 0.1 s from first water, pulses, target pulses (0 while learning), target weight in 0.1 g (by weight only) |
 | 26 | i16 | Final weight in 0.1 g, −32768 unknown (by weight only) |
 | 28 | i16 | Overshoot correction in 0.1 g (by weight only) |
 
-A shot appears once its weight has settled. Backflush and tea are not included.
+A shot appears once its weight has settled. Backflush and hot water are not included.
 
 ## Stored data
 
@@ -115,9 +117,9 @@ The firmware loads only the formats below. It deletes a record in any other form
 | --- | --- | --- |
 | Dose settings | `DOSE_CFG` v3, or v2 without taught weights | All doses unset, volumetric |
 | Cleaning | `CLEANING` v1 | Default program and reminder |
-| Tea, machine name | `T_M`, `MACHINE_NAME` | Unset, factory name |
+| Hot water, machine name | `T_M`, `MACHINE_NAME` | Unset, factory name |
 | Network | The types below | Wi-Fi and MQTT off |
-| Scale assignments | `SCALE_ID` v1 (one scale) or v2 (a pair, M29 only) | No scale assigned |
+| Scales | `SCALE_ID` v1 (one scale) or v2 (a pair, M29 only) | No scale |
 | Counters | `USAGE` v1 | Counting starts at zero |
 | Diagnostics | `DIAG` v2 | Empty |
 | Shot slots | 38-byte records | Empty slot |
@@ -186,12 +188,12 @@ Commands go to `brewpilot/<hardware ID>/<key>/set`, **never retained**:
 | `name_<key>` | Up to 32 UTF-8 bytes without control characters, empty for the key's label |
 | `clear_target_<key>` | The published `payload_press`. Clears this target in the active mode |
 | `confirm_mode_volumetric`, `confirm_mode_weight`, `confirm_mode_timed` | The published `payload_press` |
-| `machine_name` | Up to 32 UTF-8 bytes without control characters, empty for the factory name |
-| `tea_ms` | Milliseconds, positive integer. Doesn't start a pour |
-| `scale_assignment`, `secondary_scale_assignment` | `06:05:04:03:02:01/1/1`: address, address type, driver (0 Acaia, 1 Bookoo, 2 Felicita). An empty secondary shares the primary. The secondary exists only on machines with two groups |
+| `machine_name` | As in op 24, up to 32 UTF-8 bytes without control characters |
+| `hot_water_ms` | Milliseconds, positive integer. Doesn't start hot water |
+| `scale`, `secondary_scale` | `06:05:04:03:02:01/1/1`: address, address type, driver (0 Acaia, 1 Bookoo, 2 Felicita). An empty secondary shares the primary. The secondary exists only on machines with two groups |
 | `program_weight` | Target in g to arm |
-| `cancel_arm` | `PRESS`. Ends only a session that hasn't started pouring |
-| `cleaning_pump_ms`, `cleaning_pause_ms`, `cleaning_cycles`, `cleaning_reminder_every` | Cleaning settings. Interval `0` turns the reminder off |
+| `cancel_arm` | `PRESS`. Ends only a session that hasn't started a shot |
+| `cleaning_pump_ms`, `cleaning_pause_ms`, `cleaning_cycles`, `cleaning_reminder_every` | Cleaning. Interval `0` turns the reminder off |
 | `reset_*`, `clear_diagnostics` | The published `payload_press` |
 
 `<key>` is `left_single`, `left_double`, `right_single` or `right_double`.

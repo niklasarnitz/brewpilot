@@ -8,6 +8,7 @@ export default function SettingsLayout() {
   return (
     <Stack screenOptions={useStackOptions()}>
       <Stack.Screen name="index" options={{ headerShown: false }} />
+      <Stack.Screen name="name" options={{ title: 'Machine name' }} />
       <Stack.Screen name="scale" options={{ title: 'Scale' }} />
       <Stack.Screen name="cleaning" options={{ title: 'Cleaning' }} />
       <Stack.Screen name="usage" options={{ title: 'Usage' }} />

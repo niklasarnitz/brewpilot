@@ -55,6 +55,9 @@ static unsigned writes;
 static unsigned storageAccesses;
 static std::string savedName = "Saved Café";
 static bool failNameWrite;
+static bool loseNameWriteAck;
+static unsigned nameWrites;
+static void checkRenaming(const char *name);
 static auto nameRead = PreferenceHelper::Read::Loaded;
 PreferenceHelper::Read PreferenceHelper::readMachineName(std::string &name)
 {
@@ -65,8 +68,9 @@ bool PreferenceHelper::writeMachineName(std::string_view name)
 {
     if (failNameWrite)
         return false;
+    ++nameWrites;
     savedName = name;
-    return true;
+    return !loseNameWriteAck;
 }
 network::Packet PreferenceHelper::readNetwork(Read *read)
 {
@@ -233,7 +237,7 @@ void testCommandBurst()
     assert(!takeCommand(command));
     sendSetting("name_left_single", "");
     assert(takeCommand(command) && command.kind == Command::Kind::DoseName && command.text.front() == '\0');
-    sendSetting("secondary_scale_assignment", "");
+    sendSetting("secondary_scale", "");
     if constexpr (groupCount == 2)
         assert(takeCommand(command) && command.kind == Command::Kind::AssignScale && command.index == 1 && command.value == 0);
     else
@@ -525,16 +529,7 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
         assert(releaseCommands == 1);
         sendSetting("machine_name", "New Café");
         assert(network::takeCommand(command) && command.kind == network::Command::Kind::MachineName);
-        failNameWrite = true;
-        network::setDisplayName("Not saved");
-        assert(savedName == "Saved Café");
-        failNameWrite = false;
-        network::setDisplayName(command.text.data());
-        assert(savedName == "New Café");
-        network::setDisplayName("");
-        assert(savedName.empty());
-        network::setDisplayName("");
-        network::setDisplayName("New Café");
+        checkRenaming(command.text.data());
         snapshot.doseFreshness = 1234;
         assert(network::detailsRequested() && !network::detailsRequested());
         {
@@ -816,6 +811,44 @@ bool xQueueReceive(QueueHandle_t queue, network::Settings *settings, TickType_t 
     return false;
 }
 
+// Bluetooth and Home Assistant share these two functions. Ends with the given name set.
+static void checkRenaming(const char *name)
+{
+    using network::displayedName;
+    using network::setDisplayName;
+    assert(displayedName() == "Saved Café");
+    failNameWrite = true;
+    assert(setDisplayName("Not saved", false) == CommandResult::StorageError);
+    assert(savedName == "Saved Café" && displayedName() == "Saved Café");
+    failNameWrite = false;
+    assert(setDisplayName(name, true) == CommandResult::Busy);
+    assert(setDisplayName("two\nlines", false) == CommandResult::Invalid);
+    assert(setDisplayName(std::string(33, 'a'), false) == CommandResult::Invalid);
+    assert(setDisplayName("Caf\xc3", false) == CommandResult::Invalid); // Cut within a character.
+    assert(setDisplayName("Saved Café", false) == CommandResult::Ok && !nameWrites);
+
+    loseNameWriteAck = true; // Saved, but not confirmed: the readback decides.
+    assert(setDisplayName(std::string(32, 'a'), false) == CommandResult::Ok && displayedName() == std::string(32, 'a'));
+    nameRead = PreferenceHelper::Read::Unavailable;
+    assert(setDisplayName("Unknown", false) == CommandResult::StorageError && displayedName().empty());
+    loseNameWriteAck = false;
+    assert(setDisplayName("Too early", false) == CommandResult::StorageError && savedName == "Unknown");
+    fake::now += 5000;
+    network::processSettings(true);
+    network::processSettings(false); // Still unreadable, so the next retry waits again.
+    nameRead = PreferenceHelper::Read::Loaded;
+    network::processSettings(false);
+    assert(displayedName().empty());
+    fake::now += 5000;
+    network::processSettings(false);
+    assert(displayedName() == "Unknown");
+
+    nameWrites = 0;
+    assert(setDisplayName("   ", false) == CommandResult::Ok && savedName.empty() && displayedName() == "test");
+    assert(setDisplayName("", false) == CommandResult::Ok && nameWrites == 1);
+    assert(setDisplayName(name, false) == CommandResult::Ok && savedName == "New Café" && displayedName() == name);
+}
+
 int main()
 {
     network::Command command;
@@ -841,9 +874,12 @@ int main()
     for (auto allocation : {QueueAllocation::Transfer, QueueAllocation::Settings, QueueAllocation::Commands, QueueAllocation::Details})
     {
         failQueue = allocation;
+        nameRead = PreferenceHelper::Read::Unavailable; // Also from the very first start.
         assertUnavailableNetwork();
+        assert(network::displayedName().empty());
     }
     failQueue = QueueAllocation::None;
+    nameRead = PreferenceHelper::Read::Loaded;
     failNetworkTask = true;
     savedName.clear();
     assertUnavailableNetwork();

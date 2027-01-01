@@ -1,6 +1,5 @@
 import { Linking, Pressable, ScrollView, View } from 'react-native';
 import Animated, { FadeIn, ZoomIn, useReducedMotion } from 'react-native-reanimated';
-import { machineName } from '@/ble/protocol';
 import { Steam } from '@/components/steam';
 import { Action } from '@/components/ui/action';
 import { Card } from '@/components/ui/card';
@@ -8,8 +7,9 @@ import { Image } from '@/components/ui/image';
 import { Notice } from '@/components/ui/notice';
 import { Text } from '@/components/ui/text';
 import type { Session } from '@/context/machine';
+import { machineLabel as label, sharesLabel } from '@/lib/machine-identity';
 
-const label = ({ name }: { name?: string }) => name ? machineName.exec(name)?.[1] ?? name : 'BrewPilot';
+type Machine = Session['remembered'][number];
 
 export function Connect({ connection, setRequest, saved, remembered, restored, nearby, notice, installNotice,
   dismissNotice, dismissInstallNotice }: Readonly<Session>) {
@@ -18,18 +18,31 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
   const first = scanning ? nearby[0] : undefined;
   const found = first ?? (connection && 'id' in connection ? connection : undefined);
   const last = !connection ? saved : undefined;
+  const listed = scanning ? nearby : last ? remembered : [];
+  // Also those out of range, so that one of two machines with the same name never stands there without its ID.
+  const known = [...nearby, ...remembered];
+  const others = listed.filter(({ id }) => id !== (first ?? last)?.id);
+  const cards = others.map((machine) => (
+    <Card key={machine.id} className="flex-row items-center gap-3">
+      <View className="flex-1">
+        <Text>{label(machine)}</Text>
+        <Id machine={machine} known={known} />
+      </View>
+      <Action label="Connect" run={() => setRequest(machine)} />
+    </Card>
+  ));
 
   function connectionStatus() {
     if (!connection) return last ? 'Last connected' : 'Find your machine over Bluetooth.';
     if (!scanning) return 'Connecting…';
-    if (!found) return 'Looking nearby…';
+    if (!found) return 'Searching…';
     return `${nearby.length} ${nearby.length === 1 ? 'machine' : 'machines'} nearby`;
   }
 
   function primaryAction() {
-    if (connection) return { label: 'Cancel', run: () => setRequest() };
+    if (connection) return { label: scanning ? 'Stop search' : 'Cancel', run: () => setRequest() };
     if (saved) return { label: 'Reconnect', run: () => setRequest(saved) };
-    return { label: 'Scan for machines', run: () => setRequest({ scan: true }) };
+    return { label: 'Search for machines', run: () => setRequest({ scan: true }) };
   }
 
   return (
@@ -53,13 +66,13 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
             disabled={!scanning}
             onPress={() => setRequest(found)}
             accessibilityRole="button"
-            accessibilityLabel={scanning ? `Connect to ${label(found)}, machine ${found.id}` : undefined}
+            accessibilityLabel={scanning ? `Connect to ${label(found)}${sharesLabel(found, known) ? `, machine ${found.id}` : ''}` : undefined}
             className="size-56 items-center justify-center rounded-full active:opacity-70"
           >
             <Animated.View entering={ZoomIn.delay(280).duration(430)}>
               <View className="items-center gap-2">
                 <Text variant="display" className="text-center" numberOfLines={2}>{label(found)}</Text>
-                <Text selectable variant="detail">{found.id}</Text>
+                <Id machine={found} known={known} />
                 {scanning && (
                   <Animated.View entering={FadeIn.delay(540).duration(240)}>
                     <View className="mt-2 rounded-full border border-accent px-6 py-2">
@@ -85,35 +98,27 @@ export function Connect({ connection, setRequest, saved, remembered, restored, n
         >
           {connectionStatus()}
         </Text>
-        {last && <Text selectable>{label(last)} · {last.id}</Text>}
+        {last && <Text>{label(last)}</Text>}
+        {last && <Id machine={last} known={known} />}
       </View>
       <Notice message={notice} dismissLabel="Dismiss connection message" onDismiss={dismissNotice} />
       {notice.includes('Settings') && (
         <Action label="Open settings" run={() => void Linking.openSettings()} />
       )}
       <Notice message={installNotice} dismissLabel="Dismiss firmware update result" onDismiss={dismissInstallNotice} />
-      {scanning && nearby.slice(1).map((item) => (
-        <Card key={item.id} className="flex-row items-center gap-3">
-          <View className="flex-1">
-            <Text>{label(item)}</Text>
-            <Text selectable variant="caption" tone="muted">{item.id}</Text>
-          </View>
-          <Action label="Connect" run={() => setRequest(item)} />
-        </Card>
-      ))}
+      {scanning && cards}
       <Action primary off={!restored} {...primaryAction()} />
       {last && (
         <View className="gap-2">
-          <Action label="Find another machine" run={() => setRequest({ scan: true })} />
-          {remembered.filter(({ id }) => id !== last.id).map((machine) => (
-            <Card key={machine.id} className="gap-1">
-              <Text>{label(machine)}</Text>
-              <Text selectable variant="caption" tone="muted">{machine.id}</Text>
-              <Action label="Connect" run={() => setRequest(machine)} />
-            </Card>
-          ))}
+          <Action label="Search for other machines" run={() => setRequest({ scan: true })} />
+          {cards}
         </View>
       )}
     </ScrollView>
   );
+}
+
+// Only where the name does not tell the machines apart.
+function Id({ machine, known }: Readonly<{ machine: Machine; known: readonly Machine[] }>) {
+  return sharesLabel(machine, known) && <Text selectable variant="caption" tone="muted">{machine.id}</Text>;
 }
