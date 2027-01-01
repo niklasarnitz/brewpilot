@@ -17,6 +17,8 @@ struct Settings
     bool tls = false;
 };
 
+// The app sends this marker instead of the password it does not read back. No typed text can
+// collide with it: 0xFF is not a valid UTF-8 byte, so it never appears inside a password field.
 constexpr uint8_t keep = 0xff;
 constexpr uint8_t storedPlainPacket = 1;
 constexpr uint8_t plainPacket = 2;

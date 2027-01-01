@@ -136,9 +136,14 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
     setStatus(kind);
     const message = await send(bytes);
     setIssue(message);
+    // The typed passwords are no longer needed: they are stored on the machine now.
+    if (kind === 'saving' && !message) {
+      fill('wifiPassword', '');
+      fill('mqttPassword', '');
+    }
     setStatus(kind === 'saving' && !message ? 'saved' : undefined);
     return !message;
-  }, [pending, send]);
+  }, [fill, pending, send]);
 
   const save = useCallback(async () => !!payload && write(payload, 'saving'), [payload, write]);
   const forget = useCallback(() => leaveGuard.run(async () => {
@@ -185,10 +190,14 @@ function NetworkForm({ mqtt }: Readonly<{ mqtt: Mqtt }>) {
               <>
                 <Toggle disabled={locked} label="Require TLS" onValueChange={switchTls}
                   value={mode === 'tls'} />
-                <Text tone="muted" variant="detail">
-                  {mode === 'tls' ? 'Needs a publicly trusted certificate that matches the broker name.'
-                    : 'Only for a trusted local network. Login and data are sent without encryption.'}
-                </Text>
+                {mode === 'tls' ? (
+                  <Text tone="muted" variant="detail">Needs a publicly trusted certificate that matches the broker name.</Text>
+                ) : (
+                  <Text tone="muted" variant="detail">
+                    Fine on a trusted local network. Do not use with public networks or public MQTT
+                    servers: the password and all data are sent unencrypted.
+                  </Text>
+                )}
                 <NetworkField key={edits.id('host')} label="Broker" placeholder="Hostname or IPv4 address" {...input('host')} />
                 {/* The default port depends on the mode, so the field remounts with it. */}
                 <NetworkField key={`${mode}:${edits.id('port')}`} as={NumberField} label="Port" placeholder={defaultPort}
